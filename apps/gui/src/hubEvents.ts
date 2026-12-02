@@ -7,7 +7,7 @@ import { clearRefusals } from "./lib/features";
 export type { HubEvent };
 
 /** The hub API this GUI speaks: `API_VERSION` in crates/api-types. */
-export const API_VERSION = "v2";
+export const API_VERSION = "v3";
 
 /** "connecting", "connected" or "offline: <reason>". */
 export type ConnectionStatus = string;

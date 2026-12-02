@@ -271,6 +271,7 @@ fn main() {
         local_hub_switch::local_hub_status,
         local_hub_switch::local_hub_start,
         local_hub_switch::local_hub_stop,
+        local_hub_switch::local_hub_restart,
         local_hub_switch::local_hub_connect,
         terminal::terminal_start,
         terminal::terminal_stop,

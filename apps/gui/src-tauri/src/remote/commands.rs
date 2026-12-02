@@ -118,6 +118,60 @@ pub(crate) async fn enroll_direct_host(
     persist_and_activate(app, remote, pairing, issued.token, info).await
 }
 
+pub(crate) async fn reuse_direct_host(
+    app: &AppHandle,
+    remote: &Remote,
+    host_id: &str,
+    raw_url: String,
+    info: HubInfoPayload,
+) -> Result<Connection, String> {
+    let _lock = remote.actions.lock().await;
+    let (hub_id, _, live_host) = extract_info_fields(&info);
+    let (pairing, active_changed, route_changed, is_active) =
+        remote.update_direct_host_state(host_id, &raw_url, hub_id, live_host, true)?;
+    remote.apply_hub_info(host_id, &info);
+    remote.spawn_host_supervisor(app, host_id, pairing);
+    if !active_changed && (route_changed || is_active) {
+        remote.notify_active_switch();
+    }
+    crate::desktop::refresh_tray(app);
+    Ok(remote.status())
+}
+
+pub(crate) async fn refresh_local_direct_host(
+    app: &AppHandle,
+    remote: &Remote,
+    hub_id: Option<&str>,
+    raw_url: &str,
+    previous_url: Option<&str>,
+) {
+    let _lock = remote.actions.lock().await;
+    let found = remote
+        .find_host_by_hub_id_or_direct_url(hub_id, raw_url)
+        .or_else(|| {
+            previous_url
+                .filter(|prev| *prev != raw_url)
+                .and_then(|prev| remote.find_host_by_hub_id_or_direct_url(None, prev))
+        });
+    let Some((host_id, _, _)) = found else {
+        return;
+    };
+    let Ok((pairing, _, _, is_active)) = remote.update_direct_host_state(
+        &host_id,
+        raw_url,
+        hub_id.map(str::to_owned),
+        None,
+        false,
+    ) else {
+        return;
+    };
+    remote.spawn_host_supervisor(app, &host_id, pairing);
+    if is_active {
+        remote.notify_active_switch();
+    }
+    crate::desktop::refresh_tray(app);
+}
+
 #[tauri::command]
 pub fn connection_get(remote: State<'_, Remote>) -> Connection {
     remote.status()

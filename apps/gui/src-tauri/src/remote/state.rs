@@ -5,8 +5,8 @@ use crate::Hub;
 use super::{
     Remote,
     store::{
-        clean_host_name, normalize_hub_id, normalize_saved, persist_saved,
-        resolved_active_host_id, route_identity, validate_client_name,
+        clean_host_name, normalize_direct_url, normalize_hub_id, normalize_saved, persist_saved,
+        resolved_active_host_id, route_identity, validate_client_name, validate_direct_url,
     },
     types::{Connection, HostSummary, Pairing, Route, Saved, SavedHost, Tunnel},
 };
@@ -193,7 +193,13 @@ impl Remote {
             let (mut old_ids, mut old_device_ids) = (Vec::new(), Vec::new());
             let mut kept = Vec::with_capacity(next_saved.hosts.len() + 1);
             for existing in next_saved.hosts.drain(..) {
-                let same_hub = new_hub_id.is_some() && existing.hub_id == new_hub_id;
+                let existing_hub_id = normalize_hub_id(existing.hub_id.as_deref().or_else(|| {
+                    state
+                        .hosts
+                        .get(&existing.id)
+                        .and_then(|rt| rt.stats.hub_id.as_deref())
+                }));
+                let same_hub = new_hub_id.is_some() && existing_hub_id == new_hub_id;
                 let same_device = existing.pairing.device_id == new_id;
                 let same_route = route_identity(&existing.pairing.route) == new_route_id;
                 if same_hub || same_device || same_route {
@@ -312,5 +318,112 @@ impl Remote {
         host.pairing.device_name = trimmed.to_owned();
         let _ = persist_saved(&self.file, &state.saved);
         true
+    }
+
+    /// Finds an existing saved host matching either `hub_id` (preferred, survives port changes)
+    /// or the normalized `Direct` URL (fallback for hosts saved before `hub_id` existed).
+    /// Returns `(host_id, device_id, saved_route_url)` where `saved_route_url` is empty when
+    /// the matched host currently uses a Link route.
+    pub(crate) fn find_host_by_hub_id_or_direct_url(
+        &self,
+        hub_id: Option<&str>,
+        url: &str,
+    ) -> Option<(String, String, String)> {
+        let target_hub_id = normalize_hub_id(hub_id);
+        let target_url = normalize_direct_url(url);
+        let state = self.state.lock().expect("remote state");
+        let matched = target_hub_id
+            .as_deref()
+            .and_then(|id| {
+                state.saved.hosts.iter().find(|h| {
+                    normalize_hub_id(h.hub_id.as_deref()).as_deref() == Some(id)
+                        || state
+                            .hosts
+                            .get(&h.id)
+                            .and_then(|rt| rt.stats.hub_id.as_deref())
+                            == Some(id)
+                })
+            })
+            .or_else(|| {
+                state.saved.hosts.iter().find(|h| match &h.pairing.route {
+                    Route::Direct { url } => normalize_direct_url(url) == target_url,
+                    Route::Link { .. } => false,
+                })
+            })?;
+        let saved_route_url = match &matched.pairing.route {
+            Route::Direct { url } => url.clone(),
+            Route::Link { .. } => String::new(),
+        };
+        Some((
+            matched.id.clone(),
+            matched.pairing.device_id.clone(),
+            saved_route_url,
+        ))
+    }
+
+    /// Updates an existing saved host's Direct route URL (and optional `hub_id`/`hostname`)
+    /// in place without creating duplicates. When `activate` is true, also switches
+    /// `active_host_id` to `host_id`.
+    /// Returns `(updated_pairing, active_changed, route_changed, is_active)`.
+    pub(crate) fn update_direct_host_state(
+        &self,
+        host_id: &str,
+        raw_url: &str,
+        hub_id: Option<String>,
+        live_host: Option<String>,
+        activate: bool,
+    ) -> Result<(Pairing, bool, bool, bool), String> {
+        let clean_url = validate_direct_url(raw_url)?;
+        let normalized_hub_id = normalize_hub_id(hub_id.as_deref());
+        let normalized_host = live_host
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let (pairing, active_changed, route_changed, is_active) = {
+            let mut state = self.state.lock().expect("remote state");
+            let prev_active = resolved_active_host_id(&state.saved).to_owned();
+            let mut next_saved = state.saved.clone();
+            let Some(saved_host) = next_saved.hosts.iter_mut().find(|h| h.id == host_id) else {
+                return Err("找不到指定主机".into());
+            };
+            let mut dirty = false;
+            let route_changed = match &saved_host.pairing.route {
+                Route::Direct { url } => url != &clean_url,
+                Route::Link { .. } => true,
+            };
+            if route_changed {
+                saved_host.pairing.route = Route::Direct { url: clean_url };
+                dirty = true;
+            }
+            if let Some(id) = normalized_hub_id
+                && saved_host.hub_id.as_deref() != Some(id.as_str())
+            {
+                saved_host.hub_id = Some(id);
+                dirty = true;
+            }
+            if let Some(host) = normalized_host
+                && saved_host.pairing.target.host != host
+            {
+                saved_host.pairing.target.host = host;
+                dirty = true;
+            }
+            let pairing = saved_host.pairing.clone();
+            let active_changed = activate && prev_active != host_id;
+            if activate {
+                next_saved.active_host_id = host_id.to_owned();
+            }
+            let is_active = resolved_active_host_id(&next_saved) == host_id;
+            if dirty || active_changed {
+                let next_saved = normalize_saved(next_saved);
+                persist_saved(&self.file, &next_saved)?;
+                state.saved = next_saved;
+            }
+            (pairing, active_changed, route_changed, is_active)
+        };
+        if active_changed {
+            self.notify_active_switch();
+        }
+        Ok((pairing, active_changed, route_changed, is_active))
     }
 }

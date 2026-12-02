@@ -57,7 +57,14 @@ export class MockBridge implements CrossAgentsBridge {
   constructor(readonly state: MockState, private script: Step[] = []) {
     this.connection = createMockConnection(state.connection ?? {});
     this.localHubState = state.localHub ?? {
-      installed: true, running: true, url: "http://127.0.0.1:4789", hubId: "mock-hub-local", hostname: HUB_MACHINE.hostname,
+      installed: true,
+      running: true,
+      url: "http://127.0.0.1:4789",
+      hubId: "mock-hub-local",
+      hostname: HUB_MACHINE.hostname,
+      runningVersion: __BUILD__.version,
+      bundledVersion: __BUILD__.version,
+      updateAvailable: false,
     };
     this.browser = createMockBrowser({ delay: state.browserDelay });
     if (state.update) this.update = state.update;
@@ -95,8 +102,16 @@ export class MockBridge implements CrossAgentsBridge {
 
   readonly localHub = {
     status: async () => this.localHubState,
-    start: async () => (this.localHubState = { ...this.localHubState, installed: true, running: true, url: this.localHubState.url ?? "http://127.0.0.1:4789" }),
-    stop: async () => (this.localHubState = { ...this.localHubState, running: false }),
+    start: async () => (this.localHubState = { ...this.localHubState, installed: true, running: true, url: this.localHubState.url ?? "http://127.0.0.1:4789", updateAvailable: false }),
+    stop: async () => (this.localHubState = { ...this.localHubState, running: false, updateAvailable: false }),
+    restart: async () => (this.localHubState = {
+      ...this.localHubState,
+      installed: true,
+      running: true,
+      url: this.localHubState.url ?? "http://127.0.0.1:4789",
+      runningVersion: this.localHubState.bundledVersion ?? __BUILD__.version,
+      updateAvailable: false,
+    }),
     connect: async () => this.connection.get(),
   };
 

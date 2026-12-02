@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Event as HubEvent } from "@bindings/Event";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { Transcript } from "@bindings/Transcript";
 import {
+  assertValidTranscript,
   reconcileTranscriptWithBuffer,
   shouldAcceptTranscriptResponse,
   transcriptContainsMessage,
@@ -140,4 +142,45 @@ test("pre-turn and idle warnings become first-class timeline notices, and duplic
   } as unknown as HubEvent);
   assert.equal(orphan.gap, true);
   assert.equal(orphan.transcript.last_seq, 3);
+});
+
+test("assertValidTranscript accepts valid v3 transcripts and rejects legacy/malformed payloads", () => {
+  const valid = makeTranscript(7, ["m1"]);
+  assert.equal(assertValidTranscript(valid), valid);
+
+  const expectedError = /Hub 返回的对话数据格式不兼容，请重启升级 Hub 后重试/;
+  // Legacy v0.5 payload using `turns` instead of `entries`.
+  assert.throws(
+    () =>
+      assertValidTranscript({
+        agent: { id: "agent-1", name: "Nova" },
+        turns: [{ message_id: "m1" }],
+        last_seq: 1,
+      }),
+    expectedError,
+  );
+  for (const bad of [
+    null,
+    undefined,
+    "not-an-object",
+    {},
+    { entries: [], last_seq: "1", agent: { id: "a1" } },
+    { entries: [], last_seq: Number.NaN, agent: { id: "a1" } },
+    { entries: [], last_seq: 1, agent: null },
+    { entries: [], last_seq: 1, agent: "a1" },
+    { entries: [], last_seq: 1, agent: { name: "missing-id" } },
+  ]) {
+    assert.throws(() => assertValidTranscript(bad), expectedError);
+  }
+});
+
+test("API_VERSION matches v3 across Rust api-types and GUI hubEvents", () => {
+  const rustSrc = readFileSync(new URL("../../../../crates/api-types/src/devices.rs", import.meta.url), "utf8");
+  const guiSrc = readFileSync(new URL("../hubEvents.ts", import.meta.url), "utf8");
+  const rustMatch = rustSrc.match(/pub const API_VERSION:\s*&str\s*=\s*"([^"]+)";/);
+  const guiMatch = guiSrc.match(/export const API_VERSION\s*=\s*"([^"]+)";/);
+  assert.ok(rustMatch, "crates/api-types/src/devices.rs must declare API_VERSION");
+  assert.ok(guiMatch, "apps/gui/src/hubEvents.ts must declare API_VERSION");
+  assert.equal(rustMatch[1], "v3");
+  assert.equal(guiMatch[1], rustMatch[1]);
 });

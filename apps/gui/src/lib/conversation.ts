@@ -93,7 +93,7 @@ const keyOf = (entry: EntryLike) => (entry.kind === "turn" ? (entry as { message
  * never repeated.
  */
 export function withEarlier<T extends EntryLike>(entries: T[], earlier: readonly T[]): T[] {
-  if (!earlier.length) return entries;
+  if (!Array.isArray(earlier) || !earlier.length) return entries;
   const have = new Set(entries.map(keyOf));
   const before = earlier.filter((entry) => !have.has(keyOf(entry)));
   return before.length ? [...before, ...entries] : entries;
@@ -107,8 +107,9 @@ type Paged<T> = { entries: T[]; has_more?: boolean; total_entries?: number };
  * if `incoming` moved forward.
  */
 export function keepEarlier<T extends EntryLike, P extends Paged<T>>(current: Paged<T> | undefined, incoming: P): P {
+  if (!incoming || !Array.isArray(incoming.entries)) return incoming;
   const firstIncoming = incoming.entries[0];
-  if (!current || !current.entries.length || !firstIncoming) return incoming;
+  if (!current || !Array.isArray(current.entries) || !current.entries.length || !firstIncoming) return incoming;
   const incomingKeys = new Set(incoming.entries.map(keyOf));
   const older = current.entries.filter((entry) => entry.seq < firstIncoming.seq && !incomingKeys.has(keyOf(entry)));
   if (!older.length) return incoming;

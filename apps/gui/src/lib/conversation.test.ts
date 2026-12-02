@@ -136,3 +136,13 @@ test("a reloaded page keeps older scrolled history even across a jump and handle
   const same = { entries: [e("a", 1), e("b", 2), e("c", 3)], has_more: true };
   assert.equal(keepEarlier(current, same), same, "nothing older than incoming[0]: unchanged");
 });
+
+test("keepEarlier tolerates legacy or malformed payloads without an entries array", () => {
+  const current = { entries: [e("a", 1)], has_more: false };
+  const legacyIncoming = { turns: [] } as unknown as { entries: FakeEntry[]; has_more?: boolean };
+  assert.equal(keepEarlier(current, legacyIncoming), legacyIncoming);
+
+  const brokenCurrent = {} as unknown as { entries: FakeEntry[]; has_more?: boolean };
+  const validIncoming = { entries: [e("b", 2)], has_more: false };
+  assert.equal(keepEarlier(brokenCurrent, validIncoming), validIncoming);
+});

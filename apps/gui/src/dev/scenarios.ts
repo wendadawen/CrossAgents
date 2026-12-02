@@ -116,7 +116,16 @@ function settingsScene() {
   state.notes = [
     { scope: "team", run_id: null, key: "ui-rules", text: "## 界面约定\n\n保持简洁。", author: ada.id, updated_at: ago(15) },
   ];
-  state.localHub = { installed: true, running: true, url: "http://127.0.0.1:7878", hubId: "mock-hub-local", hostname: "dev-workstation" };
+  state.localHub = {
+    installed: true,
+    running: true,
+    url: "http://127.0.0.1:7878",
+    hubId: "mock-hub-local",
+    hostname: "dev-workstation",
+    runningVersion: __BUILD__.version,
+    bundledVersion: __BUILD__.version,
+    updateAvailable: false,
+  };
   return { state, script: [] as Step[], route: "#/settings/services" };
 }
 

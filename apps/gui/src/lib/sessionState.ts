@@ -3,6 +3,28 @@ import type { Transcript } from "@bindings/Transcript";
 import { eventBelongsToAgent, turnsOf } from "./transcriptFold.ts";
 
 /**
+ * Validates the minimal shape of a Hub `/transcript` payload before folding or merging it.
+ * Rejects incompatible legacy payloads (such as `{ turns: [...] }`) with a clear error instead
+ * of crashing inside `.then()` or leaving the session frozen on `加载中…`.
+ */
+export function assertValidTranscript(raw: unknown): Transcript {
+  const candidate = raw as Partial<Transcript> | null | undefined;
+  if (
+    !candidate ||
+    typeof candidate !== "object" ||
+    !Array.isArray(candidate.entries) ||
+    typeof candidate.last_seq !== "number" ||
+    !Number.isFinite(candidate.last_seq) ||
+    !candidate.agent ||
+    typeof candidate.agent !== "object" ||
+    typeof candidate.agent.id !== "string"
+  ) {
+    throw new Error("Hub 返回的对话数据格式不兼容，请重启升级 Hub 后重试");
+  }
+  return candidate as Transcript;
+}
+
+/**
  * Replays SSE events buffered while a transcript snapshot HTTP request was in flight,
  * filtered strictly to events belonging to this agent (or its led work group).
  */

@@ -156,6 +156,7 @@ export function installTauriBridge() {
       status: () => invoke<LocalHubStatus>("local_hub_status", {}),
       start: () => invoke<LocalHubStatus>("local_hub_start", {}),
       stop: () => invoke<LocalHubStatus>("local_hub_stop", {}),
+      restart: () => invoke<LocalHubStatus>("local_hub_restart", {}),
       connect: () => switchConnection("local_hub_connect", {}),
     },
     nativeBrowser: {

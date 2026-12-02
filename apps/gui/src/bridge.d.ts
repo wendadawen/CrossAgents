@@ -15,6 +15,9 @@ export type LocalHubStatus = {
   url?: string;
   hubId?: string;
   hostname?: string;
+  runningVersion?: string;
+  bundledVersion?: string;
+  updateAvailable?: boolean;
 };
 
 /** Desktop-only local Hub lifecycle switch and one-click loopback device enrollment. */
@@ -22,6 +25,7 @@ export type LocalHubSwitch = {
   status(): Promise<LocalHubStatus>;
   start(): Promise<LocalHubStatus>;
   stop(): Promise<LocalHubStatus>;
+  restart(): Promise<LocalHubStatus>;
   connect(): Promise<ConnectionState>;
 };
 
