@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::stream_turn::TextEmissionTracker;
 
-pub struct ChatArgs<'a> {
+pub(crate) struct ChatArgs<'a> {
     pub session_id: &'a str,
     pub cwd: &'a Path,
     pub prompt: &'a str,
@@ -20,7 +20,7 @@ pub struct ChatArgs<'a> {
     pub plugin: Option<&'a Path>,
 }
 
-pub fn chat_args(args: &ChatArgs<'_>) -> Vec<String> {
+pub(crate) fn chat_args(args: &ChatArgs<'_>) -> Vec<String> {
     let mut out = vec![
         "-p".into(),
         "--output-format=stream-json".into(),
@@ -48,14 +48,14 @@ pub fn chat_args(args: &ChatArgs<'_>) -> Vec<String> {
 }
 
 #[derive(Debug, PartialEq)]
-pub enum Line {
+pub(crate) enum Line {
     Events(Vec<SessionEvent>),
     Text(String),
     Skip,
 }
 
 #[derive(Debug, Default)]
-pub struct Turn {
+pub(crate) struct Turn {
     pub session_id: Option<String>,
     pub cwd: Option<String>,
     pub model: Option<String>,
@@ -69,7 +69,7 @@ pub struct Turn {
 }
 
 impl Turn {
-    pub fn line(&mut self, line: &str) -> Line {
+    pub(crate) fn line(&mut self, line: &str) -> Line {
         let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() {
             return Line::Skip;

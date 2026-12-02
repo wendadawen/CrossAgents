@@ -9,7 +9,7 @@
 //! a newline when the pair cannot be found. The CLI does not read the prompt from stdin.
 
 mod files;
-pub mod wire;
+mod wire;
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -25,17 +25,13 @@ use crossagents_core::{
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use crate::launch::{LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
-use crate::process::{
-    apply_cli_path_with_env, apply_env_with_proxy_overrides, check_proxy, resolve_egress,
-    system_proxy_env_for, without_internal_env,
-};
+use crate::process::{check_proxy, resolve_egress, system_proxy_env_for};
 use crate::stream_turn::{TurnTermination, read_turn_lines};
-use files::{ResultUsage, SessionFiles, fetch_windows};
+use files::{ResultUsage, SessionFiles, cli_command, fetch_windows};
 use wire::{ChatArgs, Line, Turn};
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
@@ -133,19 +129,14 @@ impl Driver for CursorNativeDriver {
         let egress = resolve_egress(&spec.env, None, "cursor");
         let extra = check_proxy(&spec.env, Some("api2.cursor.sh"), egress).await?;
         let mut process_env = system_proxy_env_for(&spec.env);
-        process_env.extend(without_internal_env(&spec.env));
+        process_env.extend(spec.env.iter().cloned());
         process_env.extend(extra);
-        crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
-        let mut create = Command::new(&program);
+        let mut create = cli_command(&program, &args, &spec.agent.cwd, &process_env).await?;
         create
-            .args(&args)
-            .current_dir(&spec.agent.cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        apply_env_with_proxy_overrides(&mut create, &process_env);
-        apply_cli_path_with_env(&mut create, &program, &process_env);
         // spawn_tree also hides the console window on Windows.
         let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut create)
             .map_err(|e| CoreError::Agent(format!("Cursor create-chat failed: {e}")))?;
@@ -251,7 +242,7 @@ impl Driver for CursorNativeDriver {
     }
 }
 
-pub struct CursorSession {
+struct CursorSession {
     id: String,
     command: Vec<String>,
     cwd: PathBuf,

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 /// One line of the stream.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Event {
+pub(crate) enum Event {
     Init(Init),
     Step(Box<Step>),
     Result(Box<Result>),
@@ -18,14 +18,15 @@ pub enum Event {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Init {
+pub(crate) struct Init {
     pub conversation_id: Option<String>,
+    #[cfg(test)]
     pub model: Option<String>,
 }
 
 /// One step of the run: the answer being written, a tool call, a checkpoint.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Step {
+pub(crate) struct Step {
     pub conversation_id: Option<String>,
     pub step_index: Option<u64>,
     /// `ACTIVE` while it runs, `DONE` when it ends.
@@ -40,21 +41,21 @@ pub struct Step {
 }
 
 impl Step {
-    pub fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         self.state.eq_ignore_ascii_case("ACTIVE")
     }
 
-    pub fn is_answer(&self) -> bool {
+    pub(crate) fn is_answer(&self) -> bool {
         self.step_type == "agent_response"
     }
 
-    pub fn is_tool(&self) -> bool {
+    pub(crate) fn is_tool(&self) -> bool {
         self.step_type == "tool"
     }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct ToolInfo {
+pub(crate) struct ToolInfo {
     pub name: Option<String>,
     /// The call's arguments, as the CLI printed them.
     pub parameters: Option<Value>,
@@ -64,21 +65,19 @@ pub struct ToolInfo {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Result {
+pub(crate) struct Result {
     pub conversation_id: Option<String>,
     /// `SUCCESS`, `ERROR`, `CANCELED`, `INTERRUPTED`, `INVALID`, `WAITING`, `RUNNING`.
     pub status: String,
     pub response: String,
     pub error: Option<String>,
-    pub duration_seconds: Option<f64>,
-    pub num_turns: Option<u64>,
     /// Cumulative over the session, not this turn alone.
     pub usage: Option<Usage>,
 }
 
 /// Token counts. In `result` they are the session's running totals.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Usage {
+pub(crate) struct Usage {
     pub input: u64,
     pub output: u64,
     /// Part of `output` spent thinking.
@@ -103,7 +102,7 @@ impl Usage {
 }
 
 /// The event a line carries, or `None` when it is not JSON this driver knows.
-pub fn parse(line: &str) -> Option<Event> {
+pub(crate) fn parse(line: &str) -> Option<Event> {
     let line = line.trim();
     if line.is_empty() {
         return None;
@@ -115,6 +114,7 @@ pub fn parse(line: &str) -> Option<Event> {
             Event::Init(Init {
                 conversation_id: text(&value, "conversation_id")
                     .or_else(|| text(&init, "conversation_id")),
+                #[cfg(test)]
                 model: text(&init, "model"),
             })
         }
@@ -152,8 +152,6 @@ fn result(value: &Value) -> Result {
         status: text(value, "status").unwrap_or_default(),
         response: text(value, "response").unwrap_or_default(),
         error: text(value, "error"),
-        duration_seconds: value.get("duration_seconds").and_then(Value::as_f64),
-        num_turns: value.get("num_turns").and_then(Value::as_u64),
         usage: value.get("usage").and_then(Usage::from_json),
     }
 }

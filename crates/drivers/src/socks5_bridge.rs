@@ -192,14 +192,6 @@ pub async fn resolve_cli_proxy(raw: &str) -> Result<String, CoreError> {
     Ok(local_url)
 }
 
-/// Convenience wrapper for `Option<&str>` proxy settings.
-pub async fn resolve_optional_proxy(proxy: Option<&str>) -> Result<Option<String>, CoreError> {
-    let Some(raw) = proxy.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    Ok(Some(resolve_cli_proxy(raw).await?))
-}
-
 fn compact_shadowed_proxy_keys(env: &mut Vec<(String, String)>) {
     let keep_idx = {
         let mut keep_idx = vec![true; env.len()];

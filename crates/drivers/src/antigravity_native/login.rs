@@ -22,8 +22,13 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::Command;
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 
-use crate::process::{apply_cli_path, hide_console, resolve_program};
+use crate::process::{
+    apply_cli_path, apply_env_with_proxy_overrides, hide_console, resolve_program,
+    system_proxy_env_for,
+};
+use crate::socks5_bridge::rewrite_proxy_env;
 
 /// How long the CLI gets to print its sign-in link.
 const URL_WAIT: Duration = Duration::from_secs(30);
@@ -31,6 +36,9 @@ const URL_WAIT: Duration = Duration::from_secs(30);
 const CODE_WAIT: Duration = Duration::from_secs(120);
 /// The most of a request that is read; a pasted code is a few kilobytes at most.
 const REQUEST_LIMIT: usize = 64 * 1024;
+/// How long one connection gets to send its whole request. A browser's speculative
+/// preconnect sends nothing; it must not hold up the connections behind it.
+const READ_WAIT: Duration = Duration::from_secs(10);
 
 /// Serves the login page on `port` until the CLI reports a finished sign-in.
 ///
@@ -46,18 +54,16 @@ pub async fn login(command: &[String], port: u16) -> Result<(), CoreError> {
 
 async fn login_on(command: &[String], listener: TcpListener) -> Result<(), CoreError> {
     let mut sign_in = SignIn::start(command).await?;
+    // Each connection is read in a task of its own; a stalled one is dropped after
+    // `READ_WAIT` and the tasks end with this function.
+    let mut readers = JoinSet::new();
     loop {
         // The CLI can end on its own (a network error, a failed exchange): a fresh one
         // prints a fresh link, and the person only has to reload the page.
         if matches!(sign_in.child.try_wait(), Ok(Some(_))) {
             sign_in = SignIn::start(command).await?;
         }
-        let Ok((mut socket, _)) = listener.accept().await else {
-            continue;
-        };
-        let Some(request) = read_request(&mut socket).await else {
-            continue;
-        };
+        let (mut socket, request) = next_request(&listener, &mut readers).await;
         match (request.method.as_str(), request.path.as_str()) {
             ("GET", "/") => respond(&mut socket, "200 OK", &page(&sign_in.url, None)).await,
             ("POST", "/code") => {
@@ -100,6 +106,35 @@ async fn login_on(command: &[String], listener: TcpListener) -> Result<(), CoreE
     }
 }
 
+/// The next connection that has sent a whole request. Connections are accepted at once and
+/// read concurrently, so one that stalls or sends nothing never blocks the others.
+async fn next_request(
+    listener: &TcpListener,
+    readers: &mut JoinSet<Option<(TcpStream, Request)>>,
+) -> (TcpStream, Request) {
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((mut socket, _)) => {
+                    readers.spawn(async move {
+                        let request = tokio::time::timeout(READ_WAIT, read_request(&mut socket))
+                            .await
+                            .ok()
+                            .flatten()?;
+                        Some((socket, request))
+                    });
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            },
+            joined = readers.join_next(), if !readers.is_empty() => {
+                if let Some(Ok(Some(ready))) = joined {
+                    return ready;
+                }
+            }
+        }
+    }
+}
+
 /// One `agy acp --login` process, the link it printed, and the lines it has said since.
 struct SignIn {
     child: tokio::process::Child,
@@ -115,6 +150,11 @@ impl SignIn {
             .split_first()
             .ok_or_else(|| CoreError::Agent("empty Antigravity command".into()))?;
         let program_path = resolve_agy(program);
+        // The browser step goes through the same egress as every other vendor CLI: the
+        // system proxy, with SOCKS5 and authenticated proxies behind the local gateway
+        // (which lives as long as the hub process, so it outlasts this sign-in).
+        let mut env = system_proxy_env_for(&[]);
+        rewrite_proxy_env(&mut env).await?;
         let mut cmd = Command::new(&program_path);
         cmd.args(args)
             .arg("acp")
@@ -124,6 +164,7 @@ impl SignIn {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        apply_env_with_proxy_overrides(&mut cmd, &env);
         apply_cli_path(&mut cmd, &program_path);
         hide_console(&mut cmd);
         let mut child = cmd
@@ -519,6 +560,36 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         assert!(answer.contains("200 OK"), "{answer}");
         assert!(answer.contains("已登录"), "{answer}");
         server.await.unwrap().expect("signed in");
+    }
+
+    #[tokio::test]
+    async fn a_silent_connection_does_not_block_the_page() {
+        let (command, _dir) = fake_cli();
+        let (listener, port) = bind_listener().await;
+        let server = tokio::spawn(async move { login_on(&command, listener).await });
+        // A preconnect that never sends a byte, held open for the whole test.
+        let stalled = loop {
+            if let Ok(stream) = TcpStream::connect(("127.0.0.1", port)).await {
+                break stream;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let answer = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let page = call(port, "GET", "/", "").await;
+                if page.contains("accounts.google.com") {
+                    return page;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the stalled socket must not hold up the next request");
+        assert!(answer.contains("完成登录"), "{answer}");
+        let answer = call(port, "POST", "/code", "code=good").await;
+        assert!(answer.contains("已登录"), "{answer}");
+        server.await.unwrap().expect("signed in");
+        drop(stalled);
     }
 
     #[tokio::test]

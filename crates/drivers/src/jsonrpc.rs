@@ -14,11 +14,11 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-pub const METHOD_NOT_FOUND: i64 = -32601;
-pub const INVALID_PARAMS: i64 = -32602;
+pub(crate) const METHOD_NOT_FOUND: i64 = -32601;
+pub(crate) const INVALID_PARAMS: i64 = -32602;
 pub const INTERNAL_ERROR: i64 = -32603;
 /// Not a JSON-RPC code: the connection closed before a response arrived.
-pub const CONNECTION_CLOSED: i64 = -32099;
+pub(crate) const CONNECTION_CLOSED: i64 = -32099;
 
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct RpcError {
@@ -90,7 +90,7 @@ impl RpcPeer {
     /// Like [`Self::spawn`], numbering requests from `first_id`: a connection taken over
     /// from another client may still carry answers to that client's requests, which must
     /// not be mistaken for answers to ours.
-    pub fn spawn_from<R, W>(
+    pub(crate) fn spawn_from<R, W>(
         reader: R,
         writer: W,
         handler: Arc<dyn RpcHandler>,
@@ -135,7 +135,7 @@ impl RpcPeer {
     }
 
     /// A notification with no `params` member, for methods that take none.
-    pub fn notify_without_params(&self, method: &str) -> Result<(), RpcError> {
+    pub(crate) fn notify_without_params(&self, method: &str) -> Result<(), RpcError> {
         let message = json!({ "jsonrpc": "2.0", "method": method });
         self.out.send(message.to_string()).map_err(|_| closed())
     }

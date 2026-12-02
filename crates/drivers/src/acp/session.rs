@@ -17,7 +17,7 @@ use super::wire::{
     CancelNotification, ClientCapabilities, ContentBlock, EnvVariable, Implementation,
     InitializeRequest, InitializeResponse, McpServerStdio, NewSessionRequest, NewSessionResponse,
     PROTOCOL_VERSION, PromptRequest, PromptResponse, ResumeSessionRequest, ResumeSessionResponse,
-    SessionMode, SetSessionConfigOptionRequest, SetSessionModeRequest, find_select_option,
+    SessionMode, SetSessionConfigOptionRequest, SetSessionModeRequest, find_select_option, is_effort_option,
     method, split_effort_suffix,
 };
 use super::{AcpOptions, ImageTurnOptions};
@@ -238,9 +238,11 @@ impl AcpSession {
         if let Some(image) = image {
             let configured = tokio::time::timeout(INIT_TIMEOUT, async {
                 // The native driver configures bypass at launch and other modes below.
-                this.configure(&session, PermissionPolicy::Deny, model.as_deref())
+                let applied = this
+                    .configure(&session, PermissionPolicy::Deny, model.as_deref())
                     .await;
-                this.configure_image_turn(&session, &image).await
+                this.configure_image_turn(&session, &image, applied.as_deref())
+                    .await
             })
             .await
             .map_err(|_| CoreError::Agent("Antigravity ACP configuration timed out".into()));
@@ -261,6 +263,7 @@ impl AcpSession {
         &self,
         session: &NewSessionResponse,
         image: &ImageTurnOptions,
+        applied_effort: Option<&str>,
     ) -> Result<(), CoreError> {
         let configure = async {
             if let Some(mode_id) = image.mode
@@ -279,27 +282,9 @@ impl AcpSession {
                     )
                     .await?;
             }
-            if let Some(effort) = image.effort.as_deref()
-                && let Some(option) = find_select_option(
-                    session.config_options.as_deref().unwrap_or_default(),
-                    |id, category| {
-                        category == Some("thought_level")
-                            || matches!(id, "effort" | "thinkingLevel")
-                    },
-                )
-                && let Some(value) = option.resolve(effort)
-                && value.value != option.current
-            {
-                self.peer
-                    .request::<_, Value>(
-                        method::SESSION_SET_CONFIG_OPTION,
-                        SetSessionConfigOptionRequest {
-                            session_id: self.session_id.clone(),
-                            config_id: option.id.clone(),
-                            value: value.value.clone(),
-                        },
-                    )
-                    .await?;
+            if let Some(effort) = image.effort.as_deref() {
+                let options = session.config_options.as_deref().unwrap_or_default();
+                self.set_effort(options, effort, applied_effort).await?;
             }
             Ok::<_, RpcError>(())
         };
@@ -312,12 +297,45 @@ impl AcpSession {
         self.shutdown().await;
     }
 
+    /// Selects `effort` on the session's effort option, unless it is already current or
+    /// `applied` (the value an earlier step selected from the stale `options`). Returns the
+    /// value the option holds afterwards; `None` when the agent offers no such option or
+    /// value.
+    async fn set_effort(
+        &self,
+        options: &[Value],
+        effort: &str,
+        applied: Option<&str>,
+    ) -> Result<Option<String>, RpcError> {
+        let Some(option) = find_select_option(options, is_effort_option) else {
+            return Ok(None);
+        };
+        let Some(value) = option.resolve(effort) else {
+            return Ok(None);
+        };
+        if value.value != option.current && applied != Some(value.value.as_str()) {
+            self.peer
+                .request::<_, Value>(
+                    method::SESSION_SET_CONFIG_OPTION,
+                    SetSessionConfigOptionRequest {
+                        session_id: self.session_id.clone(),
+                        config_id: option.id.clone(),
+                        value: value.value.clone(),
+                    },
+                )
+                .await?;
+        }
+        Ok(Some(value.value.clone()))
+    }
+
+    /// Applies the permission mode and model. Returns the effort value selected along the
+    /// way (from a combined model slug), so a later step does not send it again.
     async fn configure(
         &self,
         session: &NewSessionResponse,
         permission: PermissionPolicy,
         model: Option<&str>,
-    ) {
+    ) -> Option<String> {
         let warn = |message: String| emit(&self.events, SessionEventKind::Warning { message });
 
         if permission == PermissionPolicy::Bypass
@@ -353,7 +371,7 @@ impl AcpSession {
             }
         }
 
-        let Some(wanted) = model else { return };
+        let wanted = model?;
         let options = session.config_options.as_deref().unwrap_or_default();
         let Some(option) =
             find_select_option(options, |id, cat| cat == Some("model") || id == "model")
@@ -361,7 +379,7 @@ impl AcpSession {
             warn(format!(
                 "agent offers no model option; relying on its default instead of {wanted:?}"
             ));
-            return;
+            return None;
         };
         let Some(value) = option.resolve(wanted) else {
             let available: Vec<_> = option.values.iter().map(|v| v.value.as_str()).collect();
@@ -369,7 +387,7 @@ impl AcpSession {
                 "model {wanted:?} not offered (available: {})",
                 available.join(", ")
             ));
-            return;
+            return None;
         };
         if value.value != option.current {
             let request = SetSessionConfigOptionRequest {
@@ -390,31 +408,16 @@ impl AcpSession {
         // / thought_level config option.
         if let Some((_, effort)) = split_effort_suffix(wanted)
             && !value.value.eq_ignore_ascii_case(wanted)
-            && let Some(effort_opt) = find_select_option(options, |id, cat| {
-                matches!(
-                    cat,
-                    Some("thought_level" | "reasoning_effort" | "effort" | "thinking")
-                ) || matches!(
-                    id,
-                    "thought_level" | "reasoning_effort" | "effort" | "thinking" | "thinking_level"
-                )
-            })
-            && let Some(effort_val) = effort_opt.resolve(effort)
-            && effort_val.value != effort_opt.current
         {
-            let request = SetSessionConfigOptionRequest {
-                session_id: self.session_id.clone(),
-                config_id: effort_opt.id.clone(),
-                value: effort_val.value.clone(),
+            return match self.set_effort(options, effort, None).await {
+                Ok(applied) => applied,
+                Err(err) => {
+                    warn(format!("cannot select effort {effort}: {err}"));
+                    None
+                }
             };
-            if let Err(err) = self
-                .peer
-                .request::<_, Value>(method::SESSION_SET_CONFIG_OPTION, request)
-                .await
-            {
-                warn(format!("cannot select effort {}: {err}", effort_val.value));
-            }
         }
+        None
     }
 
     /// The prompt blocks for one turn: instructions once, the message, then each file as
@@ -434,7 +437,7 @@ impl AcpSession {
         for attachment in &prompt.attachments {
             blocks.push(match attachment.kind() {
                 Some(AttachmentKind::Image) if self.attachments.image => {
-                    match std::fs::read(&attachment.path) {
+                    match tokio::fs::read(&attachment.path).await {
                         Ok(bytes) => ContentBlock::Image {
                             data: STANDARD.encode(bytes),
                             mime_type: attachment.mime.clone(),

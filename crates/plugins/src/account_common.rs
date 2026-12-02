@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use crossagents_core::{AccountStatus, CoreError, SessionUsage};
+use crossagents_core::{Account, AccountStatus, CoreError, SessionUsage};
 use crossagents_drivers::locate::Cli;
 
 pub(crate) type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
@@ -55,6 +55,30 @@ impl CliLookup {
     pub(crate) fn is_live(&self) -> bool {
         matches!(self, Self::Live(_))
     }
+}
+
+/// Assembles `(env, env_remove)` for a CLI login command from system proxy defaults,
+/// `base_env`, the account's proxy/egress policy, and a flavor-specific `prepare_env` pass.
+pub(crate) fn login_env<F>(
+    account: &Account,
+    base_env: impl IntoIterator<Item = (String, String)>,
+    prepare_env: F,
+) -> (Vec<(String, String)>, Vec<String>)
+where
+    F: FnOnce(&mut Vec<(String, String)>) -> Vec<String>,
+{
+    let combined: Vec<_> = crossagents_drivers::process::system_proxy_env()
+        .into_iter()
+        .chain(base_env)
+        .collect();
+    let mut combined =
+        crate::proxy_env_with_base(combined, account.proxy.as_deref(), account.egress);
+    let mut env_remove = prepare_env(&mut combined);
+    let (env, proxy_remove) = crate::split_login_env(combined);
+    env_remove.extend(proxy_remove);
+    env_remove.sort();
+    env_remove.dedup();
+    (env, env_remove)
 }
 
 /// Returns a loopback TCP port that was unbound a moment ago.

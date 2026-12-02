@@ -119,10 +119,11 @@ fn multipliers_come_from_the_cached_model_list_of_the_user() {
         json!({ "productFeatures": {} }).to_string(),
     )
     .unwrap();
-    let rates = multipliers(home.path(), "me");
+    let cached = |uid| crossagents_drivers::codebuddy_native::cached_models(home.path(), Some(uid));
+    let rates = multipliers(&cached("me"));
     assert_eq!(rates.get("glm-5.3"), Some(&0.69));
     assert!(!rates.contains_key("hunyuan-image-alpha"));
-    assert!(multipliers(home.path(), "nobody").is_empty());
+    assert!(multipliers(&cached("nobody")).is_empty());
 }
 
 #[test]
@@ -222,5 +223,27 @@ fn the_default_directory_keeps_codebuddy_config_dir_unset() {
     assert_eq!(
         login.env.get("CODEBUDDY_CONFIG_DIR"),
         Some(&other.home.display().to_string())
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_login_is_not_cached() {
+    let home = tempfile::tempdir().unwrap();
+    let provider = CodebuddyAccounts::new(Some(vec!["/nonexistent/codebuddy-for-test".into()]));
+    let acct = Account {
+        id: "codebuddy".into(),
+        provider: "codebuddy".into(),
+        label: String::new(),
+        home: home.path().to_path_buf(),
+        api: None,
+        egress: None,
+        proxy: None,
+        created_at: Utc::now(),
+    };
+    let status = provider.status(&acct).await;
+    assert!(status.login_unknown);
+    assert!(
+        !provider.live.contains(&acct),
+        "a failed probe must be asked again, not served for a minute"
     );
 }

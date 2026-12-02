@@ -4,19 +4,19 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u16 = 1;
+pub(crate) const PROTOCOL_VERSION: u16 = 1;
 
-pub mod method {
-    pub const INITIALIZE: &str = "initialize";
-    pub const SESSION_NEW: &str = "session/new";
-    pub const SESSION_RESUME: &str = "session/resume";
-    pub const SESSION_CLOSE: &str = "session/close";
-    pub const SESSION_SET_MODE: &str = "session/set_mode";
-    pub const SESSION_SET_CONFIG_OPTION: &str = "session/set_config_option";
-    pub const SESSION_PROMPT: &str = "session/prompt";
-    pub const SESSION_CANCEL: &str = "session/cancel";
-    pub const SESSION_UPDATE: &str = "session/update";
-    pub const SESSION_REQUEST_PERMISSION: &str = "session/request_permission";
+pub(crate) mod method {
+    pub(crate) const INITIALIZE: &str = "initialize";
+    pub(crate) const SESSION_NEW: &str = "session/new";
+    pub(crate) const SESSION_RESUME: &str = "session/resume";
+    pub(crate) const SESSION_CLOSE: &str = "session/close";
+    pub(crate) const SESSION_SET_MODE: &str = "session/set_mode";
+    pub(crate) const SESSION_SET_CONFIG_OPTION: &str = "session/set_config_option";
+    pub(crate) const SESSION_PROMPT: &str = "session/prompt";
+    pub(crate) const SESSION_CANCEL: &str = "session/cancel";
+    pub(crate) const SESSION_UPDATE: &str = "session/update";
+    pub(crate) const SESSION_REQUEST_PERMISSION: &str = "session/request_permission";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,21 +27,21 @@ pub struct Implementation {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FileSystemCapabilities {
+pub(crate) struct FileSystemCapabilities {
     pub read_text_file: bool,
     pub write_text_file: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClientCapabilities {
+pub(crate) struct ClientCapabilities {
     pub fs: FileSystemCapabilities,
     pub terminal: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct InitializeRequest {
+pub(crate) struct InitializeRequest {
     pub protocol_version: u16,
     pub client_capabilities: ClientCapabilities,
     pub client_info: Implementation,
@@ -52,14 +52,14 @@ pub struct InitializeRequest {
 /// takes text only.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PromptCapabilities {
+pub(crate) struct PromptCapabilities {
     #[serde(default)]
     pub image: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AgentCapabilities {
+pub(crate) struct AgentCapabilities {
     #[serde(default)]
     pub prompt_capabilities: PromptCapabilities,
     #[serde(default)]
@@ -67,14 +67,14 @@ pub struct AgentCapabilities {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct SessionCapabilities {
+pub(crate) struct SessionCapabilities {
     pub resume: Option<Value>,
     pub close: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct InitializeResponse {
+pub(crate) struct InitializeResponse {
     pub protocol_version: u16,
     #[serde(default)]
     pub agent_capabilities: AgentCapabilities,
@@ -83,14 +83,14 @@ pub struct InitializeResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EnvVariable {
+pub(crate) struct EnvVariable {
     pub name: String,
     pub value: String,
 }
 
 /// Stdio MCP server (the variant without a `type` tag).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpServerStdio {
+pub(crate) struct McpServerStdio {
     pub name: String,
     pub command: String,
     pub args: Vec<String>,
@@ -99,14 +99,14 @@ pub struct McpServerStdio {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NewSessionRequest {
+pub(crate) struct NewSessionRequest {
     pub cwd: String,
     pub mcp_servers: Vec<McpServerStdio>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ResumeSessionRequest {
+pub(crate) struct ResumeSessionRequest {
     pub session_id: String,
     #[serde(flatten)]
     pub session: NewSessionRequest,
@@ -114,13 +114,13 @@ pub struct ResumeSessionRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionMode {
+pub(crate) struct SessionMode {
     pub id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionModeState {
+pub(crate) struct SessionModeState {
     pub current_mode_id: String,
     #[serde(default)]
     pub available_modes: Vec<SessionMode>,
@@ -128,7 +128,7 @@ pub struct SessionModeState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NewSessionResponse {
+pub(crate) struct NewSessionResponse {
     pub session_id: String,
     #[serde(default)]
     pub modes: Option<SessionModeState>,
@@ -139,21 +139,21 @@ pub struct NewSessionResponse {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ResumeSessionResponse {
+pub(crate) struct ResumeSessionResponse {
     pub modes: Option<SessionModeState>,
     pub config_options: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SetSessionModeRequest {
+pub(crate) struct SetSessionModeRequest {
     pub session_id: String,
     pub mode_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SetSessionConfigOptionRequest {
+pub(crate) struct SetSessionConfigOptionRequest {
     pub session_id: String,
     pub config_id: String,
     pub value: String,
@@ -161,7 +161,7 @@ pub struct SetSessionConfigOptionRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum ContentBlock {
+pub(crate) enum ContentBlock {
     Text {
         text: String,
     },
@@ -175,40 +175,40 @@ pub enum ContentBlock {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PromptRequest {
+pub(crate) struct PromptRequest {
     pub session_id: String,
     pub prompt: Vec<ContentBlock>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PromptResponse {
+pub(crate) struct PromptResponse {
     pub stop_reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CancelNotification {
+pub(crate) struct CancelNotification {
     pub session_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionNotification {
+pub(crate) struct SessionNotification {
     /// Parsed by `sessionUpdate` in the session handler; unknown kinds are skipped.
     pub update: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PermissionOption {
+pub(crate) struct PermissionOption {
     pub option_id: String,
     pub kind: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RequestPermissionRequest {
+pub(crate) struct RequestPermissionRequest {
     #[serde(default)]
     pub tool_call: Value,
     pub options: Vec<PermissionOption>,
@@ -216,7 +216,7 @@ pub struct RequestPermissionRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum PermissionOutcome {
+pub(crate) enum PermissionOutcome {
     Cancelled,
     Selected {
         #[serde(rename = "optionId")]
@@ -225,27 +225,44 @@ pub enum PermissionOutcome {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RequestPermissionResponse {
+pub(crate) struct RequestPermissionResponse {
     pub outcome: PermissionOutcome,
 }
 
 /// A selectable value of a session config option.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelectValue {
+pub(crate) struct SelectValue {
     pub value: String,
     pub name: String,
 }
 
 /// A `select` config option (e.g. the model picker).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelectOption {
+pub(crate) struct SelectOption {
     pub id: String,
     pub current: String,
     pub values: Vec<SelectValue>,
 }
 
+/// Whether a config option is the agent's effort / thinking-level selector, by `category`
+/// or (when the agent sets none) by its `id`.
+pub(crate) fn is_effort_option(id: &str, category: Option<&str>) -> bool {
+    matches!(
+        category,
+        Some("thought_level" | "reasoning_effort" | "effort" | "thinking")
+    ) || matches!(
+        id,
+        "thought_level"
+            | "reasoning_effort"
+            | "effort"
+            | "thinking"
+            | "thinking_level"
+            | "thinkingLevel"
+    )
+}
+
 /// Finds the first `select` option matching `pred(id, category)`, flattening grouped values.
-pub fn find_select_option(
+pub(crate) fn find_select_option(
     options: &[Value],
     pred: impl Fn(&str, Option<&str>) -> bool,
 ) -> Option<SelectOption> {
@@ -286,7 +303,7 @@ fn select_value(item: &Value) -> Option<SelectValue> {
 
 /// Splits a trailing reasoning-effort suffix (`-low`, `-medium`, `-high`, `-xhigh`, `-max`)
 /// from a combined model slug such as `gemini-4-neon-medium` → `("gemini-4-neon", "medium")`.
-pub fn split_effort_suffix(wanted: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_effort_suffix(wanted: &str) -> Option<(&str, &str)> {
     let lower = wanted.to_ascii_lowercase();
     for suffix in ["-xhigh", "-medium", "-high", "-low", "-max"] {
         if let Some(base_len) = lower.strip_suffix(suffix).map(str::len)
@@ -301,7 +318,7 @@ pub fn split_effort_suffix(wanted: &str) -> Option<(&str, &str)> {
 impl SelectOption {
     /// Exact (case-insensitive) match on value or name first, then substring, then base model
     /// after stripping a trailing effort suffix (e.g. `gemini-4-neon-medium` → `gemini-4-neon`).
-    pub fn resolve(&self, wanted: &str) -> Option<&SelectValue> {
+    pub(crate) fn resolve(&self, wanted: &str) -> Option<&SelectValue> {
         self.resolve_exact_or_sub(wanted).or_else(|| {
             let (base, _) = split_effort_suffix(wanted)?;
             self.resolve_exact_or_sub(base)

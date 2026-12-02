@@ -11,21 +11,24 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::Mutex;
 
 pub use env::{
-    apply_cli_path, apply_cli_path_with_env, apply_env_with_proxy_overrides, apply_proxy_env,
-    augmented_path_for, common_tool_dirs, effective_proxy_url, ensure_cli_path_in_env,
-    explicit_proxy_env, is_explicit_proxy_url, is_proxy_env_key, is_socks_proxy_url,
-    normalize_proxy_url, path_with_program_dir, proxy_env_for, redact_proxy_url,
-    strip_inherited_account_env, system_proxy_env, system_proxy_env_for, system_proxy_url,
+    apply_cli_path, apply_cli_path_with_env, apply_proxy_env, common_tool_dirs,
+    effective_proxy_url, explicit_proxy_env, is_explicit_proxy_url, is_proxy_env_key,
+    is_socks_proxy_url, normalize_proxy_url, path_with_program_dir, proxy_env_for,
+    redact_proxy_url, strip_inherited_account_env, system_proxy_env, system_proxy_url,
     without_internal_env,
 };
-pub(crate) use env::{ProxyUrl, normalize_direct_proxy_env, resolve_egress};
-pub use net_probe::{candidate_echo, check_proxy, proxy_echo};
-pub(crate) use net_probe::{proxy_auth_header, socks5_connect};
+pub(crate) use env::{
+    ProxyUrl, apply_env_with_proxy_overrides, augmented_path_for, ensure_cli_path_in_env,
+    normalize_direct_proxy_env, resolve_egress, system_proxy_env_for,
+};
+pub use net_probe::{candidate_echo, proxy_echo};
+pub(crate) use net_probe::{check_proxy, proxy_auth_header, socks5_connect};
 pub(crate) use proxy_url::parse_host_port;
 pub use spawn::{
-    TimedOutputError, find_in_path, find_in_path_in, hide_console, kill_and_reap,
-    output_with_timeout, resolve_program, stop_inheriting_std_handles,
+    TimedOutputError, hide_console, output_with_timeout, resolve_program,
+    stop_inheriting_std_handles,
 };
+pub(crate) use spawn::{find_in_path_in, kill_and_reap};
 
 const STDERR_TAIL: usize = 40;
 
@@ -35,7 +38,7 @@ pub struct StderrTail(Arc<Mutex<VecDeque<String>>>);
 
 impl StderrTail {
     /// Collects `stderr` in the background.
-    pub fn spawn(stderr: impl tokio::io::AsyncRead + Unpin + Send + 'static) -> Self {
+    pub(crate) fn spawn(stderr: impl tokio::io::AsyncRead + Unpin + Send + 'static) -> Self {
         let tail = Self::default();
         let this = tail.clone();
         tokio::spawn(async move {
@@ -48,7 +51,7 @@ impl StderrTail {
     }
 
     /// Records one line the agent wrote to stderr.
-    pub async fn push(&self, line: String) {
+    pub(crate) async fn push(&self, line: String) {
         tracing::debug!(target: "crossagents::agent_stderr", "{line}");
         let mut lines = self.0.lock().await;
         if lines.len() == STDERR_TAIL {
@@ -58,13 +61,13 @@ impl StderrTail {
     }
 
     /// Joined lines captured so far.
-    pub async fn text(&self) -> String {
+    pub(crate) async fn text(&self) -> String {
         let lines: Vec<String> = self.0.lock().await.iter().cloned().collect();
         lines.join("\n")
     }
 
     /// `"<what>"`, or `"<what>:\n<tail>"` when stderr said something.
-    pub async fn describe(&self, what: &str) -> String {
+    pub(crate) async fn describe(&self, what: &str) -> String {
         let lines: Vec<String> = self.0.lock().await.iter().cloned().collect();
         if lines.is_empty() {
             what.to_owned()

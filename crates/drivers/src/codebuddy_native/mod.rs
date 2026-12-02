@@ -18,16 +18,14 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
-use crossagents_core::{
-    Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession, SessionSpec,
-};
+use crossagents_core::{CoreError, DriverKind};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::claude_native::ClaudeNativeDriver;
+use crate::claude_native::fork_driver::impl_fork_driver;
 use crate::claude_native::dialect::{
-    StreamJsonHooks, adopt_project_transcript, check_cli_available, find_project_transcript,
+    StreamJsonHooks, adopt_project_transcript, find_project_transcript,
     prepare_flavor_command, prepare_flavor_env,
 };
 use crate::claude_native::wire::{self, Flavor, Start};
@@ -88,83 +86,13 @@ impl CodebuddyNativeDriver {
         }
     }
 
-    /// Refuses a session no CLI can run, saying what to install, instead of failing to
-    /// spawn `codebuddy`. Asked per session: the CLI may have been installed (or removed)
-    /// since the hub started.
-    fn check(&self, spec: &SessionSpec) -> Result<(), CoreError> {
-        check_cli_available(&self.inner, self.missing.as_deref(), spec)
-    }
 }
 
-#[async_trait]
-impl Driver for CodebuddyNativeDriver {
-    fn name(&self) -> &str {
-        self.inner.name()
-    }
-
-    fn kind(&self) -> DriverKind {
-        DriverKind::CodebuddyNative
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        self.inner.capabilities()
-    }
-
-    fn models(&self) -> Vec<String> {
-        self.inner.models()
-    }
-
+impl_fork_driver!(CodebuddyNativeDriver, DriverKind::CodebuddyNative, {
     fn model_efforts(&self, model: &str) -> Option<Vec<String>> {
-        default_codebuddy_home()
-            .and_then(|home| cached_model_efforts(&home, None).remove(model))
+        default_codebuddy_home().and_then(|home| cached_model_efforts(&home, None).remove(model))
     }
-
-    fn installed(&self) -> bool {
-        self.inner.installed()
-    }
-
-    async fn cli_status(&self) -> Option<CliStatus> {
-        Some(self.inner.status().await)
-    }
-
-    /// Asked at hub startup, in the background: `/v1/plugins` never waits for it.
-    async fn probe_cli(&self) {
-        self.inner.probe_cli().await;
-    }
-
-    /// The wrapper must forward every default-implemented method too, or takeover, refresh
-    /// and the lookup report silently stop working for CodeBuddy.
-    fn refresh_cli(&self) {
-        self.inner.refresh_cli();
-    }
-
-    fn cli_places(&self) -> Vec<String> {
-        self.inner.cli_places()
-    }
-
-    async fn open(&self, spec: SessionSpec) -> Result<Box<dyn DriverSession>, CoreError> {
-        self.check(&spec)?;
-        self.inner.open(spec).await
-    }
-
-    async fn resume(
-        &self,
-        session_id: &str,
-        spec: SessionSpec,
-    ) -> Result<Box<dyn DriverSession>, CoreError> {
-        self.check(&spec)?;
-        self.inner.resume(session_id, spec).await
-    }
-
-    async fn adopt(
-        &self,
-        session_id: &str,
-        turn_running: bool,
-        spec: SessionSpec,
-    ) -> Result<Option<Box<dyn DriverSession>>, CoreError> {
-        self.inner.adopt(session_id, turn_running, spec).await
-    }
-}
+});
 
 /// `$CODEBUDDY_CONFIG_DIR`, else `~/.codebuddy`.
 fn default_codebuddy_home() -> Option<PathBuf> {
@@ -177,7 +105,7 @@ fn default_codebuddy_home() -> Option<PathBuf> {
 
 /// Reasoning effort levels from one CodeBuddy cached model object (`reasoning.supportedEfforts`,
 /// or `supportsReasoning: false` → empty). `None` when absent so the plugin's default list applies.
-pub fn parse_model_efforts(entry: &Value) -> Option<Vec<String>> {
+fn parse_model_efforts(entry: &Value) -> Option<Vec<String>> {
     if let Some(arr) = entry
         .pointer("/reasoning/supportedEfforts")
         .and_then(Value::as_array)
@@ -199,17 +127,15 @@ pub fn parse_model_efforts(entry: &Value) -> Option<Vec<String>> {
     None
 }
 
-/// Per-model effort levels from CodeBuddy's `local_storage/` cache under `home`.
-/// When `uid` is given, only entries for that user are read; otherwise every cached
-/// model list is scanned.
-pub fn cached_model_efforts(
-    home: &Path,
-    uid: Option<&str>,
-) -> std::collections::HashMap<String, Vec<String>> {
-    let mut out = std::collections::HashMap::new();
+/// Every model entry CodeBuddy cached under `local_storage/` in `home` (one JSON file per
+/// cached request, holding `[{ userId, data: { models } }]`). When `uid` is given, only
+/// entries for that user are read; otherwise every cached model list is. Undocumented:
+/// anything that does not fit is skipped. One scan serves every reading of the cache.
+pub fn cached_models(home: &Path, uid: Option<&str>) -> Vec<Value> {
     let Ok(files) = std::fs::read_dir(home.join("local_storage")) else {
-        return out;
+        return Vec::new();
     };
+    let mut models = Vec::new();
     for file in files.flatten() {
         let Ok(text) = std::fs::read_to_string(file.path()) else {
             continue;
@@ -217,21 +143,32 @@ pub fn cached_model_efforts(
         let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
-        let models = entries
-            .iter()
-            .filter(|e| uid.is_none_or(|u| e.get("userId").and_then(Value::as_str) == Some(u)))
-            .filter_map(|e| e.pointer("/data/models")?.as_array())
-            .flatten();
-        for model in models {
-            let Some(id) = model.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            if let Some(efforts) = parse_model_efforts(model) {
-                out.insert(id.to_owned(), efforts);
-            }
-        }
+        models.extend(
+            entries
+                .iter()
+                .filter(|e| uid.is_none_or(|u| e.get("userId").and_then(Value::as_str) == Some(u)))
+                .filter_map(|e| e.pointer("/data/models")?.as_array())
+                .flatten()
+                .cloned(),
+        );
     }
-    out
+    models
+}
+
+/// Per-model effort levels among cached model entries ([`cached_models`]).
+pub fn model_efforts(models: &[Value]) -> std::collections::HashMap<String, Vec<String>> {
+    models
+        .iter()
+        .filter_map(|model| {
+            let id = model.get("id").and_then(Value::as_str)?;
+            Some((id.to_owned(), parse_model_efforts(model)?))
+        })
+        .collect()
+}
+
+/// Per-model effort levels from CodeBuddy's `local_storage/` cache under `home`.
+fn cached_model_efforts(home: &Path, uid: Option<&str>) -> std::collections::HashMap<String, Vec<String>> {
+    model_efforts(&cached_models(home, uid))
 }
 
 /// Makes session `session_id` resumable from `cwd`. CodeBuddy keeps each session under
@@ -431,6 +368,7 @@ fn project_folder(cwd: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossagents_core::Driver;
 
     #[test]
     fn empty_auth_overrides_remove_credentials_instead_of_setting_empty_values() {

@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::Path;
 
 use chrono::Utc;
 use crossagents_core::{AccountStatus, DataSource, ModelInfo, RateWindow, mask_email};
@@ -85,43 +84,26 @@ fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
 
-/// Each model's credit multiplier for the user `uid` (`"x0.69 credits"` → 0.69), from the
-/// model list the CLI caches under `local_storage/` (one JSON file per cached request, named
-/// by a hash, holding `[{ userId, data: { models } }]`). Undocumented: anything that does not
-/// fit is skipped, and no multipliers is a fine answer.
-pub(super) fn multipliers(home: &Path, uid: &str) -> HashMap<String, f64> {
+/// Each model's credit multiplier (`"x0.69 credits"` → 0.69) among the model entries the CLI
+/// cached for the signed-in user (`codebuddy_native::cached_models`). Anything that does
+/// not fit is skipped, and no multipliers is a fine answer.
+pub(super) fn multipliers(models: &[Value]) -> HashMap<String, f64> {
     let mut rates = HashMap::new();
-    let Ok(files) = std::fs::read_dir(home.join("local_storage")) else {
-        return rates;
-    };
-    for file in files.flatten() {
-        let Ok(text) = std::fs::read_to_string(file.path()) else {
+    for model in models {
+        let (Some(id), Some(credits)) = (
+            model.get("id").and_then(Value::as_str),
+            model.get("credits").and_then(Value::as_str),
+        ) else {
             continue;
         };
-        let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        let models = entries
-            .iter()
-            .filter(|e| e.get("userId").and_then(Value::as_str) == Some(uid))
-            .filter_map(|e| e.pointer("/data/models")?.as_array())
-            .flatten();
-        for model in models {
-            let (Some(id), Some(credits)) = (
-                model.get("id").and_then(Value::as_str),
-                model.get("credits").and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            let rate = credits
-                .trim()
-                .trim_start_matches(['x', 'X', '×'])
-                .split_whitespace()
-                .next()
-                .and_then(|n| n.parse::<f64>().ok());
-            if let Some(rate) = rate {
-                rates.insert(id.to_owned(), rate);
-            }
+        let rate = credits
+            .trim()
+            .trim_start_matches(['x', 'X', '×'])
+            .split_whitespace()
+            .next()
+            .and_then(|n| n.parse::<f64>().ok());
+        if let Some(rate) = rate {
+            rates.insert(id.to_owned(), rate);
         }
     }
     rates

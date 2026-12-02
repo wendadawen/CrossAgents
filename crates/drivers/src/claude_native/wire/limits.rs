@@ -9,7 +9,7 @@ use super::flavor::Flavor;
 use super::tools::tool_call;
 
 /// A `can_use_tool` request as the hub sees it.
-pub fn permission_request(request_id: &str, request: &Value) -> PermissionRequest {
+pub(crate) fn permission_request(request_id: &str, request: &Value) -> PermissionRequest {
     let name = request
         .get("tool_name")
         .and_then(Value::as_str)
@@ -35,7 +35,7 @@ pub fn permission_request(request_id: &str, request: &Value) -> PermissionReques
 
 /// The answer to `can_use_tool`. CodeBuddy reads `allowed` and `reason` instead of
 /// `behavior` and `message` (2.174): without them it takes every answer for a denial.
-pub fn permission_response(decision: PermissionDecision, request: &Value, flavor: Flavor) -> Value {
+pub(crate) fn permission_response(decision: PermissionDecision, request: &Value, flavor: Flavor) -> Value {
     let mut answer = claude_permission_response(decision, request);
     if flavor == Flavor::Codebuddy {
         answer["allowed"] = json!(answer["behavior"] == "allow");
@@ -100,7 +100,7 @@ fn seconds_window_length(name: &str) -> Option<u64> {
 }
 
 /// The per-turn quota report (`rate_limit_event`): utilization is 0..1, times are seconds.
-pub fn rate_limit_event(info: &Value) -> RateLimits {
+pub(crate) fn rate_limit_event(info: &Value) -> RateLimits {
     let mut windows: Vec<RateWindow> = info
         .get("unifiedWindows")
         .and_then(Value::as_object)
@@ -153,7 +153,7 @@ pub fn rate_limit_event(info: &Value) -> RateLimits {
 ///
 /// Claude Code also lists every skill's name in `slash_commands`, so a name can arrive twice:
 /// it is kept once, as a skill, after the plain commands. Each name appears at most once.
-pub fn commands(message: &Value) -> Option<Vec<AgentCommand>> {
+pub(crate) fn commands(message: &Value) -> Option<Vec<AgentCommand>> {
     if message.get("type").and_then(Value::as_str) != Some("system")
         || message.get("subtype").and_then(Value::as_str) != Some("init")
     {
@@ -196,13 +196,14 @@ pub fn commands(message: &Value) -> Option<Vec<AgentCommand>> {
 }
 
 /// The categories of a `get_context_usage` answer; `None` without any.
-pub fn context_parts(answer: &Value) -> Option<Vec<ContextPart>> {
+#[cfg(test)]
+pub(crate) fn context_parts(answer: &Value) -> Option<Vec<ContextPart>> {
     context_parts_for_window(answer, 0)
 }
 
-/// Like [`context_parts`], also decoding Qoder CLI's percentage-based `get_context_usage`
+/// Like `context_parts`, also decoding Qoder CLI's percentage-based `get_context_usage`
 /// (`categories: [{ type, percentage }]`) against `context_size`.
-pub fn context_parts_for_window(answer: &Value, context_size: u64) -> Option<Vec<ContextPart>> {
+pub(crate) fn context_parts_for_window(answer: &Value, context_size: u64) -> Option<Vec<ContextPart>> {
     let categories = answer.get("categories")?.as_array()?;
     let claude: Vec<ContextPart> = categories
         .iter()
@@ -327,17 +328,8 @@ fn qoder_quota_window(
     })
 }
 
-/// Subscription expiration timestamp from a Qoder `get_usage_info` answer, if present.
-pub fn qoder_subscription_until(answer: &Value) -> Option<DateTime<Utc>> {
-    let account = answer
-        .get("usage")
-        .or_else(|| answer.get("accountUsage"))
-        .filter(|v| v.is_object())?;
-    qoder_expiry(account)
-}
-
 /// Quota limits from Qoder CLI's `get_usage_info` control response (`{ usage: { ... } }`).
-pub fn qoder_usage_limits(answer: &Value) -> Option<RateLimits> {
+pub(crate) fn qoder_usage_limits(answer: &Value) -> Option<RateLimits> {
     let account = answer
         .get("usage")
         .or_else(|| answer.get("accountUsage"))

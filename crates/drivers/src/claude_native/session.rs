@@ -31,7 +31,7 @@ pub(super) struct SessionRuntime {
 }
 
 /// A Claude Code session in its own `claude -p` process.
-pub struct ClaudeSession {
+pub(super) struct ClaudeSession {
     pub(super) shared: Arc<Shared>,
     pub(super) process: Arc<ProcessHandle>,
     pub(super) command: Vec<String>,
@@ -358,8 +358,8 @@ impl DriverSession for ClaudeSession {
         self.check_open()?;
         let uuid = new_id();
         let (tx, rx) = oneshot::channel();
-        let message =
-            wire::user_message(&self.shared.session_id, &uuid, wire::user_content(prompt));
+        let content = wire::user_content(prompt).await;
+        let message = wire::user_message(&self.shared.session_id, &uuid, content);
         let permit = self.shared.reserve_write().await?;
         let done = {
             let _gate = crate::lock_unpoisoned(&self.shared.writer_gate);
@@ -407,11 +407,9 @@ impl DriverSession for ClaudeSession {
             .chars()
             .take(40)
             .collect();
-        let message = wire::user_message(
-            &self.shared.session_id,
-            &message_id.to_string(),
-            wire::user_content(prompt),
-        );
+        let content = wire::user_content(prompt).await;
+        let message =
+            wire::user_message(&self.shared.session_id, &message_id.to_string(), content);
         let permit = self.shared.reserve_write().await?;
         let done = {
             let _gate = crate::lock_unpoisoned(&self.shared.writer_gate);

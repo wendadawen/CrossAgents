@@ -3,8 +3,9 @@
 //! Qoder CLI speaks the full Claude Code / Agent SDK stream-json control protocol
 //! (`initialize`, `can_use_tool`, `interrupt`, `set_model`, `apply_flag_settings`,
 //! `get_context_usage`, `get_usage_info`, `--strict-mcp-config`,
-//! `--permission-prompt-tool stdio`, `--replay-user-messages`, `--resume`,
-//! `--fork-session`, `--resume-session-at`). Sessions therefore run on
+//! `--replay-user-messages`, `--resume`, `--fork-session`, `--resume-session-at`; not
+//! `--permission-prompt-tool stdio`, which `qodercli >= 1.1.101` rejects with stream-json
+//! input). Sessions therefore run on
 //! [`crate::claude_native`] with [`Flavor::Qoder`]; this module adds Qoder's CLI lookup,
 //! `qodercli --list-models` discovery, `qodercli status -o json` / `get_usage_info`
 //! account probes, environment isolation, and cross-directory transcript adoption.
@@ -14,15 +15,13 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
-use crossagents_core::{
-    Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession, SessionSpec,
-};
+use crossagents_core::{CoreError, DriverKind};
 use serde_json::Value;
 
 use crate::claude_native::ClaudeNativeDriver;
+use crate::claude_native::fork_driver::impl_fork_driver;
 use crate::claude_native::dialect::{
-    StreamJsonHooks, adopt_project_transcript, check_cli_available, prepare_flavor_command,
+    StreamJsonHooks, adopt_project_transcript, prepare_flavor_command,
     prepare_flavor_env,
 };
 use crate::claude_native::wire::Flavor;
@@ -85,76 +84,9 @@ impl QoderNativeDriver {
             missing,
         }
     }
-
-    fn check(&self, spec: &SessionSpec) -> Result<(), CoreError> {
-        check_cli_available(&self.inner, self.missing.as_deref(), spec)
-    }
 }
 
-#[async_trait]
-impl Driver for QoderNativeDriver {
-    fn name(&self) -> &str {
-        self.inner.name()
-    }
-
-    fn kind(&self) -> DriverKind {
-        DriverKind::QoderNative
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        self.inner.capabilities()
-    }
-
-    fn models(&self) -> Vec<String> {
-        self.inner.models()
-    }
-
-    fn installed(&self) -> bool {
-        self.inner.installed()
-    }
-
-    async fn cli_status(&self) -> Option<CliStatus> {
-        Some(self.inner.status().await)
-    }
-
-    /// Asked at hub startup, in the background: local `--version` only (model queries run
-    /// through the account provider with per-account proxy enforcement).
-    async fn probe_cli(&self) {
-        self.inner.probe_cli().await;
-    }
-
-    /// Forward every default-implemented method so takeover, refresh, and lookup reports work.
-    fn refresh_cli(&self) {
-        self.inner.refresh_cli();
-    }
-
-    fn cli_places(&self) -> Vec<String> {
-        self.inner.cli_places()
-    }
-
-    async fn open(&self, spec: SessionSpec) -> Result<Box<dyn DriverSession>, CoreError> {
-        self.check(&spec)?;
-        self.inner.open(spec).await
-    }
-
-    async fn resume(
-        &self,
-        session_id: &str,
-        spec: SessionSpec,
-    ) -> Result<Box<dyn DriverSession>, CoreError> {
-        self.check(&spec)?;
-        self.inner.resume(session_id, spec).await
-    }
-
-    async fn adopt(
-        &self,
-        session_id: &str,
-        turn_running: bool,
-        spec: SessionSpec,
-    ) -> Result<Option<Box<dyn DriverSession>>, CoreError> {
-        self.inner.adopt(session_id, turn_running, spec).await
-    }
-}
+impl_fork_driver!(QoderNativeDriver, DriverKind::QoderNative);
 
 /// Makes session `session_id` resumable from `cwd`. Qoder stores transcripts under
 /// `<QODER_CONFIG_DIR>/projects/<project_folder(cwd)>/<session_id>.jsonl`, so resuming or
@@ -288,7 +220,7 @@ pub async fn list_models(
 
 /// Parses `qodercli --list-models` output (`MODEL\n<displayName>\n<displayName> (<key>)\n...`)
 /// into deduplicated `(id, display_name)` pairs.
-pub fn parse_models(text: &str) -> Vec<(String, String)> {
+fn parse_models(text: &str) -> Vec<(String, String)> {
     let clean = strip_ansi(text);
     let mut out: Vec<(String, String)> = Vec::new();
     for raw in clean.lines() {
@@ -356,6 +288,7 @@ fn strip_ansi(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossagents_core::{Driver, SessionSpec};
     use serde_json::json;
 
     #[test]

@@ -26,7 +26,7 @@ static BUILTIN: LazyLock<Vec<(String, PluginConfig)>> = LazyLock::new(|| {
 });
 
 /// Every built-in description, in the order the API lists them.
-pub fn all() -> &'static [(String, PluginConfig)] {
+pub(crate) fn all() -> &'static [(String, PluginConfig)] {
     &BUILTIN
 }
 
@@ -38,13 +38,13 @@ pub fn config(name: &str) -> Option<&'static PluginConfig> {
 }
 
 /// The CLI a built-in description names, for callers outside the registry (account probes).
-pub fn cli(name: &str) -> Option<Cli> {
+pub(crate) fn cli(name: &str) -> Option<Cli> {
     config(name).map(PluginConfig::cli)
 }
 
 /// Where a built-in description looks for its CLI, for callers that find the program
 /// themselves (account probes).
-pub fn locator(name: &str) -> Option<crossagents_drivers::locate::Locator> {
+pub(crate) fn locator(name: &str) -> Option<crossagents_drivers::locate::Locator> {
     config(name).map(|config| config.locate.clone())
 }
 

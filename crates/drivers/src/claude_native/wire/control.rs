@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::flavor::{Flavor, Launch, Start, launch_settings};
 
-pub fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String> {
+pub(crate) fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--input-format",
@@ -102,7 +102,7 @@ fn qoder_permission_mode(mode: &str) -> String {
 
 /// A user message; `uuid` names it for rewinding and forking.
 /// A user message; `content` is the text, or an array of content blocks.
-pub fn user_message(session_id: &str, uuid: &str, content: Value) -> Value {
+pub(crate) fn user_message(session_id: &str, uuid: &str, content: Value) -> Value {
     json!({
         "type": "user",
         "uuid": uuid,
@@ -115,7 +115,7 @@ pub fn user_message(session_id: &str, uuid: &str, content: Value) -> Value {
 /// A message with its files as Anthropic content blocks: images
 /// and PDFs as base64 blocks, small text files as text, the rest by path. Just the text when
 /// there are no files.
-pub fn user_content(prompt: &crossagents_core::Prompt) -> Value {
+pub(crate) async fn user_content(prompt: &crossagents_core::Prompt) -> Value {
     use base64::Engine as _;
     if prompt.attachments.is_empty() {
         return Value::String(prompt.text.clone());
@@ -126,9 +126,11 @@ pub fn user_content(prompt: &crossagents_core::Prompt) -> Value {
             a.mime.as_str(),
             "image/png" | "image/jpeg" | "image/gif" | "image/webp"
         );
-        let bytes = (native_image || a.is_pdf())
-            .then(|| std::fs::read(&a.path).ok())
-            .flatten();
+        let bytes = if native_image || a.is_pdf() {
+            tokio::fs::read(&a.path).await.ok()
+        } else {
+            None
+        };
         let block = match bytes {
             Some(bytes) => {
                 let data = base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -148,7 +150,7 @@ pub fn user_content(prompt: &crossagents_core::Prompt) -> Value {
 /// The control request that changes a running session's reasoning effort: Claude Code's
 /// `apply_flag_settings`, Qoder's `apply_flag_settings` under `model.reasoningEffort`, and
 /// CodeBuddy's `set_config` (for this session only, its settings file is left alone).
-pub fn set_effort(flavor: Flavor, effort: &str) -> Value {
+pub(crate) fn set_effort(flavor: Flavor, effort: &str) -> Value {
     match flavor {
         Flavor::Claude => {
             json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": effort } })
@@ -179,18 +181,18 @@ pub fn qoder_input_tokens(usage: &Value) -> (u64, u64, u64) {
     }
 }
 
-pub fn control_request(id: &str, request: Value) -> Value {
+pub(crate) fn control_request(id: &str, request: Value) -> Value {
     json!({ "type": "control_request", "request_id": id, "request": request })
 }
 
-pub fn control_success(id: &str, response: Value) -> Value {
+pub(crate) fn control_success(id: &str, response: Value) -> Value {
     json!({
         "type": "control_response",
         "response": { "subtype": "success", "request_id": id, "response": response },
     })
 }
 
-pub fn control_error(id: &str, error: &str) -> Value {
+pub(crate) fn control_error(id: &str, error: &str) -> Value {
     json!({
         "type": "control_response",
         "response": { "subtype": "error", "request_id": id, "error": error },
@@ -198,7 +200,7 @@ pub fn control_error(id: &str, error: &str) -> Value {
 }
 
 /// A `control_response`: its request id and the answer, or the error text.
-pub fn control_answer(message: &Value) -> Option<(String, Result<Value, String>)> {
+pub(crate) fn control_answer(message: &Value) -> Option<(String, Result<Value, String>)> {
     let response = message.get("response")?;
     let id = response.get("request_id")?.as_str()?.to_owned();
     let answer = match response.get("subtype").and_then(Value::as_str) {

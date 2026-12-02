@@ -7,19 +7,19 @@ use super::limits::rate_limits;
 use super::method;
 
 /// The thread id in a start / resume / fork response.
-pub fn thread_id_of(response: &Value) -> Option<&str> {
+pub(crate) fn thread_id_of(response: &Value) -> Option<&str> {
     response.pointer("/thread/id")?.as_str()
 }
 
 /// The thread a server message is about. Legacy approvals call it `conversationId`.
-pub fn thread_of(params: &Value) -> Option<&str> {
+pub(crate) fn thread_of(params: &Value) -> Option<&str> {
     params
         .get("threadId")
         .or_else(|| params.get("conversationId"))
         .and_then(Value::as_str)
 }
 
-pub fn stop_reason(turn_status: &str) -> StopReason {
+pub(crate) fn stop_reason(turn_status: &str) -> StopReason {
     match turn_status {
         "interrupted" => StopReason::Cancelled,
         "failed" => StopReason::Error,
@@ -29,12 +29,12 @@ pub fn stop_reason(turn_status: &str) -> StopReason {
 
 /// A finished turn, from `turn/completed`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TurnEnd {
+pub(crate) struct TurnEnd {
     pub turn_id: String,
     pub status: String,
 }
 
-pub fn turn_end(params: &Value) -> Option<TurnEnd> {
+pub(crate) fn turn_end(params: &Value) -> Option<TurnEnd> {
     let turn = params.get("turn")?;
     Some(TurnEnd {
         turn_id: turn.get("id")?.as_str()?.to_owned(),
@@ -46,13 +46,13 @@ pub fn turn_end(params: &Value) -> Option<TurnEnd> {
     })
 }
 
-pub fn turn_started_id(params: &Value) -> Option<&str> {
+pub(crate) fn turn_started_id(params: &Value) -> Option<&str> {
     params.pointer("/turn/id")?.as_str()
 }
 
 /// The counts of one `TokenUsage` object of `thread/tokenUsage/updated` (`total` or `last`).
 /// `total` is the whole thread's history, not one session's: see `ThreadSink::emit`.
-pub fn token_counts(usage: &Value) -> TokenUsage {
+pub(crate) fn token_counts(usage: &Value) -> TokenUsage {
     let num = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     TokenUsage {
         input: num("inputTokens"),
@@ -66,7 +66,7 @@ pub fn token_counts(usage: &Value) -> TokenUsage {
 }
 
 /// Translates one notification into hub events (none for the ones the hub ignores).
-pub fn translate(method: &str, params: &Value) -> Vec<SessionEventKind> {
+pub(crate) fn translate(method: &str, params: &Value) -> Vec<SessionEventKind> {
     let str_at = |pointer: &str| params.pointer(pointer).and_then(Value::as_str);
     let turn_id = || str_at("/turnId").map(str::to_owned);
     let event = match method {
@@ -316,7 +316,7 @@ fn item_status(item: &Value) -> Option<ToolStatus> {
 
 /// The readable message of a `TurnError`. Upstream errors often arrive as a JSON string
 /// with the real message nested inside.
-pub fn error_message(error: &Value) -> String {
+pub(crate) fn error_message(error: &Value) -> String {
     let raw = error
         .get("message")
         .and_then(Value::as_str)

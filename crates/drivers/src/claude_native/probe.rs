@@ -4,36 +4,24 @@ use std::process::Stdio;
 use crossagents_core::CoreError;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 use super::CLEANUP_TIMEOUT;
-use super::dialect::INIT_TIMEOUT;
+use super::dialect::{INIT_TIMEOUT, prepare_flavor_command};
 use super::wire::{self, Flavor};
-use crate::process::{
-    check_proxy, hide_console, resolve_egress, system_proxy_env_for, without_internal_env,
-};
 
 pub async fn auth_status(program: &Path, env: &[(String, String)]) -> Option<Value> {
-    let mut process_env = system_proxy_env_for(env);
-    process_env.extend(without_internal_env(env));
-    if crate::socks5_bridge::rewrite_proxy_env(&mut process_env)
-        .await
-        .is_err()
-    {
-        return None;
-    }
-    let mut command = Command::new(program);
-    crate::process::strip_inherited_account_env(&mut command);
-    command
-        .args(["auth", "status"])
-        .env("DISABLE_AUTOUPDATER", "1");
-    crate::process::apply_env_with_proxy_overrides(&mut command, &process_env);
-    crate::process::apply_cli_path_with_env(&mut command, program, &process_env);
-    command
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    hide_console(&mut command);
+    let command_vec = [program.to_string_lossy().into_owned()];
+    let mut command = prepare_flavor_command(
+        Flavor::Claude,
+        &[],
+        &command_vec,
+        env,
+        false,
+        "empty claude command",
+    )
+    .await
+    .ok()?;
+    command.args(["auth", "status"]);
     let output = crate::process::output_with_timeout(&mut command, CLEANUP_TIMEOUT)
         .await
         .ok()?;
@@ -46,15 +34,16 @@ pub async fn probe_account(
     program: &Path,
     env: &[(String, String)],
 ) -> Result<(Value, Value), CoreError> {
-    let api_host = Flavor::Claude.api_host(env);
-    let egress = resolve_egress(env, None, "claude");
-    let direct = check_proxy(env, Some(&api_host), egress).await?;
-    let mut process_env = system_proxy_env_for(env);
-    process_env.extend(without_internal_env(env));
-    process_env.extend(direct);
-    crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
-    let mut command = Command::new(program);
-    crate::process::strip_inherited_account_env(&mut command);
+    let command_vec = [program.to_string_lossy().into_owned()];
+    let mut command = prepare_flavor_command(
+        Flavor::Claude,
+        &[],
+        &command_vec,
+        env,
+        true,
+        "empty claude command",
+    )
+    .await?;
     command
         .args([
             "-p",
@@ -67,16 +56,7 @@ pub async fn probe_account(
             "--setting-sources",
             wire::DEFAULT_SETTING_SOURCES,
         ])
-        .env("DISABLE_AUTOUPDATER", "1");
-    crate::process::apply_env_with_proxy_overrides(&mut command, &process_env);
-    crate::process::apply_cli_path_with_env(&mut command, program, &process_env);
-    command
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    hide_console(&mut command);
+        .stdin(Stdio::piped());
     let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut command)
         .map_err(|e| CoreError::Agent(format!("cannot start {}: {e}", program.display())))?;
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {

@@ -18,12 +18,12 @@ use crossagents_core::{
     RequestUsage, SessionUsage, TokenTotals, mask_email,
 };
 use crossagents_drivers::claude_native::wire;
-use crossagents_drivers::process::system_proxy_env;
 use crossagents_drivers::qoder_native;
 use serde_json::Value;
 
 use crate::account_common::{
-    CliLookup, ScanEntry, blank_account_status, project_transcript_files, scan_cached_sessions,
+    CliLookup, ScanEntry, blank_account_status, login_env, project_transcript_files,
+    scan_cached_sessions,
 };
 
 /// Live status and quota are asked at most once a minute per account.
@@ -48,7 +48,8 @@ impl Default for QoderAccounts {
 }
 
 impl QoderAccounts {
-    pub fn new(command: Option<Vec<String>>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(command: Option<Vec<String>>) -> Self {
         Self {
             command: CliLookup::Fixed(command),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
@@ -268,7 +269,10 @@ impl AccountProvider for QoderAccounts {
             return status;
         }
         let (status, models) = self.read_status(account).await;
-        self.live.insert(account, (status.clone(), models));
+        // An unknown login is a failed probe, not a fact: ask again next time.
+        if !status.login_unknown {
+            self.live.insert(account, (status.clone(), models));
+        }
         status
     }
 
@@ -297,17 +301,13 @@ impl AccountProvider for QoderAccounts {
     fn login_command(&self, account: &Account) -> LoginCommand {
         let mut command = self.command().unwrap_or_else(|| vec!["qodercli".into()]);
         command.push("login".into());
-        let mut combined: Vec<_> = system_proxy_env()
-            .into_iter()
-            .chain(self.env_for(account))
-            .chain([("NO_BROWSER".to_owned(), "1".to_owned())])
-            .collect();
-        combined = crate::proxy_env_with_base(combined, account.proxy.as_deref(), account.egress);
-        let mut env_remove = qoder_native::prepare_env(&mut combined);
-        let (env, proxy_remove) = crate::split_login_env(combined);
-        env_remove.extend(proxy_remove);
-        env_remove.sort();
-        env_remove.dedup();
+        let (env, env_remove) = login_env(
+            account,
+            self.env_for(account)
+                .into_iter()
+                .chain([("NO_BROWSER".to_owned(), "1".to_owned())]),
+            qoder_native::prepare_env,
+        );
         LoginCommand {
             command,
             env,
@@ -401,6 +401,19 @@ mod tests {
         );
         assert!(!signed_out.logged_in);
         assert_eq!(signed_out.note.as_deref(), Some("Please run /login"));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_login_is_not_cached() {
+        let home = tempfile::tempdir().unwrap();
+        let provider = QoderAccounts::new(Some(vec!["/nonexistent/qodercli-for-test".into()]));
+        let acct = account(home.path().to_path_buf());
+        let status = provider.status(&acct).await;
+        assert!(status.login_unknown);
+        assert!(
+            !provider.live.contains(&acct),
+            "a failed probe must be asked again, not served for a minute"
+        );
     }
 
     #[test]

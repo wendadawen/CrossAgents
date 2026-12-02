@@ -54,7 +54,7 @@ pub struct ExitInfo {
 }
 
 impl ExitInfo {
-    pub fn from_code(code: Option<i32>, killed: bool) -> Self {
+    pub(crate) fn from_code(code: Option<i32>, killed: bool) -> Self {
         let cause = if killed {
             ExitCause::Killed
         } else if code == Some(0) {
@@ -66,7 +66,7 @@ impl ExitInfo {
     }
 
     /// `"<what> crashed (exit code 3)"`.
-    pub fn describe(&self, what: &str) -> String {
+    pub(crate) fn describe(&self, what: &str) -> String {
         format!("{what} {}", self.cause.describe(self.code))
     }
 }
@@ -194,7 +194,7 @@ impl ProcessHandle {
     }
 
     /// The agent's process id.
-    pub fn pid(&self) -> Option<u32> {
+    pub(crate) fn pid(&self) -> Option<u32> {
         self.pid
     }
 
@@ -215,12 +215,12 @@ impl ProcessHandle {
     }
 
     /// How it ended, once it has.
-    pub fn exit_info(&self) -> Option<ExitInfo> {
+    pub(crate) fn exit_info(&self) -> Option<ExitInfo> {
         *self.exit.borrow()
     }
 
     /// Waits for the process to end.
-    pub async fn wait(&self) -> Option<ExitInfo> {
+    pub(crate) async fn wait(&self) -> Option<ExitInfo> {
         let mut exit = self.exit.clone();
         exit.wait_for(Option::is_some).await.ok().and_then(|e| *e)
     }
@@ -231,18 +231,18 @@ impl ProcessHandle {
     }
 
     /// Watches for the end without owning the process.
-    pub fn watch(&self) -> ExitWatch {
+    pub(crate) fn watch(&self) -> ExitWatch {
         ExitWatch(self.exit.clone())
     }
 }
 
 /// Learns how a process ended, without keeping it alive.
 #[derive(Clone)]
-pub struct ExitWatch(watch::Receiver<Option<ExitInfo>>);
+pub(crate) struct ExitWatch(watch::Receiver<Option<ExitInfo>>);
 
 impl ExitWatch {
     /// How it ended, waiting up to `within` for it to end.
-    pub async fn within(&self, within: Duration) -> Option<ExitInfo> {
+    pub(crate) async fn within(&self, within: Duration) -> Option<ExitInfo> {
         let mut exit = self.0.clone();
         tokio::time::timeout(within, exit.wait_for(Option::is_some))
             .await
@@ -302,7 +302,7 @@ fn withhold_inherited(spec: &mut LaunchSpec, inherited: Vec<String>) {
 }
 
 /// Takes over the process a previous hub left for `owner`, if there is one.
-pub async fn adopt(owner: &str) -> Option<Result<Launched, CoreError>> {
+pub(crate) async fn adopt(owner: &str) -> Option<Result<Launched, CoreError>> {
     let record = host::claim(owner)?;
     Some(
         host::connect(&record)

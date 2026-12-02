@@ -21,7 +21,7 @@ use crate::process::{
 /// How long an install or upgrade may take.
 pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How many output lines reach the caller; the rest are counted and dropped.
-pub const OUTPUT_LIMIT: usize = 500;
+pub(crate) const OUTPUT_LIMIT: usize = 500;
 /// How long one line may be: an installer that prints a whole file is cut here.
 const LINE_LIMIT: usize = 2000;
 /// How long the output already in the pipes is read after the command exits. A grandchild
@@ -47,7 +47,8 @@ pub struct Run {
 ///
 /// `on_line` runs in the calling task, one line at a time: a slow callback delays reading,
 /// but no output is lost up to the channel's buffer.
-pub async fn run<F>(argv: &[String], on_line: F) -> Run
+#[cfg(test)]
+async fn run<F>(argv: &[String], on_line: F) -> Run
 where
     F: FnMut(String, u64),
 {
@@ -65,7 +66,8 @@ where
 
 /// [`run`] with the deadline and the line cap given: what the tests drive with a short
 /// timeout and a small cap, instead of waiting ten minutes for a 500-line cap.
-pub async fn run_within<F>(argv: &[String], timeout: Duration, limit: usize, on_line: F) -> Run
+#[cfg(test)]
+async fn run_within<F>(argv: &[String], timeout: Duration, limit: usize, on_line: F) -> Run
 where
     F: FnMut(String, u64),
 {
@@ -73,7 +75,7 @@ where
 }
 
 /// [`run_with_proxy`] with the deadline and the line cap given.
-pub async fn run_within_with_proxy<F>(
+async fn run_within_with_proxy<F>(
     argv: &[String],
     proxy: Option<&str>,
     timeout: Duration,

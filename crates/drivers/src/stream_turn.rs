@@ -8,7 +8,7 @@ use crate::launch::ProcessHandle;
 
 /// How a stream-JSON turn handles stdout after a terminal `result` event arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TurnTermination {
+pub(crate) enum TurnTermination {
     /// Keep reading until the child closes stdout (normal when the CLI exits promptly).
     #[default]
     DrainUntilEof,
@@ -22,7 +22,7 @@ pub enum TurnTermination {
 ///
 /// Returns `Ok(true)` if the process was killed after `KillAfterResult` grace elapsed,
 /// or `Ok(false)` if stdout reached EOF normally.
-pub async fn read_turn_lines<R, F>(
+pub(crate) async fn read_turn_lines<R, F>(
     stdout: R,
     process: &ProcessHandle,
     termination: TurnTermination,
@@ -66,24 +66,24 @@ where
 /// Tracks whether assistant text was already emitted in the current turn so fallback
 /// summary/result events never produce silent turns AND never duplicate streamed deltas.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct TextEmissionTracker {
+pub(crate) struct TextEmissionTracker {
     emitted_text: bool,
 }
 
 impl TextEmissionTracker {
     #[cfg(test)]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Marks that text has been emitted during this turn.
-    pub fn mark_emitted(&mut self) {
+    pub(crate) fn mark_emitted(&mut self) {
         self.emitted_text = true;
     }
 
     /// Marks text as emitted when `text` is non-empty; returns whether it was non-empty.
     #[cfg(test)]
-    pub fn record(&mut self, text: &str) -> bool {
+    pub(crate) fn record(&mut self, text: &str) -> bool {
         if text.is_empty() {
             return false;
         }
@@ -92,13 +92,13 @@ impl TextEmissionTracker {
     }
 
     /// Whether any text has already been emitted during this turn.
-    pub fn has_emitted(&self) -> bool {
+    pub(crate) fn has_emitted(&self) -> bool {
         self.emitted_text
     }
 
     /// Returns `Some(text)` and marks emitted only if nothing has been emitted yet and
     /// `candidate` is non-empty.
-    pub fn take_fallback<'a>(&mut self, candidate: Option<&'a str>) -> Option<&'a str> {
+    pub(crate) fn take_fallback<'a>(&mut self, candidate: Option<&'a str>) -> Option<&'a str> {
         if self.emitted_text {
             return None;
         }
@@ -109,7 +109,7 @@ impl TextEmissionTracker {
 
     /// Resets emission state for a new turn.
     #[cfg(test)]
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.emitted_text = false;
     }
 }

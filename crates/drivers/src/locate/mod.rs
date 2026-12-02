@@ -82,7 +82,7 @@ impl<T> PerOs<T> {
         self.by_os.get(os).or(self.all.as_ref())
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.all.is_none() && self.by_os.is_empty()
     }
 }
@@ -109,7 +109,7 @@ pub struct InstallMethod {
 
 impl InstallMethod {
     /// Whether this method is for this system and has what it needs.
-    pub fn usable(&self, machine: &Machine) -> bool {
+    fn usable(&self, machine: &Machine) -> bool {
         let this_os = self.os.is_empty() || self.os.iter().any(|os| os == os_name());
         if !this_os {
             return false;
@@ -124,18 +124,18 @@ impl InstallMethod {
     }
 
     /// The command that upgrades a CLI this method installed.
-    pub fn upgrade_command(&self) -> Vec<String> {
+    fn upgrade_command(&self) -> Vec<String> {
         self.upgrade.clone().unwrap_or_else(|| self.run.clone())
     }
 
     /// The command as one line to copy, quoting what has spaces in it.
-    pub fn line(&self) -> String {
+    fn line(&self) -> String {
         argv_line(&self.run)
     }
 }
 
 /// `argv` as a line a person can paste into a terminal.
-pub fn argv_line(argv: &[String]) -> String {
+fn argv_line(argv: &[String]) -> String {
     argv.iter()
         .map(|arg| {
             if arg.chars().any(char::is_whitespace) {
@@ -196,7 +196,7 @@ impl Install {
     }
 
     /// The first method this machine can use.
-    pub fn method_for(&self, machine: &Machine) -> Option<&InstallMethod> {
+    pub(super) fn method_for(&self, machine: &Machine) -> Option<&InstallMethod> {
         self.methods.iter().find(|method| method.usable(machine))
     }
 
@@ -206,7 +206,7 @@ impl Install {
     /// expressions in the description: a path is a fact about npm, not about one vendor.
     ///
     /// A description with one usable method needs no guessing: that is the method.
-    pub fn method_of(&self, path: &Path, machine: &Machine) -> Option<&InstallMethod> {
+    pub(super) fn method_of(&self, path: &Path, machine: &Machine) -> Option<&InstallMethod> {
         let mut usable = self.methods.iter().filter(|method| method.usable(machine));
         let first = usable.next()?;
         let mut rest = usable.peekable();
@@ -220,7 +220,7 @@ impl Install {
 
     /// The command that installs it here, as one line; the old `hint` when the description
     /// names no usable method, so a "not installed" message still says something.
-    pub fn hint_for(&self, machine: &Machine) -> Option<String> {
+    pub(super) fn hint_for(&self, machine: &Machine) -> Option<String> {
         self.method_for(machine)
             .map(InstallMethod::line)
             .or_else(|| self.hint.clone())
@@ -228,7 +228,7 @@ impl Install {
     }
 
     /// The command that installs it here, as argv.
-    pub fn install_command(&self, machine: &Machine) -> Option<Vec<String>> {
+    pub(super) fn install_command(&self, machine: &Machine) -> Option<Vec<String>> {
         self.method_for(machine).map(|method| method.run.clone())
     }
 
@@ -237,7 +237,7 @@ impl Install {
     /// A copy another app keeps is the desktop app's to update, and a program the person
     /// named themselves (`config` / `env`) is theirs: neither is touched. What an install
     /// method put there is upgraded by that method.
-    pub fn upgrade_for(
+    pub(super) fn upgrade_for(
         &self,
         source: CliSource,
         path: &Path,
@@ -253,7 +253,7 @@ impl Install {
 
     /// What to say when a session is asked of a CLI this machine does not have: what to
     /// install, how to sign in, and why another app's copy is not used.
-    pub fn missing_message(&self, name: &str, machine: &Machine) -> Option<String> {
+    pub(super) fn missing_message(&self, name: &str, machine: &Machine) -> Option<String> {
         let hint = self.hint_for(machine)?;
         let label = self.label.as_deref().unwrap_or(name);
         let mut text = format!("the {label} CLI is not installed: run `{hint}`");
@@ -400,7 +400,7 @@ impl Locator {
     }
 
     /// [`Self::locate`], reading `machine` instead of this process's environment.
-    pub fn locate_in(&self, machine: &Machine) -> Option<Located> {
+    pub(super) fn locate_in(&self, machine: &Machine) -> Option<Located> {
         if let Some(var) = self.env.get()
             && let Some(value) = machine.var(var).filter(|value| !value.is_empty())
         {
@@ -434,7 +434,7 @@ impl Locator {
     /// `program` resolved as this description resolves a program: a path as it is, a bare name
     /// on `PATH`, and for one of the description's own names, its install paths and the copies
     /// another app keeps.
-    pub fn resolve_in(&self, program: &str, machine: &Machine) -> PathBuf {
+    pub(super) fn resolve_in(&self, program: &str, machine: &Machine) -> PathBuf {
         let given = Path::new(program);
         if given.components().count() > 1 {
             return given.to_path_buf();
@@ -460,7 +460,7 @@ impl Locator {
 
     /// The program `argv` names, as this description would find it (shim included), with the
     /// rest of the arguments after it.
-    pub fn resolve(&self, argv: &[String], machine: &Machine) -> Vec<String> {
+    pub(super) fn resolve(&self, argv: &[String], machine: &Machine) -> Vec<String> {
         let Some((program, rest)) = argv.split_first() else {
             return Vec::new();
         };

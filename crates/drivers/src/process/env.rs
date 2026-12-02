@@ -23,7 +23,7 @@ pub fn system_proxy_env() -> Vec<(String, String)> {
 /// Under [`EgressPolicy::ProxyOnly`] the child's `NO_PROXY` is only [`LOCAL_BYPASS`]: the
 /// hub's own `NO_PROXY` entries are not inherited, so nothing but loopback can go direct.
 /// Any other policy (or none) gets [`system_proxy_env`] unchanged.
-pub fn system_proxy_env_for(env: &[(String, String)]) -> Vec<(String, String)> {
+pub(crate) fn system_proxy_env_for(env: &[(String, String)]) -> Vec<(String, String)> {
     system_proxy_env_with(EgressPolicy::from_env(env) == Some(EgressPolicy::ProxyOnly))
 }
 
@@ -185,7 +185,7 @@ pub fn strip_inherited_account_env(cmd: &mut Command) {
 
 /// Applies `env` onto a [`tokio::process::Command`], turning empty proxy values (`"direct"`
 /// sentinels) into `env_remove` so inherited Hub/shell proxy variables are cleared cleanly.
-pub fn apply_env_with_proxy_overrides(cmd: &mut Command, env: &[(String, String)]) {
+pub(crate) fn apply_env_with_proxy_overrides(cmd: &mut Command, env: &[(String, String)]) {
     for (key, value) in env {
         if is_proxy_env_key(key) && value.trim().is_empty() {
             cmd.env_remove(key);
@@ -245,7 +245,7 @@ pub(super) fn merge_path_dirs(
 
 /// Builds a child `PATH` that keeps `program`'s directory first and includes
 /// [`crate::locate::Machine::path_dirs`] (nvm, fnm, volta, bun, Homebrew, Windows registry).
-pub fn augmented_path_for(program: Option<&Path>, inherited: Option<&OsStr>) -> OsString {
+pub(crate) fn augmented_path_for(program: Option<&Path>, inherited: Option<&OsStr>) -> OsString {
     let base = inherited
         .map(OsStr::to_os_string)
         .or_else(|| std::env::var_os("PATH"));
@@ -309,7 +309,7 @@ pub fn apply_cli_path_with_env(
 }
 
 /// Ensures `env` carries an augmented `PATH` for `program` while preserving any explicit `PATH`.
-pub fn ensure_cli_path_in_env(env: &mut Vec<(String, String)>, program: &Path) {
+pub(crate) fn ensure_cli_path_in_env(env: &mut Vec<(String, String)>, program: &Path) {
     let existing = env
         .iter()
         .rev()

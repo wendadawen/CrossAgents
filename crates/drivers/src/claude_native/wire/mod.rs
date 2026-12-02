@@ -9,17 +9,21 @@ mod tools;
 mod translate_events;
 mod translator;
 
-pub use control::{
-    args, control_answer, control_error, control_request, control_success, qoder_input_tokens,
-    set_effort, user_content, user_message,
+pub use control::qoder_input_tokens;
+pub(crate) use control::{
+    args, control_answer, control_error, control_request, control_success, set_effort,
+    user_content, user_message,
 };
-pub use flavor::{DEFAULT_SETTING_SOURCES, Flavor, Launch, Start};
-pub use limits::{
-    commands, context_parts, context_parts_for_window, permission_request, permission_response,
-    qoder_subscription_until, qoder_usage_limits, rate_limit_event, usage_limits,
+pub(crate) use flavor::{DEFAULT_SETTING_SOURCES, Flavor, Launch, Start};
+pub use limits::usage_limits;
+pub(crate) use limits::{
+    commands, context_parts_for_window, permission_request, permission_response,
+    qoder_usage_limits, rate_limit_event,
 };
-pub use tools::{tool_call, tool_detail};
-pub use translator::Translator;
+#[cfg(test)]
+pub(crate) use limits::context_parts;
+pub(crate) use tools::{tool_call, tool_detail};
+pub(crate) use translator::Translator;
 
 #[cfg(test)]
 mod tests;

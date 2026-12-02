@@ -7,7 +7,7 @@ pub(super) const RESULT_LIMIT: usize = 16 * 1024;
 pub(super) const IMAGES_LIMIT: usize = 8 * 1024 * 1024;
 
 /// `(title, kind)` of a tool call, in the hub's kinds (`execute`, `edit`, `read`, ...).
-pub fn tool_call(name: &str, input: &Value) -> (String, &'static str) {
+pub(crate) fn tool_call(name: &str, input: &Value) -> (String, &'static str) {
     let text = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or_default();
     let (title, kind) = match name {
         "Bash" | "PowerShell" => (
@@ -39,7 +39,7 @@ pub fn tool_call(name: &str, input: &Value) -> (String, &'static str) {
 
 /// What a finished tool call did. `result` is the message's structured `tool_use_result`,
 /// `text` the result as the model saw it.
-pub fn tool_detail(
+pub(crate) fn tool_detail(
     name: &str,
     input: &Value,
     result: Option<&Value>,

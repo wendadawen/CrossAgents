@@ -512,3 +512,19 @@ async fn proxy_only_account_refuses_direct_without_spawning_cli() {
     );
     assert!(!calls.exists(), "must fail closed before spawning CLI");
 }
+
+#[tokio::test]
+async fn an_unknown_login_is_not_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = AntigravityAccounts::new(
+        Some(vec!["/nonexistent/agy-for-test".into()]),
+        None,
+    );
+    let acct = account(dir.path());
+    let status = provider.status(&acct).await;
+    assert!(status.login_unknown);
+    assert!(
+        !provider.live.contains(&acct),
+        "a failed probe must be asked again, not served for a minute"
+    );
+}

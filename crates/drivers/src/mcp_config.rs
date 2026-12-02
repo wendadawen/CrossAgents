@@ -34,7 +34,7 @@ use crate::claude_native::wire::Flavor;
 /// Qoder never fall back to the person's own `~/.claude` / `~/.qoder`: a session whose
 /// environment names no config directory reads nothing. CodeBuddy runs on the machine's own
 /// login (`CODEBUDDY_CONFIG_DIR` when the environment moves it, `~/.codebuddy` otherwise).
-pub fn user_config(flavor: Flavor, env: &[(String, String)]) -> Option<PathBuf> {
+pub(crate) fn user_config(flavor: Flavor, env: &[(String, String)]) -> Option<PathBuf> {
     match flavor {
         // Claude Code keeps `.claude.json` *inside* `CLAUDE_CONFIG_DIR`.
         Flavor::Claude => var(env, "CLAUDE_CONFIG_DIR").map(|dir| dir.join(".claude.json")),
@@ -49,7 +49,7 @@ pub fn user_config(flavor: Flavor, env: &[(String, String)]) -> Option<PathBuf> 
 /// What goes in `--mcp-config`, as the JSON string the CLIs accept: the hub's servers,
 /// plus (Claude Code and Qoder, both started with `--strict-mcp-config`) the user's own that
 /// the hub does not define. `None` when there is nothing to pass.
-pub fn config_arg(
+pub(crate) fn config_arg(
     flavor: Flavor,
     env: &[(String, String)],
     hub: &[McpServerSpec],
@@ -69,7 +69,7 @@ pub fn config_arg(
 }
 
 /// The servers the hub itself adds, in the shape both CLIs read.
-pub fn hub_servers(hub: &[McpServerSpec]) -> Map<String, Value> {
+pub(crate) fn hub_servers(hub: &[McpServerSpec]) -> Map<String, Value> {
     hub.iter()
         .map(|server| {
             (
@@ -88,7 +88,7 @@ pub fn hub_servers(hub: &[McpServerSpec]) -> Map<String, Value> {
 /// The `mcpServers` object of a CLI config file: empty when the file, the key or the whole
 /// JSON is not there (a config file the CLI itself cannot read is one it would not load
 /// either, so there is nothing to report).
-pub fn read_servers(path: &Path) -> Map<String, Value> {
+pub(crate) fn read_servers(path: &Path) -> Map<String, Value> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Map::new();
     };

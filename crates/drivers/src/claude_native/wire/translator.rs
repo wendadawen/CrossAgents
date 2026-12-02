@@ -8,7 +8,7 @@ use super::flavor::Flavor;
 /// Turns one session's output into hub events. Keeps what later messages refer back to:
 /// the tool calls, which messages were already streamed, the running totals.
 #[derive(Default)]
-pub struct Translator {
+pub(crate) struct Translator {
     pub(super) tools: HashMap<String, (String, Value)>,
     /// Messages whose text arrived as stream deltas: their full copy is not shown again.
     pub(super) streamed: HashSet<String>,
@@ -111,7 +111,7 @@ impl CodebuddyCounts {
 }
 
 impl Translator {
-    pub fn new(flavor: Flavor) -> Self {
+    pub(crate) fn new(flavor: Flavor) -> Self {
         Self {
             flavor,
             ..Self::default()
@@ -119,13 +119,14 @@ impl Translator {
     }
 
     /// A translator that already knows the model the session was launched on.
-    pub fn with_model(flavor: Flavor, model: Option<String>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_model(flavor: Flavor, model: Option<String>) -> Self {
         Self::with_known_windows(flavor, model, HashMap::new())
     }
 
-    /// Like [`Self::with_model`], also knowing the windows this account's CLI reported
+    /// Like `Self::with_model`, also knowing the windows this account's CLI reported
     /// before (by model name), which the window falls back on until the CLI says it again.
-    pub fn with_known_windows(
+    pub(crate) fn with_known_windows(
         flavor: Flavor,
         model: Option<String>,
         known_windows: HashMap<String, u64>,
@@ -140,7 +141,7 @@ impl Translator {
     }
 
     /// Last known context window size in tokens (0 if not yet observed).
-    pub fn context_size(&self) -> u64 {
+    pub(crate) fn context_size(&self) -> u64 {
         self.context_size
     }
 
@@ -202,7 +203,7 @@ impl Translator {
 
     /// The session switched model (`set_model` succeeded): the new name is both the model
     /// and the name its window is looked up by until the CLI says its id.
-    pub fn model_switched(&mut self, model: &str) {
+    pub(crate) fn model_switched(&mut self, model: &str) {
         let model = model.trim();
         if model.is_empty() {
             return;
