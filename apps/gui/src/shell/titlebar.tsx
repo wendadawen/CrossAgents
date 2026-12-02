@@ -70,19 +70,19 @@ export function Titlebar({ title, hostRailExpand }: { title?: string; hostRailEx
 
   return (
     <header
-      className={`titlebar ${isMac ? "mac" : ""} ${focused ? "" : "blurred"}`}
+      className={`${styles.titlebar} ${isMac ? styles.mac : ""} ${focused ? "" : styles.blurred}`}
       onMouseDown={onBarMouseDown}
       onDoubleClick={onBarDoubleClick}
     >
-      <div className="titlebar-nav">
+      <div className={styles.titlebarNav}>
         {sidebarHidden && hostRailExpand}
-        <button className={`tb-btn ${sidebarHidden ? "" : "on"}`} onClick={toggleSidebar} title={`${sidebarHidden ? "显示" : "隐藏"}侧栏（${shortcut(shortcutPlatform, "Ctrl+B")}）`} aria-label="切换侧栏" aria-pressed={!sidebarHidden}>
+        <button className={`${styles.tbBtn} ${sidebarHidden ? "" : styles.on}`} onClick={toggleSidebar} title={`${sidebarHidden ? "显示" : "隐藏"}侧栏（${shortcut(shortcutPlatform, "Ctrl+B")}）`} aria-label="切换侧栏" aria-pressed={!sidebarHidden}>
           <Icon name="sidebar" size={16} />
         </button>
-        <button className="tb-btn" onClick={() => history.back()} disabled={!back} title="后退（Alt+←）" aria-label="后退">
+        <button className={styles.tbBtn} onClick={() => history.back()} disabled={!back} title="后退（Alt+←）" aria-label="后退">
           <Icon name="back" size={16} />
         </button>
-        <button className="tb-btn" onClick={() => history.forward()} disabled={!forward} title="前进（Alt+→）" aria-label="前进">
+        <button className={styles.tbBtn} onClick={() => history.forward()} disabled={!forward} title="前进（Alt+→）" aria-label="前进">
           <Icon name="forward" size={16} />
         </button>
       </div>
@@ -98,16 +98,16 @@ export function Titlebar({ title, hostRailExpand }: { title?: string; hostRailEx
           <span>{connPill.label}</span>
         </button>
       )}
-      {title && <div className="titlebar-title">{title}</div>}
+      {title && <div className={styles.titlebarTitle}>{title}</div>}
       {inTauri && !isMac && (
-        <div className="titlebar-controls">
-          <button type="button" className="titlebar-win-btn" onClick={() => windowCommand("minimize")} title="最小化" aria-label="最小化">
+        <div className={styles.titlebarControls}>
+          <button type="button" className={styles.titlebarWinBtn} onClick={() => windowCommand("minimize")} title="最小化" aria-label="最小化">
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" stroke="currentColor" strokeWidth="1.2" /></svg>
           </button>
-          <button type="button" className="titlebar-win-btn" onClick={() => windowCommand("maximize")} title="最大化" aria-label="最大化">
+          <button type="button" className={styles.titlebarWinBtn} onClick={() => windowCommand("maximize")} title="最大化" aria-label="最大化">
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.1" /></svg>
           </button>
-          <button type="button" className="titlebar-win-btn close" onClick={() => windowCommand("close")} title="关闭" aria-label="关闭">
+          <button type="button" className={`${styles.titlebarWinBtn} ${styles.close}`} onClick={() => windowCommand("close")} title="关闭" aria-label="关闭">
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.2" /></svg>
           </button>
         </div>

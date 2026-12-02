@@ -5,7 +5,7 @@ import { TurnFiles } from "../../ui/Attachments";
 import { CopyButton } from "../../ui";
 import { Prose, useFileScope } from "../../ui/Prose";
 import { PersonMessage } from "./SessionMessage";
-import "./Steer.module.css";
+import styles from "./Steer.module.css";
 
 type Steer = Extract<TranscriptItem, { type: "steer" }>;
 
@@ -34,8 +34,8 @@ export function SteerItem({ item }: { item: TranscriptItem }) {
           </div>
         </div>
       ) : (
-        <div className="steer-inserted">
-          <div className="bubble bubble-md steer-waiting">
+        <div className={styles.steerInserted}>
+          <div className={`bubble bubble-md ${styles.steerWaiting}`}>
             <div className="bubble-text">
               <Prose text={item.text} />
             </div>
@@ -45,7 +45,7 @@ export function SteerItem({ item }: { item: TranscriptItem }) {
               </div>
             )}
           </div>
-          <span className={ended ? "steer-note steer-lost" : "steer-note"}>{ended ? "模型没有读到这条插话，需要的话请重新发送" : "已插入，等待模型读取"}</span>
+          <span className={ended ? `${styles.steerNote} ${styles.steerLost}` : styles.steerNote}>{ended ? "模型没有读到这条插话，需要的话请重新发送" : "已插入，等待模型读取"}</span>
         </div>
       )}
       <SteerFiles item={item} />
@@ -68,7 +68,7 @@ function SteerFiles({ item }: { item: Steer }) {
 
 function FileCards({ files }: { files: Attachment[] }) {
   return (
-    <div className="turn-files-list steer-files">
+    <div className={`turn-files-list ${styles.steerFiles}`}>
       {files.map((f) => (
         <span key={f.id + f.name} className="file-chip" title={`${f.path} · ${f.mime}`}>
           <span className="file-name">{f.name}</span>

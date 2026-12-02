@@ -6,6 +6,7 @@ import { highlight, langOf } from "../../lib/highlight";
 import type { ProseRuntime } from "../../ui/Prose";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { formatBytes, loadedOf, type FileScope, type FileState } from "./model";
+import fs from "./Files.module.css";
 import styles from "./FileViewer.module.css";
 
 /** Preview/source and the outline's on/off, shared by the pane and the popup. */
@@ -141,11 +142,11 @@ export function CodePreview({
     el?.scrollIntoView({ block: "center" });
   }, [line, lines, nonce, showSource]);
 
-  if (!file || file === "loading") return <div className="fv-empty">正在读取文件…</div>;
-  if ("error" in file) return <div className="fv-empty err">{file.error}</div>;
+  if (!file || file === "loading") return <div className={fs.fvEmpty}>正在读取文件…</div>;
+  if ("error" in file) return <div className={`${fs.fvEmpty} ${fs.err}`}>{file.error}</div>;
   if (file.binary) {
     return (
-      <div className="fv-empty">
+      <div className={fs.fvEmpty}>
         <strong>这是一个二进制文件</strong>
         <span>
           {formatBytes(file.size)}，无法以文本显示。
@@ -155,15 +156,15 @@ export function CodePreview({
     );
   }
   return (
-    <div className="fv-code-wrap">
+    <div className={fs.fvCodeWrap}>
       {file.truncated && (
-        <div className="fv-banner">
+        <div className={fs.fvBanner}>
           文件较大（{formatBytes(file.size)}），只显示了前 1 MB 的内容。
         </div>
       )}
-      {line && line > lines.length && <div className="fv-banner">文件只有 {lines.length} 行，没有第 {line} 行。</div>}
+      {line && line > lines.length && <div className={fs.fvBanner}>文件只有 {lines.length} 行，没有第 {line} 行。</div>}
       {lang === "md" && !controlled && (
-        <div className="fv-md-bar">
+        <div className={fs.fvMdBar}>
           <DisplayControls
             source={showSource}
             onSource={(value) => setSource(value)}
@@ -198,7 +199,7 @@ export function CodePreview({
               </button>
             </div>
           )}
-          <div className="fv-code" ref={scroller}>
+          <div className={fs.fvCode} ref={scroller}>
             <table>
               <tbody>
                 {lines.map((toks, i) => {

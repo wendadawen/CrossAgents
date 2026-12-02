@@ -2,55 +2,21 @@
 // does. A run that has not ended is cancelled first. A checkout with work that never landed
 // answers 409 with the files; the dialog lists them and offers to go ahead anyway.
 
-import { useState } from "react";
 import type { RunDetail } from "@bindings/RunDetail";
-import { navigate } from "../../state/router";
-import { ACTIVE_RUN } from "../../state/runTree";
-import { ApiError, api, errorText } from "../../api";
 import { ErrorBox } from "../../ui";
 import { agentName } from "../../lib/text";
 import { useEscapeKey } from "../../lib/useEscapeKey";
-import { useAgents } from "../../state/agents";
 import { worksInCheckout } from "../../lib/runMode.ts";
+import { useDeleteRun } from "./useDeleteRun";
 import styles from "../../ui/RunWidgets.module.css";
 export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClose: () => void }) {
   const { run } = detail;
-  const agents = useAgents();
-  const lead = agentName(agents.data, run.planner);
-  // Sessions are not the run's: a lead still in the run's checkout is
-  // a copy made for it and is archived; the lead itself went home when the run ended.
-  const leadAgent = agents.data?.find((a) => a.id === run.planner);
+  const { agents, live, landed, branches, setBranches, files, error, busy, remove } = useDeleteRun(detail, onClose);
+  const lead = agentName(agents, run.planner);
+  const leadAgent = agents?.find((a) => a.id === run.planner);
   const copiedLead = !!leadAgent && leadAgent.cwd !== leadAgent.home;
-  const live = ACTIVE_RUN.includes(run.status);
-  const landed = !!run.landed;
-  // A landed run's branches carry nothing the base branch lacks; an unlanded one's carry
-  // everything, so they stay unless the person says so.
-  const [branches, setBranches] = useState(landed);
-  const [cancelled, setCancelled] = useState(false);
-  const [files, setFiles] = useState<string[]>([]);
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
 
   useEscapeKey(!busy, onClose);
-
-  async function remove(force: boolean) {
-    setBusy(true);
-    setError(undefined);
-    try {
-      if (live && !cancelled) {
-        await api.cancelRun(run.id);
-        setCancelled(true);
-      }
-      await api.deleteRun(run.id, { branches, force });
-      const here = window.location.hash.startsWith(`#/work/${run.work_id}`);
-      onClose();
-      if (here) navigate("");
-    } catch (err) {
-      setFiles(err instanceof ApiError ? err.files : []);
-      setError(errorText(err));
-      setBusy(false);
-    }
-  }
 
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>

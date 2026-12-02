@@ -19,7 +19,7 @@ import { FollowButton, ToolDockBody } from "./ToolPaneBody";
 import { TabRow } from "./tabs";
 import { useTabShows } from "./terminal";
 import { Icon } from "../ui";
-import "./ToolColumn.module.css";
+import tc from "./ToolColumn.module.css";
 
 /** The panel covers the conversation (medium) or is a page of its own (narrow) instead of sitting beside it. */
 export function useToolsFloat() {
@@ -48,7 +48,7 @@ export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { 
   const kind = shownTab(shown);
   return (
     <div className={`tool-column ${narrow ? "narrow" : ""}`} data-tabdock={dock}>
-      <section className="tool-pane" aria-label={kind && isPaneKind(kind) ? paneLabel(kind) : undefined}>
+      <section className={tc.toolPane} aria-label={kind && isPaneKind(kind) ? paneLabel(kind) : undefined}>
         <header className="tool-head">
           <TabRow dock={dock} tabs={shown.tabs} active={kind} narrow={narrow} onCloseTask={task ? onCloseTask : undefined} />
           {kind && isPaneKind(kind) && <FollowButton kind={kind} follow={follow} target={target} />}

@@ -6,7 +6,7 @@ import { langOf, type Lang } from "../../lib/highlight";
 import { useBackHandler } from "../../lib/useBackHandler";
 import { usePlatform } from "../../platform";
 import { useRoute } from "../../state/router";
-import "./Files.module.css";
+import fs from "./Files.module.css";
 import { FileContentView } from "./FileContentView";
 import { OpenWithMenu } from "./OpenWithMenu";
 import styles from "./FileViewer.module.css";
@@ -253,15 +253,15 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
     <div className={styles.floatingLayer}>
       <div
         ref={winRef}
-        className={`fv ${styles.floatingWindow} ${dragging ? styles.dragging : ""}`}
+        className={`${fs.fv} ${styles.floatingWindow} ${dragging ? styles.dragging : ""}`}
         role="dialog"
         aria-label="文件查看器"
       >
-        <header className={`fv-head ${styles.dragHead}`} onPointerDown={startDrag}>
+        <header className={`${fs.fvHead} ${styles.dragHead}`} onPointerDown={startDrag}>
           {!narrow && (
             <button
               type="button"
-              className={`icon fv-close ${treeOpen ? "on" : ""}`}
+              className={`icon ${fs.fvClose} ${treeOpen ? "on" : ""}`}
               onClick={() => setTreeOpen((v) => !v)}
               title={treeOpen ? "收起文件目录" : "展开文件目录"}
               aria-label={treeOpen ? "收起文件目录" : "展开文件目录"}
@@ -270,18 +270,18 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
               <PanelLeft size={15} />
             </button>
           )}
-          <FileCode size={16} className="fv-head-icon" />
-          <div className="fv-title">
-            <div className="fv-path" title={loaded?.abs_path ?? path ?? ""}>
+          <FileCode size={16} className={fs.fvHeadIcon} />
+          <div className={fs.fvTitle}>
+            <div className={fs.fvPath} title={loaded?.abs_path ?? path ?? ""}>
               {(path ?? target.path).split(/[\\/]/).filter(Boolean).map((seg, i, all) => (
                 <span key={i} className={i === all.length - 1 ? "leaf" : ""}>
                   {seg}
                   {i < all.length - 1 && <span className="sep">/</span>}
                 </span>
               ))}
-              {line && <span className="fv-line-tag">第 {line} 行</span>}
+              {line && <span className={fs.fvLineTag}>第 {line} 行</span>}
             </div>
-            <div className="fv-sub">
+            <div className={fs.fvSub}>
               {scopeLabel(scope)}
               {root && <> · {root}</>}
               {loaded && (
@@ -294,29 +294,29 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
               )}
             </div>
           </div>
-          <div className="fv-actions" data-no-drag>
+          <div className={fs.fvActions} data-no-drag>
             <button className="ghost small" onClick={copy} disabled={!path} title="复制相对路径">
               <Copy size={14} /> {copied ? "已复制" : "复制路径"}
             </button>
             {can.openPath && <OpenWithMenu disabled={!loaded} onOpen={(appId) => path && openExternal(path, appId, notice.show)} />}
-            <button className="icon fv-close" onClick={closeFile} title="关闭（Esc）" aria-label="关闭">
+            <button className={`icon ${fs.fvClose}`} onClick={closeFile} title="关闭（Esc）" aria-label="关闭">
               <X size={16} />
             </button>
           </div>
         </header>
-        <div className={`fv-body ${!treeOpen || narrow ? styles.bodyNoTree : ""}`}>
+        <div className={`${fs.fvBody} ${!treeOpen || narrow ? styles.bodyNoTree : ""}`}>
           {treeOpen && !narrow && (
-            <nav className="fv-tree">
-              <div className="fv-tree-head">
+            <nav className={fs.fvTree}>
+              <div className={fs.fvTreeHead}>
                 <span>文件</span>
-                <div className="fv-ignored" title="显示被 .gitignore 忽略的文件">
+                <div className={fs.fvIgnored} title="显示被 .gitignore 忽略的文件">
                   <span>显示忽略的文件</span>
                   <button className={`toggle ${showAll ? "on" : ""}`} role="switch" aria-checked={showAll} onClick={() => setShowAll((v) => !v)}>
                     <span />
                   </button>
                 </div>
               </div>
-              <div className="fv-tree-scroll">
+              <div className={fs.fvTreeScroll}>
                 <TreeLevel dir="" depth={0} dirs={dirs} open={open} selected={path} onToggle={toggle} onPick={pick} marks={NO_MARKS} />
               </div>
             </nav>

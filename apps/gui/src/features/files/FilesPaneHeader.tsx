@@ -1,6 +1,7 @@
 import { ChevronLeft, Maximize2, RefreshCw, X } from "lucide-react";
 import { baseOf } from "../../lib/files";
 import { DisplayControls } from "./CodePreview";
+import fs from "./Files.module.css";
 import { splitFilePath } from "./helpers";
 import { OpenWithMenu } from "./OpenWithMenu";
 
@@ -22,19 +23,19 @@ export function FileTabs({
 }) {
   if (!tabs.length) return null;
   return (
-    <div className="fp-tabs">
+    <div className={fs.fpTabs}>
       {narrow && (
-        <button className="ghost icon fp-back" onClick={onBack} title="回到文件列表" aria-label="回到文件列表">
+        <button className={`ghost icon ${fs.fpBack}`} onClick={onBack} title="回到文件列表" aria-label="回到文件列表">
           <ChevronLeft size={15} />
         </button>
       )}
-      <div className="fp-tab-scroll" role="tablist" aria-label="打开的文件">
+      <div className={fs.fpTabScroll} role="tablist" aria-label="打开的文件">
         {tabs.map((path) => (
-          <span key={path} className={`fp-tab ${path === active ? "on" : ""}`}>
-            <button role="tab" aria-selected={path === active} className="fp-tab-pick" onClick={() => onPick(path)} title={path}>
-              <span className="fp-tab-name">{baseOf(path)}</span>
+          <span key={path} className={`${fs.fpTab} ${path === active ? fs.on : ""}`}>
+            <button role="tab" aria-selected={path === active} className={fs.fpTabPick} onClick={() => onPick(path)} title={path}>
+              <span className={fs.fpTabName}>{baseOf(path)}</span>
             </button>
-            <button className="fp-tab-x" onClick={() => onClose(path)} title={`关闭 ${baseOf(path)}`} aria-label={`关闭 ${baseOf(path)}`}>
+            <button className={fs.fpTabX} onClick={() => onClose(path)} title={`关闭 ${baseOf(path)}`} aria-label={`关闭 ${baseOf(path)}`}>
               <X size={12} />
             </button>
           </span>
@@ -76,17 +77,17 @@ export function FileCrumbs({
 }) {
   const parts = splitFilePath(path);
   return (
-    <div className="fp-crumbs">
-      <nav className="fp-crumb" title={title ?? path} aria-label="文件路径">
+    <div className={fs.fpCrumbs}>
+      <nav className={fs.fpCrumb} title={title ?? path} aria-label="文件路径">
         {parts.map((part, i) => (
           <span key={i}>
             <span className={i === parts.length - 1 ? "leaf" : ""}>{part}</span>
             {i < parts.length - 1 && <span className="sep">/</span>}
           </span>
         ))}
-        {line && <span className="fp-line-tag">第 {line} 行</span>}
+        {line && <span className={fs.fpLineTag}>第 {line} 行</span>}
       </nav>
-      <div className="fp-crumb-actions">
+      <div className={fs.fpCrumbActions}>
         {markdown && (
           <DisplayControls
             source={source}

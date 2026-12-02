@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CliInfo } from "@bindings/CliInfo";
-import { api, errorText } from "../../api";
+import { errorText } from "../../lib/apiClient";
+import { installVendorPlugin, refreshVendorPlugins, selfCheckVendorPlugin, upgradeVendorPlugin } from "../../state/servicesActions";
 import { dismissInstallJob, recordInstallJobError, useInstallJobs, type InstallJobProgress } from "../../state/hubInstallJobs";
-import { usePlugins } from "../../state/hub";
+import { useVendorPlugins } from "./useVendorPlugins";
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../../lib/installState";
 import { vendorLabel } from "../../lib/models";
 import { useEscapeKey } from "../../lib/useEscapeKey";
@@ -35,7 +36,7 @@ export function VendorCliSection({
   pluginName: string;
   hasAccounts?: boolean;
 }) {
-  const plugins = usePlugins();
+  const plugins = useVendorPlugins();
   const [confirm, setConfirm] = useState<Job>();
   const jobs = useInstallJobs();
   // A click the hub refused because that plugin already has a job: said in words, per row.
@@ -52,8 +53,7 @@ export function VendorCliSection({
     (plugin: string) => {
       setChecking(plugin);
       setCheckError(undefined);
-      api
-        .selfCheckPlugin(plugin)
+      selfCheckVendorPlugin(plugin)
         .catch((err) => setCheckError({ plugin, text: errorText(err) }))
         .finally(() => {
           setChecking(undefined);
@@ -66,8 +66,7 @@ export function VendorCliSection({
   const refresh = useCallback(() => {
     if (jobs[pluginName]?.done) dismissInstallJob(pluginName);
     setAsking(true);
-    api
-      .refreshPlugins()
+    refreshVendorPlugins()
       .then(() => setAskError(undefined))
       .catch((err) => setAskError(errorText(err)))
       .finally(() => {
@@ -114,8 +113,8 @@ export function VendorCliSection({
     setRefused(undefined);
     dismissInstallJob(job.plugin);
     try {
-      if (job.action === "install") await api.installPlugin(job.plugin);
-      else await api.upgradePlugin(job.plugin);
+      if (job.action === "install") await installVendorPlugin(job.plugin);
+      else await upgradeVendorPlugin(job.plugin);
     } catch (err) {
       if (installBusy(err)) {
         setRefused({ plugin: job.plugin, text: installRefusedText(err, job.action) });

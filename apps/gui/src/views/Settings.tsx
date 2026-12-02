@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { ConnectionPage, HostGuide } from "../features/connection";
-import { usePlugins } from "../state/hub";
+import { useSettingsPlugins } from "./useSettingsPlugins";
 import { useFeatureSupport } from "../lib/features";
 import { startWindowPointerDrag } from "../lib/pointerDrag";
 import { useHosts } from "../lib/useHosts";
@@ -156,7 +156,7 @@ export function SettingsView({ page }: { page?: string }) {
     saveNavWidth(null);
   };
 
-  const plugins = usePlugins();
+  const plugins = useSettingsPlugins();
   const serviceCount = (plugins.data ?? []).filter((p) => p.name !== "external" && (p.cli || p.all_models.length > 0)).length;
   const { hosts, activeHost, isMultiHost } = useHosts();
   const valueOf = (key: SettingsPageKey): string | undefined => {

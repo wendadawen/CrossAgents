@@ -1,20 +1,10 @@
-import { useEffect, useState } from "react";
+import { useClockTick } from "../../lib/clock";
 import { useRateSamples } from "../../state/activity";
 import { runHash } from "../../lib/routes";
 import { checksPassed, progress, taskState } from "../../lib/taskState";
 import { formatRate, tokenRate } from "../../lib/tokenRate";
 import { StateWord } from "../../ui/StateWord";
 import type { LiveTurn } from "./liveTurnModel";
-
-/** Seconds-resolution time, so a duration counts up while the turn runs. */
-function useNow(): number {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 function useTokenRate(agentId: string | undefined, now: number): string | undefined {
   const samples = useRateSamples(agentId);
@@ -26,7 +16,7 @@ function useTokenRate(agentId: string | undefined, now: number): string | undefi
  * the output speed, and the task this session works on for a run with that run's counts.
  */
 export function LiveExtras({ agentId, task, run: activeRun, siblings }: Pick<LiveTurn, "agentId" | "task" | "run" | "siblings">) {
-  const now = useNow();
+  const now = useClockTick();
   const rate = useTokenRate(agentId, now);
   const run = task && siblings?.length ? progress(siblings) : "";
   const checks = task ? checksPassed(task.report.checks) : "";

@@ -1,6 +1,6 @@
-/* The gateway-moderation reminder over the composer (src/views/SessionModeration.tsx). */
+/* The gateway-moderation reminder over the composer (src/features/session/SessionModeration.tsx). */
 
-:global(.moderation-bar) {
+.bar {
   max-width: 780px;
   width: calc(100% - 48px);
   margin: 0 auto var(--space-2);
@@ -15,24 +15,24 @@
   color: var(--text);
 }
 
-:global(.moderation-head) {
+.head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   color: var(--warn-text);
 }
 
-:global(.moderation-head .spacer) {
+.head :global(.spacer) {
   flex: 1;
 }
 
-:global(.moderation-bar p) {
+.bar p {
   margin: 0;
   color: var(--text-2);
   line-height: 1.55;
 }
 
-:global(.moderation-actions) {
+.actions {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -40,26 +40,26 @@
   margin-top: var(--space-0-5);
 }
 
-:global(.moderation-why) {
+.why {
   color: var(--muted);
   font-size: var(--text-xs);
 }
 
-:global(.moderation-error) {
+.error {
   color: var(--danger-text);
 }
 
 /* Inside the transcript's error line: normal paragraphs, then the gateway's own words. */
-:global(.moderation-why-text) {
+.whyText {
   white-space: normal;
   color: var(--text);
 }
 
-:global(.moderation-why-text p) {
+.whyText p {
   margin: 0 0 var(--space-1-5);
 }
 
-:global(.moderation-raw) {
+.raw {
   margin: var(--space-1-5) 0 0;
   padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius);

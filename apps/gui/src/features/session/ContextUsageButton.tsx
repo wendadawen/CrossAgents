@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import type { Agent } from "@bindings/Agent";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { Icon } from "../../ui";
-import "./ContextUsage.module.css";
+import s from "./ContextUsage.module.css";
 import { displayName } from "../../lib/text";
 import { contextMeter, hasContextUsage, NO_WINDOW_NOTE } from "../../lib/contextView";
 import { useCompact } from "./useCompact";
@@ -109,11 +109,11 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
   return (
     // Not the bare variant name as a class: `rail` is the info rail's own class (absolute, top
     // right of the pane), and `topbar` is the pane header itself (48px tall with a bottom border).
-    <div className={`ctx-pop ${variant === "rail" ? "ctx-pop-rail" : "ctx-pop-topbar"}`} ref={ref}>
+    <div className={`${s.ctxPop} ${variant === "rail" ? s.ctxPopRail : `${s.ctxPopTopbar} ctx-pop-topbar`}`} ref={ref}>
       {variant === "topbar" ? (
         <button
           type="button"
-          className={`ca-ctx ${meter?.high ? "high" : ""} ${open ? "open" : ""}`}
+          className={`${s.caCtx} ${meter?.high ? s.high : ""} ${open ? s.open : ""}`}
           onClick={() => setOpen(!open)}
           aria-haspopup="dialog"
           aria-expanded={open}
@@ -124,24 +124,24 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
           {meter?.kind === "count" ? (
             <>
               <Ring pct={0} neutral />
-              <span className="ca-ctx-text">上下文</span>
-              <span className="ca-ctx-num">{meter.count}</span>
+              <span className={s.caCtxText}>上下文</span>
+              <span>{meter.count}</span>
             </>
           ) : meter ? (
             <>
               <Ring pct={meter.pct} />
-              <span className="ca-ctx-text">上下文</span>
-              <span className="ca-ctx-num">{meter.pct}%</span>
+              <span className={s.caCtxText}>上下文</span>
+              <span>{meter.pct}%</span>
             </>
           ) : (
             <>
               <Ring pct={0} />
-              <span className="ca-ctx-text">上下文</span>
+              <span className={s.caCtxText}>上下文</span>
             </>
           )}
         </button>
       ) : (
-        <button className={`rail-context ctx-rail-btn ${open ? "open" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open} title="上下文用量与压缩上下文">
+        <button className={`rail-context ${s.ctxRailBtn} ${open ? s.open : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open} title="上下文用量与压缩上下文">
           {has ? (
             known ? (
               <>
@@ -163,7 +163,7 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
       )}
       {open && narrow && (
         <AdaptiveSheet open title="上下文用量与压缩" onClose={() => setOpen(false)}>
-          <div className="ctx-sheet-body">
+          <div className={s.ctxSheetBody}>
             <ContextPopBody agent={agent} usage={has ? usage : null} compact={compact} />
           </div>
         </AdaptiveSheet>
@@ -171,7 +171,7 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
       {open &&
         !narrow &&
         createPortal(
-          <div ref={popRef} className="menu ctx-menu" role="dialog" aria-label="上下文用量与压缩" style={popStyle}>
+          <div ref={popRef} className={`menu ${s.ctxMenu}`} role="dialog" aria-label="上下文用量与压缩" style={popStyle}>
             <ContextPopBody agent={agent} usage={has ? usage : null} compact={compact} />
           </div>,
           document.body,
@@ -204,24 +204,24 @@ function ContextPopBody({ agent, usage, compact }: { agent: Agent; usage: Transc
         <>
           {known ? (
             <>
-              <div className="ctx-menu-head">
+              <div className={s.ctxMenuHead}>
                 <strong>{pct}% 已用</strong>
                 <span className="muted small">
                   {short(usage.used)} / {short(usage.size)} tokens
                 </span>
               </div>
-              <div className={`ctx-menu-bar ${pct >= 85 ? "danger" : pct >= 60 ? "warn" : "ok"}`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="上下文已用">
+              <div className={`${s.ctxMenuBar} ${pct >= 85 ? s.danger : pct >= 60 ? s.warn : ""}`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="上下文已用">
                 <span ref={fillWidth(pct)} />
               </div>
             </>
           ) : (
-            <div className="ctx-menu-head" title={NO_WINDOW_NOTE}>
+            <div className={s.ctxMenuHead} title={NO_WINDOW_NOTE}>
               <strong>已用 {short(usage.used)} tokens</strong>
               <span className="muted small">{NO_WINDOW_NOTE}</span>
             </div>
           )}
           {rows.length > 0 && (
-            <dl className="ctx-menu-rows">
+            <dl className={s.ctxMenuRows}>
               {rows.map(([k, v]) => (
                 <div key={k}>
                   <dt>{k}</dt>
@@ -232,15 +232,15 @@ function ContextPopBody({ agent, usage, compact }: { agent: Agent; usage: Transc
           )}
         </>
       ) : (
-        <p className="ctx-menu-empty">还没有报告用量：{displayName(agent)} 跑完一轮后才有上下文数据。</p>
+        <p className={s.ctxMenuEmpty}>还没有报告用量：{displayName(agent)} 跑完一轮后才有上下文数据。</p>
       )}
-      <div className="ctx-menu-act">
+      <div className={s.ctxMenuAct}>
         <button type="button" className="small" disabled={compact.busy || !!compact.blocked} onClick={() => void compact.compact()} title={compact.blocked ?? "让 agent 把历史压缩成摘要，腾出上下文"}>
           {compact.busy ? "压缩中…" : "压缩上下文"}
         </button>
-        {why && <span className="ctx-why">{why}</span>}
+        {why && <span className={s.ctxWhy}>{why}</span>}
         {compact.error && (
-          <p className="ctx-error" role="alert" title={compact.error}>
+          <p className={s.ctxError} role="alert" title={compact.error}>
             {compact.error}
           </p>
         )}
@@ -254,10 +254,10 @@ function Ring({ pct, neutral = false }: { pct: number; neutral?: boolean }) {
   const r = 7;
   const c = 2 * Math.PI * r;
   return (
-    <svg className="ca-ctx-ring" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-      <circle className="track" cx="9" cy="9" r={r} fill="none" strokeWidth="2.4" />
-      {neutral && <circle className="dot" cx="9" cy="9" r="2.2" />}
-      {pct > 0 && <circle className="fill" cx="9" cy="9" r={r} fill="none" strokeWidth="2.4" strokeDasharray={`${((c * pct) / 100).toFixed(1)} ${c.toFixed(1)}`} transform="rotate(-90 9 9)" strokeLinecap="round" />}
+    <svg className={s.caCtxRing} width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+      <circle className={s.track} cx="9" cy="9" r={r} fill="none" strokeWidth="2.4" />
+      {neutral && <circle className={s.dot} cx="9" cy="9" r="2.2" />}
+      {pct > 0 && <circle className={s.fill} cx="9" cy="9" r={r} fill="none" strokeWidth="2.4" strokeDasharray={`${((c * pct) / 100).toFixed(1)} ${c.toFixed(1)}`} transform="rotate(-90 9 9)" strokeLinecap="round" />}
     </svg>
   );
 }

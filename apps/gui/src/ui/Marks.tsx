@@ -49,6 +49,7 @@ import { vendorName, vendorOf } from "../lib/brands";
 import { modelFamily } from "../lib/modelFamily";
 import { prettyModel } from "../lib/models";
 import { MODEL_ICONS, VENDOR_ICONS, type BrandIcon } from "./modelIcons";
+import s from "./Marks.module.css";
 
 const ICONS = {
   plus: Plus,
@@ -120,7 +121,7 @@ function BrandImage({ icon, size, className = "" }: { icon: BrandIcon; size: num
   if (icon.mono) {
     const mask = `url("${icon.src}")`;
     const maskStyle: CSSProperties = { width: size, height: size, maskImage: mask, WebkitMaskImage: mask };
-    return <span className={`brand-mono ${className}`} style={maskStyle} aria-hidden="true" />;
+    return <span className={`${s.brandMono} ${className}`.trim()} style={maskStyle} aria-hidden="true" />;
   }
   return <img className={className} src={icon.src} width={size} height={size} alt="" aria-hidden="true" draggable={false} />;
 }
@@ -142,7 +143,7 @@ export function ModelMark({ plugin, model, size = 13 }: { plugin: string; model?
   const family = modelFamily(plugin, model);
   const icon = family && MODEL_ICONS[family.key];
   return (
-    <span className="model-mark" title={[family?.name ?? vendorName(plugin), model].filter(Boolean).join(" · ")}>
+    <span className={s.modelMark} title={[family?.name ?? vendorName(plugin), model].filter(Boolean).join(" · ")}>
       {icon ? <BrandImage icon={icon} size={size} /> : <VendorMark plugin={plugin} size={size} />}
     </span>
   );

@@ -1,5 +1,5 @@
 /* Inline multi-format media & document cards (audio, video, PDF, text, files) */
-:global(.media-card) {
+.mediaCard {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -11,13 +11,13 @@
   background: var(--surface);
   color: var(--text);
 }
-:global(.media-head) {
+.mediaHead {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
   min-width: 0;
 }
-:global(.media-icon) {
+.mediaIcon {
   flex-shrink: 0;
   width: 30px;
   height: 30px;
@@ -32,82 +32,82 @@
   color: var(--accent);
   border: 1px solid var(--border);
 }
-:global(.media-icon.pdf) { color: var(--danger); }
-:global(.media-icon.video) { color: var(--color-file-video); }
-:global(.media-icon.audio) { color: var(--accent); }
-:global(.media-icon.text) { color: var(--ok); }
-:global(.media-icon.file) { color: var(--muted); }
-:global(.media-meta) {
+.mediaIcon.pdf { color: var(--danger); }
+.mediaIcon.video { color: var(--color-file-video); }
+.mediaIcon.audio { color: var(--accent); }
+.mediaIcon.text { color: var(--ok); }
+.mediaIcon.file { color: var(--muted); }
+.mediaMeta {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
 }
-:global(.media-title) {
+.mediaTitle {
   font-size: var(--text-sm);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:global(.media-sub) {
+.mediaSub {
   font-size: var(--text-2xs);
   color: var(--muted);
 }
-:global(.media-actions) {
+.mediaActions {
   display: flex;
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
 }
-:global(.media-audio-el) {
+.mediaAudioEl {
   width: 100%;
   height: 36px;
   border-radius: 6px;
 }
-:global(.media-video-el) {
+.mediaVideoEl {
   width: 100%;
   max-height: 360px;
   border-radius: 8px;
   background: var(--color-media-bg);
 }
-:global(.media-status) {
+.mediaStatus {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-xs);
   color: var(--muted);
 }
-:global(.media-bar) {
+.mediaBar {
   flex: 1;
   height: 5px;
   border-radius: 999px;
   background: var(--border);
   overflow: hidden;
 }
-:global(.media-bar > span) {
+.mediaBar > span {
   display: block;
   height: 100%;
   background: var(--accent);
   transition: width 120ms ease;
 }
-:global(.media-error) {
+.mediaError {
   font-size: var(--text-xs);
   color: var(--danger);
 }
-:global(.media-text-body) {
+.mediaTextBody {
   border-top: 1px solid var(--border);
   padding-top: var(--space-2);
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
 }
-:global(.media-text-tools) {
+.mediaTextTools {
   display: flex;
   justify-content: flex-end;
 }
-:global(.media-text-pre) {
+.mediaTextPre {
   margin: 0;
   padding: var(--space-2-5);
   max-height: 320px;
@@ -121,7 +121,7 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
-:global(.media-modal) {
+.mediaModal {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
@@ -131,7 +131,7 @@
   justify-content: center;
   padding: var(--space-5);
 }
-:global(.media-modal-sheet) {
+.mediaModalSheet {
   width: min(980px, 94vw);
   height: min(86dvh, 860px);
   background: var(--surface);
@@ -142,7 +142,7 @@
   flex-direction: column;
   box-shadow: 0 24px 64px var(--overlay-soft);
 }
-:global(.media-modal-bar) {
+.mediaModalBar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -151,14 +151,14 @@
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
-:global(.media-modal-title) {
+.mediaModalTitle {
   font-size: var(--text-sm);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:global(.media-pdf-frame) {
+.mediaPdfFrame {
   flex: 1;
   width: 100%;
   border: 0;
@@ -169,4 +169,3 @@
   to { transform: rotate(360deg); }
 }
 :global(.spin) { animation: spin 1s linear infinite; }
-

@@ -7,6 +7,7 @@ import { entranceWords, linkDetails } from "../../lib/link";
 import { PairingQr } from "../../ui/PairingQr";
 import { CopyButton, ErrorBox, Field, InfoTip } from "../../ui";
 import { inviteExpiryState, toneChipClass } from "./model";
+import s from "./Connection.module.css";
 
 export type HostGuideViewProps = {
   heading: string;
@@ -84,9 +85,9 @@ export function HostGuideView({
       </div>
       <ErrorBox error={error} />
       <div className="setting-card">
-        <ol className="guide-steps host-steps">
+        <ol className={`guide-steps ${s.hostSteps}`}>
           <li className={status?.state === "online" ? "done" : "now"}>
-            <div className="setting-line guide-line">
+            <div className={`setting-line ${s.guideLine}`}>
               <div>
                 <div className="guide-step-title">
                   开启内置打洞{" "}
@@ -99,7 +100,7 @@ export function HostGuideView({
                   <div className="setting-hint danger">{words.detail}</div>
                 )}
               </div>
-              <div className="row guide-actions">
+              <div className={`row ${s.guideActions}`}>
                 {!on ? (
                   <button className="primary" type="button" data-action="link-on" disabled={busy || !status} onClick={onTurnOn}>
                     开启
@@ -116,10 +117,10 @@ export function HostGuideView({
                 )}
               </div>
             </div>
-            <details className="link-details" open={details} onToggle={(e) => onDetailsChange(e.currentTarget.open)}>
+            <details className={s.linkDetails} open={details} onToggle={(e) => onDetailsChange(e.currentTarget.open)}>
               <summary>详情</summary>
               {detailRows.length > 0 && (
-                <dl className="link-detail-rows">
+                <dl className={s.linkDetailRows}>
                   {detailRows.map((row) => (
                     <div key={row.label} title={row.title}>
                       <dt>{row.label}</dt>
@@ -148,7 +149,7 @@ export function HostGuideView({
             </details>
           </li>
           <li className={!running ? "" : invite && !expired ? "done" : "now"}>
-            <div className="setting-line guide-line">
+            <div className={`setting-line ${s.guideLine}`}>
               <div>
                 <div className="guide-step-title">
                   生成配对码
@@ -158,7 +159,7 @@ export function HostGuideView({
                   <div className="setting-hint">中继连接中，仅限局域网。</div>
                 )}
               </div>
-              <div className="row guide-actions">
+              <div className={`row ${s.guideActions}`}>
                 <div className="segmented small" role="group" aria-label="配对设备权限">
                   <button
                     type="button"
@@ -203,7 +204,7 @@ export function HostGuideView({
               <div className="pairing-invite-layout">
                 <PairingQr code={invite.code} />
                 <div className="pairing-invite-body">
-                  <div className={`code-box ${showCode ? "open" : ""}`} data-role="invite">
+                  <div className={`${s.codeBox} ${showCode ? s.open : ""}`} data-role="invite">
                     {showCode ? (
                       <textarea
                         className="mono code-input"
@@ -214,11 +215,11 @@ export function HostGuideView({
                         aria-label="配对码"
                       />
                     ) : (
-                      <code className="mono code-line" title={invite.code} aria-label="配对码">
+                      <code className={`mono ${s.codeLine}`} title={invite.code} aria-label="配对码">
                         {invite.code}
                       </code>
                     )}
-                    <CopyButton className="copy" text={invite.code} label="复制" title="复制配对码" />
+                    <CopyButton className={s.copy} text={invite.code} label="复制" title="复制配对码" />
                     <button type="button" className="ghost small" data-action="code-toggle" onClick={() => setShowCode((v) => !v)}>
                       {showCode ? "收起" : "显示全部"}
                     </button>

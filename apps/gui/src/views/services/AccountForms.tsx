@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { api, errorText } from "../../api";
+import { errorText } from "../../lib/apiClient";
+import { createServiceAccount, loginServiceAccount } from "../../state/servicesActions";
 import { parseModelList, RELAY_VENDORS } from "../../lib/accounts";
 import { vendorName } from "../../lib/brands";
 import { ErrorBox, Field } from "../../ui";
@@ -107,7 +108,7 @@ export function AddAccount({
     setBusy(true);
     setError(undefined);
     try {
-      const account = await api.createAccount({
+      const account = await createServiceAccount({
         id: suggestAccountId(relay ? `${provider}-relay` : provider, label, existingIds),
         provider,
         label: label.trim() || null,
@@ -116,7 +117,7 @@ export function AddAccount({
       });
       // A fresh login home starts logged out: open the login right away.
       if (!relay) {
-        const started = await api.login(account.id);
+        const started = await loginServiceAccount(account.id);
         if (started.url) window.open(started.url, "_blank");
       }
       onDone();

@@ -119,10 +119,10 @@ export function PairingGate({
   }
 
   return (
-    <div className="pairing-gate">
-      <div className="pairing-gate-inner">
+    <div className={styles.pairingGate}>
+      <div className={styles.pairingGateInner}>
         {adding ? (
-          <div className="pairing-card-head">
+          <div className={styles.pairingCardHead}>
             <span>添加新主机</span>
             {onCancel && (
               <button type="button" className="ghost small" disabled={busy} onClick={onCancel}>
@@ -133,13 +133,13 @@ export function PairingGate({
           </div>
         ) : (
           <>
-            <div className="pairing-hero">
-              <img src="./icon-192.png" alt="CrossAgents" className="pairing-hero-icon" />
-              <div className="pairing-hero-title-row">
+            <div className={styles.pairingHero}>
+              <img src="./icon-192.png" alt="CrossAgents" className={styles.pairingHeroIcon} />
+              <div className={styles.pairingHeroTitleRow}>
                 <BrandMark size={20} />
                 <h1>CrossAgents</h1>
               </div>
-              <p className="pairing-hero-sub">远程控制你的多机 Agent 团队</p>
+              <p className={styles.pairingHeroSub}>远程控制你的多机 Agent 团队</p>
             </div>
 
             <UpdateBanner />
@@ -147,7 +147,7 @@ export function PairingGate({
         )}
 
         {revokedNotice && (
-          <div className="chip danger pairing-preview-chip" role="alert">
+          <div className={`chip danger ${styles.pairingPreviewChip}`} role="alert">
             <AlertTriangle size={15} />
             <span>{revokedNotice}</span>
             {onDismissRevokedNotice && (
@@ -159,7 +159,7 @@ export function PairingGate({
         )}
 
         {needsHomeScreen && (
-          <div className="pairing-ios-tip">
+          <div className={styles.pairingIosTip}>
             <Share size={17} className={styles.iosTipIcon} />
             <div>
               <strong>建议先「添加到主屏幕」再配对</strong>
@@ -168,7 +168,7 @@ export function PairingGate({
           </div>
         )}
 
-        <div className="segmented pairing-mode-tabs" role="tablist">
+        <div className={`segmented ${styles.pairingModeTabs}`} role="tablist">
           <button type="button" className={mode === "iroh" ? "active" : ""} onClick={() => setMode("iroh")}>
             扫码 / 配对码（推荐）
           </button>
@@ -179,21 +179,21 @@ export function PairingGate({
 
         {mode === "iroh" ? (
           <>
-            <div className="setting-card pairing-card">
-              <div className="pairing-card-head">
+            <div className={`setting-card ${styles.pairingCard}`}>
+              <div className={styles.pairingCardHead}>
                 <span className="title-with-tip">
                   扫码配对
                   <InfoTip text="在主机打开「设置 → 设备 → 共享当前主机」生成配对二维码；无界面主机运行 crossagents link invite。" />
                 </span>
               </div>
-              <button type="button" className="primary pairing-main-btn" disabled={busy} onClick={() => setScanning(true)}>
+              <button type="button" className={`primary ${styles.pairingMainBtn}`} disabled={busy} onClick={() => setScanning(true)}>
                 <QrCode size={18} />
                 扫描配对二维码
               </button>
             </div>
 
-            <div className="setting-card pairing-card">
-              <div className="pairing-card-head">
+            <div className={`setting-card ${styles.pairingCard}`}>
+              <div className={styles.pairingCardHead}>
                 <span>或粘贴一次性配对码</span>
                 <button
                   type="button"
@@ -229,7 +229,7 @@ export function PairingGate({
               />
 
               {preview && (
-                <div className={`chip ${preview.ok && !expired ? "ok" : "danger"} pairing-preview-chip`}>
+                <div className={`chip ${preview.ok && !expired ? "ok" : "danger"} ${styles.pairingPreviewChip}`}>
                   <ShieldCheck size={14} className={styles.previewIcon} />
                   <span>
                     {preview.ok
@@ -249,13 +249,13 @@ export function PairingGate({
 
               {error && <div className="error">{error}</div>}
 
-              <button type="button" className="primary pairing-main-btn" disabled={!canPairIroh} onClick={() => void pairByCode()}>
+              <button type="button" className={`primary ${styles.pairingMainBtn}`} disabled={!canPairIroh} onClick={() => void pairByCode()}>
                 {busy ? "正在建立加密配对…" : "配对并连接"}
               </button>
 
               <button
                 type="button"
-                className="ghost pairing-main-btn"
+                className={`ghost ${styles.pairingMainBtn}`}
                 disabled={diagBusy}
                 onClick={async () => {
                   setDiagBusy(true);
@@ -286,8 +286,8 @@ export function PairingGate({
             </div>
           </>
         ) : (
-          <div className="setting-card pairing-card">
-            <div className="pairing-card-head">
+          <div className={`setting-card ${styles.pairingCard}`}>
+            <div className={styles.pairingCardHead}>
               <span className="title-with-tip">
                 HTTPS 直连配置
                 <InfoTip text="适用于已配置反代 HTTPS 域名或开放端口 HTTPS 直连的场景。" />
@@ -315,7 +315,7 @@ export function PairingGate({
               />
             </label>
             {error && <div className="error">{error}</div>}
-            <button type="button" className="primary pairing-main-btn" disabled={busy} onClick={() => void pairDirect()}>
+            <button type="button" className={`primary ${styles.pairingMainBtn}`} disabled={busy} onClick={() => void pairDirect()}>
               <Globe size={16} />
               {busy ? "正在连接…" : "连接主机"}
             </button>

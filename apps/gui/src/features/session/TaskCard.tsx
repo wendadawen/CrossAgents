@@ -1,33 +1,21 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
-import { runHash } from "../../lib/routes";
+import { useClockTick } from "../../lib/clock";
 import { taskOwner } from "../../lib/runTasks";
 import { taskState } from "../../lib/taskState";
-import { displayName, sessionHref } from "../../lib/text";
+import { displayName } from "../../lib/text";
 import { when as ago } from "../../lib/time";
-import { openTaskTurn, useTaskTranscript } from "../../lib/useTaskTranscript";
 import { duration } from "../../lib/workLive";
 import { useActivity } from "../../state/activity";
 import { Avatar } from "../../ui/Avatar";
-import { FileScopeProvider, Prose } from "../../ui/Prose";
 import { StateWord } from "../../ui/StateWord";
-import { TaskChanges } from "../../ui/TaskChanges";
+import { TaskCardBody } from "./TaskCardBody";
 
 /** Running time while it moves, else when it last changed. */
 function taskTime(task: Task, live: boolean, now: number): string {
   return live ? duration(now - new Date(task.updated_at).getTime()) : ago(task.updated_at);
-}
-
-function useNow(active: boolean, every = 1000): number {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), every);
-    return () => clearInterval(timer);
-  }, [active, every]);
-  return now;
 }
 
 /**
@@ -39,7 +27,7 @@ export function TaskCard({ task, run, agents, siblings, open: initial = false }:
   const state = taskState(task, siblings);
   const owner = taskOwner(task, run, agents);
   const doing = useActivity(task.assignee ?? "");
-  const now = useNow(state.live);
+  const now = useClockTick(state.live);
   const line = (state.live && doing) || task.progress || task.title;
 
   return (
@@ -56,84 +44,7 @@ export function TaskCard({ task, run, agents, siblings, open: initial = false }:
           {open ? "▾" : "▸"}
         </span>
       </button>
-      {open && <TaskBody task={task} run={run} owner={owner} agents={agents} />}
+      {open && <TaskCardBody task={task} run={run} owner={owner} agents={agents} />}
     </div>
-  );
-}
-
-function TaskBody({ task, run, owner, agents }: { task: Task; run: Run; owner?: Agent; agents: Agent[] }) {
-  const report = task.report;
-  const failedChecks = report.checks.filter((c) => !c.passed);
-  const reviewer = task.reviewer ? agents.find((a) => a.id === task.reviewer) : undefined;
-  const workerTranscript = useTaskTranscript(task.assignee ?? undefined);
-  return (
-    <FileScopeProvider value={task.worktree ? { kind: "task", run: run.id, task: task.id } : { kind: "run", run: run.id }}>
-      <div className="tc-body">
-        <TcSection title="要做什么">
-          <div className="tc-goal">
-            <Prose text={task.spec.goal} />
-          </div>
-        </TcSection>
-        {report.question && (
-          <TcSection title="提问" tone="warn">
-            <Prose text={report.question} />
-          </TcSection>
-        )}
-        {report.failure && (
-          <TcSection title={task.status === "stalled" ? "做不下去的原因" : "失败原因"} tone="danger">
-            <div className="pre small">{report.failure}</div>
-          </TcSection>
-        )}
-        {report.review && (
-          <TcSection title={reviewer ? `${displayName(reviewer)} 的审查意见` : "审查意见"}>
-            <Prose text={report.review} />
-          </TcSection>
-        )}
-        {report.summary && (
-          <TcSection title="总结">
-            <Prose text={report.summary} />
-          </TcSection>
-        )}
-        <TaskChanges
-          task={task}
-          agents={agents}
-          entries={workerTranscript.data?.entries}
-          onOpenTurn={openTaskTurn}
-          title={(children) => <TcSection title="改动">{children}</TcSection>}
-        />
-        {report.checks.length > 0 && (
-          <TcSection title="验收">
-            {failedChecks.length ? (
-              failedChecks.map((c, i) => (
-                <details key={i} className="check-result" open={i === 0}>
-                  <summary>
-                    <span className="fail">✕</span> <code>{c.command}</code> <span className="muted small">exit {c.exit_code ?? "—"}</span>
-                  </summary>
-                  <pre>{c.output || "（无输出）"}</pre>
-                </details>
-              ))
-            ) : (
-              <span className="small">
-                <span className="pass">✓</span> {report.checks.length} 条验收命令都通过了
-              </span>
-            )}
-          </TcSection>
-        )}
-        <div className="tc-actions">
-          {owner && <a href={sessionHref(owner)}>打开 {displayName(owner)}</a>}
-          <a href={runHash(run, task.id)}>任务详情</a>
-          {task.attempts > 1 && <span className="muted">第 {task.attempts} 次尝试</span>}
-        </div>
-      </div>
-    </FileScopeProvider>
-  );
-}
-
-function TcSection({ title, tone, children }: { title: string; tone?: "warn" | "danger"; children: ReactNode }) {
-  return (
-    <section className={`tc-section ${tone ?? ""}`}>
-      <h4>{title}</h4>
-      {children}
-    </section>
   );
 }

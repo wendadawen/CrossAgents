@@ -4,6 +4,8 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { Task } from "@bindings/Task";
 import { runState } from "./taskState.ts";
 
+export const CHATS = "__chats";
+
 export const homeOf = (agent: Agent) => agent.home || agent.cwd;
 export const wsKey = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 export const wsName = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() || path;

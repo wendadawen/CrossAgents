@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen, Search, X } from "lucide-react";
 import { baseOf, changeMark, dirOf, type ChangeMark } from "../../lib/files";
+import fs from "./Files.module.css";
 import { rootLabel, type DirState } from "./model";
 
 export const EMPTY_MARKS: ChangeMark = { files: new Map(), dirs: new Set() };
@@ -44,13 +45,13 @@ export function FilesTree({
 }) {
   const filtered = !!query.trim();
   return (
-    <div className="fp-tree-pane">
-      <div className="fv-tree-head">
-        <span className="fp-root" title={root}>
+    <div className={fs.fpTreePane}>
+      <div className={fs.fvTreeHead}>
+        <span className={fs.fpRoot} title={root}>
           {rootLabel(root)}
         </span>
         <span className="spacer" />
-        <div className="fv-ignored" title="显示被 .gitignore 忽略的文件">
+        <div className={fs.fvIgnored} title="显示被 .gitignore 忽略的文件">
           <span>忽略的文件</span>
           <button
             className={`toggle ${showAll ? "on" : ""}`}
@@ -65,7 +66,7 @@ export function FilesTree({
         {refresh}
         {collapseButton}
       </div>
-      <div className="fp-filter">
+      <div className={fs.fpFilter}>
         <Search size={13} />
         <input
           value={query}
@@ -80,7 +81,7 @@ export function FilesTree({
           </button>
         )}
       </div>
-      <div className="fv-tree-scroll">
+      <div className={fs.fvTreeScroll}>
         {filtered ? (
           <SearchResults
             paths={results ?? []}
@@ -125,9 +126,9 @@ function SearchResults({
   marks: ChangeMark;
   onPick: (path: string) => void;
 }) {
-  if (searching && !paths.length) return <div className="fv-tree-note">搜索中…</div>;
-  if (error) return <div className="fv-tree-note err">{error}</div>;
-  if (!paths.length) return <div className="fv-tree-note">没有匹配的文件。</div>;
+  if (searching && !paths.length) return <div className={fs.fvTreeNote}>搜索中…</div>;
+  if (error) return <div className={`${fs.fvTreeNote} ${fs.err}`}>{error}</div>;
+  if (!paths.length) return <div className={fs.fvTreeNote}>没有匹配的文件。</div>;
   return (
     <>
       {paths.map((path) => {
@@ -136,23 +137,23 @@ function SearchResults({
         return (
           <button
             key={path}
-            className={`fv-node search-hit ${selected === path ? "sel" : ""}`}
+            className={`fv-node ${fs.searchHit} ${selected === path ? "sel" : ""}`}
             onClick={() => onPick(path)}
             title={path}
           >
             <span className="chev" />
             <File size={14} className="ico" />
-            <span className="fp-hit-dir">{dir ? `${dir}/` : ""}</span>
+            <span className={fs.fpHitDir}>{dir ? `${dir}/` : ""}</span>
             <span className={`name ${change ? `changed ${change}` : ""}`}>{baseOf(path)}</span>
             {change && (
-              <span className={`fv-badge ${change}`} title={change}>
+              <span className={`${fs.fvBadge} ${fs[change] ?? ""}`} title={change}>
                 {changeMark(change)}
               </span>
             )}
           </button>
         );
       })}
-      {truncated && <div className="fv-tree-note">结果太多，只显示前 200 个。</div>}
+      {truncated && <div className={fs.fvTreeNote}>结果太多，只显示前 200 个。</div>}
     </>
   );
 }
@@ -172,21 +173,21 @@ export function TreeLevel(props: {
   const pad: CSSProperties = { paddingLeft: 8 + depth * 14 };
   if (!entries || entries === "loading") {
     return (
-      <div className="fv-tree-note" style={pad}>
+      <div className={fs.fvTreeNote} style={pad}>
         加载中…
       </div>
     );
   }
   if ("error" in entries) {
     return (
-      <div className="fv-tree-note err" style={pad}>
+      <div className={`${fs.fvTreeNote} ${fs.err}`} style={pad}>
         {entries.error}
       </div>
     );
   }
   if (entries.length === 0 && depth > 0) {
     return (
-      <div className="fv-tree-note" style={pad}>
+      <div className={fs.fvTreeNote} style={pad}>
         （空）
       </div>
     );
@@ -216,10 +217,10 @@ export function TreeLevel(props: {
               )}
               <span className={`name ${change ? `changed ${change}` : ""}`}>{e.name}</span>
               {changedDir && (
-                <span className="fv-dot" title="这个文件夹里有未提交的改动" aria-label="这个文件夹里有未提交的改动" />
+                <span className={fs.fvDot} title="这个文件夹里有未提交的改动" aria-label="这个文件夹里有未提交的改动" />
               )}
               {change && (
-                <span className={`fv-badge ${change}`} title={change}>
+                <span className={`${fs.fvBadge} ${fs[change] ?? ""}`} title={change}>
                   {changeMark(change)}
                 </span>
               )}

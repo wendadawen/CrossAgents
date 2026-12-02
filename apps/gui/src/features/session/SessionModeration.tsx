@@ -8,7 +8,7 @@ import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { Icon } from "../../ui";
 import { useCompact } from "./useCompact";
 import { homeOf, isChat, wsKey } from "../../lib/projectView";
-import "./SessionModeration.module.css";
+import s from "./SessionModeration.module.css";
 
 /** Where 新开会话 goes: the same entry the sidebar's 新会话 uses, in this session's workspace. */
 const newChatWorkspace = (agent: Agent) => (isChat(agent) ? "" : wsKey(homeOf(agent)));
@@ -28,8 +28,8 @@ export function SessionModeration({ agent, turn, onCarryOn, onNewChat }: { agent
   };
 
   return (
-    <div className="moderation-bar" role="alert">
-      <div className="moderation-head">
+    <div className={s.bar} role="alert">
+      <div className={s.head}>
         <Icon name="info" size={15} />
         <strong>上下文已被污染</strong>
         <span className="spacer" />
@@ -40,7 +40,7 @@ export function SessionModeration({ agent, turn, onCarryOn, onNewChat }: { agent
       <p>
         当前请求被网关的内容审查拦截：审查范围为整段上下文，而非最后一条消息。触发内容仍在历史中，原样重试仍会消耗 token。
       </p>
-      <div className="moderation-actions">
+      <div className={s.actions}>
         <a className="button small" href="#/new" onClick={() => onNewChat?.(newChatWorkspace(agent))}>
           新开会话
         </a>
@@ -55,10 +55,10 @@ export function SessionModeration({ agent, turn, onCarryOn, onNewChat }: { agent
         <button className="ghost small" onClick={carryOn} title="只是提醒：收起后可以在下面照常发送">
           仍要发送
         </button>
-        {compact.blocked && <span className="moderation-why">{compact.blocked}</span>}
+        {compact.blocked && <span className={s.why}>{compact.blocked}</span>}
       </div>
       {compact.error && (
-        <p className="moderation-error" role="alert">
+        <p className={s.error} role="alert">
           {compact.error}
         </p>
       )}

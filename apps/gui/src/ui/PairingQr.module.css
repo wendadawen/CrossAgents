@@ -1,14 +1,14 @@
 :global(.pairing-invite-layout) { display: flex; gap: var(--space-4); align-items: flex-start; flex-wrap: wrap; margin-top: var(--space-1); }
 :global(.pairing-invite-body) { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-:global(.pairing-qr-card) {
+.card {
   flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
   padding: var(--space-3); border-radius: calc(var(--radius) + 2px);
   background: var(--qr-card-bg); border: 1px solid var(--border-strong);
   box-shadow: var(--qr-card-shadow);
 }
-:global(.pairing-qr-img) { display: block; border-radius: 4px; image-rendering: pixelated; }
-:global(.pairing-qr-placeholder) {
+.img { display: block; border-radius: 4px; image-rendering: pixelated; }
+.placeholder {
   display: grid; place-items: center; font-size: var(--text-xs); color: var(--qr-placeholder-fg);
   background: var(--qr-placeholder-bg); border-radius: 4px;
 }
-:global(.pairing-qr-caption) { font-size: var(--text-xs); font-weight: 500; color: var(--qr-caption-fg); }
+.caption { font-size: var(--text-xs); font-weight: 500; color: var(--qr-caption-fg); }

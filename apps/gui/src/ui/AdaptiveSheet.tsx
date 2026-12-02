@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useBackHandler } from "../lib/useBackHandler";
 import { usePlatform } from "../platform";
-import "./AdaptiveSheet.module.css";
+import s from "./AdaptiveSheet.module.css";
 
 const SHEET_EXIT_MS = 190;
 
@@ -68,7 +68,7 @@ export function AdaptiveSheet({
 
   return createPortal(
     <div
-      className={`ca-sheet-backdrop ${closing ? "closing" : ""}`.trim()}
+      className={`${s.backdrop} ca-sheet-backdrop ${closing ? s.closing : ""}`.trim()}
       data-narrow={narrow ? "true" : undefined}
       role="dialog"
       aria-modal="true"
@@ -77,10 +77,10 @@ export function AdaptiveSheet({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`ca-sheet ${closing ? "closing" : ""} ${className}`.trim()}>
-        <div className="ca-sheet-grabber" aria-hidden="true" />
-        <div className="ca-sheet-head">
-          <div id={headingId} className="ca-sheet-title">
+      <div className={`${s.sheet} ca-sheet ${closing ? s.closing : ""} ${className}`.trim()}>
+        <div className={s.grabber} aria-hidden="true" />
+        <div className={s.head}>
+          <div id={headingId} className={s.title}>
             {title}
           </div>
           <button
@@ -92,8 +92,8 @@ export function AdaptiveSheet({
             <X size={16} />
           </button>
         </div>
-        <div className="ca-sheet-body">{children}</div>
-        {footer && <div className="ca-sheet-foot">{footer}</div>}
+        <div className={s.body}>{children}</div>
+        {footer && <div className={s.foot}>{footer}</div>}
       </div>
     </div>,
     document.body,

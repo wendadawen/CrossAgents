@@ -320,7 +320,7 @@ test("session/rail UX guards: stop in MoreMenu, subtracted rail, merged team per
   assert.equal(existsSync(join(here, "SingleSessionInspector.tsx")), false);
   assert.equal(existsSync(join(here, "ProfileDialog.tsx")), false);
   assert.equal(ctx.includes("menu pop ctx-menu"), false);
-  assert.equal(ctx.includes("menu ctx-menu"), true);
+  assert.equal(ctx.includes("menu ${s.ctxMenu}"), true);
   assert.equal(ctx.includes("<Ring pct={0} neutral />"), true);
 });
 

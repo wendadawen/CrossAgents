@@ -3,7 +3,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
-import "./PairingQr.module.css";
+import s from "./PairingQr.module.css";
 
 export function PairingQr({ code, size = 168 }: { code: string; size?: number }) {
   const [dataUrl, setDataUrl] = useState<string>();
@@ -42,21 +42,21 @@ export function PairingQr({ code, size = 168 }: { code: string; size?: number })
   if (failed) return null;
 
   return (
-    <div className="pairing-qr-card" data-role="invite-qr">
+    <div className={s.card} data-role="invite-qr">
       {dataUrl ? (
         <img
-          className="pairing-qr-img"
+          className={s.img}
           src={dataUrl}
           width={size}
           height={size}
           alt="CrossAgents 配对二维码"
         />
       ) : (
-        <div ref={placeholderRef} className="pairing-qr-placeholder">
+        <div ref={placeholderRef} className={s.placeholder}>
           生成二维码…
         </div>
       )}
-      <div className="pairing-qr-caption">手机扫码一键配对</div>
+      <div className={s.caption}>手机扫码一键配对</div>
     </div>
   );
 }

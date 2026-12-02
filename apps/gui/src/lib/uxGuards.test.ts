@@ -193,7 +193,7 @@ test("Settings consolidates to 4 crisp pages with zero legacy aliases, no Device
   assert.equal(existsSync(join(srcDir, "strips.tsx")), false);
 
   assert.equal(devicesTsx.includes("renameDeviceById"), false);
-  assert.equal(devicesTsx.includes("setHubName"), true);
+  assert.equal((devicesTsx + readGui("views/useDevicesData.ts")).includes("setHubName"), true);
   assert.equal(apiTs.includes("renameSelfDevice"), true);
   assert.equal(apiTs.includes("updateProfile"), false);
 
@@ -237,11 +237,14 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   assert.equal(servicesTsx.includes("key={activeVendor}"), false);
   assert.equal(vendorModelsTsx.includes("model-account-pills"), true);
 
+  const servicesActionsSrc = readGui("state/servicesActions.ts");
   assert.ok(serviceCardSrc.includes("export function ServiceAccountCard("));
   assert.equal(serviceCardSrc.includes("<TokenUsage"), false);
   assert.equal(serviceCardSrc.includes("实时"), false);
-  assert.equal(serviceCardSrc.includes("api.updateAccount"), true);
-  assert.equal(serviceCardSrc.includes("api.selfCheckAccount"), true);
+  assert.equal(serviceCardSrc.includes("updateServiceAccount"), true);
+  assert.equal(serviceCardSrc.includes("selfCheckServiceAccount"), true);
+  assert.equal(servicesActionsSrc.includes("api.updateAccount"), true);
+  assert.equal(servicesActionsSrc.includes("api.selfCheckAccount"), true);
 
   assert.equal(networkTsx.includes("仅添加到列表"), true);
   assert.equal(networkTsx.includes("保存并设为默认"), true);
@@ -460,4 +463,17 @@ test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and
   assert.equal(homeSubmitTs.includes("api.deleteAgent"), true);
 
   assert.equal(existsSync(join(srcDir, "views/useRailResize.ts")), false);
+});
+
+test("Round 4 UX/domain guards: ban window.confirm, Run.in_place, and unguarded autoFocus", () => {
+  for (const f of walkFiles(srcDir)) {
+    if (!/\.(ts|tsx)$/.test(f) || /\.test\.tsx?$/.test(f)) continue;
+    const text = readFileSync(f, "utf8");
+    assert.equal(/\bwindow\.confirm\s*\(/.test(text), false, `${f} must not call blocking window.confirm()`);
+    assert.equal(/\.in_place\b/.test(text), false, `${f} must not read deprecated Run.in_place (use lib/runMode.ts)`);
+    if (f.endsWith(".tsx")) {
+      assert.equal(/<[a-zA-Z][^>]*\bautoFocus(?!\s*=)/.test(text), false, `${f} must guard autoFocus against touch input`);
+      assert.equal(/\bautoFocus=\{true\}/.test(text), false, `${f} must not hardcode autoFocus={true}`);
+    }
+  }
 });

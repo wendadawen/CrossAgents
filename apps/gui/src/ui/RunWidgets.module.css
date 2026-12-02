@@ -237,3 +237,4 @@
 .deleteBranchRow { gap: var(--space-2); }
 .deleteFilesList { margin: var(--space-1) 0 0; padding-left: var(--space-4); }
 .deleteActions { justify-content: flex-end; }
+:global(.rw-truncated) { margin-left: var(--space-1-5); }

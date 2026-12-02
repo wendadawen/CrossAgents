@@ -10,7 +10,7 @@ import { usePlatform } from "../platform";
 import { AdaptiveSheet } from "./AdaptiveSheet";
 import { ErrorBox } from "./Badges";
 import { OsIcon } from "./OsIcon";
-import "./RemoteDirPicker.module.css";
+import s from "./RemoteDirPicker.module.css";
 
 function normalizeOs(os?: string | null): "macos" | "linux" | "windows" | undefined {
   const v = os?.trim().toLowerCase();
@@ -108,7 +108,7 @@ export function RemoteDirPicker({
     <AdaptiveSheet
       open
       onClose={onClose}
-      className="dir-picker"
+      className={s.dirPicker}
       title={
         <>
           <OsIcon os={resolvedOs} size={15} />
@@ -117,7 +117,7 @@ export function RemoteDirPicker({
       }
       footer={
         <>
-          <span className="dir-picker-current mono" title={data?.path || pathInput}>
+          <span className={`${s.dirPickerCurrent} mono`} title={data?.path || pathInput}>
             {data?.path || "请选择目录"}
           </span>
           <div className="row">
@@ -136,10 +136,10 @@ export function RemoteDirPicker({
         </>
       }
     >
-      <div className="ca-dir-crumbs" aria-label="当前路径导航">
+      <div className={`${s.caDirCrumbs} ca-dir-crumbs`} aria-label="当前路径导航">
         <button
           type="button"
-          className="ca-dir-crumb"
+          className={s.caDirCrumb}
           onClick={() => load("")}
           disabled={loading}
           title="回到主目录"
@@ -150,7 +150,7 @@ export function RemoteDirPicker({
         {data?.parent && (
           <button
             type="button"
-            className="ca-dir-crumb"
+            className={s.caDirCrumb}
             onClick={() => load(data.parent!)}
             disabled={loading}
             title="上一级目录"
@@ -163,7 +163,7 @@ export function RemoteDirPicker({
           <button
             key={c.path}
             type="button"
-            className={`ca-dir-crumb mono ${idx === crumbs.length - 1 ? "active" : ""}`}
+            className={`${s.caDirCrumb} mono ${idx === crumbs.length - 1 ? s.active : ""}`}
             onClick={() => load(c.path)}
             disabled={loading}
           >
@@ -173,7 +173,7 @@ export function RemoteDirPicker({
       </div>
 
       {editingPath ? (
-        <form className="ca-dir-toolbar" onSubmit={jump}>
+        <form className={s.caDirToolbar} onSubmit={jump}>
           <input
             className="mono"
             value={pathInput}
@@ -190,7 +190,7 @@ export function RemoteDirPicker({
           </button>
         </form>
       ) : (
-        <div className="ca-dir-toolbar">
+        <div className={s.caDirToolbar}>
           <input
             type="search"
             value={filter}
@@ -221,16 +221,16 @@ export function RemoteDirPicker({
       )}
 
       {error && (
-        <div className="dir-picker-err">
+        <div className={s.dirPickerErr}>
           <ErrorBox error={error} />
         </div>
       )}
 
-      <div className="dir-picker-list" role="listbox" aria-label="子目录列表">
+      <div className={s.dirPickerList} role="listbox" aria-label="子目录列表">
         {loading && !data ? (
-          <div className="dir-picker-empty">正在读取 {label} 的目录…</div>
+          <div className={s.dirPickerEmpty}>正在读取 {label} 的目录…</div>
         ) : visibleDirs.length === 0 ? (
-          <div className="dir-picker-empty">
+          <div className={s.dirPickerEmpty}>
             {filter.trim() ? "没有匹配的文件夹" : "这个目录下没有子文件夹"}
           </div>
         ) : (
@@ -238,17 +238,17 @@ export function RemoteDirPicker({
             <button
               key={dir.path}
               type="button"
-              className="dir-picker-row"
+              className={s.dirPickerRow}
               onClick={() => load(dir.path)}
               title={dir.path}
             >
               <Folder size={15} />
-              <span className="dir-picker-name">{dir.name}</span>
+              <span className={s.dirPickerName}>{dir.name}</span>
             </button>
           ))
         )}
         {data?.truncated && (
-          <div className="dir-picker-empty small">
+          <div className={`${s.dirPickerEmpty} small`}>
             仅显示前 500 个文件夹，点右侧编辑图标可直接输入完整路径
           </div>
         )}

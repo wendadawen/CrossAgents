@@ -7,7 +7,7 @@ import { loadAgentImage } from "../../state/agentImage";
 import { AgentImageContext, ImageThumb, type ImageLoad } from "../../ui/Prose";
 import { outcomeOf } from "../../lib/stepOutcome";
 import type { Step } from "../../lib/workGroups";
-import "./StepProducts.module.css";
+import styles from "./StepProducts.module.css";
 
 /** Files named under the line; the rest are a count. */
 const SHOWN_FILES = 4;
@@ -41,22 +41,22 @@ export function StepProducts({ steps }: { steps: Step[] }) {
   ];
   if (!thumbs.length && !artifacts.files.length) return null;
   return (
-    <div className="step-products">
+    <div className={styles.stepProducts}>
       {thumbs.length > 0 && (
-        <div className="sp-shots">
+        <div className={styles.spShots}>
           {thumbs.map((thumb, i) => (
             <ImageThumb key={i} src={thumb.src} alt={thumb.alt} />
           ))}
         </div>
       )}
       {artifacts.files.length > 0 && (
-        <div className="sp-files">
+        <div className={styles.spFiles}>
           {artifacts.files.slice(0, SHOWN_FILES).map((path) => (
-            <span key={path} className="sp-file" title={path}>
+            <span key={path} className={styles.spFile} title={path}>
               {path}
             </span>
           ))}
-          {artifacts.files.length > SHOWN_FILES && <span className="sp-more">+{artifacts.files.length - SHOWN_FILES}</span>}
+          {artifacts.files.length > SHOWN_FILES && <span className={styles.spMore}>+{artifacts.files.length - SHOWN_FILES}</span>}
         </div>
       )}
     </div>

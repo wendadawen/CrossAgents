@@ -1,19 +1,19 @@
 /* A folded run of steps: what it made, just under the line that names it. */
 
-:global(.step-products) {
+.stepProducts {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
   margin: var(--space-1) 0 var(--space-1-5) calc(var(--space-4) + 1px);
 }
 
-:global(.sp-shots) {
+.spShots {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1-5);
 }
 
-:global(.sp-shots .thumb) {
+.spShots :global(.thumb) {
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -22,7 +22,7 @@
   background: var(--surface-sunk);
 }
 
-:global(.sp-shots .thumb img) {
+.spShots :global(.thumb) img {
   display: block;
   height: 54px;
   width: auto;
@@ -30,11 +30,11 @@
   object-fit: cover;
 }
 
-:global(.sp-shots .thumb:hover) {
+.spShots :global(.thumb):hover {
   border-color: var(--border-strong);
 }
 
-:global(.sp-files) {
+.spFiles {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -43,7 +43,7 @@
   color: var(--muted);
 }
 
-:global(.sp-file) {
+.spFile {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   max-width: 220px;
@@ -52,11 +52,11 @@
   white-space: nowrap;
 }
 
-:global(.sp-file + .sp-file::before) {
+.spFile + .spFile::before {
   content: "· ";
   color: var(--muted);
 }
 
-:global(.sp-more) {
+.spMore {
   color: var(--muted);
 }

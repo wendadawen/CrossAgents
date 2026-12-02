@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, Eye, FileAudio, FileText, FileVideo, Film, File as FileIcon, Loader2, Play, X } from "lucide-react";
 import { CopyButton } from "./CopyControls";
-import "./MediaCard.module.css";
+import styles from "./MediaCard.module.css";
 import { bytes, type Kind } from "../lib/attachments";
 import { useEscapeKey } from "../lib/useEscapeKey";
 import {
@@ -137,19 +137,19 @@ export function MediaCard({
 
   if (mediaKind === "audio") {
     return (
-      <div className="media-card media-audio" title={source.kind === "agentMedia" ? source.path : displayName}>
-        <div className="media-head">
-          <span className="media-icon audio">
+      <div className={`${styles.mediaCard}`} title={source.kind === "agentMedia" ? source.path : displayName}>
+        <div className={styles.mediaHead}>
+          <span className={`${styles.mediaIcon} ${styles.audio}`}>
             <FileAudio size={15} />
           </span>
-          <div className="media-meta">
-            <span className="media-title">{titleText}</span>
-            <span className="media-sub">
+          <div className={styles.mediaMeta}>
+            <span className={styles.mediaTitle}>{titleText}</span>
+            <span className={styles.mediaSub}>
               {extBadge(displayName, "AUDIO")}
               {shownSize !== undefined ? ` · ${bytes(shownSize)}` : ""}
             </span>
           </div>
-          <div className="media-actions">
+          <div className={styles.mediaActions}>
             {!loaded && !loading && (
               <button type="button" className="ghost small" onClick={() => void fetchMedia()}>
                 <Play size={13} />
@@ -162,41 +162,41 @@ export function MediaCard({
           </div>
         </div>
         {loaded && (
-          <audio className="media-audio-el" controls preload="metadata" src={loaded.url}>
+          <audio className={styles.mediaAudioEl} controls preload="metadata" src={loaded.url}>
             您的环境不支持音频播放
           </audio>
         )}
         {loading && (
-          <div className="media-status">
+          <div className={styles.mediaStatus}>
             <Loader2 size={13} className="spin" />
             <span>加载音频中{pct !== undefined ? ` ${pct}%` : "…"}</span>
             {pct !== undefined && (
-              <span className="media-bar">
+              <span className={styles.mediaBar}>
                 <span ref={fillWidth(pct)} />
               </span>
             )}
           </div>
         )}
-        {error && <div className="media-error">{error}</div>}
+        {error && <div className={styles.mediaError}>{error}</div>}
       </div>
     );
   }
 
   if (mediaKind === "video") {
     return (
-      <div className="media-card media-video" title={source.kind === "agentMedia" ? source.path : displayName}>
-        <div className="media-head">
-          <span className="media-icon video">
+      <div className={`${styles.mediaCard}`} title={source.kind === "agentMedia" ? source.path : displayName}>
+        <div className={styles.mediaHead}>
+          <span className={`${styles.mediaIcon} ${styles.video}`}>
             <FileVideo size={15} />
           </span>
-          <div className="media-meta">
-            <span className="media-title">{titleText}</span>
-            <span className="media-sub">
+          <div className={styles.mediaMeta}>
+            <span className={styles.mediaTitle}>{titleText}</span>
+            <span className={styles.mediaSub}>
               {extBadge(displayName, "VIDEO")}
               {shownSize !== undefined ? ` · ${bytes(shownSize)}` : ""}
             </span>
           </div>
-          <div className="media-actions">
+          <div className={styles.mediaActions}>
             {!loaded && !loading && (
               <button type="button" className="ghost small" onClick={() => void fetchMedia()}>
                 <Film size={13} />
@@ -209,22 +209,22 @@ export function MediaCard({
           </div>
         </div>
         {loaded && (
-          <video className="media-video-el" controls playsInline preload="metadata" src={loaded.url}>
+          <video className={styles.mediaVideoEl} controls playsInline preload="metadata" src={loaded.url}>
             您的环境不支持视频播放
           </video>
         )}
         {loading && (
-          <div className="media-status">
+          <div className={styles.mediaStatus}>
             <Loader2 size={13} className="spin" />
             <span>加载视频中{pct !== undefined ? ` ${pct}%` : "…"}</span>
             {pct !== undefined && (
-              <span className="media-bar">
+              <span className={styles.mediaBar}>
                 <span ref={fillWidth(pct)} />
               </span>
             )}
           </div>
         )}
-        {error && <div className="media-error">{error}</div>}
+        {error && <div className={styles.mediaError}>{error}</div>}
       </div>
     );
   }
@@ -232,16 +232,16 @@ export function MediaCard({
   if (mediaKind === "pdf") {
     return (
       <>
-        <div className="media-card media-doc" title={source.kind === "agentMedia" ? source.path : displayName}>
-          <div className="media-head">
-            <span className="media-icon pdf">PDF</span>
-            <div className="media-meta">
-              <span className="media-title">{titleText}</span>
-              <span className="media-sub">
+        <div className={`${styles.mediaCard}`} title={source.kind === "agentMedia" ? source.path : displayName}>
+          <div className={styles.mediaHead}>
+            <span className={`${styles.mediaIcon} ${styles.pdf}`}>PDF</span>
+            <div className={styles.mediaMeta}>
+              <span className={styles.mediaTitle}>{titleText}</span>
+              <span className={styles.mediaSub}>
                 PDF{shownSize !== undefined ? ` · ${bytes(shownSize)}` : ""}
               </span>
             </div>
-            <div className="media-actions">
+            <div className={styles.mediaActions}>
               <button type="button" className="ghost small" onClick={() => void handlePreviewPdf()} disabled={loading}>
                 {loading ? <Loader2 size={13} className="spin" /> : <Eye size={13} />}
                 <span>预览</span>
@@ -252,21 +252,21 @@ export function MediaCard({
             </div>
           </div>
           {loading && pct !== undefined && (
-            <div className="media-status">
+            <div className={styles.mediaStatus}>
               <span>加载中 {pct}%</span>
-              <span className="media-bar">
+              <span className={styles.mediaBar}>
                 <span ref={fillWidth(pct)} />
               </span>
             </div>
           )}
-          {error && <div className="media-error">{error}</div>}
+          {error && <div className={styles.mediaError}>{error}</div>}
         </div>
         {pdfOpen && loaded && (
-          <div className="media-modal" role="dialog" aria-label={displayName} onClick={() => setPdfOpen(false)}>
-            <div className="media-modal-sheet" onClick={(e) => e.stopPropagation()}>
-              <div className="media-modal-bar">
-                <span className="media-modal-title">{displayName}</span>
-                <div className="media-actions">
+          <div className={styles.mediaModal} role="dialog" aria-label={displayName} onClick={() => setPdfOpen(false)}>
+            <div className={styles.mediaModalSheet} onClick={(e) => e.stopPropagation()}>
+              <div className={styles.mediaModalBar}>
+                <span className={styles.mediaModalTitle}>{displayName}</span>
+                <div className={styles.mediaActions}>
                   <button type="button" className="ghost small" onClick={() => triggerDownload(loaded.url, loaded.name || displayName)}>
                     <Download size={13} />
                     <span>下载</span>
@@ -276,7 +276,7 @@ export function MediaCard({
                   </button>
                 </div>
               </div>
-              <iframe className="media-pdf-frame" src={loaded.url} title={displayName} />
+              <iframe className={styles.mediaPdfFrame} src={loaded.url} title={displayName} />
             </div>
           </div>
         )}
@@ -286,19 +286,19 @@ export function MediaCard({
 
   if (mediaKind === "text") {
     return (
-      <div className="media-card media-text" title={source.kind === "agentMedia" ? source.path : displayName}>
-        <div className="media-head">
-          <span className="media-icon text">
+      <div className={`${styles.mediaCard}`} title={source.kind === "agentMedia" ? source.path : displayName}>
+        <div className={styles.mediaHead}>
+          <span className={`${styles.mediaIcon} ${styles.text}`}>
             <FileText size={15} />
           </span>
-          <div className="media-meta">
-            <span className="media-title">{titleText}</span>
-            <span className="media-sub">
+          <div className={styles.mediaMeta}>
+            <span className={styles.mediaTitle}>{titleText}</span>
+            <span className={styles.mediaSub}>
               {extBadge(displayName, "TXT")}
               {shownSize !== undefined ? ` · ${bytes(shownSize)}` : ""}
             </span>
           </div>
-          <div className="media-actions">
+          <div className={styles.mediaActions}>
             <button type="button" className="ghost small" onClick={() => void handleToggleText()} disabled={loading}>
               {loading ? <Loader2 size={13} className="spin" /> : <Eye size={13} />}
               <span>{textOpen ? "收起" : "预览"}</span>
@@ -309,39 +309,39 @@ export function MediaCard({
           </div>
         </div>
         {textOpen && loaded && (
-          <div className="media-text-body">
+          <div className={styles.mediaTextBody}>
             {loaded.text !== undefined ? (
               <>
-                <div className="media-text-tools">
+                <div className={styles.mediaTextTools}>
                   <CopyButton text={loaded.text} iconOnly label="复制" title="复制文件内容" className="ghost small" />
                 </div>
-                <pre className="media-text-pre">{loaded.text}</pre>
+                <pre className={styles.mediaTextPre}>{loaded.text}</pre>
               </>
             ) : (
-              <div className="media-status">文件较大或非 UTF-8 文本，请点击下载查看</div>
+              <div className={styles.mediaStatus}>文件较大或非 UTF-8 文本，请点击下载查看</div>
             )}
           </div>
         )}
-        {error && <div className="media-error">{error}</div>}
+        {error && <div className={styles.mediaError}>{error}</div>}
       </div>
     );
   }
 
   // Generic binary/document file (zip, docx, xlsx, pptx, epub, ...)
   return (
-    <div className="media-card media-file" title={source.kind === "agentMedia" ? source.path : displayName}>
-      <div className="media-head">
-        <span className="media-icon file">
+    <div className={`${styles.mediaCard}`} title={source.kind === "agentMedia" ? source.path : displayName}>
+      <div className={styles.mediaHead}>
+        <span className={`${styles.mediaIcon} ${styles.file}`}>
           <FileIcon size={15} />
         </span>
-        <div className="media-meta">
-          <span className="media-title">{titleText}</span>
-          <span className="media-sub">
+        <div className={styles.mediaMeta}>
+          <span className={styles.mediaTitle}>{titleText}</span>
+          <span className={styles.mediaSub}>
             {extBadge(displayName, "FILE")}
             {shownSize !== undefined ? ` · ${bytes(shownSize)}` : ""}
           </span>
         </div>
-        <div className="media-actions">
+        <div className={styles.mediaActions}>
           <button type="button" className="ghost small" onClick={() => void handleDownload()} disabled={loading}>
             {loading ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
             <span>下载</span>
@@ -349,14 +349,14 @@ export function MediaCard({
         </div>
       </div>
       {loading && pct !== undefined && (
-        <div className="media-status">
+        <div className={styles.mediaStatus}>
           <span>下载中 {pct}%</span>
-          <span className="media-bar">
+          <span className={styles.mediaBar}>
             <span ref={fillWidth(pct)} />
           </span>
         </div>
       )}
-      {error && <div className="media-error">{error}</div>}
+      {error && <div className={styles.mediaError}>{error}</div>}
     </div>
   );
 }

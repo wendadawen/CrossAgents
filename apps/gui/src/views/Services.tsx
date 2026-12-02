@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ErrorBox, VendorMark } from "../ui";
-import { usePlugins } from "../state/hub";
+import { useVendorPlugins } from "./services/useVendorPlugins";
 import { vendorLabel } from "../lib/models";
 import { useQuota } from "../lib/quotaStore";
 import { useHosts } from "../lib/useHosts";
@@ -31,7 +31,7 @@ const DETAIL_TABS: { key: ServiceTab; label: string }[] = [
  */
 export function ServicesPage() {
   const { activeHost, isMultiHost } = useHosts();
-  const plugins = usePlugins();
+  const plugins = useVendorPlugins();
   const quota = useQuota();
   const [selected, setSelected] = useState<string>();
   const [tab, setTab] = useState<ServiceTab>("models");

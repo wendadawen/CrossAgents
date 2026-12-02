@@ -6,18 +6,18 @@
     "hardColorsCss": 2,
     "hardColorsTsx": 0,
     "fontSizePx": 1,
-    "spacingPx": 15,
+    "spacingPx": 10,
     "widthMediaRules": 0,
     "widthDistinctValues": 5,
     "width1180OutsideFrame": 0,
     "duplicateSelectors": 0,
-    "dataImportComponents": 31,
-    "apiCallsOutsidePages": 63,
+    "dataImportComponents": 5,
+    "apiCallsOutsidePages": 6,
     "platformChecks": 0,
-    "inlineStyles": 20
+    "inlineStyles": 1
   },
   "max": {
-    "globalCssSelectors": 2032
+    "globalCssSelectors": 1390
   },
   "newDirs": {}
 }

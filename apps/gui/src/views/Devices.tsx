@@ -3,85 +3,23 @@
 // the button and says which level is missing (the hub's own 403 message). The page and its entry
 // stay as they are: the list is still worth seeing.
 
-import { useEffect, useState, type FormEvent } from "react";
-import type { Device } from "@bindings/Device";
-import type { DeviceLevel } from "@bindings/DeviceLevel";
-import { ApiError, api, errorText } from "../api";
+import { useState, type FormEvent } from "react";
 import { ErrorBox, SettingLabel } from "../ui";
-import { onHubEvent } from "../hubEvents";
-import { useHubInfo } from "../state/hub";
 import "./Settings.module.css";
-import { useSharedHubResource } from "../state/hubCacheStore";
 import { isThisWindow } from "../lib/devices";
 import { OsIcon } from "../ui/OsIcon";
-import { refreshConnectionState, useConnectionState } from "../lib/useConnection";import { clearRefusals, useOperation } from "../lib/features";
+import { useOperation } from "../lib/features";
 import { isImeEvent } from "../lib/ime";
 import { useAutoFocus } from "../platform/input";
 import { DeviceRow } from "./DeviceRow";
+import { useDevicesData } from "./useDevicesData";
 
 export function DevicesPage() {
-  // `device.created` / `device.updated` / `device.revoked` arrive for what another window (or
-  // the CLI) did, so the list follows them without a reload.
-  const devices = useSharedHubResource(
-    "devices",
-    () => api.listDevices().then((r) => r.devices),
-    (e) => e.type === "device.created" || e.type === "device.updated" || e.type === "device.revoked",
-  );
-  // A 403 is kept by features.ts per operation (api.ts notes it): revoking, renaming, or changing level
-  // needs admin, while the list above only needs read. So this greys the controls, never the entry.
+  const { devices, hub, thisDevice, error, editingHub, setEditingHub, saveHubName, setDeviceLevel, revokeDevice } = useDevicesData();
   const revoke = useOperation("devices.revoke");
   const refused = revoke.refused ? revoke.reason : undefined;
-  const [error, setError] = useState<string>();
-  const [editingHub, setEditingHub] = useState(false);
   const list = devices.data ?? [];
-  const hubInfo = useHubInfo();
-  const hub = hubInfo.data;
-  const conn = useConnectionState();
-  const activeHost = conn?.hosts.find((h) => h.id === conn.activeHostId);
-  const thisDevice = activeHost?.deviceId;
-  useEffect(() => {
-    if (!thisDevice) return;
-    return onHubEvent((e) => {
-      if (e.type === "device.updated" && e.data.device.id === thisDevice) {
-        clearRefusals();
-      }
-    });
-  }, [thisDevice]);
   const now = Date.now();
-
-  async function saveHubName(next: string) {
-    setError(undefined);
-    try {
-      await api.setHubName(next);
-      hubInfo.reload();
-      refreshConnectionState();
-      setEditingHub(false);
-    } catch (err) {
-      if (!(err instanceof ApiError && err.status === 403)) setError(errorText(err));
-    }
-  }
-
-  async function setDeviceLevel(device: Device, level: DeviceLevel) {
-    if (level === device.level) return;
-    setError(undefined);
-    try {
-      await api.setDeviceLevel(device.id, level);
-      devices.reload();
-    } catch (err) {
-      if (!(err instanceof ApiError && err.status === 403)) setError(errorText(err));
-    }
-  }
-
-  async function revokeDevice(device: Device) {
-    setError(undefined);
-    try {
-      await api.revokeDevice(device.id);
-      devices.reload();
-    } catch (err) {
-      // The 403's own reason is already on screen; anything else is an error to show.
-      if (!(err instanceof ApiError && err.status === 403)) setError(errorText(err));
-    }
-  }
 
   return (
     <>

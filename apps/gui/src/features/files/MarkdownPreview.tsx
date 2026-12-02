@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { currentHeading, type Heading } from "../../lib/files";
 import { DocLinksProvider, FileScopeProvider, Prose, type ProseRuntime } from "../../ui/Prose";
+import fs from "./Files.module.css";
 import type { FileScope } from "./model";
 
 /** Rendered Markdown with the outline rail on its left; used by the pane and the popup. */
@@ -59,9 +60,9 @@ export function MarkdownPreview({
   };
 
   return (
-    <div className="md-view">
+    <div className={fs.mdView}>
       {outline && headings.length > 0 && <Outline headings={headings} current={current} onJump={jump} />}
-      <div className="fv-md" ref={scroll}>
+      <div className={fs.fvMd} ref={scroll}>
         <FileScopeProvider value={scope}>
           <DocLinksProvider value={links}>
             <Prose doc text={text} headingIds={headingIds} runtime={useResolve ? { useResolve } : undefined} />
@@ -82,26 +83,27 @@ function Outline({
   current: number;
   onJump: (index: number) => void;
 }) {
+  const levelClass = (lvl: number) => fs[`lvl${lvl}`] ?? "";
   return (
-    <div className="md-outline" aria-label="文档大纲">
-      <div className="md-outline-lines">
+    <div className={fs.mdOutline} aria-label="文档大纲">
+      <div className={fs.mdOutlineLines}>
         {headings.map((heading) => (
           <button
             key={heading.index}
-            className={`md-ol-line lvl-${heading.level} ${heading.index === current ? "on" : ""}`}
+            className={`${fs.mdOlLine} ${levelClass(heading.level)} ${heading.index === current ? fs.on : ""}`}
             onClick={() => onJump(heading.index)}
             title={heading.text}
             aria-label={`跳到 ${heading.text}`}
           >
-            <span className="md-ol-bar" />
+            <span className={fs.mdOlBar} />
           </button>
         ))}
       </div>
-      <div className="md-outline-pop" aria-label="标题列表">
+      <div className={fs.mdOutlinePop} aria-label="标题列表">
         {headings.map((heading) => (
           <button
             key={heading.index}
-            className={`md-ol-item lvl-${heading.level} ${heading.index === current ? "on" : ""}`}
+            className={`${fs.mdOlItem} ${levelClass(heading.level)} ${heading.index === current ? fs.on : ""}`}
             onClick={() => onJump(heading.index)}
             title={heading.text}
           >
