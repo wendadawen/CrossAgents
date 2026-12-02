@@ -162,15 +162,20 @@ fn link_decode_invite(webview: Webview, code: String) -> InvitePreviewReply {
         };
     }
     match decode_invite(&code) {
-        Ok(inv) => InvitePreviewReply::Ok {
-            ok: true,
-            host: inv.host,
-            expires: inv.expires,
-            has_relay: inv.relay.is_some(),
-            relay: sanitized_relay_string(&inv),
-            custom_relay: inv.custom_relay,
-            lan_addrs: inv.addrs.len(),
-        },
+        Ok(inv) => {
+            let has_relay = inv.relay.is_some();
+            let relay = sanitized_relay_string(&inv);
+            let lan_addrs = inv.addrs.len();
+            InvitePreviewReply::Ok {
+                ok: true,
+                host: inv.host,
+                expires: inv.expires,
+                has_relay,
+                relay,
+                custom_relay: inv.custom_relay,
+                lan_addrs,
+            }
+        }
         Err(error) => InvitePreviewReply::Err { ok: false, error },
     }
 }
