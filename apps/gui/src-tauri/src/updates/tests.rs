@@ -4,7 +4,7 @@ use super::idle::{
     CHECK_BACKOFF_MAX, CHECK_EVERY, COUNTDOWN, Countdown, IDLE_AWAY, IDLE_FOCUSED, Moment,
     countdown_step, next_check_delay, should_auto_install,
 };
-use super::mirror::MirrorConfig;
+use super::mirror::{MirrorConfig, build_download_urls};
 
 fn away() -> Moment {
     Moment {
@@ -135,4 +135,35 @@ fn auto_install_defaults_on_and_survives_older_config_files() {
     assert!(old.auto_install);
     let off: MirrorConfig = serde_json::from_str(r#"{"auto_install":false}"#).unwrap();
     assert!(!off.auto_install);
+}
+
+#[test]
+fn build_download_urls_prioritizes_direct_when_direct_won_check() {
+    let original = reqwest::Url::parse(
+        "https://github.com/wendadawen/CrossAgents/releases/download/v0.6.3/CrossAgents.dmg",
+    )
+    .unwrap();
+
+    let auto_cfg = MirrorConfig {
+        mode: "auto".into(),
+        custom_url: String::new(),
+        auto_install: true,
+    };
+    let auto_direct_won = build_download_urls(None, &auto_cfg, &original);
+    assert_eq!(auto_direct_won.first(), Some(&original));
+
+    let custom_cfg = MirrorConfig {
+        mode: "custom".into(),
+        custom_url: "https://mirror.example.com/".into(),
+        auto_install: true,
+    };
+    let custom_direct_won = build_download_urls(None, &custom_cfg, &original);
+    assert_eq!(custom_direct_won.first(), Some(&original));
+
+    let mirror_won = build_download_urls(Some("https://gh-proxy.org/"), &auto_cfg, &original);
+    assert_eq!(
+        mirror_won.first().map(reqwest::Url::as_str),
+        Some("https://gh-proxy.org/https://github.com/wendadawen/CrossAgents/releases/download/v0.6.3/CrossAgents.dmg")
+    );
+    assert_eq!(mirror_won.last(), Some(&original));
 }

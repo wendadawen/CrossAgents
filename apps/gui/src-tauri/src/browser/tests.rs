@@ -35,16 +35,33 @@ fn action_serializes_new_fields_and_defaults_clear_to_true() {
 
 #[test]
 fn parse_allows_http_https_blank_and_rejects_internal_hosts() {
-    assert!(parse("https://example.com/a").is_ok());
-    assert!(parse("about:blank").is_ok());
-    assert!(parse("http://tauri.localhost/index.html").is_err());
-    assert!(parse("http://127.0.0.1:7422/poll").is_err());
-    assert!(parse("http://localhost:7422/reply").is_err());
-    assert!(parse("http://[::1]:7422/poll").is_err());
-    assert!(parse("http://user:pass@example.com/a").is_err());
-    assert!(parse("file:///C:/Windows/win.ini").is_err());
-    assert!(parse("file:///etc/passwd").is_err());
-    assert!(parse("javascript:alert(1)").is_err());
+    let hub_ports = [49152];
+    assert!(parse("https://example.com/a", &hub_ports).is_ok());
+    assert!(parse("about:blank", &hub_ports).is_ok());
+    assert!(parse("http://localhost:3000/app", &hub_ports).is_ok());
+    assert!(parse("http://127.0.0.1:8080/app", &hub_ports).is_ok());
+    assert!(parse("http://tauri.localhost/index.html", &hub_ports).is_err());
+    assert!(parse("http://ipc.localhost/call", &hub_ports).is_err());
+
+    // Block 0.0.0.0, localhost, 127.0.0.1, [::1], [::] across 7422, 1420, and dynamic Hub ports.
+    for port in [7422_u16, 1420, 49152] {
+        for host in ["0.0.0.0", "localhost", "127.0.0.1", "[::1]", "[::]"] {
+            let url = format!("http://{host}:{port}/v1/agents");
+            assert!(
+                parse(&url, &hub_ports).is_err(),
+                "expected internal URL to be blocked: {url}"
+            );
+            assert!(
+                is_internal_host(host, Some(port), &hub_ports),
+                "expected is_internal_host=true for {host}:{port}"
+            );
+        }
+    }
+
+    assert!(parse("http://user:pass@example.com/a", &hub_ports).is_err());
+    assert!(parse("file:///C:/Windows/win.ini", &hub_ports).is_err());
+    assert!(parse("file:///etc/passwd", &hub_ports).is_err());
+    assert!(parse("javascript:alert(1)", &hub_ports).is_err());
 }
 
 #[test]

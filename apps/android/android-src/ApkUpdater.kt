@@ -65,6 +65,11 @@ class ApkUpdater(
             "uploads.github.com",
             "api.github.com",
         )
+        private val CDN_REDIRECT_HOSTS = setOf(
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "uploads.github.com",
+        )
         private val SHA256_RE = Regex("^[0-9a-fA-F]{64}$")
     }
 
@@ -267,13 +272,12 @@ class ApkUpdater(
                     if (partFile.exists()) partFile.delete()
                     emitProgress(current, manifest.version, 0)
                     val candidateUrl = applyMirrorPrefix(manifest.url, prefix)
-                    val extraHost = prefixHost(prefix)
                     try {
                         val conn = openTrustedHttps(
                             candidateUrl,
                             accept = "application/vnd.android.package-archive, application/octet-stream, */*",
                             readTimeoutMs = 60_000,
-                            extraAllowedHost = extraHost,
+                            mirrorPrefix = prefix,
                         )
                         try {
                             val code = conn.responseCode
@@ -509,8 +513,11 @@ class ApkUpdater(
             val uri = URI(trimmed)
             val scheme = uri.scheme?.lowercase(Locale.US) ?: ""
             val host = uri.host?.lowercase(Locale.US) ?: ""
-            if (scheme != "https" || host.isEmpty()) return null
-            trimmed.trimEnd('/') + "/"
+            if (scheme != "https" || host.isEmpty() || uri.userInfo != null) return null
+            if (uri.rawQuery != null || uri.rawFragment != null) return null
+            val portPart = if (uri.port != -1 && uri.port != 443) ":${uri.port}" else ""
+            val rawPath = (uri.rawPath ?: "").trimEnd('/')
+            "$scheme://$host$portPart$rawPath/"
         } catch (_: Exception) {
             null
         }
@@ -560,15 +567,6 @@ class ApkUpdater(
         return out
     }
 
-    private fun prefixHost(prefix: String?): String? {
-        if (prefix.isNullOrBlank()) return null
-        return try {
-            URI(prefix).host?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     private fun applyMirrorPrefix(targetUrl: String, prefix: String?): String {
         val cleanPrefix = normalizeMirrorPrefix(prefix) ?: return targetUrl
         val host = try {
@@ -585,12 +583,11 @@ class ApkUpdater(
         var lastErr: Exception? = null
         for (prefix in orderedMirrorPrefixes()) {
             val candidateUrl = applyMirrorPrefix(primaryUrl, prefix)
-            val extraHost = prefixHost(prefix)
             try {
                 val body = fetchString(
                     candidateUrl,
                     accept = "application/json",
-                    extraAllowedHost = extraHost,
+                    mirrorPrefix = prefix,
                     connectTimeoutMs = MANIFEST_CONNECT_TIMEOUT_MS,
                     readTimeoutMs = MANIFEST_READ_TIMEOUT_MS,
                 )
@@ -610,7 +607,11 @@ class ApkUpdater(
 
     private fun loadManifestFromReleasesApi(): AndroidUpdateManifest {
         val apiUrl = "https://api.github.com/repos/$DEFAULT_REPO/releases?per_page=8"
-        val body = fetchString(apiUrl, accept = "application/vnd.github+json")
+        val body = fetchString(
+            apiUrl,
+            accept = "application/vnd.github+json",
+            allowApiHost = true,
+        )
         val releases = JSONArray(body)
         for (i in 0 until releases.length()) {
             val rel = releases.optJSONObject(i) ?: continue
@@ -656,7 +657,8 @@ class ApkUpdater(
     private fun fetchString(
         urlStr: String,
         accept: String,
-        extraAllowedHost: String? = null,
+        mirrorPrefix: String? = null,
+        allowApiHost: Boolean = false,
         connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
         readTimeoutMs: Int = READ_TIMEOUT_MS,
     ): String {
@@ -664,7 +666,8 @@ class ApkUpdater(
             urlStr,
             accept = accept,
             readTimeoutMs = readTimeoutMs,
-            extraAllowedHost = extraAllowedHost,
+            mirrorPrefix = mirrorPrefix,
+            allowApiHost = allowApiHost,
             connectTimeoutMs = connectTimeoutMs,
         )
         return try {
@@ -682,12 +685,18 @@ class ApkUpdater(
         urlStr: String,
         accept: String,
         readTimeoutMs: Int,
-        extraAllowedHost: String? = null,
+        mirrorPrefix: String? = null,
+        allowApiHost: Boolean = false,
         connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
     ): HttpURLConnection {
         var currentUrl = urlStr
         for (hop in 0..MAX_REDIRECTS) {
-            validateTrustedHttpsUrl(currentUrl, extraAllowedHost)
+            validateTrustedHttpsUrl(
+                currentUrl,
+                mirrorPrefix = mirrorPrefix,
+                allowCdnRedirect = hop > 0,
+                allowApiHost = allowApiHost,
+            )
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = connectTimeoutMs
@@ -710,14 +719,70 @@ class ApkUpdater(
         throw IOException("更新重定向次数过多")
     }
 
-    private fun validateTrustedHttpsUrl(urlStr: String, extraAllowedHost: String? = null) {
+    private fun validateTrustedHttpsUrl(
+        urlStr: String,
+        mirrorPrefix: String? = null,
+        allowCdnRedirect: Boolean = false,
+        allowApiHost: Boolean = false,
+    ) {
+        if (!isRepoConfigured()) {
+            throw IOException("当前安装包未配置自动更新源")
+        }
+        val cleanPrefix = normalizeMirrorPrefix(mirrorPrefix)
+        if (cleanPrefix != null && urlStr.startsWith(cleanPrefix)) {
+            val innerUrl = urlStr.removePrefix(cleanPrefix)
+            validateTrustedHttpsUrl(
+                innerUrl,
+                mirrorPrefix = null,
+                allowCdnRedirect = allowCdnRedirect,
+                allowApiHost = false,
+            )
+            return
+        }
         val uri = URI(urlStr)
         val scheme = uri.scheme?.lowercase(Locale.US) ?: ""
         val host = uri.host?.lowercase(Locale.US) ?: ""
-        val allowed = host in ALLOWED_HOSTS || (extraAllowedHost != null && host == extraAllowedHost)
-        if (scheme != "https" || !allowed) {
+        if (scheme != "https" || host.isEmpty() || uri.userInfo != null) {
             throw IOException("拒绝从不受信任的地址获取更新：$host")
         }
+        if (uri.port != -1 && uri.port != 443) {
+            throw IOException("拒绝使用非标准端口获取更新：${uri.port}")
+        }
+        val rawPath = uri.rawPath ?: ""
+        if (
+            rawPath.contains('\\') ||
+            rawPath.contains("%2f", ignoreCase = true) ||
+            rawPath.split('/').any { it == "." || it == ".." || it.contains("%2e", ignoreCase = true) }
+        ) {
+            throw IOException("拒绝包含非法路径的更新地址")
+        }
+        val path = uri.path ?: ""
+        val repoPrefix = "/${DEFAULT_REPO.trim('/')}"
+        if (host == "github.com") {
+            val matchesRepo = path.length > repoPrefix.length &&
+                path.substring(0, repoPrefix.length).equals(repoPrefix, ignoreCase = true)
+            val rest = if (matchesRepo) path.substring(repoPrefix.length) else ""
+            val validReleasePath = rest.startsWith("/releases/download/") ||
+                rest == "/releases/latest/download/android-latest.json"
+            if (!validReleasePath) {
+                throw IOException("拒绝从不受信任的 GitHub 仓库路径获取更新：$path")
+            }
+            return
+        }
+        if (host == "api.github.com" && allowApiHost) {
+            val apiPrefix = "/repos$repoPrefix"
+            val matchesRepo = path.length > apiPrefix.length &&
+                path.substring(0, apiPrefix.length).equals(apiPrefix, ignoreCase = true)
+            val rest = if (matchesRepo) path.substring(apiPrefix.length) else ""
+            if (rest == "/releases" || rest.startsWith("/releases/")) {
+                return
+            }
+            throw IOException("拒绝从不受信任的 GitHub API 路径获取更新：$path")
+        }
+        if (allowCdnRedirect && host in CDN_REDIRECT_HOSTS) {
+            return
+        }
+        throw IOException("拒绝从不受信任的地址获取更新：$host")
     }
 
     private fun findVerifiedCachedApk(manifest: AndroidUpdateManifest): File? {

@@ -17,7 +17,9 @@
     }
   };
   for (const level of ["debug", "info", "log", "warn", "error"]) {
-    const original = console[level].bind(console);
+    const fn = typeof console !== "undefined" ? console[level] : null;
+    if (typeof fn !== "function") continue;
+    const original = fn.bind(console);
     console[level] = (...args) => {
       push(level, args.map(format).join(" "));
       original(...args);

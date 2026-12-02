@@ -109,10 +109,6 @@ export function patchManifestXml(rawXml) {
       : tag.replace("<activity", '<activity\n            android:windowSoftInputMode="adjustResize"'),
   );
 
-  if (!xml.includes("android:usesCleartextTraffic=")) {
-    xml = xml.replace("<application", '<application\n        android:usesCleartextTraffic="true"');
-  }
-
   const appComponents = [];
   if (!xml.includes('android:name=".ApkUpdateFileProvider"')) {
     appComponents.push(FILE_PROVIDER_XML);

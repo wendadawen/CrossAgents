@@ -18,6 +18,18 @@ use crate::remote::{
 };
 
 const STALE_DEVICE_OFFLINE_SECS: i64 = 60;
+static LOCAL_HUB_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+pub(crate) fn known_local_hub_port() -> Option<u16> {
+    let port = LOCAL_HUB_PORT.load(std::sync::atomic::Ordering::Relaxed);
+    (port > 0).then_some(port)
+}
+
+pub(crate) fn refresh_known_local_hub_port() {
+    if let Ok(home) = hub_home() {
+        let _ = read_local_hub_meta(&home);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -244,6 +256,7 @@ fn parse_hub_file(bytes: &[u8]) -> Option<HubFile> {
 
 fn read_local_hub_meta(home: &Path) -> Option<LocalHubMeta> {
     let hub = parse_hub_file(&fs::read(home.join("hub.json")).ok()?)?;
+    LOCAL_HUB_PORT.store(hub.port, std::sync::atomic::Ordering::Relaxed);
     let token = trimmed_non_empty(fs::read_to_string(home.join("token")).ok().as_deref());
     Some(LocalHubMeta { port: hub.port, version: hub.version, token })
 }

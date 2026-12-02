@@ -155,9 +155,98 @@ impl Remote {
     }
 
     pub fn active_host_id(&self) -> Option<String> {
-        let state = self.state.lock().expect("remote state");
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let active_id = resolved_active_host_id(&state.saved);
         (!active_id.is_empty()).then(|| active_id.to_owned())
+    }
+
+    pub(crate) fn is_host_active(&self, host_id: &str) -> bool {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if resolved_active_host_id(&state.saved) != host_id {
+            return false;
+        }
+        state
+            .hosts
+            .get(host_id)
+            .is_none_or(|rt| !rt.tunnel.stopped)
+    }
+
+    pub(crate) fn internal_hub_ports(&self) -> Vec<u16> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ports = Vec::new();
+        for rt in state.hosts.values() {
+            if let Some(port) = rt.tunnel.base_url.as_ref().and_then(|u| u.port())
+                && !ports.contains(&port)
+            {
+                ports.push(port);
+            }
+        }
+        for host in &state.saved.hosts {
+            if let types::Route::Direct { url } = &host.pairing.route
+                && let Ok(parsed) = reqwest::Url::parse(url)
+                && let Some(port) = parsed.port()
+                && parsed.host_str().is_some_and(crate::browser::is_loopback_host)
+                && !ports.contains(&port)
+            {
+                ports.push(port);
+            }
+        }
+        ports
+    }
+
+    #[cfg(test)]
+    pub(crate) fn add_test_host(&self, host_id: &str, port: u16, token: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.saved.active_host_id.is_empty() {
+            state.saved.active_host_id = host_id.to_owned();
+        }
+        state.saved.hosts.push(types::SavedHost {
+            id: host_id.to_owned(),
+            hub_id: Some(format!("hub-{host_id}")),
+            pairing: types::Pairing {
+                target: types::Target {
+                    host: host_id.to_owned(),
+                },
+                route: types::Route::Direct {
+                    url: format!("http://127.0.0.1:{port}"),
+                },
+                device_name: "test".to_owned(),
+                device_id: host_id.to_owned(),
+                paired_at: "2026-12-01T00:00:00Z".to_owned(),
+            },
+        });
+        state.hosts.insert(
+            host_id.to_owned(),
+            state::HostRuntime {
+                tunnel: Tunnel {
+                    status: "connected",
+                    base_url: Some(store::loopback(port)),
+                    reason: None,
+                    stopped: false,
+                    path: Some("direct"),
+                },
+                token: Some(token.to_owned()),
+                stats: state::HostStats::default(),
+                generation: 1,
+                worker: None,
+            },
+        );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn switch_test_host(&self, host_id: Option<&str>) {
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            match host_id {
+                Some(id) => state.saved.active_host_id = id.to_owned(),
+                None => {
+                    state.saved.hosts.clear();
+                    state.saved.active_host_id.clear();
+                    state.hosts.clear();
+                }
+            }
+        }
+        self.notify_active_switch();
     }
 
     pub fn workspace_key(&self) -> Option<String> {

@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_LINE_BYTES: usize = 16 * 1024;
+const MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
@@ -100,7 +101,7 @@ async fn read_http_headers<R: AsyncBufRead + Unpin>(
     loop {
         let mut line = String::new();
         let read = read_limited_line(reader, &mut line, MAX_LINE_BYTES).await?;
-        total_bytes += read;
+        total_bytes = total_bytes.saturating_add(read);
         if total_bytes > MAX_HEADER_BYTES {
             return Err("HTTP 响应头过大".into());
         }
@@ -112,9 +113,13 @@ async fn read_http_headers<R: AsyncBufRead + Unpin>(
             let name = name.trim();
             let val = val.trim();
             if name.eq_ignore_ascii_case("content-length") {
-                if let Ok(len) = val.parse::<usize>() {
-                    content_length = Some(len);
+                let len = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("无效的 Content-Length：{val:?}"))?;
+                if len > MAX_HTTP_BODY_BYTES {
+                    return Err(format!("HTTP 响应体过大（Content-Length: {len}）"));
                 }
+                content_length = Some(len);
             } else if name.eq_ignore_ascii_case("transfer-encoding")
                 && val.to_ascii_lowercase().contains("chunked")
             {
@@ -155,11 +160,15 @@ async fn read_limited_line<R: AsyncBufRead + Unpin>(
     max: usize,
 ) -> Result<usize, String> {
     let mut buf = Vec::new();
+    let limit = (max as u64).saturating_add(1);
     let n = (&mut *reader)
-        .take(max as u64)
+        .take(limit)
         .read_until(b'\n', &mut buf)
         .await
         .map_err(|e| format!("读取响应失败：{e}"))?;
+    if n > max {
+        return Err(format!("HTTP 响应行超过最大长度限制（{max} 字节）"));
+    }
     *out = String::from_utf8_lossy(&buf).into_owned();
     Ok(n)
 }
@@ -182,8 +191,15 @@ async fn read_chunked_body<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<Ve
             }
             break;
         }
+        if size > MAX_HTTP_BODY_BYTES {
+            return Err(format!("HTTP chunked 数据块过大（{size} 字节）"));
+        }
         let start = out.len();
-        out.resize(start + size, 0);
+        let next_len = start
+            .checked_add(size)
+            .filter(|&total| total <= MAX_HTTP_BODY_BYTES)
+            .ok_or_else(|| format!("HTTP chunked 响应体超过限制（{MAX_HTTP_BODY_BYTES} 字节）"))?;
+        out.resize(next_len, 0);
         reader
             .read_exact(&mut out[start..])
             .await
@@ -235,6 +251,9 @@ pub async fn read_http1_response<R: AsyncBufRead + Unpin>(
     } else if headers.chunked {
         read_chunked_body(&mut reader).await?
     } else if let Some(len) = headers.content_length {
+        if len > MAX_HTTP_BODY_BYTES {
+            return Err(format!("HTTP 响应体过大（{len} > {MAX_HTTP_BODY_BYTES}）"));
+        }
         let mut buf = vec![0u8; len];
         reader
             .read_exact(&mut buf)
@@ -243,19 +262,29 @@ pub async fn read_http1_response<R: AsyncBufRead + Unpin>(
         buf
     } else {
         let mut buf = Vec::new();
-        reader
+        let limit = (MAX_HTTP_BODY_BYTES as u64).saturating_add(1);
+        (&mut reader)
+            .take(limit)
             .read_to_end(&mut buf)
             .await
             .map_err(|e| format!("读取响应体失败：{e}"))?;
+        if buf.len() > MAX_HTTP_BODY_BYTES {
+            return Err(format!("HTTP 响应体超过限制（{MAX_HTTP_BODY_BYTES} 字节）"));
+        }
         buf
     };
 
     let bytes = if headers.gzip && !bytes.is_empty() {
-        let mut decoder = GzDecoder::new(&bytes[..]);
+        let decoder = GzDecoder::new(&bytes[..]);
         let mut out = Vec::new();
+        let limit = (MAX_HTTP_BODY_BYTES as u64).saturating_add(1);
         decoder
+            .take(limit)
             .read_to_end(&mut out)
             .map_err(|e| format!("解压 gzip 响应体失败：{e}"))?;
+        if out.len() > MAX_HTTP_BODY_BYTES {
+            return Err(format!("解压后的 gzip 响应体超过限制（{MAX_HTTP_BODY_BYTES} 字节）"));
+        }
         out
     } else {
         bytes
@@ -499,5 +528,57 @@ mod tests {
         let res = read_http1_response(&wire[..]).await.unwrap();
         assert_eq!(res.status, 200);
         assert_eq!(res.body, payload);
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_content_length_before_allocating() {
+        let wire = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            MAX_HTTP_BODY_BYTES + 1
+        );
+        let err = read_http1_response(wire.as_bytes()).await.unwrap_err();
+        assert!(err.contains("过大") || err.contains("限制"), "unexpected err: {err}");
+
+        let huge = b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999999\r\n\r\n";
+        assert!(read_http1_response(&huge[..]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_chunk_size_and_cumulative_overflow() {
+        let single_oversized = format!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n",
+            MAX_HTTP_BODY_BYTES + 1
+        );
+        let err = read_http1_response(single_oversized.as_bytes())
+            .await
+            .unwrap_err();
+        assert!(err.contains("过大") || err.contains("限制"), "unexpected err: {err}");
+
+        let cumulative_oversized = format!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n{:x}\r\n",
+            MAX_HTTP_BODY_BYTES
+        );
+        let err2 = read_http1_response(cumulative_oversized.as_bytes())
+            .await
+            .unwrap_err();
+        assert!(err2.contains("限制") || err2.contains("过大"), "unexpected err: {err2}");
+    }
+
+    #[tokio::test]
+    async fn rejects_header_line_exceeding_16kib_without_truncation() {
+        let big_header = format!(
+            "HTTP/1.1 200 OK\r\nX-Big: {}\r\n\r\n",
+            "a".repeat(MAX_LINE_BYTES + 64)
+        );
+        let err = read_http1_response(big_header.as_bytes())
+            .await
+            .unwrap_err();
+        assert!(err.contains("16384") || err.contains("最大长度"), "unexpected err: {err}");
+
+        let unterminated = format!("HTTP/1.1 200 OK\r\nX-Big: {}", "b".repeat(MAX_LINE_BYTES + 1));
+        let err2 = read_http1_response(unterminated.as_bytes())
+            .await
+            .unwrap_err();
+        assert!(err2.contains("16384") || err2.contains("最大长度"), "unexpected err: {err2}");
     }
 }

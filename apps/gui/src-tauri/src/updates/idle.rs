@@ -167,7 +167,7 @@ pub(super) async fn watch_idle(app: AppHandle) {
         let hidden = window
             .as_ref()
             .is_none_or(|w| !w.is_visible().unwrap_or(false));
-        if run_countdown(&app, &updates).await {
+        if run_countdown(&app, &updates, moment.enabled).await {
             if hidden {
                 remember_hidden_restart(&app);
             }
@@ -179,14 +179,22 @@ pub(super) async fn watch_idle(app: AppHandle) {
 }
 
 /// Shows the restart notice and counts it down. True: install now.
-async fn run_countdown(app: &AppHandle, updates: &Updates) -> bool {
+async fn run_countdown(app: &AppHandle, updates: &Updates, auto_install: bool) -> bool {
     let started = Instant::now();
-    updates.activity.lock().expect("update activity").countdown_from = Some(started);
+    updates
+        .activity
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .countdown_from = Some(started);
     let mut shown = None;
     loop {
-        let enabled = load_mirror_config(app).auto_install;
+        let mut current = state(app, updates);
+        if current["state"].as_str() != Some("ready") {
+            return false;
+        }
+        let enabled = current["auto_install"].as_bool().unwrap_or(auto_install);
         let step = {
-            let activity = updates.activity.lock().expect("update activity");
+            let activity = updates.activity.lock().unwrap_or_else(|e| e.into_inner());
             if activity.countdown_from != Some(started) {
                 Countdown::Cancel
             } else {
@@ -199,10 +207,6 @@ async fn run_countdown(app: &AppHandle, updates: &Updates) -> bool {
                 )
             }
         };
-        let mut current = state(app, updates);
-        if current["state"].as_str() != Some("ready") {
-            return false;
-        }
         match step {
             Countdown::Wait(left) => {
                 if shown != Some(left) {
