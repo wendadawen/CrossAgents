@@ -167,9 +167,9 @@ test("Guard 5: GUI shared stores, catalog events, and extracted modules stay int
   assert.equal(networkTsx.includes("seedNetworkOverview"), true);
   assert.equal(networkTsx.includes("useState<NetworkOverview>"), false);
 
-  const agentsTsx = readGui("views/Agents.tsx");
-  assert.equal(agentsTsx.includes("useInstallJobs"), true);
-  assert.equal(agentsTsx.includes("setJobs("), false);
+  const cliSectionTsx = readGui("views/services/VendorCliSection.tsx");
+  assert.equal(cliSectionTsx.includes("useInstallJobs"), true);
+  assert.equal(cliSectionTsx.includes("setJobs("), false);
 
   const servicesTsx = readGui("views/Services.tsx");
   assert.equal(servicesTsx.includes("./services/VendorModelsSection"), true);

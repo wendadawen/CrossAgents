@@ -41,10 +41,10 @@ test("Home composer removes verbose remote path placeholder chip copy", () => {
   assert.equal(homeTsx.includes("输入中心上的路径"), false);
 });
 
-test("Agents view uses dynamic perspective copy and friendly role label", () => {
-  const agentsTsx = readGui("views/Agents.tsx");
-  assert.equal(agentsTsx.includes("开场说明"), false);
-  assert.equal(agentsTsx.includes("<h2>本机的 CLI</h2>"), false);
+test("VendorCliSection omits legacy intro and local-only CLI heading", () => {
+  const cliSectionTsx = readGui("views/services/VendorCliSection.tsx");
+  assert.equal(cliSectionTsx.includes("开场说明"), false);
+  assert.equal(cliSectionTsx.includes("<h2>本机的 CLI</h2>"), false);
 });
 
 test("every CSS custom property referenced without a fallback is defined", () => {
@@ -120,22 +120,22 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
 
 test("network UI uses zero proxy jargon and lives inside unified ServicesSettingsPage", () => {
   const banned = ["HTTP代理", "HTTP 代理", "TUN", "出站网络策略", "仅系统代理", "允许直连（无代理）"];
-  for (const rel of ["views/Network.tsx", "views/Settings.tsx", "views/settings/ServicesSettingsPage.tsx", "views/Services.tsx", "views/Quota.tsx", "views/Agents.tsx"]) {
+  for (const rel of ["views/Network.tsx", "views/Settings.tsx", "views/settings/ServicesSettingsPage.tsx", "views/Services.tsx", "views/Quota.tsx", "views/services/VendorCliSection.tsx"]) {
     const src = readGui(rel);
     for (const term of banned) {
       assert.equal(src.includes(term), false, `${rel} must not contain banned proxy jargon: ${term}`);
     }
   }
   const servicesSettingsTsx = readGui("views/settings/ServicesSettingsPage.tsx");
-  const agentsTsx = readGui("views/Agents.tsx");
+  const cliSectionTsx = readGui("views/services/VendorCliSection.tsx");
   assert.equal(servicesSettingsTsx.includes('key: "proxy"'), true);
   assert.equal(servicesSettingsTsx.includes('label: "代理"'), true);
-  assert.equal(agentsTsx.includes("EgressPicker"), false);
+  assert.equal(cliSectionTsx.includes("EgressPicker"), false);
 });
 
 test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/quote", () => {
   const ctxTsx = readGui("contextusage.tsx");
-  const sessionTsx = readGui("views/Session.tsx");
+  const sessionTsx = readGui("features/session/SessionPage.tsx");
   const msgTsx = readGui("views/SessionMessage.tsx");
 
   assert.equal(ctxTsx.includes("ctx-pop-topbar"), true);
@@ -161,7 +161,7 @@ test("Settings consolidates to 4 crisp pages with zero legacy aliases, no Device
   const settingsTsx = readGui("views/Settings.tsx");
   const servicesTsx = readGui("views/Services.tsx");
   const quotaTsx = readGui("views/Quota.tsx");
-  const agentsTsx = readGui("views/Agents.tsx");
+  const cliSectionTsx = readGui("views/services/VendorCliSection.tsx");
   const devicesTsx = readGui("views/Devices.tsx");
   const apiTs = readGui("api.ts");
   const networkTsx = readGui("views/Network.tsx");
@@ -203,9 +203,9 @@ test("Settings consolidates to 4 crisp pages with zero legacy aliases, no Device
   assert.equal(usageTsx.includes("管理账号"), false);
 
   // 外部接入（MCP） is not a settings section any more (the hub's endpoint stays).
-  assert.equal(agentsTsx.includes("ExternalMcpSection"), false);
-  assert.equal(agentsTsx.includes("外部接入"), false);
-  assert.equal(agentsTsx.includes("托管会话"), false);
+  assert.equal(cliSectionTsx.includes("ExternalMcpSection"), false);
+  assert.equal(cliSectionTsx.includes("外部接入"), false);
+  assert.equal(cliSectionTsx.includes("托管会话"), false);
   assert.equal(networkTsx.includes("全部测 IP"), true);
   assert.equal(networkTsx.includes("测 IP"), true);
 
@@ -249,14 +249,14 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
 });
 
 test("CLI self-check result is one line cut to fit and Network view follows native Settings cards with account identity", () => {
-  const agentsTsx = readGui("views/Agents.tsx");
+  const cliSectionTsx = readGui("views/services/VendorCliSection.tsx");
   const networkTsx = readGui("views/Network.tsx");
   const stylesCss = readGui("styles.css");
   const entryTs = readFileSync(join(repoRoot, "packages/protocol/bindings/AccountNetworkEntry.ts"), "utf8");
 
-  const modelNameIdx = agentsTsx.indexOf('<div className="model-name">');
-  const cliActionsIdx = agentsTsx.indexOf('<div className="cli-actions">', modelNameIdx);
-  const selfCheckIdx = agentsTsx.indexOf("<SelfCheckStatus", modelNameIdx);
+  const modelNameIdx = cliSectionTsx.indexOf('<div className="model-name">');
+  const cliActionsIdx = cliSectionTsx.indexOf('<div className="cli-actions">', modelNameIdx);
+  const selfCheckIdx = cliSectionTsx.indexOf("<SelfCheckStatus", modelNameIdx);
   assert.ok(modelNameIdx !== -1 && cliActionsIdx !== -1 && selfCheckIdx > cliActionsIdx);
   assert.equal(/\.cli-done\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(stylesCss), true);
   assert.equal(/\.cli-check-result\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(stylesCss), true);
@@ -286,7 +286,7 @@ test("Settings proxy label/status, decoupled model selection, and install lifecy
   assert.equal(vendorModelsTsx.includes("至少要留一个模型"), false);
   assert.equal(vendorModelsTsx.includes("只留第一个"), false);
 
-  const agentsTsx = readGui("views/Agents.tsx");
-  assert.equal(agentsTsx.includes("isInstalling"), true);
-  assert.equal(agentsTsx.includes("dismissInstallJob"), true);
+  const cliSectionTsx = readGui("views/services/VendorCliSection.tsx");
+  assert.equal(cliSectionTsx.includes("isInstalling"), true);
+  assert.equal(cliSectionTsx.includes("dismissInstallJob"), true);
 });

@@ -183,21 +183,3 @@ test("Layer 4: emptyReason cleanly distinguishes all_models_closed vs no_login v
   assert.deepEqual(noCliProj.usablePlugins, []);
   assert.equal(noCliProj.emptyReason, "no_cli");
 });
-
-test("Layer 4: remote nodes rely on node-reported models rather than local hub accounts", () => {
-  const remoteClaude = makePlugin("claude", ["claude-opus"], { installed: true });
-  const remoteEmpty = makePlugin("codex", [], { installed: true, models: [] });
-
-  const proj = projectSelectableModels([remoteClaude, remoteEmpty], [], {
-    quotaLoaded: true,
-    isRemoteNode: true,
-  });
-
-  assert.deepEqual(
-    proj.usablePlugins.map((p) => p.name),
-    ["claude"],
-  );
-  assert.equal(proj.isValidChoice({ plugin: "claude", model: "claude-opus" }), true);
-  assert.equal(proj.isValidChoice({ plugin: "claude", model: "claude-opus", account: "local-acc" }), false);
-  assert.equal(proj.emptyReason, null);
-});

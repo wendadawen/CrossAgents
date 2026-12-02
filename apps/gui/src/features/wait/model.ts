@@ -3,7 +3,7 @@
  *
  * 把 question、permission、待批准的计划、待合并的轮汇成一组条目；列表顶部和对话输入框上方共用
  * 这一份输出。纯函数：不 import React 和数据层运行时，now 作参数。出错、通知不进「等你」
- * （失败只是列表行的红点）。逻辑读自旧的 lib/todos.ts 和待办页（已删）。
+ * （失败只是列表行的红点）。
  */
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
@@ -16,7 +16,7 @@ import { runState } from "../../lib/taskState.ts";
 /** question 回答；confirm 允许 / 不允许等确认；plan 批准计划；merge 合并一轮。 */
 export type WaitKind = "question" | "confirm" | "plan" | "merge";
 
-/** 一条「等你」。文案已按 README §6 写好，展示组件直接画。 */
+/** 一条「等你」，展示组件直接画。 */
 export type WaitItem = {
   /** 来源的稳定 id：HumanItem.id 或 RunId。 */
   id: string;
@@ -71,7 +71,7 @@ function commandOf(text: string): string | undefined {
   return tail || undefined;
 }
 
-/** 提问的一句话（README §6）。 */
+/** 提问的一句话。 */
 function humanText(item: HumanItem, agentWho: string): { kind: WaitKind; text: string; doneWord: string; who: string } {
   // 权限请求的正文里 hub 已把克隆的执行会话换成队友名（「{who} 想要执行（…）」），用它。
   const named = item.action === "approval" ? /^(.+?) 想要执行/.exec(item.text)?.[1]?.trim() : undefined;
@@ -92,7 +92,7 @@ export function roundNumber(run: Run, runs: readonly { run: Run }[]): number {
   return before + 1;
 }
 
-/** 一轮做完了，还没合并：见 views/RunSide.tsx 的 awaitsLanding（在原目录里做的没有合并这回事）。 */
+/** 一轮做完了，还没合并：与 features/session/runModel.ts 的 awaitsLanding 一致（在原目录里做的没有合并这回事）。 */
 export function awaitsMerge(run: Run): boolean {
   return run.status === "completed" && !run.landed && !run.in_place && !run.nothing_to_land;
 }
@@ -110,7 +110,7 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
     if (!out.has(key)) out.set(key, item);
   };
 
-  /** 一轮所在的对话：团队对话（有 work）去工作组页（第 3 轮改），否则是 Leader 的对话。 */
+  /** 一轮所在的对话：团队对话（有 work）去工作组页，否则是 Leader 的对话。 */
   const runConversation = (run: Run) => {
     const work = run.work_id ? workById.get(run.work_id) : undefined;
     const lead = byAgent.get(run.planner);
@@ -150,7 +150,7 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
 
   for (const { run } of runs) {
     const round = roundNumber(run, runs);
-    // 真有一个待处理的 approval 条目时，计划卡不再重复（和旧待办页一致）。
+    // 真有一个待处理的 approval 条目时，计划卡不再重复。
     const hasApproval = items.some((i) => i.status === "open" && i.action === "approval" && i.run_id === run.id && !i.task_id);
     const planner = byAgent.get(run.planner);
     const who = { id: run.planner, name: agentName(planner, run.planner) };

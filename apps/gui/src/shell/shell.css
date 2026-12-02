@@ -23,7 +23,6 @@
   flex-wrap: nowrap;
 }
 
-.frame.with-drawer .main .topbar .hide-narrow,
 .frame.with-drawer .main .topbar .meter {
   display: none;
 }
@@ -37,15 +36,6 @@
 /* ---- The list column pane ------------------------------------------------------------ */
 
 .ca-master {
-  flex: 1 1 0%;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.ca-detail-main {
   flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
@@ -105,13 +95,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.ca-row-menu-back {
-  color: var(--ink-2);
-  border-bottom: 1px solid var(--line);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  margin-bottom: 4px;
 }
 
 .ca-row-sheet-list {
@@ -369,7 +352,6 @@ a {
   -webkit-tap-highlight-color: transparent;
 }
 
-.ca-tool-link:active,
 .ca-dir-crumb:active {
   transform: scale(0.975);
 }
@@ -380,7 +362,6 @@ button.ghost:active:not(:disabled) {
   transform: scale(0.94);
 }
 
-.ca-root-scroll,
 .ca-sheet-body,
 .page,
 .convo {

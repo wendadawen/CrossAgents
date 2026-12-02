@@ -23,8 +23,7 @@ import { ErrorBox } from "../ui";
 import { WORK_RENAMED_TOAST, WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { pinKey } from "../lib/pins";
 import { Ending, useRun } from "./Run";
-import { ProgressStrip, RunNeeds, RunSide, headWord } from "./RunSide";
-import { SessionView, type HeaderMenuItem, type RoundMark } from "./Session";
+import { ProgressStrip, RunNeeds, RunSide, SessionView, headWord, type HeaderMenuItem, type RoundMark } from "../features/session";
 import { RoundPicker } from "./WorkRoundPicker";
 import "../work.css";
 

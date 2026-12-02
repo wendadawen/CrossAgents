@@ -50,7 +50,7 @@ function makeHost(
   };
 }
 
-/** The mock `connection`; `#connect-page` plugs it into MockBridge. */
+/** The mock `connection` plugged into MockBridge. */
 export function createMockConnection(options: MockConnectionOptions = {}): MockConnection {
   const stepMs = options.stepMs ?? 300;
   const initialClientName = options.clientName ?? "mock-pc-gui";

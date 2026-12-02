@@ -8,7 +8,7 @@
 // and that copy is the same message id.
 //
 // A retry reuses `clientId`, the id fixed when this message was made: the hub answers a repeat
-// with the first delivery instead of starting another turn (§4, §8 P0-3).
+// with the first delivery instead of starting another turn.
 
 import { useEffect, useSyncExternalStore } from "react";
 import type { AttachmentUpload } from "@bindings/AttachmentUpload";

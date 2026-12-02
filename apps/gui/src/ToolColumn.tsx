@@ -13,7 +13,7 @@ import { BrowserBody } from "./features/browser";
 import { BackgroundPane } from "./features/tools/BackgroundPanePage";
 import { ChangesPane, EventsPane } from "./features/tools/ChangesEventsPage";
 import { TaskPane } from "./features/tools/TaskPanePage";
-import { FilesPane } from "./FileViewer";
+import { FilesPane } from "./features/files";
 import { visibleTabs } from "./lib/browserTabs";
 import { shownTab, type Dock, type DockId } from "./lib/docks";
 import { clearTarget, setViewer, webOwner } from "./paneStore";

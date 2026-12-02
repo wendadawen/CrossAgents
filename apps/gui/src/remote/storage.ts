@@ -44,8 +44,7 @@ function deriveRecordId(record: PairingRecord, usedIds: ReadonlySet<string>): st
 }
 
 function sanitizeRecord(record: PairingRecord, id: string): PairingRecord {
-  const { hubId: rawHubId, ...rest } = record as PairingRecord & { alias?: unknown };
-  delete (rest as { alias?: unknown }).alias;
+  const { hubId: rawHubId, ...rest } = record;
   const hubId = typeof rawHubId === "string" ? rawHubId.trim() : "";
   return {
     ...rest,

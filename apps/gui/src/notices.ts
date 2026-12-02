@@ -1,6 +1,4 @@
 // Pure run-item filters: which human items belong on a run page and which ones wait on the person.
-// (Legacy localStorage Chinese-prefix continuity warning hack removed: all warnings now live as
-// first-class TimelineEntry notices on the conversation timeline.)
 
 import type { HumanItem } from "@bindings/HumanItem";
 

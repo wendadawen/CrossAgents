@@ -49,10 +49,10 @@ beforeEach(() => {
   resetHostScopeForTests();
 });
 
-test("scopedStorageKey preserves local keys and isolates remote hosts without collision", () => {
-  assert.equal(getActiveHostScopeId(), "local");
+test("scopedStorageKey scopes every host id uniformly without collision", () => {
+  assert.equal(getActiveHostScopeId(), "");
   assert.equal(scopedStorageKey("crossagents.workspace"), "crossagents.workspace");
-  assert.equal(scopedStorageKey("crossagents.workspace", "local"), "crossagents.workspace");
+  assert.equal(scopedStorageKey("crossagents.workspace", ""), "crossagents.workspace");
   assert.equal(scopedStorageKey("crossagents.workspace", "mac-a"), "crossagents.workspace@mac-a");
   assert.equal(scopedStorageKey("crossagents.workspace", "mac-b"), "crossagents.workspace@mac-b");
 
@@ -77,30 +77,34 @@ test("notifyHostScopeChange fires onSwitch and onRemoved with activeHostId updat
   });
 
   try {
-    // Desktop initial local boot should not fire a spurious switch
-    notifyHostScopeChange("local", ["local", "mac-a"]);
-    assert.deepEqual(events, []);
+    // Initial host activation fires onSwitch(undefined, hostA)
+    notifyHostScopeChange("mac-a", ["mac-a", "mac-b"]);
+    assert.deepEqual(events, ["switch:none->mac-a:active=mac-a"]);
 
-    // Switch local -> mac-a
-    notifyHostScopeChange("mac-a", ["local", "mac-a"]);
-    assert.deepEqual(events, ["switch:local->mac-a:active=mac-a"]);
-
-    // Revoke mac-a and fall back to local
-    notifyHostScopeChange("local", ["local"]);
+    // Switch mac-a -> mac-b
+    notifyHostScopeChange("mac-b", ["mac-a", "mac-b"]);
     assert.deepEqual(events, [
-      "switch:local->mac-a:active=mac-a",
-      "removed:mac-a:active=local",
-      "switch:mac-a->local:active=local",
+      "switch:none->mac-a:active=mac-a",
+      "switch:mac-a->mac-b:active=mac-b",
+    ]);
+
+    // Revoke mac-b and fall back to mac-a
+    notifyHostScopeChange("mac-a", ["mac-a"]);
+    assert.deepEqual(events, [
+      "switch:none->mac-a:active=mac-a",
+      "switch:mac-a->mac-b:active=mac-b",
+      "removed:mac-b:active=mac-a",
+      "switch:mac-b->mac-a:active=mac-a",
     ]);
 
     // No-op repeat does nothing
-    notifyHostScopeChange("local", ["local"]);
-    assert.equal(events.length, 3);
+    notifyHostScopeChange("mac-a", ["mac-a"]);
+    assert.equal(events.length, 4);
 
     // Background host removed without switching active
-    notifyHostScopeChange("local", ["local", "mac-b"]);
-    notifyHostScopeChange("local", ["local"]);
-    assert.deepEqual(events.slice(3), ["removed:mac-b:active=local"]);
+    notifyHostScopeChange("mac-a", ["mac-a", "mac-c"]);
+    notifyHostScopeChange("mac-a", ["mac-a"]);
+    assert.deepEqual(events.slice(4), ["removed:mac-c:active=mac-a"]);
   } finally {
     off();
   }

@@ -19,10 +19,9 @@ let pending: ReturnType<typeof deferred<{ plugins: never[] }>> | undefined;
 let infoPending: ReturnType<typeof deferred<{ api: string }>> | undefined;
 let oldData: ReturnType<typeof deferred<string>> | undefined;
 const connection = (id: string) => ({
-  bundledHub: true,
   activeHostId: id,
-  defaultDeviceName: "test",
-  hosts: [{ id, kind: "remote", name: id, rawHost: id, status: "connected", waitingCount: 0, runningCount: 0, deviceId: id, pairedAt: id }],
+  clientName: "test",
+  hosts: [{ id, via: "link", name: id, rawHost: id, status: "connected", waitingCount: 0, runningCount: 0, deviceId: id, pairedAt: id }],
 });
 const initialIdentity = deferred<unknown>();
 Object.assign(window, { crossagents: {

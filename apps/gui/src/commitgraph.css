@@ -2,7 +2,6 @@
    dark both read: base grey, run branch the accent, tasks in turn. */
 
 .cgraph { --g0: var(--text-2); --g1: var(--accent); --g2: var(--codex); --g3: var(--claude); --g4: var(--warn); --g5: var(--danger); --g6: var(--codebuddy); --g7: var(--ok); --gx: var(--muted); display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; flex: 1; container-type: inline-size; }
-.cgraph.git-graph { container-type: normal; }
 .cgraph .g-c0 { --g: var(--g0); }
 .cgraph .g-c1 { --g: var(--g1); }
 .cgraph .g-c2 { --g: var(--g2); }

@@ -6,7 +6,7 @@ import { UpdateBanner } from "../app/BannersPage";
 import { getClientName } from "./clientIdentity";
 import { isIOS, isStandalonePwa } from "./push";
 import { QrScannerModal } from "./QrScannerModal";
-import { decodeInviteLocal, redeemInviteWasm, runRelayDiagnostics } from "./transport";
+import { decodeInviteLocal, redeemInviteWasm, runRelayDiagnostics } from "./transport/index";
 import type { InvitePreview, PairingRecord, RelayDiagItem } from "./types";
 
 function relayHostLabel(url?: string | null): string {

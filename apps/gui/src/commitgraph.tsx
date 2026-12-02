@@ -9,7 +9,7 @@ import { api } from "./api";
 import { ErrorBox } from "./ui";
 import { when as ago, full as time } from "./lib/time";
 import { ChangeStat, DiffView } from "./diffview";
-import { openFile } from "./FileViewer";
+import { openFile } from "./features/files";
 import { useHubData } from "./hub";
 import type { Event as HubEvent } from "@bindings/Event";
 import { parseDiff } from "./lib/diff";

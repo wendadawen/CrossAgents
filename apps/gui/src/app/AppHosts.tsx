@@ -1,4 +1,4 @@
-import { FileViewerHost } from "../FileViewer";
+import { FileViewerHost } from "../features/files";
 import { BrowserHost } from "../features/browser";
 import { TabDragLayer } from "../tabs";
 import { TerminalHydrate } from "../terminal";

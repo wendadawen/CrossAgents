@@ -213,7 +213,7 @@ export function measure(src = DEFAULT_SRC) {
   return { total, newDirs };
 }
 
-/** Problems with the 720 / 1180 rules of §2.4. Missing tokens.css / frame.css are skipped. */
+/** Problems with the 720 / 1180 breakpoint rules. Missing tokens.css / frame.css are skipped. */
 export function checkBreakpoints(src = DEFAULT_SRC) {
   const problems = [];
   const files = walk(src).filter((f) => f.endsWith(".css")).map((file) => ({ file, ...classify(src, file), text: stripCssComments(readFileSync(file, "utf8")) }));

@@ -1,5 +1,5 @@
-// Direct controller around Tauri's native child webview (`window.crossagents.nativeBrowser`).
-// Replaces the legacy DOM `<webview>` event shim while keeping bounds syncing and SPA load probing.
+// Direct controller around Tauri's native child webview (`window.crossagents.nativeBrowser`),
+// handling bounds syncing, navigation history, and SPA load probing.
 
 import type { NativeBrowser } from "../../bridge";
 import {

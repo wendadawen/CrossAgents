@@ -129,9 +129,6 @@ pub struct Connection {
 pub(crate) struct DevicePayload {
     pub id: String,
     pub name: String,
-    #[serde(default)]
-    #[allow(dead_code)]
-    pub level: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

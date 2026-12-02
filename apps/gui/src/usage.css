@@ -1,36 +1,14 @@
-/* ==== v3 pages: 首页, 待办, 设置 / AI 服务, 工具 / 用量 ==================================
+/* ==== Shared page styles: 首页, 设置 / AI 服务 ============================================
    Sizes and colours come only from the tokens in styles.css;
-   every class here is the page's own (.ca-pg-*, .ca-home-*, .ca-set-*, .ca-svc-*, .ca-tool-*). */
+   every class here is the page's own (.ca-pg-*, .ca-home-*, .ca-svc-*). */
 
-/* -- Page frame shared by 待办, 设置 and 工具: white, one column, a 20px title. -- */
-.ca-pg {
-  flex: 1 1 0%;
-  min-height: 0;
-  overflow-y: auto;
-  background: var(--surface);
-}
-.ca-pg-in {
-  max-width: var(--page-w);
-  margin: 0 auto;
-  padding: var(--sp-6) var(--sp-8);
-}
-.ca-pg-title {
-  margin: 0 0 var(--sp-4);
-  font-size: var(--fs-h1);
-  font-weight: var(--fw-strong);
-  line-height: 1.3;
-  color: var(--ink);
-}
 .ca-pg-quiet {
   margin: 0;
   color: var(--ink-3);
   font-size: var(--fs-ui);
 }
-.ca-only-wide {
-  display: block;
-}
 
-/* Phone header (v3 --ph-hdr-h): a 17px title, a back button when it is a sub-page. */
+/* Phone header (--ph-hdr-h): a 17px title, a back button when it is a sub-page. */
 .topbar.ca-pg-phhead {
   flex: none;
   flex-wrap: nowrap;
@@ -56,9 +34,7 @@
   margin-left: 0;
 }
 
-/* -- 待办: status word, what and who, actions. -- */
-
-/* -- 首页 / 新对话: a 24px title, the box, the choices under it, 最近. -- */
+/* -- 首页 / 新对话: a 24px title, the box, the choices under it. -- */
 .page.ca-home-page {
   background: var(--ground);
 }
@@ -118,82 +94,8 @@
 .ca-home .composer .send:hover:not(:disabled) {
   background: var(--act-h);
 }
-.ca-home-opts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-top: 10px;
-}
 .ca-home .home-note:empty {
   display: none;
-}
-/* -- 设置: a 200px list of sections on the left, the section on the right. -- */
-.page.ca-set {
-  background: var(--surface);
-}
-.ca-set > .page-inner.settings-layout {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 0;
-  max-width: none;
-  min-height: 100%;
-  margin: 0;
-  padding: 0;
-  align-items: stretch;
-}
-.ca-set .settings-nav {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  min-height: 100%;
-  height: 100%;
-  gap: 2px;
-  padding: var(--sp-4) var(--sp-2);
-  border-right: 1px solid var(--line);
-  background: var(--surface);
-}
-.ca-set .settings-nav button {
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  color: var(--ink-2);
-  font-size: var(--fs-row);
-}
-.ca-set .settings-nav button:hover {
-  background: var(--hover-soft);
-  color: var(--ink);
-}
-.ca-set .settings-nav button.on {
-  background: var(--act-soft);
-  color: var(--act);
-  font-weight: var(--fw-medium);
-}
-.ca-set-nav-label {
-  flex: 1;
-  min-width: 0;
-}
-.ca-set-nav-value {
-  color: var(--ink-3);
-  font-size: var(--fs-ui);
-}
-.ca-set .settings-layout > .settings {
-  width: 100%;
-  max-width: 920px;
-  margin: 0 auto;
-  padding: var(--sp-6) var(--sp-8);
-  gap: var(--sp-5);
-}
-.ca-set .settings-layout > .settings > .ca-pg-title {
-  margin: 0;
-}
-.ca-set .setting-card {
-  border-color: var(--line);
-  border-radius: var(--radius-lg);
-  box-shadow: none;
-}
-.ca-set .setting-line {
-  border-top-color: var(--line);
 }
 
 /* -- AI 服务: one row per service. -- */
@@ -207,7 +109,6 @@
   flex-direction: column;
   font-size: var(--fs-ui);
 }
-.ca-svc-head,
 .ca-svc-row {
   display: grid;
   grid-template-columns: minmax(140px, 1.3fr) minmax(0, 1.6fr) minmax(72px, 0.6fr);
@@ -215,73 +116,13 @@
   column-gap: var(--sp-4);
   padding: 0 10px;
   border-bottom: 1px solid var(--line);
-}
-.ca-svc-head {
-  height: 34px;
-  color: var(--ink-3);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
-}
-.ca-svc-row {
   min-height: 48px;
   color: var(--ink);
+  cursor: pointer;
 }
 .ca-svc-row:hover,
 .ca-svc-row.on {
   background: var(--hover-soft);
-}
-.ca-svc-row {
-  cursor: pointer;
-}
-.ca-svc-name,
-.ca-svc-cell {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-/* The service's name is the row's keyboard handle; the row itself takes the click. */
-.ca-svc-open {
-  height: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font-size: var(--fs-ui);
-  font-weight: var(--fw-medium);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.ca-svc-open:hover:not(:disabled) {
-  background: transparent;
-}
-.ca-svc-name {
-  gap: 10px;
-}
-.ca-svc-chev {
-  margin-left: auto;
-  color: var(--ink-3);
-  opacity: 0;
-}
-.ca-svc-row:hover .ca-svc-chev,
-.ca-svc-row.on .ca-svc-chev {
-  opacity: 1;
-}
-/* A cell's text stays on one line; what does not fit is cut with an ellipsis, and the full text is
-   the cell's title (the page's tooltip). */
-.ca-svc-trunc {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.ca-svc-more {
-  flex: none;
-  color: var(--ink-3);
-  font-size: var(--fs-sm);
-}
-.ca-svc-off {
-  color: var(--ink-3);
 }
 .ca-svc-detail {
   display: flex;
@@ -299,104 +140,15 @@
 }
 
 @container app (max-width: 719px) {
-  .ca-only-wide {
-    display: none;
-  }
-  .ca-pg-in {
-    padding: var(--sp-3) var(--sp-4) var(--sp-6);
-  }
-  /* The page's own title reads as the phone header (--ph-hdr-h, 17px, a line under it). */
-  .ca-pg-in > .ca-pg-title:first-child {
-    display: flex;
-    align-items: center;
-    height: var(--ph-hdr-h);
-    margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-4)) var(--sp-3);
-    padding: 0 var(--sp-4);
-    border-bottom: 1px solid var(--line);
-    font-size: var(--fs-ph-title);
-  }
-
-  /* 待办 on a phone: word, title, who, then the buttons on their own line. */
-  
-  
-  
-  
-  
-  
-  
-
   /* 首页 */
   .page-inner.home.ca-home {
     padding: var(--sp-6) var(--sp-4) var(--sp-6);
   }
-  .ca-home-opts {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .ca-home-opts > * {
-    flex: none;
-  }
 
-  /* 设置 on a phone: the list is full-width cells, the section a page of its own. */
-  .ca-set > .page-inner.settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-    padding: 0;
-  }
-  .ca-set .settings-nav {
-    position: static;
-    height: auto;
-    min-height: 0;
-    padding: 0;
-    gap: 0;
-    border: 0;
-    border-radius: 0;
-  }
-  .ca-set .settings-nav button,
-  .ca-set .settings-nav button.on {
-    gap: var(--sp-3);
-    padding: 14px var(--sp-4);
-    border-bottom: 1px solid var(--line);
-    border-radius: 0;
-    background: transparent;
-    color: var(--ink);
-    font-size: var(--fs-title);
-    font-weight: 400;
-  }
-  .ca-set .settings-nav-chevron {
-    color: var(--ink-3);
-  }
-  .ca-set .settings-layout > .settings {
-    padding: var(--sp-3) var(--sp-4) var(--sp-6);
-  }
-
-  /* AI 服务 on a phone: each service a block, its facts as label and value. */
-  .ca-svc-head {
-    display: none;
-  }
+  /* AI 服务 on a phone */
   .ca-svc-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     row-gap: var(--sp-2);
     padding: var(--sp-3) var(--sp-1);
-  }
-  .ca-svc-name {
-    grid-column: 1 / -1;
-  }
-  .ca-svc-chev {
-    opacity: 1;
-  }
-  .ca-svc-cell {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-  }
-  .ca-svc-cell::before {
-    content: attr(data-label);
-    color: var(--ink-3);
-    font-size: var(--fs-sm);
-  }
-  .ca-svc-cell > * {
-    max-width: 100%;
   }
 }

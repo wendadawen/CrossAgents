@@ -126,20 +126,3 @@ test("ready provider shows ok dot, 可用 status, model summary, and no quick-ac
   assert.equal(info.defaultTab, "models");
   assert.equal(info.summaryText, "alice@example.com +1 · 已启用 2 个模型");
 });
-
-test("remote node row shows read-only CLI version & filtered model count without login prompts", () => {
-  const info = buildServiceRowInfo(
-    makePlugin({
-      all_models: ["claude-sonnet-4", "gpt-5-codex"],
-      models: ["claude-sonnet-4"],
-      selection: { mode: "all" },
-    }),
-    [],
-    { remote: true },
-  );
-  assert.equal(info.dotStatus, "ok");
-  assert.equal(info.statusWord, "已安装");
-  assert.equal(info.quickAction, undefined);
-  assert.equal(info.defaultTab, "models");
-  assert.equal(info.summaryText, "CLI 1.0.0 · 已启用 1 个模型");
-});

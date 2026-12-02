@@ -7,8 +7,7 @@ import { Button, type ButtonVariant } from "../ui/Button";
 import { Dot } from "../ui/Dot";
 import { IconButton } from "../ui/IconButton";
 import { Menu } from "../ui/Menu";
-import type { Status } from "../ui/Status";
-import { StatusWord } from "../ui/StatusWord";
+import { STATUS_WORD, type Status } from "../ui/Status";
 import { Tooltip } from "../ui/Tooltip";
 import styles from "./UiGallery.module.css";
 
@@ -30,10 +29,6 @@ const DOTS = icon("M5 12h.01M12 12h.01M19 12h.01");
 const PANEL = icon("M4 5h16v14H4zM15 5v14");
 const PLUS = icon("M12 5v14M5 12h14");
 
-const FACE =
-  "data:image/svg+xml;utf8," +
-  encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><rect width="28" height="28" fill="steelblue"/><circle cx="14" cy="11" r="5" fill="white"/><rect x="5" y="19" width="18" height="9" rx="4" fill="white"/></svg>');
-
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className={styles.card}>
@@ -53,7 +48,7 @@ export function UiGallery() {
   return (
     <div className={styles.page}>
       <div className={styles.title}>基础组件</div>
-      <div className={styles.sub}>ui/：Button、IconButton、Menu、Tooltip、StatusWord / Dot、Avatar</div>
+      <div className={styles.sub}>ui/：Button、IconButton、Menu、Tooltip、Dot、Avatar</div>
       <div className={styles.grid}>
         <Card title="Button：主 / 次 / 轻 / 危险 / 等你 × 默认 / 小 / 禁用">
           {(["default", "sm"] as const).map((size) => (
@@ -129,26 +124,24 @@ export function UiGallery() {
           </div>
         </Card>
 
-        <Card title="StatusWord / Dot：在做（呼吸）/ 等你 / 完成 / 失败 / 灰">
+        <Card title="Dot：在做（呼吸）/ 等你 / 完成 / 失败 / 灰">
           {STATUSES.map((s) => (
             <div className={styles.row} key={s}>
               <span className={styles.statusRow}>
                 <Dot status={s} />
-                <StatusWord status={s} />
+                <span className={styles.note}>{STATUS_WORD[s]}</span>
               </span>
-              <StatusWord status={s}>{s === "doing" ? "排队" : s === "bad" ? "退回" : "自定义词"}</StatusWord>
             </div>
           ))}
         </Card>
 
-        <Card title="Avatar：20 / 28 × 首字母 / 中文 / 图片">
+        <Card title="Avatar：20 / 28 × 首字母 / 中文">
           {([28, 20] as const).map((size) => (
             <div className={styles.row} key={size}>
               <span className={styles.label}>{size}</span>
               <Avatar size={size} name="Zara" />
               <Avatar size={size} name="小满" />
               <Avatar size={size} name="" />
-              <Avatar size={size} name="Zara" src={FACE} />
             </div>
           ))}
         </Card>

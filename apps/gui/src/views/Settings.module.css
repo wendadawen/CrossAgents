@@ -208,11 +208,6 @@
   gap: var(--space-5);
   min-width: 0;
 }
-.layoutWide .content {
-  height: 100%;
-  min-height: 0;
-  gap: var(--space-3);
-}
 .contentHead {
   display: flex;
   align-items: center;
@@ -278,13 +273,9 @@
   background: var(--color-raised);
   box-shadow: var(--shadow-raised);
 }
-.content :global(.ca-svc-head),
-.content :global(.ca-svc-row) {
-  padding: 0 var(--space-4);
-}
-.content :global(.ca-svc-head),
 .content :global(.ca-svc-row) {
   position: relative;
+  padding: 0 var(--space-4);
   border-bottom: 0;
 }
 .content :global(.ca-svc-row ~ .ca-svc-row::before) {
@@ -334,9 +325,7 @@
   }
 
   .layout,
-  .layoutWide,
-  .layoutCollapsed,
-  .layoutWide.layoutCollapsed {
+  .layoutCollapsed {
     grid-template-columns: minmax(0, 1fr);
     justify-content: stretch;
     height: auto;

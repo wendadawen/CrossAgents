@@ -41,7 +41,7 @@ test("a driver that cannot steer falls back to the queue on Ctrl+Enter", () => {
 });
 
 test("busy covers every non-idle hub state, not only a running turn", () => {
-  // P1-4: a message waiting behind another, a session starting or one outside the hub all mean
+  // A message waiting behind another, a session starting or one outside the hub all mean
   // Enter would queue; the key must say "queue" in all of them, as the hint does.
   for (const state of ["starting", "turn", "held"] as const) {
     assert.equal(composerHint({ platform: "other", state, steer: true, interrupt: true }).startsWith("Enter 排队"), true, state);

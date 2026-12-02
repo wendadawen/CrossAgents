@@ -30,29 +30,35 @@ test("every locale has every key", () => {
   for (const [name, dict] of Object.entries(dictionaries)) {
     assert.deepEqual(missingKeys(dict), [], `${name} is missing keys`);
   }
-  assert.deepEqual(missingKeys({ "common.clear": "Clear" }).includes("common.more"), true);
+  assert.deepEqual(missingKeys({ "home.lead": "Leader" }).includes("home.start"), true);
 });
 
 test("placeholders are filled, unknown ones are left alone", () => {
-  assert.equal(t("common.more", { n: 3 }), "更多 (3)");
-  assert.equal(t("hub.offline", {}), "未连接：{reason}");
-  assert.equal(t("home.run"), "团队");
+  dictionaries["test-vars"] = { "home.greeting": "你好 {name} ({n})" };
+  try {
+    setLocale("test-vars");
+    assert.equal(t("home.greeting", { name: "Ada", n: 3 }), "你好 Ada (3)");
+    assert.equal(t("home.greeting", { name: "Ada" }), "你好 Ada ({n})");
+    assert.equal(t("home.lead"), "Leader");
+  } finally {
+    delete dictionaries["test-vars"];
+    setLocale("zh-CN");
+  }
 });
 
 test("an unknown locale falls back to zh-CN", () => {
   setLocale("xx");
-  assert.equal(t("nav.usage"), "用量");
+  assert.equal(t("home.greeting"), "今天要做什么？");
   setLocale("zh-CN");
 });
 
-test("the words a work group shows follow the v4 glossary", () => {
+test("the words a work group shows follow the current glossary", () => {
   assert.equal(t("home.lead"), "Leader");
   assert.equal(t("home.start"), "开始");
-  assert.equal(t("strip.continuationExhausted"), "Leader 停下了");
   assert.ok(hasKey("continuation.forbidden"));
 });
 
-/** Words the v4 redesign took off the interface: none of them may come back in the dictionary. */
+/** Retired interface terms: none of them may come back in the dictionary. */
 const RETIRED = ["主导", "成员", "并发", "分阶段", "停滞提醒", "持续推进", "已合并", "阶段换档"];
 
 test("the retired words are not in the dictionary's work-group keys", () => {

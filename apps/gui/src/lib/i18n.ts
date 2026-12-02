@@ -1,53 +1,11 @@
 // UI strings. `t(key, vars)` looks a key up in the current locale and
-// fills `{name}` placeholders. Only zh-CN exists so far; the conversation list, Home.tsx, strips.tsx and
-// the continuation parts of Run.tsx are moved over, the rest follow. Terms stay as they are in
+// fills `{name}` placeholders. Only zh-CN exists so far; terms stay as they are in
 // every locale: run, Planner, Worker, Reviewer, hub. i18n.test.ts checks that no key is missing.
 
 const zhCN = {
-  "common.clear": "清除",
-  "common.more": "更多 ({n})",
-  "common.less": "收起",
-  "common.none": "无",
-
   "plan.defaultTeammate": "默认队员",
   "plan.keepConversation": "接着聊",
   "plan.keepConversationTip": "接着队员现在的对话做，用它现在的模型和推理强度",
-
-  "nav.usage": "用量",
-  "nav.settings": "设置",
-
-  "state.awaitingApproval": "待审批",
-  "state.error": "出错",
-  "state.done": "完成",
-
-  "outcome.completed": "完成",
-  "outcome.failed": "失败",
-  "outcome.cancelled": "已取消",
-
-
-  "quota.fleet": "号池 {ok}/{total} 可用",
-  "quota.peekTitle": "账号号池状态",
-  "quota.unlogged": "未登录",
-  "quota.atRisk": "风控暂停",
-
-  "hub.connected": "hub 已连接",
-  "hub.connecting": "连接中…",
-  "hub.offline": "未连接：{reason}",
-  "hub.dev": "正在用开发构建的 hub，不是自带的 v{shipped}",
-  "hub.devTitle": "{exe}\n换成自带的会重启 hub，正在跑的 agent 不受影响",
-  "build.page": "界面 {tag}{dev}",
-  "build.hub": "hub {tag}{dev}",
-  "build.dev": "（开发构建）",
-  "build.differs": "界面 {page} · hub {hub}",
-  "hub.switching": "切换中…",
-
-  "strip.needsYou": "需要你",
-  "strip.doneCount": "{n} 个已完成",
-  "strip.clearAll": "全部清除",
-  "strip.dismiss": "不再提示 {name}",
-  "strip.noTasks": "还没有任务",
-  "strip.openRun": "这一轮",
-  "strip.continuationExhausted": "Leader 停下了",
 
   "continuation.forbidden": "需要写入权限才能改这一轮的设置。",
 
@@ -55,7 +13,6 @@ const zhCN = {
   "home.placeholder": "描述想做的事，@ 引用文件，/ 调出指令，支持粘贴截图…",
   "home.runPlaceholder": "描述项目目标，Leader 会先拆解计划再协作推进…",
   "home.chatHint": "单会话直接处理，可随时用 @ 协作；无需先选项目",
-  "home.run": "团队",
   "home.chatPlaceholder": "有什么可以帮你？输入 @ 点名协作者或模型",
   "home.model": "模型",
   "home.effort": "Effort",
@@ -67,7 +24,6 @@ const zhCN = {
   "home.send": "发送",
   "home.sendHint": "发送（Enter）",
   "home.chooseWorkspace": "选工作区",
-  "home.pickFolder": "选择文件夹…",
   "home.lead": "Leader",
   "home.noModels": "暂无可用模型，请检查智能体与账号。",
   "home.options": "选项",
@@ -81,8 +37,6 @@ const zhCN = {
   "session.state.busy": "占用中",
   "session.state.archived": "已归档",
   "session.state.other": "状态未知",
-
-
 } as const;
 
 export type Key = keyof typeof zhCN;

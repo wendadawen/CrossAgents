@@ -1,4 +1,4 @@
-// Real interactive Headless Chrome E2E regression for CrossAgents v0.5.1 multi-host architecture.
+// Real interactive Headless Chrome E2E regression for CrossAgents multi-host architecture.
 // Drives the real built GUI (or Vite fallback) via CDP (`cdp-browser.mjs`) against stateful
 // Desktop Tauri and Android Tauri bridges — verifying actual click flows, DOM state, computed CSS,
 // host isolation, rename sync, revocation cleanup, and PairingGate return.
@@ -231,8 +231,6 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       plugin: "claude",
       driver: null,
       model: "claude-sonnet-4-5",
-      node: null,
-      role: "worker",
       home: cwd,
       cwd,
       config: {},
@@ -259,7 +257,7 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       agents: [
         makeAgent("a-pro-1", "Pro-Coder", "优化 MacBook Pro 构建链路", "/Users/dev/pro-repo"),
       ],
-      // Open kind="notice" question must NOT inflate waitingCount (Bug 1 SSOT).
+      // Open kind="notice" question must NOT inflate waitingCount.
       questions: [
         {
           id: "q-notice-1",
@@ -676,7 +674,7 @@ const MOBILE_TAURI_INIT_SCRIPT = `(() => {
           const path = String(args.path || "").split("?")[0];
           if (args.method === "GET" && path === "/v1/info") {
             return jsonReply(200, {
-              version: "0.5.0",
+              version: "0.6.0",
               debug: false,
               api: "v2",
               pid: 5151,
@@ -759,7 +757,7 @@ async function runDesktopTests(desktopUrl) {
     await page.navigate(`${desktopUrl}/#/`);
 
     // -------------------------------------------------------------------------
-    // Test 1 — HostRail Collapse & Expand Reversibility (Bug 4) + Notice waitingCount===0 (Bug 1)
+    // Test 1 — HostRail Collapse & Expand Reversibility + Notice waitingCount===0
     // -------------------------------------------------------------------------
     await waitUntil(page, '!!document.querySelector(\'nav[aria-label="主机栏"]\')', "HostRail visible");
     await waitUntil(page, 'document.body.innerText.includes("优化 MacBook Pro 构建链路")', "local host conversation loaded");

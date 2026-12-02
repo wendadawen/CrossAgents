@@ -79,7 +79,7 @@ test("loadHubStore returns empty store when nothing is persisted or JSON is corr
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 });
 
-test("saveHubStore and loadHubStore round-trip v2 multi-hub store cleanly and strip legacy alias", () => {
+test("saveHubStore and loadHubStore round-trip v2 multi-hub store cleanly", () => {
   let store = upsertHubRecord(loadHubStore(), makeIroh({ hubId: "hub-uuid-a" }));
   saveHubStore(store);
 
@@ -89,7 +89,6 @@ test("saveHubStore and loadHubStore round-trip v2 multi-hub store cleanly and st
   assert.equal(loaded.hubs[0].id, "dev-a");
   assert.equal(loaded.hubs[0].hubId, "hub-uuid-a");
   assert.equal(loaded.hubs[0].host, "mac-a.local");
-  assert.equal("alias" in loaded.hubs[0], false);
 
   const rawV2 = backing.get("crossagents.mobile.hubs.v2");
   assert.ok(rawV2);
@@ -180,7 +179,7 @@ test("removeHubRecord falls back to remaining host or empty when active host is 
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 });
 
-test("cleanHostName strips .local and .lan suffixes canonically without alias", () => {
+test("cleanHostName strips .local and .lan suffixes canonically", () => {
   assert.equal(cleanHostName("MacBook-Pro.local"), "MacBook-Pro");
   assert.equal(cleanHostName("dev-box.LAN."), "dev-box");
   assert.equal(cleanHostName("  工作室 Mac.local  "), "工作室 Mac");

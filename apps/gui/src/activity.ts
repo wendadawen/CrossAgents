@@ -59,7 +59,7 @@ const errors = new Map<string, string>();
 const exits = new Map<string, AgentExit & { message: string }>();
 /**
  * What each session does with messages now, as the hub says it (`agent.delivery_changed` and
- * each transcript): the only source of "忙" outside the conversation itself (P1-4).
+ * each transcript): the only source of "忙" outside the conversation itself.
  */
 const deliveries = new Map<string, DeliveryStatus>();
 const deliveryUpdatedAt = new Map<string, number>();
@@ -281,7 +281,7 @@ export function startActivity() {
         rates.delete(id);
         const mine = fromHuman.delete(message_id);
         // An interrupted (or failed) turn needs someone to decide whether to run it again. A
-        // turn the person cancelled does not: they asked for it (§5).
+        // turn the person cancelled does not: they asked for it.
         if (viewing.includes(id) || (!mine && !turnNeedsAttention(stop_reason))) return changed();
         unread = { ...unread, [id]: { kind: turnNeedsAttention(stop_reason) ? "error" : "done", at: e.ts } };
         save();

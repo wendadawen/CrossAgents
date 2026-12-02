@@ -20,16 +20,8 @@ export function useIsTouch(): boolean {
     }
     setTouch(Boolean(mql.matches));
     const onChange = (e: MediaQueryListEvent) => setTouch(Boolean(e.matches));
-    if (typeof mql.addEventListener === "function") {
-      mql.addEventListener("change", onChange);
-      return () => mql.removeEventListener("change", onChange);
-    }
-    const legacy = mql as MediaQueryList & {
-      addListener?: (cb: (e: MediaQueryListEvent) => void) => void;
-      removeListener?: (cb: (e: MediaQueryListEvent) => void) => void;
-    };
-    legacy.addListener?.(onChange);
-    return () => legacy.removeListener?.(onChange);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
   }, []);
 
   return touch;

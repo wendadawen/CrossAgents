@@ -22,7 +22,7 @@ export function beyondFirstLine(text?: string | null): string | undefined {
   return full && full !== firstLine(full) ? full : undefined;
 }
 
-/** Avatar colours, matching `AgentProfile::COLORS` in the hub. */
+/** Avatar colour palette. */
 export const AVATAR_COLORS = ["indigo", "violet", "rose", "amber", "emerald", "teal", "sky", "slate"] as const;
 
 /** A stable colour from the palette for any text (a workspace path, an agent name). */

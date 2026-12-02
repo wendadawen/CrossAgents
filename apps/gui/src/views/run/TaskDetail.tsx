@@ -54,7 +54,7 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
             <dd title={time(task.updated_at)}>{ago(task.updated_at)}</dd>
           </dl>
 
-          {/* Run count and how each run ended (multica §2.4–2.5). */}
+          {/* Run count and how each run ended. */}
           <TaskRuns task={task} />
 
           {task.handoffs.length > 0 && (

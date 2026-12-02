@@ -9,7 +9,7 @@ import { vendorLabel } from "../lib/models";
 import { useQuota } from "../lib/quotaStore";
 import { useHosts } from "../lib/useHosts";
 import { Dot } from "../ui/Dot";
-import { VendorCliSection } from "./Agents";
+import { VendorCliSection } from "./services/VendorCliSection";
 import { VendorAccountsSection } from "./Quota";
 import { VendorModelsSection } from "./services/VendorModelsSection";
 import { buildServiceRowInfo, type ServiceTab } from "./services/serviceRows";

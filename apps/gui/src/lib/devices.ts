@@ -1,8 +1,7 @@
 // 设置 → 设备 (docs/SECURITY-MODEL.md): pure, tested in devices.test.ts.
 //
-// The hub answers `GET /v1/devices` oldest first and hard-deletes revoked devices. Nodes already
-// render in the Nodes section, so the paired devices list keeps only active client devices in the
-// hub's order.
+// The hub answers `GET /v1/devices` oldest first and hard-deletes revoked devices;
+// the paired devices list keeps active client devices in the hub's order.
 
 import type { Device } from "@bindings/Device";
 import type { DeviceKind } from "@bindings/DeviceKind";

@@ -1,12 +1,10 @@
 .session-work-context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 16px; font-size: 12px; }
 .session-work-context details { position: relative; }
 .session-work-context summary { cursor: pointer; }
-.session-work-list { display: grid; position: absolute; z-index: 8; min-width: 220px; max-width: 80vw; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-float); }
-.session-work-list button { text-align: left; }
 .question-missing { padding: 8px 16px; }
 .session-plan { padding: 12px; }
 /* Released now, the panel would close (lib/widths.ts Collapse): it fades. */
-body.collapse-tools .drawer, body.collapse-bottom .bottom-dock, body.collapse-sidebar .app > .sidebar {
+body.collapse-bottom .bottom-dock {
   opacity: 0.35;
   transition: opacity 0.12s;
 }

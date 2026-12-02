@@ -5,85 +5,6 @@
   align-items: center;
 }
 
-.brandRow {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1;
-  min-width: 0;
-  color: var(--color-text);
-  font-size: var(--text-md);
-  font-weight: var(--weight-strong);
-  letter-spacing: -0.01em;
-}
-.brand :global(.brand-mark) {
-  flex: none;
-  color: var(--color-accent);
-}
-.brandName {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.compactPill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex: none;
-  height: var(--space-5);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-full);
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-specular);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
-}
-.compactPill:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
-  border-color: var(--color-line-strong);
-}
-.compactPill:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 1px;
-}
-
-.pill_ok {
-  background: var(--color-ok-soft);
-  color: var(--color-ok);
-}
-.pill_relay,
-.pill_connecting {
-  background: var(--color-wait-soft);
-  border-color: var(--color-wait-line);
-  color: var(--color-wait);
-}
-.pill_offline {
-  background: var(--color-sunken);
-  color: var(--color-text-tertiary);
-}
-.pillChevron {
-  opacity: 0.7;
-}
-
 .trigger {
   flex: 1;
   min-width: 0;
@@ -243,10 +164,6 @@
 .popRow:hover {
   background: var(--color-hover);
 }
-.popRow:hover .revealOnHover,
-.popRow:focus-within .revealOnHover {
-  opacity: 1;
-}
 
 .itemActive {
   background: var(--color-accent-soft);
@@ -362,10 +279,6 @@
   color: var(--color-text);
 }
 
-.revealOnHover {
-  opacity: 0;
-}
-
 .kbd {
   padding: 1px var(--space-1);
   border: 1px solid var(--glass-border);
@@ -380,18 +293,6 @@
 .activeCheck {
   color: var(--color-accent);
   flex: none;
-}
-
-.renameInput {
-  width: 100%;
-  min-width: 0;
-  padding: calc(var(--space-1) / 2) var(--space-2);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-sm);
-  background: var(--color-raised);
-  color: var(--color-text);
-  font-size: var(--text-md);
-  outline: none;
 }
 
 .popFooter {

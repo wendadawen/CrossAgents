@@ -33,7 +33,6 @@ function agent(id: string, extra: Partial<Agent> = {}): Agent {
     status: "idle",
     topic: null,
     archived_at: null,
-    node: null,
     created_at: iso,
     ...extra,
   } as Agent;

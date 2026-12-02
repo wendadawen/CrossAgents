@@ -448,7 +448,7 @@ export const api = {
   takeoverTerminal: (id: string, req: TerminalTakeoverRequest) => request<void>("POST", `/v1/terminals/${enc(id)}/takeover`, req),
 
   /**
-   * Claims an agent's browser tool call so this window runs it (run note browser/contract §2);
+   * Claims an agent's browser tool call so this window runs it;
    * 409 when another window got there first. The page then posts what the tool answered.
    */
   browserClaim: (id: string) => request<{ ok: boolean }>("POST", `/v1/browser/requests/${enc(id)}/claim`, {}),

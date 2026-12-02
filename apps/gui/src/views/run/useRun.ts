@@ -11,7 +11,7 @@ function concerns(runId: string, e: HubEvent): boolean {
     case "task.checked":
     case "task.rerouted":
     case "task.handed_off":
-    // A retry says so in the task's progress and adds a run to it (multica §2.5).
+    // A retry says so in the task's progress and adds a run to it.
     case "task.progress":
       return e.data.run_id === runId;
     default:

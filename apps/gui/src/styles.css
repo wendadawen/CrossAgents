@@ -1,8 +1,7 @@
-/* Legacy variable names (v3 / V6) kept for the pages not yet rebuilt. Every value points at the
-   v5 tokens in styles/tokens.css (loaded before this file); light and dark both come from there,
-   so there is no theme block here. New code uses the tokens directly and does not add to this. */
+/* Shared variable aliases pointing at styles/tokens.css (loaded before this file);
+   light and dark both come from there, so there is no theme block here. New code uses tokens directly. */
 :root {
-  /* ---- v3 colour ---------------------------------------------------------------------- */
+  /* ---- colour aliases ------------------------------------------------------------------ */
   --ink: var(--color-text);                  /* body text, primary icons */
   --ink-2: var(--color-text-secondary);      /* secondary text, idle icons */
   --ink-3: var(--color-text-tertiary);       /* meta: times, group heads, placeholders */
@@ -27,7 +26,7 @@
   --wait: var(--color-line-strong);          /* 排队 */
   --scrim: var(--color-scrim);
   --shadow-float: var(--shadow-overlay);
-  /* Avatar fills (white letter on top); no v5 token for these yet. */
+  /* Avatar fills (white letter on top). */
   --av-1: #1d5c8a;
   --av-2: #8a5a2b;
   --av-3: #5b6b3a;
@@ -35,7 +34,7 @@
   --av-5: #6b5b8a;
   --av-6: #2c6e49;
 
-  /* ---- v3 type ------------------------------------------------------------------------ */
+  /* ---- typography aliases -------------------------------------------------------------- */
   --fs-2xs: var(--text-xs);    /* badge digits */
   --fs-xs: var(--text-xs);     /* tab bar labels */
   --fs-sm: var(--text-xs);     /* group heads, times */
@@ -53,7 +52,7 @@
   --fw-medium: var(--weight-medium);
   --fw-strong: var(--weight-strong);
 
-  /* ---- v3 space & size ---------------------------------------------------------------- */
+  /* ---- spacing & size aliases ---------------------------------------------------------- */
   --sp-1: var(--space-1);
   --sp-2: var(--space-2);
   --sp-3: var(--space-3);
@@ -70,13 +69,13 @@
   --col-w: var(--content-width);    /* conversation column */
   --page-w: 840px;   /* page column (todo, settings, tools) */
 
-  /* ---- v3 radius (--radius-sm / --radius-md / --radius-lg / --radius-xl come from tokens.css) */
+  /* ---- radius aliases (--radius-sm / --radius-md / --radius-lg / --radius-xl come from tokens.css) */
   --radius-xs: var(--radius-sm); /* flags, tiny tags */
   --radius: var(--radius-md);    /* rail buttons, logo */
   --radius-sheet: var(--radius-lg); /* phone bottom sheet */
   --radius-pill: var(--radius-full);
 
-  /* ---- V6 aliases (existing views) ---------------------------------------------------- */
+  /* ---- surface & semantic aliases ----------------------------------------------------- */
   --page: var(--color-canvas);
   --canvas: var(--color-canvas);
   --sidebar: var(--color-sidebar);
@@ -110,7 +109,7 @@
   /* Messages from the orchestrator or another agent (not a person). */
   --peer: var(--color-sunken);
 
-  /* The vendor behind an agent; no v5 token for these yet. */
+  /* Vendor accent colours. */
   --claude: #b8643f;
   --codex: #0f8f6f;
   --codebuddy: #4f63e0;
@@ -618,7 +617,7 @@ a.button.primary:hover { background: var(--accent-hover); }
   background: var(--accent-bg); color: var(--accent-text); border: 1px solid var(--border);
 }
 .avatar.emoji { font-weight: 400; background: color-mix(in srgb, var(--hue) 22%, var(--surface)); }
-/* v3 avatar fills: muted, earthy, white letters stay readable on each (≥ 4.5:1). */
+/* Avatar fills: muted, earthy, white letters stay readable on each (≥ 4.5:1). */
 .av-indigo { --hue: #1d5c8a; }
 .av-violet { --hue: #6b5b8a; }
 .av-rose { --hue: #95474f; }
@@ -1075,11 +1074,11 @@ button.small, .segmented.small button { font-size: var(--text-xs); padding: var(
 .note { padding: 8px 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
 .note:first-of-type { border-top: none; }
 
-/* V5: vendor mark beside a sidebar row's title. */
+/* Vendor mark beside a sidebar row's title. */
 .nav-item .meta { display: inline-flex; align-items: center; gap: 4px; }
 .nav-item .meta .vendor-mark { flex-shrink: 0; }
 
-/* ---- V6: icons, onboarding, per-turn changes, the tool column, settings ---------------- */
+/* ---- Icons, onboarding, per-turn changes, the tool column, settings -------------------- */
 .icon { flex-shrink: 0; }
 button.icon { display: inline-grid; place-items: center; padding: 4px 6px; }
 button.ghost.icon.on { color: var(--text); background: var(--selected); }
@@ -1637,7 +1636,7 @@ html, body { overscroll-behavior: none; }
 .convo-wrap:hover .scroll-thumb { background: color-mix(in srgb, var(--text) 26%, transparent); }
 .scroll-track:hover .scroll-thumb, .scroll-track.dragging .scroll-thumb { left: 2px; right: 2px; background: color-mix(in srgb, var(--text) 40%, transparent); }
 
-/* A switch of model or reasoning effort, between the turns (SwitchNote in views/Session.tsx). */
+/* A switch of model or reasoning effort, between the turns (SwitchNote in features/session). */
 .switch-note { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .switch-note::before, .switch-note::after { content: ""; flex: 1; max-width: 120px; height: 1px; background: var(--border); }
 .switch-note .icon { color: var(--accent); }
@@ -2036,7 +2035,7 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .code-input { width: 100%; box-sizing: border-box; font-size: 11.5px; word-break: break-all; min-height: 52px; }
 .code-box { display: flex; gap: 8px; align-items: flex-start; }
 .code-box .code-input { flex: 1; min-width: 0; }
-/* The centre's three steps (Connection.tsx HostGuide): text left, buttons in one right-hand
+/* Host guide steps: text left, buttons in one right-hand
    column of one size, so 开启 / 重新开启 / 关闭 / 生成配对码 / 再生成一个 line up. */
 .host-steps .guide-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
 .host-steps .guide-actions { justify-content: flex-end; flex-wrap: nowrap; gap: 8px; }
@@ -2603,8 +2602,8 @@ a.ca-row-menu-item { text-decoration: none; }
   background: var(--accent-bg); color: var(--accent-text); border-color: var(--accent); font-weight: 600;
 }
 
-/* ---- v3 shared pieces ---------------------------------
-   Small, page-independent building blocks every v3 screen uses. Each is a single class with
+/* ---- Shared UI pieces ---------------------------------
+   Small, page-independent building blocks. Each is a single class with
    at most one modifier; size and colour come only from the tokens at the top of this file. */
 
 /* Icon-only button: 32px square, no border, tints on hover. `.sm` is the 26px in-row size. */
@@ -2677,14 +2676,14 @@ a.ca-row-menu-item { text-decoration: none; }
 .v3-ask > .q b { display: block; color: var(--you); font-size: var(--fs-body); font-weight: var(--fw-strong); }
 .v3-ask > .q span { font-size: var(--fs-ui); color: var(--ink-2); }
 
-/* The header's view switches beside ⋯ (views/Session.tsx useViewItems): lit while open. */
+/* The header's view switches beside ⋯ (features/session): lit while open. */
 .topbar .v3-ib.view-toggle.on { background: var(--hover); color: var(--ink); }
 
 /* Mobile home centering: centers vertically when room allows, collapses safely when keyboard is open. */
 .page.ca-home-page { display: flex; flex-direction: column; }
 .page.ca-home-page > .page-inner.home.ca-home { margin-block: auto; width: 100%; min-height: 0; }
 
-/* RunSide narrow helpers (RunSide.tsx). */
+/* RunSide narrow helpers (features/session/RunSidePanel.tsx). */
 .ca-work-strip-you { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--you); font-size: var(--fs-ui); font-weight: var(--fw-strong); }
 .ca-work-strip-you::before { content: ""; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--you); }
 .ca-work-side.narrow .ca-work-tasks { flex: 0 1 auto; }

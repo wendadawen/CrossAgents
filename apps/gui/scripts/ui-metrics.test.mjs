@@ -1,4 +1,4 @@
-// Guard for the v5 rebuild: the UI numbers may only go down (ratchet), the new directories stay at 0,
+// UI metrics guard: numbers may only go down (ratchet), the new directories stay at 0,
 // and the 720 / 1180 breakpoints agree everywhere (tokens.css, frame.css, platform/breakpoints.ts).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -23,7 +23,7 @@ test("every UI metric is at its recorded limit (down only)", () => {
   }
 });
 
-test("new directories are at 0 (except what ui-metrics.json records for the old files still in ui/)", () => {
+test("new directories stay at 0", () => {
   for (const dir of NEW_DIRS) {
     for (const [key, now] of Object.entries(current.newDirs[dir])) {
       ratchet(`${dir}/ ${key}`, now, limits.newDirs?.[dir]?.[key] ?? 0);

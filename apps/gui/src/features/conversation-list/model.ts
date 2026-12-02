@@ -19,7 +19,7 @@ import { conversationName, workGroupMembers } from "../../lib/workGroup.ts";
 import type { WaitItem } from "../wait";
 import { applyOrder } from "./modelOrder.ts";
 
-/** 列表行上的点（README §3.4）：等你 / 失败 / 在做 / 没有。 */
+/** 列表行上的点：等你 / 失败 / 在做 / 没有。 */
 export type ConversationDot = "wait" | "failed" | "busy" | "none";
 
 export type ConversationRow = {

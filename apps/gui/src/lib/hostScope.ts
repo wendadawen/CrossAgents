@@ -6,7 +6,7 @@ export type HostScopeHandler = {
   onRemoved?: (hostId: string) => void;
 };
 
-let activeHostId = "local";
+let activeHostId = "";
 let hasNotified = false;
 const knownHostIds = new Set<string>();
 const handlers = new Set<HostScopeHandler>();
@@ -17,7 +17,7 @@ export function getActiveHostScopeId(): string {
 
 export function scopedStorageKey(baseKey: string, hostId?: string): string {
   const id = (hostId ?? activeHostId).trim();
-  if (!id || id === "local") return baseKey;
+  if (!id) return baseKey;
   return `${baseKey}@${id}`;
 }
 
@@ -76,7 +76,7 @@ export function notifyHostScopeChange(nextHostId: string, validHostIds?: readonl
 }
 
 export function resetHostScopeForTests(clearHandlers = false): void {
-  activeHostId = "local";
+  activeHostId = "";
   hasNotified = false;
   knownHostIds.clear();
   if (clearHandlers) handlers.clear();

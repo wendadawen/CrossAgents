@@ -1,4 +1,4 @@
-// The v5 conversation list scenes (`v5-list`, `v5-list-calm`) for preview & narrow regression.
+// Conversation list scenes (`list`, `list-calm`) for preview & narrow regression.
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { Work } from "@bindings/Work";

@@ -46,7 +46,7 @@ export function Composer({
   agent: Agent;
   capabilities: Capabilities | null;
   driver: string | null;
-  /** The hub's delivery state: the one word on whether a message would wait (P1-4). */
+  /** The hub's delivery state: the one word on whether a message would wait. */
   delivery: DeliveryStatus;
   /** Text to quote into the draft; each new `n` is appended once. */
   cite?: { n: number; text: string };
@@ -179,7 +179,7 @@ export function Composer({
     setKeepNote(undefined);
     try {
       const attachments = held.map(({ name, mime, data }) => ({ name, mime, data }));
-      // A failure stays on this message's own row with a retry (P0-1, P2-6): the row keeps the
+      // A failure stays on this message's own row with a retry: the row keeps the
       // text and files, so nothing is put back in the composer and nothing is lost.
       await sendMessage(agent.id, text, { now: mode === "now", steer: mode === "steer", attachments });
     } catch {

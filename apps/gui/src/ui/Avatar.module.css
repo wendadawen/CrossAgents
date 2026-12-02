@@ -6,4 +6,3 @@
 }
 .md { width: var(--avatar-md); height: var(--avatar-md); }
 .sm { width: var(--avatar-sm); height: var(--avatar-sm); font-size: var(--text-xs); }
-.img { width: 100%; height: 100%; object-fit: cover; display: block; }

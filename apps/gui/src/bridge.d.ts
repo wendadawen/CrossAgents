@@ -98,7 +98,7 @@ export type BrowserProbeResult = {
 };
 
 /**
- * The built-in browser's tabs (run note browser/contract §3), as `window.crossagents.browser`
+ * The built-in browser's tabs, as `window.crossagents.browser`
  * exposes them (tauriBridge.ts). Every call names the tab by its numeric id.
  */
 export type BrowserBridge = {

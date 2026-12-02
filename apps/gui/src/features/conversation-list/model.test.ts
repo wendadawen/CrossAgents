@@ -8,7 +8,7 @@ const now = Date.parse("2026-11-30T12:00:00");
 const iso = (d: string) => new Date(d).toISOString();
 const agent = (id: string, extra: Partial<Agent> & Record<string, unknown> = {}): Agent =>
   ({ id, name: id, plugin: "claude", model: null, home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", topic: id, archived_at: null,
-    node: null, created_at: iso("2026-11-30T09:00:00"), ...extra }) as Agent;
+    created_at: iso("2026-11-30T09:00:00"), ...extra }) as Agent;
 const base = (extra: Partial<ConversationListInput> = {}): ConversationListInput => ({
   agents: [], works: [], runs: [], waits: [], busyAgentIds: new Set(), failedAgentIds: new Set(),
   pinned: new Set(), order: { rows: [], groups: [] }, query: "", now, ...extra,
