@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { errorText } from "../lib/apiClient";
 import type { VersionMismatch } from "../hubEvents";
+import { getLocalHubBridge } from "../platform/bridge";
 
 /** In place of every page while the hub speaks another API version: nothing else is safe to show. */
 export function VersionMismatchView({ hub, gui }: VersionMismatch) {
-  const localHub = window.crossagents?.localHub;
+  const localHub = getLocalHubBridge();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 

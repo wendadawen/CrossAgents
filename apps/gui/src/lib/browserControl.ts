@@ -3,15 +3,9 @@
 // stays for a while after the last request on that tab; a person's taking over lasts until they
 // hand it back. Pure timing helpers are tested in browserControl.test.ts.
 
-import type { BrowserBridge, NativeBrowser } from "../browserBridge";
+import { getBrowserBridge, getNativeBrowser } from "../platform/bridge.ts";
 
-const bridgeNow = () => (typeof window !== "undefined" ? window.crossagents : undefined);
-
-/** Returns the built-in browser bridge when running in desktop/mock, else undefined. */
-export const getBrowserBridge = (): BrowserBridge | undefined => bridgeNow()?.browser;
-
-/** Returns the Tauri native child webview bridge when running in desktop, else undefined. */
-export const getNativeBrowser = (): NativeBrowser | undefined => bridgeNow()?.nativeBrowser;
+export { getBrowserBridge, getNativeBrowser };
 
 /** How long an agent's「正在操作」bar stays after its last request on a tab. */
 export const AGENT_HOLD_MS = 15_000;

@@ -5,6 +5,7 @@ import { refusalHint } from "../../lib/errors";
 import { useBackHandler } from "../../lib/useBackHandler";
 import { usePairingCode } from "../../lib/usePairingCode";
 import { usePlatform } from "../../platform";
+import { getConnectionBridge, getRemoteClient } from "../../platform/bridge";
 import { PairingCodeForm } from "../../ui/PairingCodeForm";
 import styles from "./AddHostModal.module.css";
 import { closeAddHostModal, useAddHostModalOpen } from "./hostStore";
@@ -25,7 +26,9 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
   const open = useAddHostModalOpen();
   const { input, can } = usePlatform();
   const touch = input === "touch";
-  const conn = window.crossagents?.connection;
+  const conn = getConnectionBridge();
+  const remote = getRemoteClient();
+  const pairRecord = onPairRecord ?? (remote ? (record: RemotePairingRecord) => remote.pairWithRecord(record) : undefined);
 
   const state = usePairingCode({
     active: open,
@@ -62,13 +65,13 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
 
   if (!open) return null;
 
-  if (can.pairing && onPairRecord) {
+  if (can.pairing && pairRecord) {
     return (
       <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="配对新主机">
         <div className={styles.scrim} onClick={close} aria-hidden="true" />
         <div className={styles.mobileSheet}>
           <Suspense fallback={<div className={styles.loading}>正在加载…</div>}>
-            <LazyPairingGate adding onCancel={close} onPaired={onPairRecord} />
+            <LazyPairingGate adding onCancel={close} onPaired={pairRecord} />
           </Suspense>
         </div>
       </div>

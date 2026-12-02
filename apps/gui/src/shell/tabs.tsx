@@ -3,7 +3,7 @@
 // terminal's canvas. Where a tab lands is lib/docks.ts `dropTarget`. In the floating drawer tabs
 // do not drag: there is nowhere else to put them.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "../ui";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { browserAvailable, closeBrowserTab, newBrowserTab, useBrowserLabel } from "./browserDock";
@@ -229,13 +229,38 @@ function AddTab({ dock }: { dock: DockId }) {
 export function TabDragLayer() {
   const d = useDrag();
   const label = useLabel();
+  const zoneRef = useRef<HTMLDivElement>(null);
+  const markerRef = useRef<HTMLDivElement>(null);
+  const ghostRef = useRef<HTMLDivElement>(null);
+
+  const zone = d?.drop?.zone;
+  const marker = d?.drop?.marker;
+
+  useLayoutEffect(() => {
+    if (!d) return;
+    if (ghostRef.current) {
+      ghostRef.current.style.left = `${d.x}px`;
+      ghostRef.current.style.top = `${d.y}px`;
+    }
+    if (zone && marker === undefined && zoneRef.current) {
+      zoneRef.current.style.left = `${zone.left}px`;
+      zoneRef.current.style.top = `${zone.top}px`;
+      zoneRef.current.style.width = `${zone.right - zone.left}px`;
+      zoneRef.current.style.height = `${zone.bottom - zone.top}px`;
+    }
+    if (zone && marker !== undefined && markerRef.current) {
+      markerRef.current.style.left = `${marker - 1}px`;
+      markerRef.current.style.top = `${zone.top + 6}px`;
+      markerRef.current.style.height = `${zone.bottom - zone.top - 12}px`;
+    }
+  }, [d, zone, marker]);
+
   if (!d) return null;
-  const zone = d.drop?.zone;
   return (
     <>
-      {zone && d.drop?.marker === undefined && <div className="drop-zone" style={{ left: zone.left, top: zone.top, width: zone.right - zone.left, height: zone.bottom - zone.top }} />}
-      {zone && d.drop?.marker !== undefined && <div className="drop-marker" style={{ left: d.drop.marker - 1, top: zone.top + 6, height: zone.bottom - zone.top - 12 }} />}
-      <div className="tab-ghost" style={{ left: d.x, top: d.y }}>
+      {zone && marker === undefined && <div className="drop-zone" ref={zoneRef} />}
+      {zone && marker !== undefined && <div className="drop-marker" ref={markerRef} />}
+      <div className="tab-ghost" ref={ghostRef}>
         {label(d.tab)}
       </div>
     </>

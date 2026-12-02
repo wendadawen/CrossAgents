@@ -7,6 +7,7 @@ import { useConnectionState } from "../../lib/useConnection";
 import { useHosts } from "../../lib/useHosts";
 import { useRemoteSnapshot } from "../../lib/useRemoteSnapshot";
 import { usePlatform } from "../../platform";
+import { getConnectionBridge, getLocalHubBridge } from "../../platform/bridge";
 import { ErrorBox, InfoTip, SettingLabel } from "../../ui";
 import styles from "./Connection.module.css";
 import { HostPoolCard } from "./HostPoolCard";
@@ -20,7 +21,7 @@ export type ConnectionPageProps = {
 };
 
 export function ConnectionPage({ client }: ConnectionPageProps) {
-  const bridge = window.crossagents?.connection;
+  const bridge = getConnectionBridge();
   const state = useConnectionState();
   if (!bridge) {
     return (
@@ -32,7 +33,7 @@ export function ConnectionPage({ client }: ConnectionPageProps) {
     );
   }
   if (!state) return <p className="settings-lead">正在读取连接状态…</p>;
-  return <ConnectionContent bridge={bridge} state={state} client={client} localHub={window.crossagents?.localHub} />;
+  return <ConnectionContent bridge={bridge} state={state} client={client} localHub={getLocalHubBridge()} />;
 }
 
 function ClientIdentityCard({

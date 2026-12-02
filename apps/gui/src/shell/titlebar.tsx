@@ -13,15 +13,13 @@ import { navigate } from "../state/router";
 import { toggleSidebar, useSidebarHidden } from "../state/sidebarState";
 import { Dot } from "../ui/Dot";
 import type { Status } from "../ui/Status";
+import { isTauriDesktop, windowCommand } from "../platform/capabilities";
 import styles from "./titlebar.module.css";
 
 const TONE_DOT: Record<Tone, Status> = { ok: "ok", warn: "wait", danger: "bad", muted: "idle" };
 
 /** Only the desktop app has a window to draw a title bar for. */
-export const inTauri =
-  typeof window !== "undefined" &&
-  "__TAURI__" in window &&
-  (typeof __TARGET__ === "undefined" || __TARGET__ === "desktop");
+export const inTauri = isTauriDesktop();
 export const inDesktop =
   typeof window !== "undefined" &&
   (inTauri || (__MOCK__ && new URLSearchParams(location.search).has("titlebar")));
@@ -62,12 +60,12 @@ export function Titlebar({ title, hostRailExpand }: { title?: string; hostRailEx
   const onBarMouseDown = (event: React.MouseEvent<HTMLElement>) => {
     if (!inTauri || event.button !== 0) return;
     if ((event.target as Element).closest("button, a, input, [role='menu'], [role='menuitem']")) return;
-    window.crossagents?.command?.("drag");
+    windowCommand("drag");
   };
   const onBarDoubleClick = (event: React.MouseEvent<HTMLElement>) => {
     if (!inTauri) return;
     if ((event.target as Element).closest("button, a, input, [role='menu'], [role='menuitem']")) return;
-    window.crossagents?.command?.("maximize");
+    windowCommand("maximize");
   };
 
   return (
@@ -103,13 +101,13 @@ export function Titlebar({ title, hostRailExpand }: { title?: string; hostRailEx
       {title && <div className="titlebar-title">{title}</div>}
       {inTauri && !isMac && (
         <div className="titlebar-controls">
-          <button type="button" className="titlebar-win-btn" onClick={() => window.crossagents?.command?.("minimize")} title="最小化" aria-label="最小化">
+          <button type="button" className="titlebar-win-btn" onClick={() => windowCommand("minimize")} title="最小化" aria-label="最小化">
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" stroke="currentColor" strokeWidth="1.2" /></svg>
           </button>
-          <button type="button" className="titlebar-win-btn" onClick={() => window.crossagents?.command?.("maximize")} title="最大化" aria-label="最大化">
+          <button type="button" className="titlebar-win-btn" onClick={() => windowCommand("maximize")} title="最大化" aria-label="最大化">
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.1" /></svg>
           </button>
-          <button type="button" className="titlebar-win-btn close" onClick={() => window.crossagents?.command?.("close")} title="关闭" aria-label="关闭">
+          <button type="button" className="titlebar-win-btn close" onClick={() => windowCommand("close")} title="关闭" aria-label="关闭">
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.2" /></svg>
           </button>
         </div>

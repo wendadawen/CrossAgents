@@ -10,7 +10,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { TerminalFrame } from "@bindings/TerminalFrame";
 import type { TerminalInfo } from "@bindings/TerminalInfo";
-import { api, errorText, getBridge } from "../api";
+import { api, errorText, terminalRelay } from "../api";
 import { Icon } from "../ui";
 import { useAgents } from "../state/agents";
 import { useHubData } from "../state/hub";
@@ -69,7 +69,7 @@ function getTermsSnapshot() {
 }
 
 function disposeTermInstance(id: string, term: Term) {
-  getBridge()?.terminalStop?.(id);
+  terminalRelay.stop(id);
   term.xterm.dispose();
   term.host.remove();
 }
@@ -113,7 +113,7 @@ let themeWatch: MutationObserver | undefined;
 /** Starts listening once, the first time there is a terminal to listen for. */
 function listen() {
   if (!unsubscribe) {
-    unsubscribe = getBridge()?.onTerminal?.((id, data) => {
+    unsubscribe = terminalRelay.subscribe((id, data) => {
       const term = terms.get(id);
       if (!term) return;
       try {
@@ -218,7 +218,7 @@ function adopt(info: TerminalInfo): Term {
   });
   terms.set(info.id, term);
   changed();
-  getBridge()?.terminalStart?.(info.id, term.connection);
+  terminalRelay.start(info.id, term.connection);
   if (info.exited) term.status = { kind: "exited", code: info.exit_code };
   return term;
 }
@@ -262,7 +262,7 @@ export const dismissTerminalProblem = () => {
 };
 
 /** Whether this build can open terminals at all (a plain browser page has no relay). */
-export const terminalsAvailable = () => !!getBridge()?.terminalStart;
+export const terminalsAvailable = () => terminalRelay.available();
 
 /** A new terminal where `dock` says, in the focused conversation's directory. */
 export async function newTerminal(dock: DockTarget = "bottom") {

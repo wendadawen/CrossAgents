@@ -11,6 +11,7 @@ import { CopyCommand } from "../../ui/CopyControls";
 import { IconButton } from "../../ui/IconButton";
 import { MoreMenu, type MoreItem } from "../../ui/Menu";
 import { checkIsRecent, lastCheckTip } from "../../ui/selfCheck";
+import styles from "./Services.module.css";
 
 /** Where a CLI came from, as `PluginInfo.cli.source` names it. */
 const CLI_SOURCE: Record<string, string> = {
@@ -313,7 +314,7 @@ function InstallConfirm({ job, onCancel, onRun }: { job: Job; onCancel: () => vo
         <p className="setting-hint">将执行以下来自描述文件的命令：</p>
         <pre className="cli-out">{job.argv.join(" ")}</pre>
         <p className="setting-hint">描述来自：{describedBy(job.described_by)}</p>
-        <div className="row" style={{ justifyContent: "flex-end" }}>
+        <div className={`row ${styles.confirmActions}`}>
           <button className="ghost" onClick={onCancel}>
             取消
           </button>

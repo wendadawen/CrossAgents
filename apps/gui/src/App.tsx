@@ -33,7 +33,6 @@ export function App() {
     </div>
   );
 
-  const remotePairBridge = window.crossagents?.remoteClient;
   const app = (
     <AppShell
       screen={state.screen}
@@ -61,9 +60,7 @@ export function App() {
       }
     >
       <AppHosts tools={state.tools} desktop={inDesktop} />
-      <AddHostModal
-        onPairRecord={remotePairBridge ? (record) => remotePairBridge.pairWithRecord(record) : undefined}
-      />
+      <AddHostModal />
     </AppShell>
   );
   if (!inDesktop) return app;

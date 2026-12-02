@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
 import { useActivityReport, useUpdateState } from "../lib/updates";
+import { getUpdatesBridge } from "../platform/bridge";
 import { readyText } from "../lib/autoUpdate";
 import { formatApkSize } from "../remote/androidUpdater";
 import { Banner } from "../ui/Banner";
@@ -14,7 +15,7 @@ export function UpdateBanner() {
   const snap = useRemoteSnapshot();
   const [dismissedKey, setDismissedKey] = useState<string>();
   const [installError, setInstallError] = useState<string>();
-  const updates = window.crossagents?.updates;
+  const updates = getUpdatesBridge();
   const isAndroid = snap?.platform === "android";
   useActivityReport(state);
 

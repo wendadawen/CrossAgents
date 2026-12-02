@@ -3,14 +3,22 @@
 // and kept current as the conversation grows, so it lines up with the content and stops at the
 // end. Drag the thumb, or click the track to jump there.
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
 const MIN_THUMB = 28;
 
 export function ScrollThumb({ scroller }: { scroller: RefObject<HTMLDivElement | null> }) {
   const track = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLDivElement>(null);
   const [geo, setGeo] = useState({ top: 0, size: 0, show: false });
   const [dragging, setDragging] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = thumb.current;
+    if (!el) return;
+    el.style.height = `${geo.size}px`;
+    el.style.transform = `translateY(${geo.top}px)`;
+  }, [geo.size, geo.top]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -74,7 +82,7 @@ export function ScrollThumb({ scroller }: { scroller: RefObject<HTMLDivElement |
   return (
     // Always laid out (its height is the scale), shown only when there is something to scroll.
     <div className={`scroll-track ${geo.show ? "" : "off"} ${dragging ? "dragging" : ""}`} ref={track} onPointerDown={jump} aria-hidden="true">
-      <div className="scroll-thumb" style={{ height: geo.size, transform: `translateY(${geo.top}px)` }} onPointerDown={drag} />
+      <div className="scroll-thumb" ref={thumb} onPointerDown={drag} />
     </div>
   );
 }

@@ -11,10 +11,10 @@
     "widthDistinctValues": 5,
     "width1180OutsideFrame": 0,
     "duplicateSelectors": 0,
-    "dataImportComponents": 20,
-    "apiCallsOutsidePages": 58,
-    "platformChecks": 20,
-    "inlineStyles": 36
+    "dataImportComponents": 31,
+    "apiCallsOutsidePages": 63,
+    "platformChecks": 0,
+    "inlineStyles": 20
   },
   "max": {
     "globalCssSelectors": 2032

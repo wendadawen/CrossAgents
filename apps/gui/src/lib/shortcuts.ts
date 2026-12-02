@@ -1,5 +1,7 @@
+import { isApplePlatform } from "../platform/input.ts";
+
 /** Detect the renderer's platform without a native bridge. */
-export const isMac = typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent);
+export const isMac = isApplePlatform();
 export type ShortcutPlatform = "mac" | "other";
 export const shortcutPlatform: ShortcutPlatform = isMac ? "mac" : "other";
 

@@ -308,3 +308,5 @@
 :global(.model-account-pill.active) {
   background: var(--accent-bg); color: var(--accent-text); border-color: var(--accent); font-weight: 600;
 }
+
+.confirmActions { justify-content: flex-end; }

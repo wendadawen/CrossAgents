@@ -14,8 +14,7 @@ import "./Settings.module.css";
 import { useSharedHubResource } from "../state/hubCacheStore";
 import { isThisWindow } from "../lib/devices";
 import { OsIcon } from "../ui/OsIcon";
-import { useConnectionState } from "../lib/useConnection";
-import { clearRefusals, useOperation } from "../lib/features";
+import { refreshConnectionState, useConnectionState } from "../lib/useConnection";import { clearRefusals, useOperation } from "../lib/features";
 import { isImeEvent } from "../lib/ime";
 import { useAutoFocus } from "../platform/input";
 import { DeviceRow } from "./DeviceRow";
@@ -55,7 +54,7 @@ export function DevicesPage() {
     try {
       await api.setHubName(next);
       hubInfo.reload();
-      void window.crossagents?.connection?.get().catch(() => {});
+      refreshConnectionState();
       setEditingHub(false);
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 403)) setError(errorText(err));

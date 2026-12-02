@@ -55,3 +55,35 @@ export function prefersReducedMotion(matchMedia?: Matcher): boolean {
     return false;
   }
 }
+
+/** Whether the OS prefers dark mode (`prefers-color-scheme: dark`). */
+export function prefersDark(matchMedia?: Matcher): boolean {
+  const query = matchMedia ?? (typeof window !== "undefined" ? window.matchMedia?.bind(window) : undefined);
+  if (!query) return false;
+  try {
+    return Boolean(query("(prefers-color-scheme: dark)")?.matches);
+  } catch {
+    return false;
+  }
+}
+
+/** Subscribes to OS color-scheme changes (`prefers-color-scheme: dark`). */
+export function subscribeDarkScheme(onChange: (dark: boolean) => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+  let mql: MediaQueryList;
+  try {
+    mql = window.matchMedia("(prefers-color-scheme: dark)");
+  } catch {
+    return () => {};
+  }
+  const listener = (event: MediaQueryListEvent) => onChange(event.matches);
+  mql.addEventListener?.("change", listener);
+  return () => mql.removeEventListener?.("change", listener);
+}
+
+/** Whether the renderer runs on macOS (for shortcut glyph formatting). */
+export function isApplePlatform(
+  userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "",
+): boolean {
+  return /Macintosh|Mac OS X/i.test(userAgent);
+}

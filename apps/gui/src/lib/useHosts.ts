@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { getConnectionBridge } from "../platform/bridge.ts";
 import { useHubInfo } from "../state/hub";
 import { registerHostScoped } from "./hostScope";
 import { deriveMultiHostView, hostIdOfConnection, type MultiHostView } from "./hosts";
@@ -91,10 +92,6 @@ export function hostIndexFromShortcut(e: KeyboardEvent): number | null {
   const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
   if (!mod || !/^[1-9]$/.test(e.key)) return null;
   return Number(e.key) - 1;
-}
-
-function getConnectionBridge() {
-  return typeof window !== "undefined" ? window.crossagents?.connection : undefined;
 }
 
 async function switchHostBridge(hostId: string): Promise<void> {

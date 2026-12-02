@@ -4,9 +4,9 @@
 
 import { useSyncExternalStore } from "react";
 import type { ConnectionState } from "../bridge";
-import { getBridge } from "../api";
+import { getConnectionBridge } from "../platform/bridge.ts";
 
-type ConnectionBridge = NonNullable<NonNullable<ReturnType<typeof getBridge>>["connection"]>;
+type ConnectionBridge = NonNullable<ReturnType<typeof getConnectionBridge>>;
 
 let activeBridge: ConnectionBridge | undefined;
 let cachedState: ConnectionState | undefined;
@@ -39,7 +39,7 @@ function ensureBound(bridge: ConnectionBridge | undefined) {
 }
 
 function currentBridge(): ConnectionBridge | undefined {
-  return getBridge()?.connection;
+  return getConnectionBridge();
 }
 
 function subscribeConnection(listener: () => void) {
@@ -70,4 +70,9 @@ function getConnectionSnapshot(): ConnectionState | undefined {
 /** The connection state, or `undefined` where the bridge has none (a plain browser). */
 export function useConnectionState(): ConnectionState | undefined {
   return useSyncExternalStore(subscribeConnection, getConnectionSnapshot);
+}
+
+/** Triggers a background refresh of the bridge's connection state. */
+export function refreshConnectionState(): void {
+  void currentBridge()?.get().catch(() => {});
 }

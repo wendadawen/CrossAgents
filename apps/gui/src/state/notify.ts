@@ -5,6 +5,7 @@
 
 import { useEffect, useRef } from "react";
 import { sessionHref } from "../lib/text";
+import { notifyPlatform, onPlatformNoticeOpen } from "../platform/desktop";
 import { useAgents } from "./agents";
 import { onHubEvent } from "../hubEvents";
 import { noticeName, noticeText, noticeWho } from "../lib/notify";
@@ -31,7 +32,7 @@ export function useSystemNotices() {
         const agent = names.current?.find((a) => a.id === id);
         const who = noticeWho(id, agent, rounds.current ?? []);
         const notice = noticeText(noticeName(agent, id, who), who, stop_reason);
-        if (notice) window.crossagents?.notify?.({ ...notice, agentId: id });
+        if (notice) notifyPlatform({ ...notice, agentId: id });
       }),
     [],
   );
@@ -39,7 +40,7 @@ export function useSystemNotices() {
   // Clicking the toast brings the window back (main.cts) and opens that conversation here.
   useEffect(
     () =>
-      window.crossagents?.onNoticeOpen?.((agentId) => {
+      onPlatformNoticeOpen((agentId) => {
         window.location.hash = sessionHref(agentId);
       }),
     [],

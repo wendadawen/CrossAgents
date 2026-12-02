@@ -16,6 +16,7 @@ import { useFeatureSupport } from "../lib/features";
 import { startWindowPointerDrag } from "../lib/pointerDrag";
 import { useHosts } from "../lib/useHosts";
 import { usePlatform } from "../platform";
+import { getRemoteClient } from "../platform/bridge";
 import { navigate, stepBack, useRoute } from "../state/router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { DevicesPage } from "./Devices";
@@ -246,7 +247,7 @@ export function SettingsView({ page }: { page?: string }) {
 function SettingsBody({ page, hostName }: { page: SettingsPageKey; hostName?: string }) {
   switch (page) {
     case "hosts":
-      return <ConnectionPage client={window.crossagents?.remoteClient} />;
+      return <ConnectionPage client={getRemoteClient()} />;
     case "device":
       return (
         <>

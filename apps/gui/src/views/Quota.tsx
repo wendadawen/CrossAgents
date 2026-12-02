@@ -1,5 +1,6 @@
 // 用量: each account's subscription quota; account management for 设置 → AI 服务.
 
+import { useLayoutEffect, useRef } from "react";
 import type { AccountQuota } from "@bindings/AccountQuota";
 import type { RateWindow } from "@bindings/RateWindow";
 import type { ResetCredit } from "@bindings/ResetCredit";
@@ -54,6 +55,10 @@ function QuotaMeter({ window: w, reached, group }: { window: RateWindow; reached
   const reset = resetText(w.resets_at);
   const pool = w.total != null && w.remaining != null ? `${creditNumber(w.remaining)} / ${creditNumber(w.total)}` : undefined;
   const amount = `剩余 ${pool ?? `${value}%`}`;
+  const barRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (barRef.current) barRef.current.style.width = `${value}%`;
+  }, [value]);
 
   return (
     <div className="account-meter">
@@ -62,7 +67,7 @@ function QuotaMeter({ window: w, reached, group }: { window: RateWindow; reached
         <span className={`account-meter-value ${tone}`}>{amount}</span>
       </div>
       <div className={`quota-bar account-meter-bar ${tone}`} role="progressbar" aria-label={name} aria-valuenow={value} aria-valuetext={amount}>
-        <span style={{ width: `${value}%` }} />
+        <span ref={barRef} />
       </div>
       {reset && <span className="account-meter-reset" title={w.resets_at ?? undefined}>{reset}</span>}
     </div>
@@ -72,6 +77,10 @@ function QuotaMeter({ window: w, reached, group }: { window: RateWindow; reached
 /** One account on 用量: identity and plan, a bar per limit window, extra credits, reset credits, one-line alerts. */
 function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
   const { account, status, at_risk: atRisk, egress_block: blocked } = quota;
+  const vendorRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (vendorRef.current) vendorRef.current.style.borderColor = color;
+  }, [color]);
   const name = account.label?.trim() || account.id;
   const plan = planLabel(status.plan);
   // A relay has no plan and no quota: its host instead of bars.
@@ -94,7 +103,7 @@ function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
     <article className={`account-row ${atRisk ? "is-risk" : blocked ? "is-blocked" : ""}`}>
       <div className="account-summary">
         <header className="account-heading">
-          <span className="account-vendor" style={{ borderColor: color }}>
+          <span className="account-vendor" ref={vendorRef}>
             <VendorMark plugin={account.provider} size={19} />
           </span>
           <div className="account-identity">
