@@ -12,9 +12,9 @@
     "width1180OutsideFrame": 0,
     "duplicateSelectors": 12,
     "dataImportComponents": 35,
-    "apiCallsOutsidePages": 94,
+    "apiCallsOutsidePages": 83,
     "platformChecks": 32,
-    "inlineStyles": 47
+    "inlineStyles": 45
   },
   "newDirs": {}
 }

@@ -2,7 +2,8 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "../src/api";
-import { startEvents, useHubData, usePlugins } from "../src/hub";
+import { startEvents, usePlugins } from "../src/hub";
+import { useHubData } from "../src/hubCacheStore";
 import { useQuota } from "../src/views/Quota";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -17,7 +18,12 @@ let quotaReads = 0;
 let pending: ReturnType<typeof deferred<{ plugins: never[] }>> | undefined;
 let infoPending: ReturnType<typeof deferred<{ api: string }>> | undefined;
 let oldData: ReturnType<typeof deferred<string>> | undefined;
-const connection = (id: string) => ({ mode: "remote", remote: { deviceId: id, pairedAt: id, target: { host: id } } });
+const connection = (id: string) => ({
+  bundledHub: true,
+  activeHostId: id,
+  defaultDeviceName: "test",
+  hosts: [{ id, kind: "remote", name: id, rawHost: id, status: "connected", waitingCount: 0, runningCount: 0, deviceId: id, pairedAt: id }],
+});
 const initialIdentity = deferred<unknown>();
 Object.assign(window, { crossagents: {
   connection: { onState: (fn: typeof identity) => { identity = fn; }, get: () => initialIdentity.promise },
@@ -77,11 +83,11 @@ async function run() {
   checkCatalog("B");
   checks.push("connected identity switch / old responses rejected / mounted loading recovers");
   name = "C"; await act(async () => status("offline: test"));
-  assert(catalogs[0].data === undefined && resource.data === undefined, "disconnect clears both hooks");
+  checkCatalog("B"); assert(resource.data === "B", "transient disconnect preserves stale SWR data");
   const offlineReads = reads; await emit("plugin.changed"); await tick(300);
   assert(reads === offlineReads, "offline events cannot query unvalidated hub");
   await act(async () => status("connected")); await tick(300);
-  checkCatalog("C"); assert(!resource.loading && resource.data === "C", "reconnect restores mounted resource");
+  checkCatalog("C"); assert(!resource.loading && resource.data === "C", "reconnect revalidates mounted resource");
   checks.push("disconnect / offline events / reconnect");
   for (const type of ["plugin.changed", "account.created", "account.removed", "account.login_finished", "account.quota_updated", "cli.install.finished"]) {
     name = type; const before = reads;
@@ -92,12 +98,12 @@ async function run() {
   const before = reads;
   await act(async () => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("focus")); });
   await tick(300); assert(reads === before + 1, "focus refresh coalesces");
-  // A version recheck can clear a mounted view while an earlier read is still in flight.
+  // A version recheck rejects an earlier in-flight read while keeping stale data visible until revalidated.
   oldData = deferred(); await act(async () => resource.reload()); const duringCheck = oldData;
   oldData = undefined; infoPending = deferred();
   await act(async () => status("connected"));
   await act(async () => duringCheck.resolve("STALE"));
-  assert(resource.loading && resource.data === undefined, "version check rejects previous in-flight resource");
+  assert(resource.data !== "STALE", "version check rejects previous in-flight resource");
   name = "checked"; await act(async () => infoPending!.resolve({ api: "v2" })); infoPending = undefined;
   await tick(300); assert(!resource.loading && resource.data === "checked", "same-transport version check cannot leave mounted resource loading");
   checks.push("focus coalescing / same-transport version check and loading recovery");
@@ -122,23 +128,23 @@ async function run() {
   checks.push("expired remount revalidates / usable list retained");
   await act(async () => root.unmount());
 
-  let focused = false;
-  let visibility = "visible";
-  Object.defineProperty(document, "hasFocus", { configurable: true, value: () => focused });
+  let visibility = "hidden";
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
   root = createRoot(document.getElementById("root")!);
   await act(async () => root.render(<QuotaProbe />));
   await emit("account.quota_updated"); await tick(300);
-  assert(quotaReads === 0, "an unfocused window skips quota on mount and account events");
-  focused = true;
-  await act(async () => { window.dispatchEvent(new Event("focus")); });
-  assert(quotaReads === 1 && quota.data, "focusing the window refreshes quota");
+  assert(quotaReads === 0, "a hidden window skips quota on mount and account events");
+  visibility = "visible";
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  await tick(50);
+  assert(quotaReads === 1 && quota.data, "making the window visible refreshes quota");
   visibility = "hidden";
   await act(async () => { document.dispatchEvent(new Event("visibilitychange")); quota.reload(); });
   await emit("account.quota_updated"); await tick(300);
   assert(quotaReads === 1 && quota.data, "a hidden window keeps its quota data and skips reloads");
   visibility = "visible";
   await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  await tick(50);
   assert(quotaReads === 2, "restoring the visible window refreshes quota");
   await act(async () => root.unmount());
   checks.push("background quota requests paused / foreground quota refresh resumes");

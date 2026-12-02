@@ -21,15 +21,14 @@
     },
     "tsMaxFanOut": 12,
     "tsFanOutOver12": {
-      "apps/gui/src/App.tsx": 33,
-      "apps/gui/src/ToolColumn.tsx": 23,
+      "apps/gui/src/App.tsx": 32,
+      "apps/gui/src/ToolColumn.tsx": 18,
       "apps/gui/src/features/conversation-list/ConversationListPage.tsx": 19,
       "apps/gui/src/features/home/HomePage.tsx": 32,
       "apps/gui/src/parts.tsx": 13,
-      "apps/gui/src/views/Agents.tsx": 15,
-      "apps/gui/src/views/Run.tsx": 18,
-      "apps/gui/src/views/SessionComposer.tsx": 27,
-      "apps/gui/src/views/Settings.tsx": 21,
+      "apps/gui/src/views/Run.tsx": 13,
+      "apps/gui/src/views/SessionComposer.tsx": 26,
+      "apps/gui/src/views/Settings.tsx": 19,
       "apps/gui/src/views/Work.tsx": 17
     },
     "tsMaxFeatureFanIn": 2,
@@ -55,11 +54,10 @@
       "crates/drivers/src/cursor_native/mod.rs": 709,
       "crates/drivers/src/process/env.rs": 717,
       "crates/drivers/src/socks5_bridge.rs": 686,
-      "crates/hub/src/accounts/status.rs": 734,
+      "crates/hub/src/accounts/status.rs": 726,
       "crates/hub/src/api/agents.rs": 796,
       "crates/hub/src/paths.rs": 686,
-      "crates/hub/src/runtime/delivery.rs": 894,
-      "crates/hub/src/runtime/lifecycle.rs": 1054,
+      "crates/hub/src/runtime/lifecycle.rs": 1046,
       "crates/hub/src/runtime/stream.rs": 760,
       "crates/hub/src/transport/webrtc.rs": 1764,
       "crates/hub/src/workspace/terminal.rs": 821,
@@ -82,16 +80,12 @@
     "tsOversizedFiles": {
       "apps/gui/src/api.ts": 543,
       "apps/gui/src/remote/webrtc.ts": 690,
-      "apps/gui/src/session.ts": 601,
-      "apps/gui/src/views/Agents.tsx": 582,
-      "apps/gui/src/views/Quota.tsx": 789,
-      "apps/gui/src/views/Run.tsx": 641,
-      "apps/gui/src/views/Settings.tsx": 529
+      "apps/gui/src/session.ts": 598
     },
     "tsMaxExports": 12,
     "tsExportsOver12": {
       "apps/gui/src/activity.ts": 19,
-      "apps/gui/src/bridge.d.ts": 30,
+      "apps/gui/src/bridge.d.ts": 27,
       "apps/gui/src/dev/fixtures.ts": 24,
       "apps/gui/src/features/browser/model.ts": 23,
       "apps/gui/src/features/browser/store.ts": 24,
@@ -102,7 +96,6 @@
       "apps/gui/src/lib/conversation.ts": 16,
       "apps/gui/src/lib/docks.ts": 15,
       "apps/gui/src/lib/features.ts": 24,
-      "apps/gui/src/lib/link.ts": 13,
       "apps/gui/src/lib/models.ts": 21,
       "apps/gui/src/lib/workGroups.ts": 21,
       "apps/gui/src/workspace.ts": 13
@@ -123,7 +116,7 @@
       "crates/drivers/src": 0
     },
     "rustProdUnwraps": {
-      "crates/hub/src": 138,
+      "crates/hub/src": 134,
       "crates/orchestrator/src": 21,
       "crates/drivers/src": 0
     },
