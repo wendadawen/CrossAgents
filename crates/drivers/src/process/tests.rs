@@ -8,8 +8,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::env::{
     LOCAL_BYPASS, effective_proxy, loopback_no_proxy_env_both, merge_path_dirs, no_proxy_value,
-    parse_macos_scutil_proxy, parse_proxy_settings,
 };
+use super::proxy_url::{parse_macos_scutil_proxy, parse_proxy_settings};
 use super::net_probe::{
     DIRECT_HOSTS, bypass_env, client_hello, goes_direct, probe, reach_through, require_proxy,
 };
