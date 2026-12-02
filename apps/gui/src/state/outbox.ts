@@ -16,7 +16,7 @@ import type { QueuedReason } from "@bindings/QueuedReason";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { api } from "../api";
 import { deliveryFailure, deliveryHint } from "../lib/errors";
-import { getActiveHostScopeId, registerHostScoped } from "../lib/hostScope";
+import { adoptUnscoped, getActiveHostScopeId, registerHostScoped } from "../lib/hostScope";
 
 export type Outgoing = {
   key: number;
@@ -70,7 +70,16 @@ function subscribe(listener: () => void) {
 const getItemsSnapshot = () => items;
 
 registerHostScoped({
-  onSwitch: () => {
+  onSwitch: (prev, next) => {
+    if (prev === undefined) {
+      // First identity: messages sent before it was known were never delivered; deliver them now.
+      const stranded = items.filter((x) => x.hostId === "");
+      if (stranded.length) {
+        set((xs) => adoptUnscoped(xs, next));
+        for (const item of stranded) void deliver({ ...item, hostId: next }).catch(() => {});
+        return;
+      }
+    }
     listeners.forEach((l) => l());
   },
   onRemoved: (hostId) => {

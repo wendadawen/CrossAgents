@@ -21,6 +21,14 @@ export function scopedStorageKey(baseKey: string, hostId?: string): string {
   return `${baseKey}@${id}`;
 }
 
+/**
+ * Work started before the first host identity arrives carries the empty scope. It belongs to the
+ * host that scope turns out to be, so it moves there instead of staying under a key nobody reads.
+ */
+export function adoptUnscoped<T extends { hostId: string }>(items: readonly T[], hostId: string): T[] {
+  return items.map((x) => (x.hostId === "" ? { ...x, hostId } : x));
+}
+
 export function registerHostScoped(handler: HostScopeHandler): () => void {
   handlers.add(handler);
   return () => {
