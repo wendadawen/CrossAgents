@@ -3,11 +3,12 @@ import type { Agent } from "@bindings/Agent";
 import type { PlannedTask } from "@bindings/PlannedTask";
 import type { Run } from "@bindings/Run";
 import type { TaskSpec } from "@bindings/TaskSpec";
-import { Avatar, useAgents } from "../../components";
+import { useAgents } from "../../state/agents";
 import { agentLine, agentModel } from "../../lib/brands";
 import { relationText } from "../../lib/relations";
 import { sessionHref } from "../../lib/text";
 import { List } from "../../ui";
+import { Avatar } from "../../ui/Avatar";
 
 /** The planned tasks, each with the teammate it is assigned to; specs folded away. */
 export function PlanTasks({ run, pick }: { run: Run; pick?: (task: PlannedTask) => ReactNode }) {

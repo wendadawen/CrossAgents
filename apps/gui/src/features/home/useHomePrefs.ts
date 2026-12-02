@@ -27,7 +27,7 @@ export function useHomePrefs() {
     save(HOME_STORAGE_KEYS.mode, m);
   };
 
-  // 文件 → 新建 Chat / 新建 Work while this page is open (menubar.tsx `startNew`).
+  // Ctrl+N / `startNew` while this page is open.
   useEffect(() => {
     const onMode = (e: Event) => {
       const m = (e as CustomEvent<unknown>).detail;

@@ -1,8 +1,8 @@
 import type { Run } from "@bindings/Run";
 import { full as time } from "../../lib/time";
 import { stClass } from "../../lib/taskWord";
-import { ChipMenu, type MenuItem } from "../../menu";
-import { navigate } from "../../router";
+import { ChipMenu, type MenuItem } from "../../ui/Menu";
+import { navigate } from "../../state/router";
 import { runWord } from "./runModel";
 
 /**

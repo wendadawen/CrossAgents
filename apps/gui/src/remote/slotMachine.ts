@@ -1,5 +1,5 @@
 import type { ConnectionState, RemoteClientSnapshot } from "../bridge";
-import type { HostSummary } from "../hostTypes";
+import type { HostSummary } from "../state/hostTypes";
 import type { LinkStatus, PairingRecord } from "./types.ts";
 
 export type SlotPhase = "connecting" | "connected" | "offline" | "revoked";

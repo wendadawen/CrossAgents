@@ -1,7 +1,7 @@
 import type { Agent } from "@bindings/Agent";
 import { ErrorBox } from "../../ui";
 import { conversationName } from "../../lib/workGroup";
-import { navigate, replaceNavigate } from "../../router";
+import { navigate, replaceNavigate } from "../../state/router";
 import { NarrowBackButton } from "../../shell/BackButton";
 import type { HeaderExtras } from "./types";
 import styles from "./Session.module.css";

@@ -1,0 +1,77 @@
+/* ---- Shared UI pieces ---------------------------------
+   Small, page-independent building blocks. Each is a single class with
+   at most one modifier; size and colour come only from the tokens at the top of this file. */
+
+/* Icon-only button: 32px square, no border, tints on hover. `.sm` is the 26px in-row size. */
+.v3-ib {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: var(--ctl-h); height: var(--ctl-h); padding: 0; border: 0; border-radius: var(--radius-full);
+  background: transparent; color: var(--ink-2); line-height: 1; cursor: pointer;
+}
+.v3-ib.sm { width: 26px; height: 26px; color: var(--ink-3); }
+.v3-ib:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.v3-ib.on { color: var(--ink); }
+
+/* Text button: 32px, 1px line; `.primary` is the one filled action of a place. */
+.v3-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  height: var(--ctl-h); padding: 0 var(--space-3); border: 1px solid var(--glass-border); border-radius: var(--radius-md);
+  background: var(--surface); color: var(--ink); font-size: var(--fs-ui); white-space: nowrap; cursor: pointer;
+}
+.v3-btn:hover:not(:disabled) { background: var(--hover-soft); }
+.v3-btn.primary { background: var(--act); border-color: var(--act); color: var(--on-act); border-radius: var(--radius-full); font-weight: var(--fw-medium); }
+.v3-btn.primary:hover:not(:disabled) { background: var(--act-h); border-color: var(--act-h); }
+
+/* Chip: 28px picker / toggle that sits among others (model pick, project pick). */
+.v3-chip {
+  display: inline-flex; align-items: center; gap: var(--space-2); height: var(--ctl-h-sm); padding: 0 var(--space-3);
+  border: 1px solid var(--glass-border); border-radius: var(--radius-full); background: var(--surface);
+  color: var(--ink-2); font-size: var(--fs-meta); white-space: nowrap; cursor: pointer;
+}
+.v3-chip:hover:not(:disabled) { background: var(--hover-soft); color: var(--ink); }
+
+/* Segmented choice (单人 / 团队, 计划：手动 / 自动). The chosen button carries `.on`. */
+.v3-seg { display: inline-flex; align-items: center; gap: calc(var(--space-1) * 0.5); padding: calc(var(--space-1) * 0.5); border: 1px solid var(--glass-border); border-radius: var(--radius-full); background: var(--color-sunken); }
+.v3-seg > button {
+  height: var(--ctl-h-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-full); background: transparent;
+  color: var(--ink-2); font-size: var(--fs-meta); font-weight: var(--weight-medium);
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+.v3-seg > button:hover:not(:disabled) { background: transparent; color: var(--ink); }
+.v3-seg > button.on, .v3-seg > button.on:hover:not(:disabled) { background: var(--color-raised); color: var(--color-text); box-shadow: var(--shadow-raised); }
+
+/* A 7px state mark. Colour says which state; the element's title says it in words. */
+.v3-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--wait); }
+.v3-dot.you { background: var(--you); }
+.v3-dot.act { background: var(--act); }
+.v3-dot.ok { background: var(--ok); }
+.v3-dot.back { background: var(--back); }
+
+/* Status word (排队 / 在做 / 检查 / 退回 / 完成, plus 待批准 etc. that wait for you). */
+.v3-st { font-size: var(--fs-meta); font-weight: var(--fw-medium); white-space: nowrap; color: var(--ink-3); }
+.v3-st.act { color: var(--act); }
+.v3-st.you { color: var(--you); }
+.v3-st.ok { color: var(--ok); }
+.v3-st.back { color: var(--back); }
+
+/* Group head in a list: small, quiet, optional 15px icon before the words. */
+
+/* An explanation lives in the title; this dotted underline says one is there. */
+.v3-tip { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; cursor: help; }
+
+/* Inline link-like action. */
+.v3-link { align-self: flex-start; width: auto; text-align: left; padding: 0; border: 0; background: transparent; color: var(--act); font-size: var(--fs-ui); cursor: pointer; }
+.v3-link:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+
+/* "Waits for you" bar above a composer: question, approval, merge. */
+.v3-ask {
+  display: flex; align-items: center; gap: var(--sp-3); padding: calc(var(--space-2) + var(--space-1) * 0.5) var(--space-3) calc(var(--space-2) + var(--space-1) * 0.5) calc(var(--space-3) + var(--space-1) * 0.5);
+  border: 1px solid var(--you-line); border-radius: var(--radius-lg); background: var(--you-soft);
+}
+.v3-ask > .q { flex: 1; min-width: 0; }
+.v3-ask > .q b { display: block; color: var(--you); font-size: var(--fs-body); font-weight: var(--fw-strong); }
+.v3-ask > .q span { font-size: var(--fs-ui); color: var(--ink-2); }
+
+/* The header's view switches beside ⋯ (features/session): lit while open. */
+.topbar .v3-ib.view-toggle.on { background: var(--hover); color: var(--ink); }
+

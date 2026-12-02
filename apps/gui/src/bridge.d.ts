@@ -2,7 +2,7 @@
 // desktop backend does all hub I/O; the token never reaches the page.
 
 import type { UpdateMirrorConfig, UpdateMirrorMode } from "./lib/updateMirror";
-import type { HostSummary } from "./hostTypes";
+import type { HostSummary } from "./state/hostTypes";
 
 export type { UpdateMirrorConfig, UpdateMirrorMode };
 

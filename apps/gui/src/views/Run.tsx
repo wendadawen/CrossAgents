@@ -1,12 +1,13 @@
 import { useState } from "react";
 import type { Run } from "@bindings/Run";
 import { api, errorText } from "../api";
-import { useHubData } from "../hub";
+import { useHubData } from "../state/hub";
 import { firstSentence } from "../lib/text";
 import { full as time, when as ago } from "../lib/time";
-import { Prose } from "../Prose";
-import { RunChanges } from "../review";
+import { Prose } from "./widgets/Prose";
+import { RunChanges } from "./widgets/review";
 import { ErrorBox } from "../ui";
+import "./widgets/RunWidgets.module.css";
 
 export { useRun } from "./run/useRun";
 export { PlanTasks, SpecView } from "./run/PlanTasks";

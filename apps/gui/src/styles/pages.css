@@ -1,0 +1,38 @@
+/* Shared mobile/page subheader & quiet empty notes across Home, Settings, and Services. */
+
+.ca-pg-quiet {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.topbar.ca-pg-phhead {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  min-height: var(--header-height);
+  height: var(--header-height);
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-raised);
+}
+.topbar.ca-pg-phhead .title {
+  flex: 1;
+  min-width: 0;
+  margin: 0 0 0 var(--space-2);
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.topbar.ca-pg-phhead .ca-back-btn + .title {
+  margin-left: 0;
+}
+
+@container app (max-width: 719px) {
+  .ca-pg-phhead.topbar { padding: 0 var(--space-2) 0 var(--space-4); }
+  .ca-pg-phhead.topbar .title { margin-left: 0; }
+  .ca-pg-phhead.topbar:has(> .ca-back-btn) { padding-left: 0; }
+}

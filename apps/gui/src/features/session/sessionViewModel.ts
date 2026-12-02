@@ -5,9 +5,9 @@ import { inNextUp } from "../../lib/conversation.ts";
 import { planWaitsForPerson } from "../../lib/policy.ts";
 import { segmentsOf } from "../../lib/segments.ts";
 import { latestErrorOf, turnsOf } from "../../lib/transcriptFold.ts";
-import type { LiveTurn } from "../../liveTurn.tsx";
-import { isRunActive } from "../../runTree.ts";
-import { homeOf, isChat, wsKey } from "../../workspace.ts";
+import type { LiveTurn } from "../../views/widgets/liveTurn.tsx";
+import { isRunActive } from "../../state/runTree.ts";
+import { homeOf, isChat, wsKey } from "../../lib/projectView.ts";
 import { moderationTurn, selectWorkingTask } from "./model.ts";
 
 /** Computes derived view state for SessionPage from raw transcript, runs, and agents. */

@@ -4,19 +4,19 @@
 // What is shown comes from model.ts (here and in features/wait); the components only draw it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
-import { deliveryOf, useUnread } from "../../activity";
+import { deliveryOf, useUnread } from "../../state/activity";
 import { api, errorText } from "../../api";
-import { useAgents } from "../../components";
-import { useHubInfo, useWorks } from "../../hub";
+import { useAgents } from "../../state/agents";
+import { useHubInfo, useWorks } from "../../state/hub";
 import { onConvSearch } from "../../lib/convSearch";
 import { useFeatureSupport } from "../../lib/features";
 import { storedSet, togglePinned, usePinned } from "../../lib/pins";
 import { ownChatDir } from "../../lib/sidebarTree";
-import { useQuestions } from "../../questions";
-import { navigate, useRoute } from "../../router";
-import { useRunTree } from "../../runTree";
+import { useQuestions } from "../../views/widgets/questions";
+import { navigate, useRoute } from "../../state/router";
+import { useRunTree } from "../../state/runTree";
 import { Menu, type MenuItem } from "../../ui/Menu";
-import { selectWorkspace, useWorkspaces } from "../../workspace";
+import { selectWorkspace, useWorkspaces } from "../../state/workspace";
 import { CrossHostWaitBar, HostRailExpandButton, HostSwitcher, useHosts } from "../hosts";
 import { doneWordFor, toWaitItems, waitResult, WaitList, type WaitEntry, type WaitItem } from "../wait";
 import { ConversationList } from "./ConversationList";

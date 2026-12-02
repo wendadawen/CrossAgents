@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { Run } from "@bindings/Run";
-import { isRunActive, stopProjectRun, useRunTree, useRunsLedBy, useStoppingRun } from "../../runTree";
-import { view } from "../../activity";
+import { isRunActive, stopProjectRun, useRunTree, useRunsLedBy, useStoppingRun } from "../../state/runTree";
+import { view } from "../../state/activity";
 import { api } from "../../api";
-import { useAgents, useWorkGroupMembers } from "../../components";
-import { useHubData } from "../../hub";
+import { useAgents, useWorkGroupMembers } from "../../state/agents";
+import { useHubData } from "../../state/hub";
 import { turnsOf } from "../../lib/transcriptFold";
-import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../outbox";
-import { useQuestions } from "../../questions";
-import { useSession, useToolCallDetail } from "../../session";
+import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../state/outbox";
+import { useQuestions } from "../../views/widgets/questions";
+import { useSession, useToolCallDetail } from "../../state/session";
 import { HISTORY_PAGE } from "./model";
 
 /** Data subscriptions and hub mutation handlers for SessionPage. */

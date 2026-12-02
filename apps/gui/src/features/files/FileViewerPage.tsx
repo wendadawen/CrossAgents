@@ -1,27 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Copy, FileCode, PanelLeft, X } from "lucide-react";
-import { api, errorText, scopeKey, scopePath } from "../../api";
-import { resolvePath, useResolved } from "../../fileResolve";
+import { useResolved } from "../../state/fileResolve";
 import { writeClipboard } from "../../lib/clipboard";
 import { langOf, type Lang } from "../../lib/highlight";
 import { useBackHandler } from "../../lib/useBackHandler";
 import { usePlatform } from "../../platform";
-import { useRoute } from "../../router";
-import "../../files.css";
-import { CodePreview } from "./CodePreview";
+import { useRoute } from "../../state/router";
+import "./Files.module.css";
+import { FileContentView } from "./FileContentView";
 import { OpenWithMenu } from "./OpenWithMenu";
 import styles from "./FileViewer.module.css";
-import {
-  formatBytes,
-  loadedOf,
-  parentDirs,
-  scopeLabel,
-  type DirState,
-  type FileScope,
-  type FileState,
-} from "./model";
+import { formatBytes, loadedOf, scopeKey, scopeLabel, type FileScope } from "./model";
 import { closeFile, openFile, useCopyNotice, useCurrentFile, type CurrentOpenFile } from "./store";
 import { EMPTY_MARKS, TreeLevel } from "./TreeView";
+import { useWorkspaceFiles } from "./useWorkspaceFiles";
 
 type FileTarget = { path: string; line?: number; nonce: number };
 const NO_MARKS = EMPTY_MARKS;
@@ -54,42 +46,28 @@ export function FileViewerHost() {
 
 /** The tree, the file shown and how they load for the modal viewer. */
 function useFileBrowser(scope: FileScope, target: FileTarget | null) {
-  const [showAll, setShowAll] = useState(true);
-  const [dirs, setDirs] = useState<Map<string, DirState>>(new Map());
-  const [open, setOpen] = useState<Set<string>>(new Set([""]));
-  const [root, setRoot] = useState("");
   const [path, setPath] = useState<string | null>(null);
-  const [line, setLine] = useState<number | undefined>(target?.line);
-  const [file, setFile] = useState<FileState>(null);
+  const ws = useWorkspaceFiles(scope, {
+    initialShowAll: true,
+    initialLine: target?.line,
+    activePath: path,
+    contentNonce: target?.nonce,
+  });
 
-  const loadDir = (dir: string, all = showAll) => {
-    setDirs((m) => new Map(m).set(dir, m.get(dir) && m.get(dir) !== "loading" ? m.get(dir)! : "loading"));
-    api.filesTree(scope, dir, all).then(
-      (r) => {
-        if (dir === "") setRoot(r.root);
-        setDirs((m) => new Map(m).set(dir, r.entries));
-      },
-      (e) => setDirs((m) => new Map(m).set(dir, { error: errorText(e) })),
-    );
-  };
-
-  // The target: resolve it (it may be absolute or `./`), open its folders, load it.
   useEffect(() => {
     if (!target) return;
     let live = true;
-    setLine(target.line);
-    setFile("loading");
-    resolvePath(scope, target.path).then((rel) => {
+    ws.setLine(target.line);
+    ws.setFile("loading");
+    ws.resolvePath(target.path).then((rel) => {
       if (!live) return;
       if (!rel) {
         setPath(target.path);
-        setFile({ error: "文件不存在，或不在这个工作区内" });
+        ws.setFile({ error: "文件不存在，或不在这个工作区内" });
         return;
       }
       setPath(rel);
-      const ups = parentDirs(rel);
-      setOpen((s) => new Set([...s, "", ...ups]));
-      for (const d of ups) if (!dirs.has(d)) loadDir(d);
+      ws.revealParents(rel);
     });
     return () => {
       live = false;
@@ -97,46 +75,12 @@ function useFileBrowser(scope: FileScope, target: FileTarget | null) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target?.nonce]);
 
-  // The tree's root, and everything again when ignored files are shown or hidden.
-  useEffect(() => {
-    setDirs(new Map());
-    for (const d of open) loadDir(d, showAll);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showAll]);
-
-  // The file itself.
-  useEffect(() => {
-    if (!path) return;
-    let live = true;
-    setFile("loading");
-    api.filesContent(scope, path).then(
-      (r) => live && setFile(r),
-      (e) => live && setFile({ error: errorText(e) }),
-    );
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, target?.nonce]);
-
-  const toggle = (dir: string) => {
-    setOpen((s) => {
-      const next = new Set(s);
-      if (next.has(dir)) next.delete(dir);
-      else {
-        next.add(dir);
-        if (!dirs.has(dir)) loadDir(dir);
-      }
-      return next;
-    });
-  };
-
   const pick = (p: string) => {
-    setLine(undefined);
+    ws.setLine(undefined);
     setPath(p);
   };
 
-  return { showAll, setShowAll, dirs, open, root, path, line, setLine, file, setFile, toggle, pick };
+  return { ...ws, path, pick };
 }
 
 type FloatingRect = { x: number; y: number; w: number; h: number };
@@ -177,7 +121,7 @@ function applyRectVars(el: HTMLElement | null, rect: FloatingRect) {
 
 function FileViewer({ target }: { target: CurrentOpenFile }) {
   const { scope } = target;
-  const { showAll, setShowAll, dirs, open, root, path, line, setLine, file, setFile, toggle, pick } = useFileBrowser(scope, target);
+  const { showAll, setShowAll, dirs, open, root, path, line, setLine, file, toggle, pick, openExternal } = useFileBrowser(scope, target);
   const [copied, setCopied] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -213,11 +157,7 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
     const origin = { ...rectRef.current };
     setDragging(true);
     const onMove = (ev: PointerEvent) => {
-      const next = clampRect({
-        ...origin,
-        x: origin.x + (ev.clientX - startX),
-        y: origin.y + (ev.clientY - startY),
-      });
+      const next = clampRect({ ...origin, x: origin.x + (ev.clientX - startX), y: origin.y + (ev.clientY - startY) });
       rectRef.current = next;
       rememberedRect = next;
       applyRectVars(winRef.current, next);
@@ -287,15 +227,6 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
       .catch(() => setCopied(false));
   };
 
-  const openExternal = (appId: string) => {
-    if (!path) return;
-    const opener = window.crossagents?.openPath;
-    if (!opener) return;
-    opener(scopePath(scope), path, appId, line)
-      .then(({ copy: wasCopied }) => notice.show(wasCopied))
-      .catch((e) => setFile({ error: errorText(e) }));
-  };
-
   const loaded = loadedOf(file);
 
   return (
@@ -347,13 +278,12 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
             <button className="ghost small" onClick={copy} disabled={!path} title="复制相对路径">
               <Copy size={14} /> {copied ? "已复制" : "复制路径"}
             </button>
-            {can.openPath && <OpenWithMenu disabled={!loaded} onOpen={openExternal} />}
+            {can.openPath && <OpenWithMenu disabled={!loaded} onOpen={(appId) => path && openExternal(path, appId, notice.show)} />}
             <button className="icon fv-close" onClick={closeFile} title="关闭（Esc）" aria-label="关闭">
               <X size={16} />
             </button>
           </div>
         </header>
-        {notice.visible && <div className="fv-banner" role="status">打开的是副本，改动不会写回主机</div>}
         <div className={`fv-body ${!treeOpen || narrow ? styles.bodyNoTree : ""}`}>
           {treeOpen && !narrow && (
             <nav className="fv-tree">
@@ -361,42 +291,27 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
                 <span>文件</span>
                 <div className="fv-ignored" title="显示被 .gitignore 忽略的文件">
                   <span>显示忽略的文件</span>
-                  <button
-                    className={`toggle ${showAll ? "on" : ""}`}
-                    role="switch"
-                    aria-checked={showAll}
-                    onClick={() => setShowAll((v) => !v)}
-                  >
+                  <button className={`toggle ${showAll ? "on" : ""}`} role="switch" aria-checked={showAll} onClick={() => setShowAll((v) => !v)}>
                     <span />
                   </button>
                 </div>
               </div>
               <div className="fv-tree-scroll">
-                <TreeLevel
-                  dir=""
-                  depth={0}
-                  dirs={dirs}
-                  open={open}
-                  selected={path}
-                  onToggle={toggle}
-                  onPick={pick}
-                  marks={NO_MARKS}
-                />
+                <TreeLevel dir="" depth={0} dirs={dirs} open={open} selected={path} onToggle={toggle} onPick={pick} marks={NO_MARKS} />
               </div>
             </nav>
           )}
-          <section className="fv-code-pane">
-            <CodePreview
-              scope={scope}
-              file={file}
-              line={line}
-              onLine={setLine}
-              nonce={target.nonce}
-              onFollow={(p, l) => openFile({ scope, path: p, line: l })}
-              canOpenExternal={can.openPath}
-              useResolve={useResolved}
-            />
-          </section>
+          <FileContentView
+            scope={scope}
+            file={file}
+            line={line}
+            onLine={setLine}
+            nonce={target.nonce}
+            onFollow={(p, l) => openFile({ scope, path: p, line: l })}
+            canOpenExternal={can.openPath}
+            copyNoticeVisible={notice.visible}
+            useResolve={useResolved}
+          />
         </div>
         {!narrow && (
           <>

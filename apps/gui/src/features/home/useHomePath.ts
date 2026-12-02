@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
+import { wsKey } from "../../lib/projectView";
+import { selectWorkspace } from "../../state/workspace";
 import type { WorkspaceOption } from "./model";
 
-export function useHomePath(input: {
-  scope: string;
-  list: readonly WorkspaceOption[];
-  wsKey: (path: string) => string;
-  selectWorkspace: (key: string) => void;
-}) {
+export const sameWorkspacePath = (a: string, b: string) => wsKey(a) === wsKey(b);
+
+export function useHomePath(input: { scope: string; list: readonly WorkspaceOption[] }) {
   const [folder, setFolder] = useState<string>();
   const [pathEntry, setPathEntry] = useState(false);
   const [dirPickerOpen, setDirPickerOpen] = useState(false);
@@ -17,10 +16,10 @@ export function useHomePath(input: {
   }, [input.scope]);
 
   const applySelectedDir = (dir: string) => {
-    const known = input.list.find((w) => w.key === input.wsKey(dir));
+    const known = input.list.find((w) => w.key === wsKey(dir));
     if (known) {
       setFolder(undefined);
-      input.selectWorkspace(known.key);
+      selectWorkspace(known.key);
     } else setFolder(dir);
   };
 

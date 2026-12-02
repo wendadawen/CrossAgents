@@ -1,0 +1,244 @@
+import { useSyncExternalStore } from "react";
+import type { RunDetail } from "@bindings/RunDetail";
+import type { RunStatus } from "@bindings/RunStatus";
+import { ApiError, api } from "../api";
+import {
+  HUB_KEYS,
+  onHubReset,
+  patchHubResource,
+  peekHubResource,
+  refreshHubResource,
+  useSharedHubResource,
+} from "./hubCacheStore";
+import { onHubEvent, type HubEvent } from "../hubEvents";
+
+/** Runs shown in the sidebar, newest first. */
+export const SIDEBAR_RUNS = 12;
+/** Runs whose sessions stay listed under them; finished runs fold theirs away. */
+export const ACTIVE_RUN = ["planning", "awaiting_approval", "running", "paused"];
+const RUN_TREE_KEY = "runTree";
+const DEBOUNCE_MS = 250;
+const MAX_WAIT_MS = 400;
+
+export const isRunActive = (status: RunStatus): boolean =>
+  status === "planning" || status === "awaiting_approval" || status === "running" || status === "paused";
+
+export function isRunTreeEvent(e: HubEvent): boolean {
+  return e.type.startsWith("run.") || e.type === "task.status_changed" || e.type === "task.handed_off";
+}
+
+export function runIdFromEvent(e: HubEvent): string | undefined {
+  switch (e.type) {
+    case "run.created":
+      return e.data.run.id;
+    case "run.deleted":
+      return e.data.run_id;
+    case "run.landed":
+    case "run.continuation_changed":
+    case "run.status_changed":
+    case "run.plan_submitted":
+      return e.data.id;
+    case "task.status_changed":
+    case "task.handed_off":
+      return e.data.run_id;
+    default:
+      return undefined;
+  }
+}
+
+export function mergeRunDetail(list: readonly RunDetail[], detail: RunDetail): RunDetail[] {
+  const idx = list.findIndex((d) => d.run.id === detail.run.id);
+  const next = idx < 0 ? [detail, ...list] : list.map((d, i) => (i === idx ? detail : d));
+  return next.slice().sort((a, b) => b.run.created_at.localeCompare(a.run.created_at)).slice(0, SIDEBAR_RUNS);
+}
+
+export function foldRunTreeEvent(list: readonly RunDetail[], e: HubEvent): RunDetail[] {
+  switch (e.type) {
+    case "run.created":
+      return list.some((d) => d.run.id === e.data.run.id)
+        ? list.slice()
+        : mergeRunDetail(list, { run: e.data.run, tasks: [] });
+    case "run.deleted":
+      return list.filter((d) => d.run.id !== e.data.run_id);
+    case "run.status_changed":
+      return list.map((d) =>
+        d.run.id === e.data.id ? { ...d, run: { ...d.run, status: e.data.to, note: e.data.note } } : d,
+      );
+    case "run.continuation_changed":
+      return list.map((d) =>
+        d.run.id === e.data.id ? { ...d, run: { ...d.run, continuation: e.data.state } } : d,
+      );
+    case "run.landed":
+      return list.map((d) =>
+        d.run.id === e.data.id ? { ...d, run: { ...d.run, landed: e.data.landing } } : d,
+      );
+    case "task.status_changed":
+      return list.map((d) =>
+        d.run.id === e.data.run_id
+          ? {
+              ...d,
+              tasks: d.tasks.map((t) =>
+                t.id === e.data.id ? { ...t, status: e.data.to, assignee: e.data.assignee } : t,
+              ),
+            }
+          : d,
+      );
+    default:
+      return list as RunDetail[];
+  }
+}
+
+const pendingRunIds = new Set<string>();
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let refreshDeadline: number | undefined;
+let started = false;
+
+function clearScheduled() {
+  if (refreshTimer !== undefined) {
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+  }
+  refreshDeadline = undefined;
+}
+
+async function flushPendingRuns() {
+  clearScheduled();
+  const ids = [...pendingRunIds];
+  pendingRunIds.clear();
+  if (ids.length === 0) return;
+  if (ids.length >= SIDEBAR_RUNS) {
+    await refreshHubResource(RUN_TREE_KEY);
+    return;
+  }
+  await Promise.allSettled(
+    ids.map(async (id) => {
+      try {
+        const detail = await api.getRun(id);
+        patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) => (list ? mergeRunDetail(list, detail) : undefined));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) =>
+            list ? list.filter((d) => d.run.id !== id) : undefined,
+          );
+        }
+      }
+    }),
+  );
+}
+
+function scheduleRunRefresh(runId: string) {
+  pendingRunIds.add(runId);
+  if (refreshTimer !== undefined) {
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+  }
+  const now = Date.now();
+  if (refreshDeadline === undefined) refreshDeadline = now + MAX_WAIT_MS;
+  const remaining = refreshDeadline - now;
+  if (remaining <= 0) {
+    void flushPendingRuns();
+    return;
+  }
+  refreshTimer = setTimeout(() => void flushPendingRuns(), Math.min(DEBOUNCE_MS, remaining));
+}
+
+function startRunTreeEvents() {
+  if (started) return;
+  started = true;
+  onHubReset(() => {
+    clearScheduled();
+    pendingRunIds.clear();
+    if (stoppingRuns.size > 0) {
+      stoppingRuns.clear();
+      emitStopping();
+    }
+  });
+  onHubEvent((e) => {
+    if (!isRunTreeEvent(e)) return;
+    const current = peekHubResource<RunDetail[]>(RUN_TREE_KEY);
+    if (!current) return;
+    patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) => {
+      if (!list) return undefined;
+      const next = foldRunTreeEvent(list, e);
+      return next === list ? undefined : next;
+    });
+    if (e.type === "run.deleted") {
+      pendingRunIds.delete(e.data.run_id);
+      return;
+    }
+    const runId = runIdFromEvent(e);
+    if (!runId) {
+      void refreshHubResource(RUN_TREE_KEY);
+      return;
+    }
+    if (e.type === "run.created" || current.length < SIDEBAR_RUNS || current.some((d) => d.run.id === runId)) {
+      scheduleRunRefresh(runId);
+    }
+  });
+}
+
+const stoppingRuns = new Set<string>();
+const stoppingListeners = new Set<() => void>();
+function emitStopping() {
+  stoppingListeners.forEach((l) => l());
+}
+
+function subscribeStopping(listener: () => void) {
+  stoppingListeners.add(listener);
+  return () => stoppingListeners.delete(listener);
+}
+
+/** Whether a project run is currently being cancelled by user click. */
+export function useStoppingRun(runId: string | undefined): boolean {
+  return useSyncExternalStore(
+    subscribeStopping,
+    () => (runId ? stoppingRuns.has(runId) : false),
+  );
+}
+
+/** Cancels an active project run immediately with shared optimistic stopping state. */
+export async function stopProjectRun(runId: string): Promise<RunDetail> {
+  stoppingRuns.add(runId);
+  emitStopping();
+  try {
+    const detail = await api.cancelRun(runId);
+    patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) => (list ? mergeRunDetail(list, detail) : undefined));
+    void refreshHubResource(HUB_KEYS.works);
+    return detail;
+  } finally {
+    stoppingRuns.delete(runId);
+    emitStopping();
+  }
+}
+
+/** Recent runs with their tasks, for grouping sessions by run and for what waits for the person. */
+export function useRunTree() {
+  startRunTreeEvents();
+  return useSharedHubResource(
+    RUN_TREE_KEY,
+    async () => {
+      const { runs } = await api.listRuns();
+      const recent = runs.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, SIDEBAR_RUNS);
+      return Promise.all(recent.map((r) => api.getRun(r.id)));
+    },
+    // Targeted per-run refreshes are handled by `startRunTreeEvents` above.
+    () => false,
+    { pinned: true },
+  );
+}
+
+/**
+ * Every run `agent` leads, with its tasks, however old: a lead's conversation shows their
+ * handoffs, which must not depend on how many runs the sidebar lists.
+ */
+export function useRunsLedBy(agent: string | undefined) {
+  return useSharedHubResource(
+    agent ? `runsLed:${agent}` : null,
+    async () => {
+      if (!agent) return [];
+      const { runs } = await api.listRuns();
+      return Promise.all(runs.filter((r) => r.planner === agent).map((r) => api.getRun(r.id)));
+    },
+    (e) => e.type.startsWith("run.") || e.type === "task.handed_off",
+  );
+}

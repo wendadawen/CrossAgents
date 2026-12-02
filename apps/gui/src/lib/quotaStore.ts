@@ -6,7 +6,7 @@ import {
   prefetchHubResource,
   refreshHubResource,
   useSharedHubResource,
-} from "../hubCacheStore";
+} from "../state/hubCacheStore";
 
 /** Live figures are cached by the hub for a minute; re-read about as often. */
 const REFRESH_MS = 60_000;

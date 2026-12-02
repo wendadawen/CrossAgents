@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
-import { MiniFiles } from "../../attach";
+import { MiniFiles } from "../widgets/attach";
 import { inQueue } from "../../lib/conversation";
 import { queueHeading } from "../../lib/delivery";
 import { isKickoff } from "../../lib/messageText";

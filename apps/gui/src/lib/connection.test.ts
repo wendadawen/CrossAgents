@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConnectionState, RemoteClientSnapshot } from "../bridge";
-import type { HostSummary } from "../hostTypes";
+import type { HostSummary } from "../state/hostTypes";
 import { connectionPill } from "./connection.ts";
 
 function makeHost(overrides: Partial<HostSummary> = {}): HostSummary {

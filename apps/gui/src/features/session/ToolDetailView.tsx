@@ -1,12 +1,12 @@
 import { useContext, useEffect, useMemo, useState } from "react";
-import { DiffView } from "../../diffview";
+import { DiffView } from "../../views/widgets/diffview";
 import { writeClipboard } from "../../lib/clipboard";
 import { parseDiff, tailLines, type DiffFile } from "../../lib/diff";
 import { toolChanges, toolError, toolFailed } from "../../lib/toolcall";
 import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
 import { duration } from "../../lib/workGroups";
-import { AgentImageContext, loadAgentImage, type ImageLoad } from "../../Prose";
-import { ToolImages } from "../../toolimages";
+import { AgentImageContext, loadAgentImage, type ImageLoad } from "../../views/widgets/Prose";
+import { ToolImages } from "../../views/widgets/toolimages";
 import { useLazyToolDetail } from "./sessionContext";
 import type { ToolCall } from "./types";
 

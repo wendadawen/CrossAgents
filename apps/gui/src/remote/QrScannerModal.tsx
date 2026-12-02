@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
 import { X } from "lucide-react";
 import { useBackHandler } from "../lib/useBackHandler";
+import "./PairingGate.module.css";
 
 export function QrScannerModal({
   onScanned,

@@ -11,6 +11,10 @@ export type OpenFile = { scope: FileScope; path: string; line?: number };
 export type DirState = FileEntry[] | "loading" | { error: string };
 export type FileState = FileContentResponse | "loading" | { error: string } | null;
 
+export function scopeKey(scope: FileScope): string {
+  return scope.kind === "agent" ? `agent:${scope.agent}` : scope.kind === "run" ? `run:${scope.run}` : `task:${scope.run}:${scope.task}`;
+}
+
 export function scopeLabel(scope: FileScope): string {
   switch (scope.kind) {
     case "agent":

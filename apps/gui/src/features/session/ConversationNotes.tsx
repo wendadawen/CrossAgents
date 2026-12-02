@@ -1,7 +1,7 @@
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
-import { useWorkGroupMembers } from "../../components";
+import { useWorkGroupMembers } from "../../state/agents";
 import { errorHint } from "../../lib/errors";
 import { DEFAULT_EFFORT_LABEL, effortLabel, prettyModel } from "../../lib/models";
 import { runHash } from "../../lib/routes";

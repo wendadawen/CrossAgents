@@ -1,8 +1,9 @@
 // Props-only local Chrome/Edge bookmark strip with folder dropdowns.
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { BookmarkEntry } from "../../bridge";
-import { Icon } from "../../ui/Marks";
+import { Icon } from "../../ui";
+import { Menu, type MenuItem } from "../../ui/Menu";
 import styles from "./Browser.module.css";
 
 export type BrowserBookmarksProps = {
@@ -12,33 +13,25 @@ export type BrowserBookmarksProps = {
 
 export function BrowserBookmarks({ entries, onOpenUrl }: BrowserBookmarksProps) {
   const [openFolder, setOpenFolder] = useState<string | null>(null);
-  const stripRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!openFolder) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!stripRef.current?.contains(e.target as Node)) setOpenFolder(null);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpenFolder(null);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [openFolder]);
+  const activeAnchorRef = useRef<HTMLButtonElement | null>(null);
 
   if (entries.length === 0) return null;
 
-  const pick = (url: string) => {
-    setOpenFolder(null);
-    onOpenUrl(url);
-  };
+  const activeFolder = entries.find((item) => item.kind === "folder" && item.id === openFolder);
+  const folderItems: MenuItem[] =
+    activeFolder?.kind === "folder"
+      ? activeFolder.children.map((child) => ({
+          key: child.id,
+          label: child.name,
+          sub: child.url,
+          subDir: "ltr",
+          tip: child.url,
+          onSelect: () => onOpenUrl(child.url),
+        }))
+      : [];
 
   return (
-    <div ref={stripRef} className={styles.bookmarks} role="toolbar" aria-label="本机 Chrome 收藏夹">
+    <div className={styles.bookmarks} role="toolbar" aria-label="本机 Chrome 收藏夹">
       {entries.map((item) =>
         item.kind === "url" ? (
           <button
@@ -46,7 +39,10 @@ export function BrowserBookmarks({ entries, onOpenUrl }: BrowserBookmarksProps) 
             type="button"
             className={styles.bmItem}
             title={`${item.name}\n${item.url}`}
-            onClick={() => pick(item.url)}
+            onClick={() => {
+              setOpenFolder(null);
+              onOpenUrl(item.url);
+            }}
           >
             {item.name}
           </button>
@@ -56,31 +52,31 @@ export function BrowserBookmarks({ entries, onOpenUrl }: BrowserBookmarksProps) 
               type="button"
               className={`${styles.bmItem} ${openFolder === item.id ? styles.bmItemOn : ""}`}
               title={`文件夹：${item.name}`}
+              aria-haspopup="menu"
               aria-expanded={openFolder === item.id}
-              onClick={() => setOpenFolder(openFolder === item.id ? null : item.id)}
+              onClick={(e) => {
+                if (openFolder === item.id) {
+                  setOpenFolder(null);
+                } else {
+                  activeAnchorRef.current = e.currentTarget;
+                  setOpenFolder(item.id);
+                }
+              }}
             >
               <Icon name="folder" size={12} />
               <span>{item.name}</span>
             </button>
-            {openFolder === item.id && (
-              <div className={styles.bmMenu} role="menu">
-                {item.children.map((child) => (
-                  <button
-                    key={child.id}
-                    type="button"
-                    role="menuitem"
-                    className={styles.bmMenuItem}
-                    title={child.url}
-                    onClick={() => pick(child.url)}
-                  >
-                    <span className={styles.bmMenuName}>{child.name}</span>
-                    <span className={styles.bmMenuUrl}>{child.url}</span>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         ),
+      )}
+      {activeFolder?.kind === "folder" && (
+        <Menu
+          anchorRef={activeAnchorRef}
+          items={folderItems}
+          onClose={() => setOpenFolder(null)}
+          align="start"
+          label={activeFolder.name}
+        />
       )}
     </div>
   );

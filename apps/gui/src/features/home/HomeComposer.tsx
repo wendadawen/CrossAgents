@@ -1,11 +1,11 @@
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactNode, RefObject } from "react";
-import { HeldFiles, type Held } from "../../attach";
+import { HeldFiles, type Held } from "../../views/widgets/attach";
 import { Icon, VendorMark } from "../../ui";
+import { ChipMenu, type MenuItem } from "../../ui/Menu";
 import { t } from "../../lib/i18n";
 import { isImeEvent } from "../../lib/ime";
 import type { Choice } from "../../lib/team";
-import { ChipMenu, type MenuItem } from "../../menu";
-import { ModelChipLabel } from "../../modelChipLabel";
+import { ModelChipLabel } from "../../ui/modelChipLabel";
 import styles from "./Home.module.css";
 import type { Lead, Mode } from "./model";
 

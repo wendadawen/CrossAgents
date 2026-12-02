@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CliInfo } from "@bindings/CliInfo";
 import { api, errorText } from "../../api";
-import { dismissInstallJob, recordInstallJobError, useInstallJobs, type InstallJobProgress } from "../../hubInstallJobs";
-import { usePlugins } from "../../hub";
+import { dismissInstallJob, recordInstallJobError, useInstallJobs, type InstallJobProgress } from "../../state/hubInstallJobs";
+import { usePlugins } from "../../state/hub";
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../../lib/installState";
 import { vendorLabel } from "../../lib/models";
 import { ErrorBox, Icon, VendorMark } from "../../ui";
 import { CopyCommand } from "../../ui/CopyControls";
 import { IconButton } from "../../ui/IconButton";
-import { MoreMenu, type MoreItem } from "../../ui/MoreMenu";
+import { MoreMenu, type MoreItem } from "../../ui/Menu";
 import { checkIsRecent, lastCheckTip } from "../../ui/selfCheck";
 
 /** Where a CLI came from, as `PluginInfo.cli.source` names it. */

@@ -10,21 +10,21 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
 import { api, errorText } from "../api";
-import { useAgents } from "../components";
-import { useHubData } from "../hub";
-import { waitingInRun } from "../notices";
-import { openTool } from "../panes";
-import { FileScopeProvider } from "../Prose";
-import { useQuestions } from "../questions";
-import { DeleteRunDialog } from "../deleteRun";
-import { replaceNavigate } from "../router";
+import { useAgents } from "../state/agents";
+import { useHubData } from "../state/hub";
+import { waitingInRun } from "../state/notices";
+import { openTool } from "../state/panes";
+import { FileScopeProvider } from "./widgets/Prose";
+import { useQuestions } from "./widgets/questions";
+import { DeleteRunDialog } from "./widgets/deleteRun";
+import { replaceNavigate } from "../state/router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { ErrorBox } from "../ui";
 import { WORK_RENAMED_TOAST, WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { pinKey } from "../lib/pins";
 import { Ending, useRun } from "./Run";
 import { ProgressStrip, RoundPicker, RunNeeds, RunSide, SessionView, headWord, type HeaderMenuItem, type RoundMark } from "../features/session";
-import "../work.css";
+import "./Work.module.css";
 
 /** How a round reads in the conversation's separators. */
 function marksOf(runs: Run[]): RoundMark[] {

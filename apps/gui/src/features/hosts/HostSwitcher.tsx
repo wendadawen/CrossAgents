@@ -15,13 +15,13 @@ import {
   RotateCw,
   Settings2,
 } from "lucide-react";
-import type { HostSummary } from "../../hostTypes";
+import type { HostSummary } from "../../state/hostTypes";
 import { isMac } from "../../lib/shortcuts";
 import { useBackHandler } from "../../lib/useBackHandler";
 import { useHosts } from "../../lib/useHosts";
-import { OsIcon } from "../../osIcon";
+import { OsIcon } from "../../views/widgets/osIcon";
 import { usePlatform } from "../../platform";
-import { navigate } from "../../router";
+import { navigate } from "../../state/router";
 import { getVisualViewportBox, placeFloating, type Placement } from "../../ui/floating";
 import { BrandMark } from "../../ui/Marks";
 import { openAddHostModal, setHostRailCollapsed, useHostRailCollapsed } from "./hostStore";

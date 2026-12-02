@@ -23,9 +23,10 @@ function walkFiles(dir: string): string[] {
 
 test("Usage view uses unified InfoTip instead of local Info popover", () => {
   const usageTsx = readGui("views/Quota.tsx");
-  const usageCss = readGui("usage.css");
+  const servicesCss = readGui("views/services/Services.module.css");
   assert.equal(/\bfunction\s+Info\s*\(/.test(usageTsx), false);
-  assert.equal(/\.usage-info\b/.test(usageCss), false);
+  assert.equal(existsSync(join(srcDir, "usage.css")), false);
+  assert.equal(/\.usage-info\b/.test(servicesCss), false);
 });
 
 test("Quota keeps card view only and removes legacy list switcher", () => {
@@ -91,7 +92,7 @@ test("remoteBridge syncs device.updated metadata and handles POST outcome_unknow
 });
 
 test("mobile focus guards suppress unwanted keyboard popups on touchscreens", () => {
-  const menuTsx = readGui("menu.tsx");
+  const menuTsx = readGui("ui/Menu.tsx");
   const composerTsx = readGui("views/SessionComposer.tsx");
   const homeTsx = readGui("features/home/HomeComposer.tsx");
   assert.equal(menuTsx.includes("!touch"), true);
@@ -102,6 +103,9 @@ test("mobile focus guards suppress unwanted keyboard popups on touchscreens", ()
 test("unified reasoning selector and non-wrapping composer/device layouts are intact", () => {
   const homeTsx = readGui("features/home/HomeComposer.tsx");
   const stylesCss = readGui("styles.css");
+  const settingsCss = readGui("views/Settings.module.css");
+  const sessionCss = readGui("views/Session.module.css");
+  const railCss = readGui("views/Rail.module.css");
   const mainTsx = readGui("main.tsx");
   assert.equal(existsSync(join(srcDir, "phone.css")), false);
   assert.equal(existsSync(join(srcDir, "mobile.css")), false);
@@ -110,12 +114,12 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   // Model and reasoning are one chip: the reasoning sits in the model menu's footer.
   assert.equal(homeTsx.includes("footer={effortFooter}"), true);
   assert.equal(/usesVariantReasoning\(activePlugin\?\.name\)\s*&&\s*\(\s*<ReasoningPicks/.test(homeTsx), false);
-  assert.equal(/\.device-level-select\s*\{[^}]*width:\s*auto;/.test(stylesCss), true);
-  assert.equal(/\.composer\s+\.bar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
+  assert.equal(/\.device-level-select\)\s*\{[^}]*width:\s*auto;/.test(settingsCss), true);
+  assert.equal(/\.composer\s+\.bar\)\s*\{[^}]*flex-wrap:\s*nowrap;/.test(sessionCss), true);
   assert.equal(stylesCss.includes("@container app (max-width: 719px)"), true);
   assert.equal(/\.pane\s*>\s*\.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
-  assert.equal(/\.home-composer\s+\.bar\s*\{[^}]*flex-direction:\s*row;/.test(stylesCss), true);
-  assert.equal(/background:\s*var\(--surface\)/.test(stylesCss.slice(stylesCss.indexOf(".phase-models-row > select"), stylesCss.indexOf(".phase-models-actions"))), false);
+  assert.equal(/\.home-composer\s+\.bar\)\s*\{[^}]*flex-direction:\s*row;/.test(sessionCss), true);
+  assert.equal(/background:\s*var\(--surface\)/.test(railCss.slice(railCss.indexOf(".phase-models-row > select"), railCss.indexOf(".phase-models-actions"))), false);
 });
 
 test("network UI uses zero proxy jargon and lives inside unified ServicesSettingsPage", () => {
@@ -134,7 +138,7 @@ test("network UI uses zero proxy jargon and lives inside unified ServicesSetting
 });
 
 test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/quote", () => {
-  const ctxTsx = readGui("contextusage.tsx");
+  const ctxTsx = readGui("views/widgets/contextusage.tsx");
   const sessionTsx = readGui("features/session/SessionPage.tsx");
   const msgTsx = readGui("views/SessionMessage.tsx");
 
@@ -148,13 +152,13 @@ test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/qu
 
 test("link diagnostic note wraps cleanly on mobile and WebRTC dual data plane is removed", () => {
   const connectionTsx = readGui("features/connection/TunnelStatus.tsx");
-  const stylesCss = readGui("styles.css");
+  const networkCss = readGui("views/Network.module.css");
 
   assert.equal(existsSync(join(srcDir, "remote/webrtc.ts")), false);
   assert.equal(existsSync(join(srcDir, "remote/transport/hybridTransport.ts")), false);
   assert.equal(connectionTsx.includes("p2p-diag-note"), true);
   assert.equal(/<span className=\{`chip[^`]*`\}>\{p2pNote\}/.test(connectionTsx), false);
-  assert.equal(/\.p2p-diag-note\s*\{[^}]*overflow-wrap:\s*anywhere;/.test(stylesCss), true);
+  assert.equal(/\.p2p-diag-note\)\s*\{[^}]*overflow-wrap:\s*anywhere;/.test(networkCss), true);
 });
 
 test("Settings consolidates to 4 crisp pages with zero legacy aliases, no DeviceRow rename, and single 720px breakpoint", () => {
@@ -221,7 +225,7 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   const vendorModelsTsx = readGui("views/services/VendorModelsSection.tsx");
   const serviceCardSrc = readGui("views/services/ServiceAccountCard.tsx");
   const networkTsx = readGui("views/Network.tsx");
-  const stylesCss = readGui("styles.css");
+  const networkCss = readGui("views/Network.module.css");
 
   assert.equal(servicesTsx.includes("key={`cli-${activeVendor}`}"), true);
   assert.equal(servicesTsx.includes("key={`accounts-${activeVendor}`}"), true);
@@ -244,22 +248,22 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   assert.equal(networkTsx.includes("proxyName"), true);
   assert.equal(networkTsx.includes("<ProxyPicker"), true);
   assert.equal(networkTsx.includes("network-custom-proxy-line"), true);
-  assert.equal(/\.network-add-line\s*\{[^}]*flex-wrap:\s*wrap;/.test(stylesCss), true);
-  assert.equal(/\.network-custom-proxy-line\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
+  assert.equal(/\.network-add-line\)\s*\{[^}]*flex-wrap:\s*wrap;/.test(networkCss), true);
+  assert.equal(/\.network-custom-proxy-line\)\s*\{[^}]*flex-wrap:\s*nowrap;/.test(networkCss), true);
 });
 
 test("CLI self-check result is one line cut to fit and Network view follows native Settings cards with account identity", () => {
   const cliSectionTsx = readGui("views/services/VendorCliSection.tsx");
   const networkTsx = readGui("views/Network.tsx");
-  const stylesCss = readGui("styles.css");
+  const networkCss = readGui("views/Network.module.css");
   const entryTs = readFileSync(join(repoRoot, "packages/protocol/bindings/AccountNetworkEntry.ts"), "utf8");
 
   const modelNameIdx = cliSectionTsx.indexOf('<div className="model-name">');
   const cliActionsIdx = cliSectionTsx.indexOf('<div className="cli-actions">', modelNameIdx);
   const selfCheckIdx = cliSectionTsx.indexOf("<SelfCheckStatus", modelNameIdx);
   assert.ok(modelNameIdx !== -1 && cliActionsIdx !== -1 && selfCheckIdx > cliActionsIdx);
-  assert.equal(/\.cli-done\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(stylesCss), true);
-  assert.equal(/\.cli-check-result\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(stylesCss), true);
+  assert.equal(/\.cli-done\)\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(networkCss), true);
+  assert.equal(/\.cli-check-result\)\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(networkCss), true);
 
   assert.equal(networkTsx.includes("network-switch"), false);
   assert.equal(networkTsx.includes("network-guard-item"), false);

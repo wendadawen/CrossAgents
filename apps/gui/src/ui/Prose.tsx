@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { codeFileTarget, docLinkPath } from "../lib/filelinks";
 import { parseBlocks, parseInline, softBreaks, splitStableMarkdown, type Block, type Inline, type InlineMediaKind } from "../lib/markdown";
-import { MermaidBlock } from "../mermaid";
+import { MermaidBlock } from "./MermaidBlock";
 import { MathFormula } from "./MathFormula";
 import styles from "./Prose.module.css";
 

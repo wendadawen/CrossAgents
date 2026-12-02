@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBackHandler } from "../../lib/useBackHandler";
-import { focusSession, openTool, useLayout } from "../../panes";
+import { focusSession, openTool, useLayout } from "../../state/panes";
 import { usePlatform } from "../../platform";
-import { SIDE_ROOM, useRail } from "../../rail";
+import { SIDE_ROOM, useRail } from "../../shell/rail";
 
 /** Pane measurement, rail vs drawer responsiveness, and keyboard/back dismissal for SessionPage. */
 export function useSessionShell(name: string, hasSide: boolean) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { HostSummary } from "../../hostTypes.ts";
+import type { HostSummary } from "../../state/hostTypes.ts";
 import {
   crossHostWaitLabel,
   hostRailTooltip,

@@ -1,11 +1,11 @@
 import { shownTab } from "../../lib/docks";
 import { togglePinned, usePinned } from "../../lib/pins";
 import { shortcut, shortcutPlatform } from "../../lib/shortcuts";
-import { closeTools, toggleTools, useLayout } from "../../panes";
-import { isTermTab } from "../../paneTypes";
+import { closeTools, toggleTools, useLayout } from "../../state/panes";
+import { isTermTab } from "../../state/paneTypes";
 import { usePlatform } from "../../platform";
-import { toggleRail } from "../../rail";
-import { terminalsAvailable, toggleTerminal, useTabShows, useTerminalScope } from "../../terminal";
+import { toggleRail } from "../../shell/rail";
+import { terminalsAvailable, toggleTerminal, useTabShows, useTerminalScope } from "../../shell/terminal";
 import { useSideSlot } from "./sessionContext";
 import type { HeaderExtras, HeaderMenuItem, ViewToggle } from "./types";
 

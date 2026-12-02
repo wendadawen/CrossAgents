@@ -1,0 +1,61 @@
+/* The commit graph (commitgraph.tsx). Branch colours come from theme variables, so light and
+   dark both read: base grey, run branch the accent, tasks in turn. */
+
+:global(.cgraph) { --g0: var(--text-2); --g1: var(--accent); --g2: var(--codex); --g3: var(--claude); --g4: var(--warn); --g5: var(--danger); --g6: var(--codebuddy); --g7: var(--ok); --gx: var(--muted); display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; flex: 1; container-type: inline-size; }
+:global(.cgraph .g-c0) { --g: var(--g0); }
+:global(.cgraph .g-c1) { --g: var(--g1); }
+:global(.cgraph .g-c2) { --g: var(--g2); }
+:global(.cgraph .g-c3) { --g: var(--g3); }
+:global(.cgraph .g-c4) { --g: var(--g4); }
+:global(.cgraph .g-c5) { --g: var(--g5); }
+:global(.cgraph .g-c6) { --g: var(--g6); }
+:global(.cgraph .g-c7) { --g: var(--g7); }
+:global(.cgraph .g-cx) { --g: var(--gx); }
+
+:global(.tool-body-graph) { display: flex; flex-direction: column; overflow: hidden; }
+:global(.cgraph-legend-wrap) { display: flex; align-items: flex-start; gap: 8px; position: relative; flex: none; min-width: 0; }
+:global(.cgraph-legend) { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--text-2); max-height: 44px; overflow: auto; flex: 1; }
+:global(.cgraph-legend-more) { position: relative; flex: none; }
+:global(.cgraph-legend-popover) { position: absolute; right: 0; top: 100%; z-index: 10; width: min(300px, 75vw); padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 4px 16px #0004; }
+:global(.cgraph-legend-popover input) { width: 100%; }
+:global(.cgraph-legend-results) { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; padding-top: 8px; }
+:global(.cgraph-legend-item) { display: inline-flex; align-items: center; gap: 5px; }
+:global(.cgraph-dot) { width: 8px; height: 8px; border-radius: 50%; background: var(--g); }
+
+:global(.cgraph-list) { border: 1px solid var(--border); border-radius: var(--radius); overflow: auto; flex: 1 1 0; min-height: 0; background: var(--surface); }
+:global(.cgraph-row) { display: flex; align-items: center; gap: 10px; width: 100%; height: 28px; padding: 0 10px 0 2px; border: 0; border-radius: 0; background: none; color: var(--text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
+:global(.cgraph-row:hover) { background: var(--hover); }
+:global(.cgraph-row.active) { background: var(--selected); box-shadow: inset 2px 0 0 var(--accent); }
+:global(.cgraph-lanes) { flex: none; overflow: visible; }
+:global(.cgraph-edge) { fill: none; stroke: var(--g); stroke-width: 2; stroke-linecap: round; }
+:global(.cgraph-node) { fill: var(--g); stroke: var(--surface); stroke-width: 1.5; }
+:global(.cgraph-node.merge) { fill: var(--surface); stroke: var(--g); stroke-width: 2.5; }
+:global(.cgraph-text) { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; }
+:global(.cgraph-subject) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.cgraph-row.merge .cgraph-subject) { color: var(--text-2); }
+:global(.cgraph-ref) { flex: none; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 17px; font-family: var(--font-mono); color: var(--g); background: color-mix(in srgb, var(--g) 14%, transparent); border: 1px solid color-mix(in srgb, var(--g) 35%, transparent); }
+:global(.cgraph-ref.k-run), :global(.cgraph-ref.k-head) { font-weight: 600; }
+:global(.cgraph-merge-tag) { flex: none; font-size: 11px; color: var(--muted); border: 1px dashed var(--border-strong); border-radius: 4px; padding: 0 4px; line-height: 16px; }
+:global(.cgraph-author) { flex: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.cgraph-time) { flex: none; width: 72px; text-align: right; }
+:global(.cgraph-sha) { flex: none; font-size: 11.5px; color: var(--muted); background: none; }
+:global(.cgraph-more) { padding: 6px 12px; border-top: 1px solid var(--border); text-align: center; }
+
+:global(.cgraph-diff) { display: flex; flex-direction: column; gap: 8px; flex: 1 1 0; min-height: 0; overflow: auto; }
+:global(.cgraph-diff-head) { display: flex; align-items: center; gap: 8px; min-width: 0; }
+:global(.cgraph-diff-head .cgraph-subject) { font-weight: 600; }
+:global(.diff-head button.file-link) { font-size: 12px; }
+
+
+:global(.cgraph-ref-count), :global(.cgraph-time-short) { display: none; }
+@container (max-width: 559px) {
+  :global(.cgraph-row) { gap: 6px; }
+  :global(.cgraph-author), :global(.cgraph-sha), :global(.cgraph-time-full) { display: none; }
+  :global(.cgraph-time-short) { display: inline; }
+  :global(.cgraph-time) { width: 36px; }
+  :global(.cgraph-ref) { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :global(.cgraph-ref ~ .cgraph-ref) { display: none; }
+  :global(.cgraph-ref-count) { display: inline; flex: none; font-size: 11px; color: var(--muted); }
+  :global(.cgraph-row .cgraph-subject) { flex: 1; min-width: 0; }
+  :global(.cgraph-merge-tag) { display: none; }
+}

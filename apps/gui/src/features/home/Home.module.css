@@ -260,4 +260,71 @@
   .quietChip {
     max-width: min(200px, 60%);
   }
+  :global(.page-inner.home.ca-home) {
+    padding: var(--space-6) var(--space-4) var(--space-6);
+  }
+}
+
+/* Home page container & quiet composer defaults (migrated from usage.css, 100% tokenized). */
+:global(.page.ca-home-page) {
+  background: var(--color-canvas);
+}
+:global(.page-inner.home.ca-home) {
+  max-width: calc(640px + 2 * var(--space-5));
+  padding: var(--space-6) var(--space-5) 14vh;
+}
+:global(.ca-home-title) {
+  margin: 0 0 var(--space-5);
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
+  text-align: center;
+}
+:global(.ca-home .home-composer) {
+  gap: var(--space-2);
+  padding: calc(var(--space-2) + var(--space-1) * 0.5) calc(var(--space-2) + var(--space-1) * 0.5) var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  background: var(--color-raised);
+  box-shadow: none;
+}
+:global(.ca-home .home-composer:focus-within) {
+  border-color: var(--color-line-strong);
+}
+:global(.ca-home .home-composer textarea) {
+  min-height: 48px;
+  font-size: var(--text-md);
+  line-height: var(--leading-normal);
+}
+:global(.ca-home .home-composer textarea::placeholder) {
+  color: var(--color-text-tertiary);
+}
+:global(.ca-home .chip-pick) {
+  height: 28px;
+  padding: 0 calc(var(--space-2) + var(--space-1) * 0.5);
+  border-color: var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+:global(.ca-home .chip-pick:hover:not(:disabled)),
+:global(.ca-home .chip-pick.open) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+:global(.ca-home .composer .send) {
+  width: var(--hit);
+  height: var(--hit);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+:global(.ca-home .composer .send:hover:not(:disabled)) {
+  background: var(--color-accent-hover);
+}
+:global(.ca-home .home-note:empty) {
+  display: none;
 }

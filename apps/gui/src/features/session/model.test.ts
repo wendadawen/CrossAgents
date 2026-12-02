@@ -294,7 +294,7 @@ test("session/rail UX guards: stop in MoreMenu, subtracted rail, merged team per
   const runSide = read("./RunSidePanel.tsx");
   const roundSettings = read("./RoundSettings.tsx");
   const teamPanel = read("./TeamPanel.tsx");
-  const ctx = read("../../contextusage.tsx");
+  const ctx = read("../../views/widgets/contextusage.tsx");
 
   assert.equal(composer.includes('aria-label="停止回复"'), true);
   assert.equal(composer.includes("打断 AI 当前这轮输出，保留会话与排队消息（Esc）"), true);

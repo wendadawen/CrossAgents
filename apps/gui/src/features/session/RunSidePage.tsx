@@ -6,10 +6,10 @@ import type { PlanApproval } from "@bindings/PlanApproval";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../../api";
-import { patchWorkInCache, upsertAgentInCache, usePlugins } from "../../hub";
+import { patchWorkInCache, upsertAgentInCache, usePlugins } from "../../state/hub";
 import { failureText, resetBody } from "../../lib/continuation";
-import { applyPermission } from "../../permissionPicks";
-import { createAgentOn, createTeammate } from "../../teamAgents";
+import { applyPermission } from "../../views/widgets/permissionPicks";
+import { createAgentOn, createTeammate } from "../../state/teamAgents";
 import { RunNeedsView, RunSideView } from "./RunSidePanel";
 import { TeamPanelView } from "./TeamPanel";
 

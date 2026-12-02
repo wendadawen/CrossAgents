@@ -1,11 +1,11 @@
 import { createContext, useContext } from "react";
 import type { Attachment } from "@bindings/Attachment";
-import { TurnFiles } from "../attach";
+import { TurnFiles } from "./widgets/attach";
 import { CopyButton } from "../ui";
-import { Prose, useFileScope } from "../Prose";
-import type { TranscriptItem } from "../session";
+import { Prose, useFileScope } from "./widgets/Prose";
+import type { TranscriptItem } from "../state/session";
 import { PersonMessage } from "./SessionMessage";
-import "./steer.css";
+import "./Steer.module.css";
 
 type Steer = Extract<TranscriptItem, { type: "steer" }>;
 

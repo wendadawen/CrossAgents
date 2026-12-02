@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useHeld } from "../../attach";
+import { useHeld } from "../../views/widgets/attach";
 import * as draft from "../../lib/draft";
 import { t } from "../../lib/i18n";
 

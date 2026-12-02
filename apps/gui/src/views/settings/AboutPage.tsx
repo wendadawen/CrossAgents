@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { UpdateMirrorConfig, UpdateMirrorMode } from "../../bridge";
 import { useConnectionStatus } from "../../hubEvents";
-import { useHubInfo } from "../../hub";
+import { useHubInfo } from "../../state/hub";
 import { buildTag } from "../../lib/build";
 import { isImeEvent } from "../../lib/ime";
 import { useUpdateState } from "../../lib/updates";

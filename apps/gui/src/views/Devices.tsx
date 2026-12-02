@@ -9,15 +9,16 @@ import type { DeviceLevel } from "@bindings/DeviceLevel";
 import { ApiError, api, errorText } from "../api";
 import { ErrorBox, SettingLabel } from "../ui";
 import { onHubEvent } from "../hubEvents";
-import { useHubInfo } from "../hub";
-import { useSharedHubResource } from "../hubCacheStore";
+import { useHubInfo } from "../state/hub";
+import "./Settings.module.css";
+import { useSharedHubResource } from "../state/hubCacheStore";
 import { isOnline, isThisWindow, KIND_LABELS, LEVEL_LABELS, OS_UNKNOWN_HINT, sortDevices } from "../lib/devices";
-import { OsIcon, osName } from "../osIcon";
+import { OsIcon, osName } from "./widgets/osIcon";
 import { useConnectionState } from "../lib/useConnection";
 import { clearRefusals, useOperation } from "../lib/features";
 import { isImeEvent } from "../lib/ime";
 import { full, when } from "../lib/time";
-import { useArmed } from "../parts";
+import { useArmed } from "./widgets/parts";
 
 export function DevicesPage() {
   // `device.created` / `device.updated` / `device.revoked` arrive for what another window (or

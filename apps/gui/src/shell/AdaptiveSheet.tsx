@@ -26,7 +26,7 @@ export function AdaptiveSheet({
   className?: string;
   children: ReactNode;
 }) {
-  const { layout } = usePlatform();
+  const { layout, reducedMotion } = usePlatform();
   const narrow = layout === "narrow";
   const headingId = useId();
   const [rendered, setRendered] = useState(open);
@@ -39,10 +39,7 @@ export function AdaptiveSheet({
       return;
     }
     if (!rendered) return;
-    const reduced =
-      typeof matchMedia !== "undefined" &&
-      matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) {
+    if (reducedMotion) {
       setRendered(false);
       setClosing(false);
       return;
@@ -53,7 +50,7 @@ export function AdaptiveSheet({
       setClosing(false);
     }, SHEET_EXIT_MS);
     return () => window.clearTimeout(timer);
-  }, [open, rendered]);
+  }, [open, rendered, reducedMotion]);
 
   useBackHandler(open, onClose);
 

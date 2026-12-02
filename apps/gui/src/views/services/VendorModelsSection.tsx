@@ -3,7 +3,7 @@ import type { AccountQuota } from "@bindings/AccountQuota";
 import type { ModelSelection } from "@bindings/ModelSelection";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "../../api";
-import { refreshPluginCatalog } from "../../hubInstallJobs";
+import { refreshPluginCatalog } from "../../state/hubInstallJobs";
 import { ErrorBox, Icon, InfoTip } from "../../ui";
 import { FamilyMark } from "../../ui/Marks";
 import {

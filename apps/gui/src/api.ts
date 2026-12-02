@@ -1,4 +1,3 @@
-import type { ApplyRerun } from "@bindings/ApplyRerun";
 // Typed client for the hub's local API (docs/ARCHITECTURE.md). Inside the Tauri desktop app requests go
 // through the bridge to the Rust backend, which adds the bearer token; in a plain
 // browser they go to the same origin (the Vite dev server forwards them, see vite.config.ts).
@@ -33,7 +32,6 @@ import type { ProbeNetworkRequest } from "@bindings/ProbeNetworkRequest";
 import type { SaveEgressProxyRequest } from "@bindings/SaveEgressProxyRequest";
 import type { SetAccountEgressRequest } from "@bindings/SetAccountEgressRequest";
 import type { UpdateNetworkRequest } from "@bindings/UpdateNetworkRequest";
-import type { ApiError as ApiErrorJson } from "@bindings/ApiError";
 import type { CreateAgentRequest } from "@bindings/CreateAgentRequest";
 import type { CreateRunRequest } from "@bindings/CreateRunRequest";
 import type { DeleteRunResponse } from "@bindings/DeleteRunResponse";
@@ -65,7 +63,6 @@ import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
 import type { SendMessageResponse } from "@bindings/SendMessageResponse";
-import type { QueuedReason } from "@bindings/QueuedReason";
 import type { Transcript } from "@bindings/Transcript";
 import type { TurnDiffResponse } from "@bindings/TurnDiffResponse";
 import type { UpdateRunPolicyRequest } from "@bindings/UpdateRunPolicyRequest";
@@ -82,34 +79,18 @@ import type { TerminalResizeRequest } from "@bindings/TerminalResizeRequest";
 import type { TerminalTakeoverRequest } from "@bindings/TerminalTakeoverRequest";
 import type { ResolvePathsRequest } from "@bindings/ResolvePathsRequest";
 import type { ResolvePathsResponse } from "@bindings/ResolvePathsResponse";
-import { noteForbidden, noteHub } from "./lib/features";
-import { refusalHint } from "./lib/errors";
-
-/**
- * Whose files a path is relative to: a session's working directory, a run's integration
- * checkout, or a task's worktree.
- */
-export type FileScope =
-  | { kind: "agent"; agent: string }
-  | { kind: "run"; run: string }
-  | { kind: "task"; run: string; task: string };
-
-/** The API prefix of a scope, e.g. `/v1/runs/0193-abc/tasks/auth`. */
-export function scopePath(scope: FileScope): string {
-  switch (scope.kind) {
-    case "agent":
-      return `/v1/agents/${encodeURIComponent(scope.agent)}`;
-    case "run":
-      return `/v1/runs/${encodeURIComponent(scope.run)}`;
-    case "task":
-      return `/v1/runs/${encodeURIComponent(scope.run)}/tasks/${encodeURIComponent(scope.task)}`;
-  }
-}
-
-/** A stable key for a scope, for caches. */
-export function scopeKey(scope: FileScope): string {
-  return scopePath(scope);
-}
+import { noteHub } from "./lib/features";
+import {
+  ApiError,
+  errorText,
+  refuseRequests,
+  request,
+  scopeKey,
+  scopePath,
+  type ApplyReport,
+  type FileScope,
+  type IntegrationStatus,
+} from "./lib/apiClient";
 
 /**
  * The Tauri desktop bridge (tauriBridge.ts), or the mock one in `preview:mock`;
@@ -117,92 +98,7 @@ export function scopeKey(scope: FileScope): string {
  */
 export const getBridge = () => (typeof window !== "undefined" ? window.crossagents : undefined);
 
-export class ApiError extends Error {
-  /** HTTP status; 0 when the hub could not be reached, or the request's fate is unknown. */
-  status: number;
-  code: string;
-  /** Why a message was refused, when the error is about delivering one. */
-  reason?: QueuedReason;
-  /** The files in the way, when the conflict is about a directory's changes (deleting a run
-   * whose checkout has uncommitted work). */
-  files: string[];
-  constructor(status: number, code: string, message: string, files: string[] = [], reason?: QueuedReason) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.files = files;
-    this.reason = reason;
-  }
-}
-
-type Method = "GET" | "POST" | "PUT" | "DELETE";
-
-/** A transport failure the main process answered with: `status` 0 and an API error body. */
-const TRANSPORT_STATUS = 0;
-
-function errorFromBody(status: number, body: string): ApiError {
-  let parsed: ApiErrorJson | undefined;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    // Not an API error body.
-  }
-  return new ApiError(
-    status,
-    parsed?.error.code ?? (status === TRANSPORT_STATUS ? "unreachable" : "http"),
-    parsed?.error.message ?? (body || `HTTP ${status}`),
-    parsed?.error.files ?? [],
-    parsed?.error.reason,
-  );
-}
-
-async function send(method: Method, path: string, body?: unknown): Promise<{ status: number; body: string }> {
-  const json = body === undefined ? null : JSON.stringify(body);
-  const bridge = getBridge();
-  if (bridge) {
-    let reply: { status: number; body: string };
-    try {
-      reply = await bridge.request(method, path, json);
-    } catch (err) {
-      throw new ApiError(0, "unreachable", err instanceof Error ? err.message : String(err));
-    }
-    // The desktop backend reports a request that got no hub answer this way: it knows whether the
-    // request may already have arrived (src-tauri/src/main.rs).
-    if (reply.status === TRANSPORT_STATUS) throw errorFromBody(reply.status, reply.body);
-    return reply;
-  }
-  let response: Response;
-  try {
-    response = await fetch(path, {
-      method,
-      headers: json === null ? {} : { "content-type": "application/json" },
-      body: json,
-    });
-  } catch (err) {
-    throw new ApiError(0, "unreachable", String(err));
-  }
-  return { status: response.status, body: await response.text() };
-}
-
-/** Why requests are refused (the hub speaks another API version, see hub.ts); `/v1/info` still goes, to check again. */
-let refusal: string | undefined;
-
-export function refuseRequests(reason: string | undefined) {
-  refusal = reason;
-}
-
-async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
-  if (refusal && path !== "/v1/info") throw new ApiError(0, "version_mismatch", refusal);
-  const response = await send(method, path, body);
-  if (response.status >= 400) {
-    const error = errorFromBody(response.status, response.body);
-    // 403: the token's level is too low for this route (docs/SECURITY-MODEL.md). The entry that
-    // asked is greyed with the hub's message instead of raising it at the person.
-    if (response.status === 403) noteForbidden(method, path, error.message);
-    throw error;
-  }
-  return (response.body ? JSON.parse(response.body) : undefined) as T;
-}
+export { ApiError, errorText, refuseRequests, scopeKey, scopePath, type ApplyReport, type FileScope, type IntegrationStatus };
 
 const enc = encodeURIComponent;
 
@@ -525,17 +421,4 @@ export const api = {
   },
 };
 
-export function errorText(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (/error sending request|timed out|timeout/i.test(msg)) {
-    return "请求超时或服务响应过慢，请稍后重试";
-  }
-  if (/connection refused|failed to fetch|networkerror/i.test(msg)) {
-    return "无法连接到 Hub 服务，请检查服务是否正在运行";
-  }
-  return refusalHint(msg) ?? msg;
-}
-
 export type { ModelSelection, ToolCallDetailResponse };
-export type IntegrationStatus = { outcome: string; snapshot?: string; integration?: string; applied?: string | null; diff?: string };
-export type ApplyReport = { outcome: string; reason?: string; detail?: string; files?: string[]; own_changes?: string[]; note?: string; rerun?: ApplyRerun | null };

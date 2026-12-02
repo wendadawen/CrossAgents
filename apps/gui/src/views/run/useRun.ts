@@ -1,6 +1,6 @@
 import type { Event as HubEvent } from "@bindings/Event";
 import { api } from "../../api";
-import { useHubData } from "../../hub";
+import { useHubData } from "../../state/hub";
 function concerns(runId: string, e: HubEvent): boolean {
   switch (e.type) {
     case "run.continuation_changed":

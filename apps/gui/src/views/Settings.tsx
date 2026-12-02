@@ -11,17 +11,17 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { ConnectionPage, HostGuide } from "../features/connection";
-import { usePlugins } from "../hub";
+import { usePlugins } from "../state/hub";
 import { useFeatureSupport } from "../lib/features";
 import { useHosts } from "../lib/useHosts";
 import { usePlatform } from "../platform";
-import { navigate, stepBack, useRoute } from "../router";
+import { navigate, stepBack, useRoute } from "../state/router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { DevicesPage } from "./Devices";
 import { PreferencesPage } from "./settings/PreferencesPage";
 import { ServicesSettingsPage } from "./settings/ServicesSettingsPage";
 import styles from "./Settings.module.css";
-import "../usage.css";
+import "./Network.module.css";
 
 export type SettingsPageKey = "hosts" | "device" | "services" | "preferences";
 

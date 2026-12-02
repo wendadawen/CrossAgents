@@ -5,15 +5,15 @@ import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TaskModelPick } from "@bindings/TaskModelPick";
 import { api, errorText } from "../../api";
-import { useAgents } from "../../components";
-import { useHubData, usePlugins } from "../../hub";
+import { useAgents } from "../../state/agents";
+import { useHubData, usePlugins } from "../../state/hub";
 import { t } from "../../lib/i18n";
 import { effortOf, prettyModel } from "../../lib/models";
 import { permissionOf, type PermissionChoice } from "../../lib/permission";
 import { relationText } from "../../lib/relations";
 import { sessionStateKey } from "../../lib/sessionChoice";
 import { refusedTasks, unusableOf } from "../../lib/unusable";
-import { applyPermission } from "../../permissionPicks";
+import { applyPermission } from "../widgets/permissionPicks";
 import { renderTaskApprovalRow, type ReasoningChoice, type TeammateOption } from "./TaskRowPicks";
 
 /**

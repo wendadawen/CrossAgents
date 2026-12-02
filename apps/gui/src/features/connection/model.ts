@@ -3,7 +3,7 @@
 
 import type { LinkInvite } from "@bindings/LinkInvite";
 import type { RemoteClientSnapshot } from "../../bridge";
-import type { HostSummary } from "../../hostTypes";
+import type { HostSummary } from "../../state/hostTypes";
 import type { Tone } from "../../lib/connection.ts";
 import { countdown } from "../../lib/link.ts";
 

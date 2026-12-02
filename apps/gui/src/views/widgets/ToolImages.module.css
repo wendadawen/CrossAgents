@@ -1,0 +1,8 @@
+:global(.tool-images) { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+:global(.tool-images figure) { margin: 0; }
+:global(.tool-images figcaption) { color: var(--muted); font-size: 12px; }
+:global(.tool-result-heading) { display: flex; align-items: center; gap: 8px; }
+:global(.tool-image-indicator) { display: inline-flex; color: var(--muted); }
+
+:global(.tool-image-error), :global(.tool-image-loading) { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; margin: 6px 0; }
+:global(.tool-images figcaption) { overflow-wrap: anywhere; max-width: 280px; }

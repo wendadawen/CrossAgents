@@ -1,8 +1,27 @@
 .avatar {
-  display: inline-grid; place-items: center; flex: none; overflow: hidden;
-  border-radius: var(--radius-sm); border: 1px solid var(--color-line);
-  background: var(--color-sunken); color: var(--color-text-secondary);
-  font-size: var(--text-sm); font-weight: var(--weight-strong); line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--av-bg, var(--av-slate-bg));
+  color: var(--av-fg, var(--av-slate-fg));
+  font-weight: var(--weight-strong);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  user-select: none;
 }
-.md { width: var(--avatar-md); height: var(--avatar-md); }
-.sm { width: var(--avatar-sm); height: var(--avatar-sm); font-size: var(--text-xs); }
+
+.s16 { width: var(--avatar-16); height: var(--avatar-16); font-size: var(--avatar-text-16); }
+.s18 { width: var(--avatar-18); height: var(--avatar-18); font-size: var(--avatar-text-18); }
+.s20 { width: var(--avatar-sm); height: var(--avatar-sm); font-size: var(--avatar-text-sm); }
+.s28 { width: var(--avatar-md); height: var(--avatar-md); font-size: var(--avatar-text-md); }
+
+.indigo { --av-bg: var(--av-indigo-bg); --av-fg: var(--av-indigo-fg); }
+.violet { --av-bg: var(--av-violet-bg); --av-fg: var(--av-violet-fg); }
+.rose { --av-bg: var(--av-rose-bg); --av-fg: var(--av-rose-fg); }
+.amber { --av-bg: var(--av-amber-bg); --av-fg: var(--av-amber-fg); }
+.emerald { --av-bg: var(--av-emerald-bg); --av-fg: var(--av-emerald-fg); }
+.teal { --av-bg: var(--av-teal-bg); --av-fg: var(--av-teal-fg); }
+.sky { --av-bg: var(--av-sky-bg); --av-fg: var(--av-sky-fg); }
+.slate { --av-bg: var(--av-slate-bg); --av-fg: var(--av-slate-fg); }
