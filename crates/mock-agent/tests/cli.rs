@@ -34,6 +34,13 @@ impl Home {
             .clone();
         String::from_utf8(out).unwrap()
     }
+    fn add_agent(&self, name: &str, model: &str, cwd: &str) -> String {
+        let out = self.stdout(&[
+            "agent", "add", name, "--plugin", "mock", "--model", model, "--cwd", cwd, "--json",
+        ]);
+        let agent: serde_json::Value = serde_json::from_str(&out).unwrap();
+        agent["id"].as_str().unwrap().to_owned()
+    }
 }
 
 impl Drop for Home {
@@ -47,11 +54,9 @@ fn send_wait_prints_the_answer() {
     let home = Home::new();
     home.stdout(&["hub", "start"]);
     let cwd = home.0.path().display().to_string();
-    home.stdout(&[
-        "agent", "add", "alice", "--plugin", "mock", "--model", "haiku", "--cwd", &cwd,
-    ]);
+    let alice = home.add_agent("alice", "haiku", &cwd);
 
-    let answer = home.stdout(&["send", "alice", "hello", "world", "--wait"]);
+    let answer = home.stdout(&["send", &alice, "hello", "world", "--wait"]);
     assert_eq!(
         answer.trim(),
         "echo(model=mock-haiku,mode=bypassPermissions): hello world"
@@ -62,7 +67,7 @@ fn send_wait_prints_the_answer() {
     let plugins = home.stdout(&["plugin", "ls"]);
     assert!(plugins.contains("mock"), "{plugins}");
 
-    home.stdout(&["agent", "stop", "alice"]);
+    home.stdout(&["agent", "stop", &alice]);
     let ls = home.stdout(&["agent", "ls"]);
     assert!(ls.contains("stopped"), "{ls}");
 }
@@ -130,12 +135,8 @@ fn full_run_with_a_directory_plugin() {
         plugins.contains("mock") && plugins.contains("mock-haiku"),
         "{plugins}"
     );
-    home.stdout(&[
-        "agent", "add", "boss", "--plugin", "mock", "--model", "opus", "--cwd", &repo_path,
-    ]);
-    home.stdout(&[
-        "agent", "add", "coder", "--plugin", "mock", "--model", "haiku", "--cwd", &repo_path,
-    ]);
+    let boss = home.add_agent("boss", "opus", &repo_path);
+    let coder = home.add_agent("coder", "haiku", &repo_path);
 
     let plan = serde_json::json!({ "tasks": [{
         "key": "hello",
@@ -150,9 +151,9 @@ fn full_run_with_a_directory_plugin() {
         "run",
         &request,
         "--planner",
-        "boss",
+        &boss,
         "--worker",
-        "coder",
+        &coder,
         "--json",
     ]))
     .unwrap();
@@ -168,7 +169,7 @@ fn full_run_with_a_directory_plugin() {
     wait_task(&home, &id, "passed");
     home.stdout(&[
         "send",
-        "boss",
+        &boss,
         r#"[call task_accept {"task":"hello"}] [call run_finish {"summary":"done"}]"#,
     ]);
     let done = wait_run(&home, &id, "completed");
