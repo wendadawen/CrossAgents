@@ -4,8 +4,11 @@ use crossagents_hub::{HubConfig, Paths, RunningHub};
 use reqwest::Client;
 use serde_json::json;
 
+#[path = "api/agents.rs"]
 mod agents;
+#[path = "api/files_and_images.rs"]
 mod files_and_images;
+#[path = "api/runs_and_plugins.rs"]
 mod runs_and_plugins;
 
 pub(crate) struct TestHub {

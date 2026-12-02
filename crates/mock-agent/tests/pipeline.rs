@@ -143,11 +143,11 @@ async fn the_planner_accepts_what_workers_report() {
             .cloned()
             .unwrap_or_else(|| panic!("no {name} in {agents}"))
     };
-    let boss = by_name(&agents, "boss");
-    assert_eq!(boss["now"]["kind"], "lead", "{boss}");
-    assert_eq!(boss["now"]["run_id"], id.as_str());
-    assert!(boss["now"]["run_title"].is_string(), "{boss}");
-    assert!(boss["now"]["task_key"].is_null(), "{boss}");
+    let boss_json = by_name(&agents, "boss");
+    assert_eq!(boss_json["now"]["kind"], "lead", "{boss_json}");
+    assert_eq!(boss_json["now"]["run_id"], id.as_str());
+    assert!(boss_json["now"]["run_title"].is_string(), "{boss_json}");
+    assert!(boss_json["now"]["task_key"].is_null(), "{boss_json}");
     assert!(by_name(&agents, "coder")["now"].is_null());
     let resp = t.post(&format!("/v1/runs/{id}/approve"), json!({})).await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
@@ -247,6 +247,8 @@ async fn rework_sends_the_task_back_with_notes() {
     );
     let id = start_run(
         &t,
+        boss,
+        coder,
         request(json!([task("b", worker, &[])])),
         json!({ "policy": { "plan_approval": "auto" } }),
     )
@@ -283,6 +285,8 @@ async fn questions_go_to_the_issuer_and_answers_come_back() {
     );
     let id = start_run(
         &t,
+        boss,
+        coder,
         request(json!([task("h", ask, &[])])),
         json!({ "auto_approve": true }),
     )
@@ -329,6 +333,8 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
     );
     let id = start_run(
         &t,
+        boss,
+        coder,
         request(json!([task("g", worker, &[])])),
         json!({ "auto_approve": true }),
     )
@@ -417,6 +423,8 @@ async fn a_hands_off_run_lands_on_main_and_reports_to_the_person() {
     let z = task("z", goal("[write z.txt=zed]", "z done"), &[]);
     let id = start_run(
         &t,
+        boss,
+        coder,
         request(json!([z])),
         json!({ "policy": { "plan_approval": "auto", "land": "auto", "human_ask": "timeout" } }),
     )
