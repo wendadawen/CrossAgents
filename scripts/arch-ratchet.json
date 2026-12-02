@@ -13,29 +13,23 @@
       "features/wait": 0,
       "remote/transport": 0
     },
+    "forbidUiToShell": true,
+    "maxFeaturesToViews": 37,
     "hubPubLeaksIncludeModRs": true,
     "hubPubLeaks": {
-      "api": 2,
-      "runtime": 5,
+      "api": 0,
+      "runtime": 3,
       "accounts": 0,
       "transport": 5,
       "workspace": 5,
-      "plugins": 4,
+      "plugins": 0,
       "network": 0
     },
-    "orchPubLeaks": 138,
+    "orchPubLeaks": 134,
     "tsMaxFanOut": 12,
-    "tsFanOutOver12": {
-      "apps/gui/src/App.tsx": 29,
-      "apps/gui/src/features/conversation-list/ConversationListPage.tsx": 19,
-      "apps/gui/src/features/home/HomePage.tsx": 31,
-      "apps/gui/src/views/SessionComposer.tsx": 26,
-      "apps/gui/src/views/Work.tsx": 15
-    },
+    "tsFanOutOver12": {},
     "tsMaxFeatureFanIn": 2,
-    "tsFeatureFanInOver2": {
-      "apps/gui/src/features/browser/index.ts": 4
-    }
+    "tsFeatureFanInOver2": {}
   },
   "axis2": {
     "rustMaxLoc": 650,
@@ -47,22 +41,10 @@
     "webTotalMaxLoc": 1000,
     "webTotalOversizedFiles": {},
     "tsMaxExports": 12,
-    "tsExportsOver12": {
-      "apps/gui/src/bridge.d.ts": 26,
-      "apps/gui/src/dev/fixtures.ts": 24,
-      "apps/gui/src/features/browser/model.ts": 23,
-      "apps/gui/src/features/browser/store.ts": 24,
-      "apps/gui/src/features/conversation-list/model.ts": 13,
-      "apps/gui/src/features/home/model.ts": 25,
-      "apps/gui/src/lib/attachments.ts": 21,
-      "apps/gui/src/lib/conversation.ts": 15,
-      "apps/gui/src/lib/docks.ts": 15,
-      "apps/gui/src/lib/features.ts": 24,
-      "apps/gui/src/lib/models.ts": 21,
-      "apps/gui/src/lib/workGroups.ts": 21
-    }
+    "tsExportsOver12": {}
   },
   "axis3": {
+    "forbidAllTauriRawJson": true,
     "tsEscapeHatches": {
       "any": 0,
       "tsIgnore": 0,

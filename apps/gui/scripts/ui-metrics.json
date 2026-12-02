@@ -3,21 +3,21 @@
   "total": {
     "legacyCssLines": 0,
     "overlayLines": 0,
-    "hardColorsCss": 117,
+    "hardColorsCss": 88,
     "hardColorsTsx": 0,
-    "fontSizePx": 204,
-    "spacingPx": 596,
+    "fontSizePx": 149,
+    "spacingPx": 467,
     "widthMediaRules": 0,
     "widthDistinctValues": 5,
     "width1180OutsideFrame": 0,
     "duplicateSelectors": 0,
-    "dataImportComponents": 24,
-    "apiCallsOutsidePages": 69,
+    "dataImportComponents": 20,
+    "apiCallsOutsidePages": 58,
     "platformChecks": 20,
-    "inlineStyles": 40
+    "inlineStyles": 36
   },
   "max": {
-    "globalCssSelectors": 2272
+    "globalCssSelectors": 2032
   },
   "newDirs": {}
 }
