@@ -1,7 +1,7 @@
 import type { HubInfo } from "@bindings/HubInfo";
-import type { RemotePhase, TunnelState } from "../bridge";
+import type { RemotePhase } from "../bridge";
 import type { HostLinkStatus, HostOs, HostSummary } from "../hostTypes";
-import { isUnauthorizedError, parseLegacySlotCounts, type SlotPhase } from "./slotMachine.ts";
+import { isUnauthorizedError, type SlotPhase } from "./slotMachine.ts";
 import { cleanHostName } from "./storage.ts";
 import type { EventHandle, HubTransport } from "./transport/index.ts";
 import type { LinkStatus, PairingRecord } from "./types.ts";
@@ -67,34 +67,6 @@ function toHostLinkStatus(phase: RemotePhase): HostLinkStatus {
 
 function errMsg(err: unknown): string {
   return err instanceof Error && err.message ? err.message : UNAUTHORIZED_MSG;
-}
-
-export function toTunnelState(
-  phase: RemotePhase,
-  detail: string,
-  pairing: PairingRecord | null,
-  linkStatus?: LinkStatus,
-): TunnelState | undefined {
-  if (!pairing) return undefined;
-  switch (phase) {
-    case "connected":
-      return {
-        status: "connected",
-        path:
-          linkStatus?.kind === "p2p"
-            ? "direct"
-            : linkStatus?.kind === "relay"
-              ? "relay"
-              : undefined,
-      };
-    case "connecting":
-      return { status: "connecting", reason: detail };
-    case "revoked":
-      return { status: "offline", reason: detail, stopped: true };
-    case "offline":
-    case "unpaired":
-      return { status: "offline", reason: detail, stopped: false };
-  }
 }
 
 export function slotToHostSummary(slot: HubSlot): HostSummary {
@@ -276,8 +248,6 @@ export async function refreshSlotHubStatus(
   }
   slot.statusRefreshInFlight = true;
   try {
-    let changed = false;
-    let hasAuthoritativeSummary = false;
     try {
       const infoRes = await t.request("GET", "/v1/info");
       if (!cb.isCurrent()) return;
@@ -286,13 +256,23 @@ export async function refreshSlotHubStatus(
         return;
       }
       if (infoRes.status >= 200 && infoRes.status < 300) {
+        let changed = applySlotInfoBody(slot, infoRes.body, cb.persist);
         const parsed = parseHubInfo(infoRes.body);
-        hasAuthoritativeSummary = Boolean(
-          parsed?.summary &&
-          typeof parsed.summary.waiting_count === "number" &&
-          typeof parsed.summary.running_count === "number",
-        );
-        if (applySlotInfoBody(slot, infoRes.body, cb.persist)) changed = true;
+        const hasWaiting =
+          typeof parsed?.summary?.waiting_count === "number" &&
+          Number.isFinite(parsed.summary.waiting_count);
+        const hasRunning =
+          typeof parsed?.summary?.running_count === "number" &&
+          Number.isFinite(parsed.summary.running_count);
+        if (!hasWaiting && slot.waitingCount !== 0) {
+          slot.waitingCount = 0;
+          changed = true;
+        }
+        if (!hasRunning && slot.runningCount !== 0) {
+          slot.runningCount = 0;
+          changed = true;
+        }
+        if (changed) cb.onChange();
       }
     } catch (err) {
       if (!cb.isCurrent()) return;
@@ -301,42 +281,6 @@ export async function refreshSlotHubStatus(
         return;
       }
     }
-
-    if (hasAuthoritativeSummary) {
-      if (changed) cb.onChange();
-      return;
-    }
-
-    const [qRes, runsRes, agentsRes] = await Promise.allSettled([
-      t.request("GET", "/v1/questions"),
-      t.request("GET", "/v1/runs"),
-      t.request("GET", "/v1/agents"),
-    ]);
-    if (!cb.isCurrent()) return;
-
-    for (const r of [qRes, runsRes, agentsRes]) {
-      if (r.status === "rejected" && isUnauthorizedError(r.reason)) {
-        cb.onUnauthorized(errMsg(r.reason));
-        return;
-      }
-      if (r.status === "fulfilled" && r.value.status === 401) {
-        cb.onUnauthorized(UNAUTHORIZED_MSG);
-        return;
-      }
-    }
-
-    const okBody = (res: PromiseSettledResult<{ status: number; body: string }>) =>
-      res.status === "fulfilled" && res.value.status >= 200 && res.value.status < 300 ? res.value.body : undefined;
-    const counts = parseLegacySlotCounts(okBody(qRes), okBody(runsRes), okBody(agentsRes));
-    if (counts.waitingCount !== undefined && counts.waitingCount !== slot.waitingCount) {
-      slot.waitingCount = counts.waitingCount;
-      changed = true;
-    }
-    if (counts.runningCount !== undefined && counts.runningCount !== slot.runningCount) {
-      slot.runningCount = counts.runningCount;
-      changed = true;
-    }
-    if (changed) cb.onChange();
   } finally {
     slot.statusRefreshInFlight = false;
     if (slot.statusRefreshPending && cb.isCurrent() && !t.isClosed()) {

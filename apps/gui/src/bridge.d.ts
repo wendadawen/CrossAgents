@@ -61,32 +61,14 @@ export type UpdateState =
   | { state: "installing"; current: string; version: string }
   | { state: "error"; current: string; message: string; checked_at: string };
 
-/**
- * A remote hub host descriptor shown in connection state.
- */
-export type RemoteTarget = { host: string };
-/** The connection tunnel to the remote hub. `stopped`: it no longer retries (revoked, or re-pair needed). */
-export type TunnelState = {
-  status: "connecting" | "connected" | "offline";
-  localPort?: number;
-  reason?: string;
-  stopped?: boolean;
-  /** Hole punching only: "direct" once it won, "relay" while the relay carries the traffic. */
-  path?: "direct" | "relay";
-};
-/** How the remote hub is reached: the built-in hole punching (a pairing code), or direct HTTPS. */
-export type Via = "link" | "direct";
-/** Local mode (this machine's hub) or remote mode (a paired hub elsewhere). Never carries the token. */
+/** Multi-Hub connection pool state. Never carries any device token. */
 export type ConnectionState = {
-  mode: "local" | "remote";
   /** Packaged: the hub executable is present; development: true. */
   bundledHub: boolean;
-  /** Active host id in Multi-Hub mode (`"local"` or a paired remote host id). */
-  activeHostId?: string;
+  /** Active host id in Multi-Hub mode (`"local"` or a paired remote host id, or `""` when unpaired on mobile). */
+  activeHostId: string;
   /** All known hosts in the pool (desktop always includes `"local"` first; mobile lists paired remotes). */
-  hosts?: HostSummary[];
-  remote?: { target: RemoteTarget; via: Via; deviceName: string; deviceId: string; pairedAt: string };
-  tunnel?: TunnelState;
+  hosts: HostSummary[];
   defaultDeviceName: string;
   /** Non-empty when one or more remote hosts were auto-removed due to device revocation. */
   revokedNotice?: string;
@@ -190,21 +172,16 @@ export interface CrossAgentsBridge {
     get(): Promise<ConnectionState>;
     /** Pairs a new remote host by a one-time code made on that host (hole punching), adding it to the pool and activating it. */
     pairCode(code: string, deviceName: string): Promise<ConnectionState>;
-    /** Legacy single-remote switch (`"local"` switches to local host; `"remote"` switches to first remote host). */
-    use(mode: "local" | "remote"): Promise<ConnectionState>;
     /** Switches the active host in-place without reloading the window. */
-    switchHost?(hostId: string): Promise<ConnectionState>;
+    switchHost(hostId: string): Promise<ConnectionState>;
     /** Sets or clears a user-chosen display alias for a host (`""` clears the alias). */
-    renameHost?(hostId: string, alias: string): Promise<ConnectionState>;
-    /** Reconnects a specific remote host tunnel (or the active remote host when omitted). */
-    reconnectHost?(hostId: string): Promise<ConnectionState>;
+    renameHost(hostId: string, alias: string): Promise<ConnectionState>;
+    /** Reconnects a specific remote host tunnel. */
+    reconnectHost(hostId: string): Promise<ConnectionState>;
     /** Forgets a specific remote host pairing from this device only. */
-    forgetHost?(hostId: string): Promise<ConnectionState>;
+    forgetHost(hostId: string): Promise<ConnectionState>;
     /** Dismisses the revocation notice banner after a remote host was auto-removed. */
-    dismissRevokedNotice?(): Promise<ConnectionState>;
-    reconnect(): Promise<ConnectionState>;
-    /** Forgets the active remote pairing here only; the device stays on the hub until revoked there. */
-    forget(): Promise<ConnectionState>;
+    dismissRevokedNotice(): Promise<ConnectionState>;
     onState(listener: (state: ConnectionState) => void): () => void;
     onPairStep(listener: (step: PairStep) => void): () => void;
   };
@@ -341,11 +318,11 @@ export interface RemoteClientBridge {
   getSnapshot(): RemoteClientSnapshot;
   onSnapshot(listener: (snapshot: RemoteClientSnapshot) => void): () => void;
   pairWithRecord(record: RemotePairingRecord): Promise<void>;
-  switchHost?(hostId: string): Promise<void>;
-  renameHost?(hostId: string, alias: string): Promise<void>;
-  reconnectHost?(hostId: string): Promise<void>;
-  forgetHost?(hostId: string): Promise<void>;
-  dismissRevokedNotice?(): void;
+  switchHost(hostId: string): Promise<void>;
+  renameHost(hostId: string, alias: string): Promise<void>;
+  reconnectHost(hostId: string): Promise<void>;
+  forgetHost(hostId: string): Promise<void>;
+  dismissRevokedNotice(): void;
   reconnectNow(): Promise<void>;
   retryP2p(): Promise<void>;
   pingP2p(): Promise<number | null>;

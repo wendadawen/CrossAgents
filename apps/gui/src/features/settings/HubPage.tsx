@@ -26,8 +26,9 @@ export function HubPage() {
     );
   }, []);
 
-  if (connection?.mode === "remote") {
-    return <Banner>连着 {connection.remote?.target.host ?? "另一台电脑"} 上的 Hub，这里不能启停它</Banner>;
+  const activeHost = connection?.hosts.find((h) => h.id === connection.activeHostId);
+  if (activeHost?.kind === "remote") {
+    return <Banner>连着 {activeHost.name || activeHost.rawHost || "另一台电脑"} 上的 Hub，这里不能启停它</Banner>;
   }
   if (!hub.local) return <Banner>只有桌面版能管理本机的 Hub</Banner>;
   if (!view) return hub.error ? <Banner tone="error">{hub.error}</Banner> : null;

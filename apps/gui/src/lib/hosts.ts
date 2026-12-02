@@ -90,6 +90,12 @@ export function hostShortBadge(name: string): string {
   return head.charAt(0).toUpperCase() + head.slice(1, 3).toLowerCase();
 }
 
+/** Returns the active host summary from a Multi-Hub connection state. */
+export function activeHostOfConnection(connection?: ConnectionState): HostSummary | undefined {
+  if (!connection) return undefined;
+  return connection.hosts.find((h) => h.id === connection.activeHostId);
+}
+
 /** Resolves the active host identifier from connection state or mobile remote snapshot. */
 export function hostIdOfConnection(
   connection?: ConnectionState,
@@ -101,8 +107,7 @@ export function hostIdOfConnection(
     return remote.phase === "unpaired" ? "" : "remote";
   }
   if (connection) {
-    if (connection.activeHostId) return connection.activeHostId;
-    return connection.mode === "remote" ? (connection.remote?.deviceId ?? "remote") : "local";
+    return connection.activeHostId;
   }
   return "local";
 }
@@ -135,7 +140,7 @@ function fallbackLocalHost(input: MultiHostInput, isActive: boolean): HostSummar
     connection?.defaultDeviceName?.trim() ||
     "本机";
   const status: HostLinkStatus =
-    connection?.mode === "local" && connection.bundledHub === false ? "offline" : "connected";
+    connection?.bundledHub === false ? "offline" : "connected";
   return {
     id: "local",
     kind: "local",
@@ -146,39 +151,6 @@ function fallbackLocalHost(input: MultiHostInput, isActive: boolean): HostSummar
     path: "local",
     waitingCount: localWaiting ?? 0,
     runningCount: localRunning ?? 0,
-  };
-}
-
-function fallbackRemoteHostFromConnection(connection: ConnectionState, input: MultiHostInput, activeHostId: string): HostSummary | undefined {
-  if (connection.mode !== "remote" || !connection.remote) return undefined;
-  const { remote, tunnel } = connection;
-  const isActive = remote.deviceId === activeHostId;
-  const rawHost = (isActive && input.activeHubName?.trim()) || remote.target.host;
-  const status: HostLinkStatus = !tunnel
-    ? "offline"
-    : tunnel.status === "connected"
-      ? "connected"
-      : tunnel.status === "connecting"
-        ? "connecting"
-        : tunnel.stopped
-          ? "revoked"
-          : "offline";
-  return {
-    id: remote.deviceId,
-    kind: "remote",
-    name: cleanHostName(rawHost) || rawHost,
-    rawHost,
-    os: isActive ? normalizeOs(input.activeHubOs) : undefined,
-    status,
-    path: tunnel?.path,
-    reason: tunnel?.reason,
-    stopped: tunnel?.stopped,
-    waitingCount: 0,
-    runningCount: 0,
-    via: remote.via,
-    deviceName: remote.deviceName,
-    deviceId: remote.deviceId,
-    pairedAt: remote.pairedAt,
   };
 }
 
@@ -226,15 +198,13 @@ export function deriveMultiHostView(input: MultiHostInput): MultiHostView {
       const fallback = fallbackRemoteHostFromSnapshot(remote, input, desiredId);
       hosts = fallback ? [fallback] : [];
     }
-  } else if (connection?.hosts && connection.hosts.length > 0) {
-    hosts = connection.hosts.map((h) => normalizeHostEntry(h, input, desiredId));
-  } else if (connection?.mode === "remote") {
-    const remoteHost = fallbackRemoteHostFromConnection(connection, input, desiredId);
-    if (connection.bundledHub !== false) {
-      const localHost = fallbackLocalHost(input, desiredId === "local");
-      hosts = remoteHost ? [localHost, remoteHost] : [localHost];
+  } else if (connection) {
+    if (connection.hosts.length > 0) {
+      hosts = connection.hosts.map((h) => normalizeHostEntry(h, input, desiredId));
+    } else if (connection.activeHostId === "local" || connection.bundledHub) {
+      hosts = [fallbackLocalHost(input, true)];
     } else {
-      hosts = remoteHost ? [remoteHost] : [];
+      hosts = [];
     }
   } else {
     hosts = [fallbackLocalHost(input, true)];
@@ -306,10 +276,7 @@ export function hostCacheIdentity(
       : "unpaired";
   }
   if (connection) {
-    if (connection.activeHostId) return connection.activeHostId;
-    return connection.mode === "remote"
-      ? `${connection.remote?.deviceId ?? "remote"}:${connection.remote?.pairedAt ?? ""}`
-      : "local";
+    return connection.activeHostId || "unpaired";
   }
   return "local";
 }

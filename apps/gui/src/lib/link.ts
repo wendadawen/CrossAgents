@@ -4,7 +4,7 @@
 // (src-tauri/src/remote.rs): this copy only lets the page say what is wrong at once.
 
 import type { LinkStatus } from "@bindings/LinkStatus";
-import type { PairStep, TunnelState } from "../bridge";
+import type { PairStep } from "../bridge";
 import type { Tone } from "./connection";
 
 export const CODE_PREFIX = "ca1-";
@@ -109,14 +109,6 @@ function hostOf(url: string | undefined): string {
   } catch {
     return url;
   }
-}
-
-/** P2P 直连 / 经中继, for a hole-punched tunnel. */
-export function pathWords(tunnel: TunnelState | undefined): { word: string; title: string } | undefined {
-  if (tunnel?.status !== "connected" || !tunnel.path) return undefined;
-  return tunnel.path === "direct"
-    ? { word: "P2P 直连", title: "打洞成功：数据直接在两台电脑之间走，不经过中继" }
-    : { word: "经中继", title: "还没打通，数据经中继转发：能用，延迟会高一些；打通后会自动换成 P2P 直连" };
 }
 
 /** Why pairing by code failed, as far as the person can act on it. */

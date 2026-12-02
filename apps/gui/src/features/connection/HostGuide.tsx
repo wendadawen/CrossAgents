@@ -65,7 +65,8 @@ export function HostGuide({
     return () => clearInterval(timer);
   }, [invite]);
 
-  if (state.mode === "remote") {
+  const activeHost = state.hosts.find((h) => h.id === state.activeHostId);
+  if (activeHost?.kind === "remote") {
     return (
       <section className="settings-section" data-section="host">
         <div className="settings-head">

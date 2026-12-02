@@ -70,9 +70,10 @@ function ConnectionContent({
   const [details, setDetails] = useState(false);
   const relayTouched = useRef(false);
 
+  const activeStateHost = state.hosts.find((h) => h.id === state.activeHostId);
   const canLoadHostLink =
     !isPairingClient &&
-    state.mode === "local" &&
+    activeStateHost?.kind !== "remote" &&
     !!state.bundledHub &&
     (!linkSupport.known || linkSupport.show);
 

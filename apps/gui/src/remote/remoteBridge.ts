@@ -2,7 +2,7 @@ import type { ConnectionState, CrossAgentsBridge, HubResponse, PairStep, RemoteC
 import type { HostSummary } from "../hostTypes";
 import { getAndroidKeepAliveConfig, requestAndroidIgnoreBatteryOptimizations, setKeepAlivePreference, syncAndroidKeepAlive } from "./androidKeepAlive.ts";
 import { createAndroidUpdatesBridge } from "./androidUpdater.ts";
-import { applySlotInfoBody, captureSnapshotSeq, clearSlotTimers, createSlot, refreshSlotHubStatus, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, toTunnelState, type HubSlot, type SlotSyncCallbacks } from "./hubSlot.ts";
+import { applySlotInfoBody, captureSnapshotSeq, clearSlotTimers, createSlot, refreshSlotHubStatus, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, type HubSlot, type SlotSyncCallbacks } from "./hubSlot.ts";
 import { disableWebPush, enableWebPush, forceRefreshPwa, getCurrentPushEndpoint, getPushSupport, sendTestPush } from "./push.ts";
 import { applyRemoteTheme, attachSlotEvents, bindBrowserLifecycle, connectSlot, scheduleSlotReconnect, scheduleSlotStatusRefresh, type SlotLifecycleHost } from "./slotLifecycle.ts";
 import { appendRevokedNotice, buildRemoteConnectionState, buildRemoteSnapshot, isUnauthorizedError, slotStatusString, transitionSlot, type SlotEvent } from "./slotMachine.ts";
@@ -80,16 +80,13 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
   const buildSnapshot = (): RemoteClientSnapshot =>
     buildRemoteSnapshot({ platform, active: getActiveSlot(), hosts: buildHosts(), revokedNotice });
 
-  const buildConnectionState = (): ConnectionState => {
-    const active = getActiveSlot();
-    return buildRemoteConnectionState({
-      active,
+  const buildConnectionState = (): ConnectionState =>
+    buildRemoteConnectionState({
+      active: getActiveSlot(),
       hosts: buildHosts(),
       defaultDeviceName: devNameDefault,
-      tunnel: active ? toTunnelState(active.phase, active.detail, active.record, active.linkStatus) : undefined,
       revokedNotice,
     });
-  };
 
   function notifySnapshots() {
     const snap = buildSnapshot();
@@ -396,18 +393,11 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
         emitStep("check");
         return buildConnectionState();
       },
-      async use(mode) {
-        if (mode === "local") throw new Error("移动端 / 网页端不包含本机 Hub，只能连接远程主机");
-        await reconnectNow();
-        return buildConnectionState();
-      },
       switchHost: async (hostId) => { await switchHost(hostId); return buildConnectionState(); },
       renameHost: async (hostId, alias) => { await renameHost(hostId, alias); return buildConnectionState(); },
       reconnectHost: async (hostId) => { await reconnectHost(hostId); return buildConnectionState(); },
       forgetHost: async (hostId) => { await forgetHost(hostId); return buildConnectionState(); },
       dismissRevokedNotice: async () => { dismissRevokedNotice(); return buildConnectionState(); },
-      reconnect: async () => { await reconnectNow(); return buildConnectionState(); },
-      forget: async () => { if (activeId) await forgetHost(activeId); return buildConnectionState(); },
       onState(listener) { connectionListeners.add(listener); return () => connectionListeners.delete(listener); },
       onPairStep(listener) { pairListeners.add(listener); return () => pairListeners.delete(listener); },
     },

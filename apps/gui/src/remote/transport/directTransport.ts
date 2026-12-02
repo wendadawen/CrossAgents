@@ -6,7 +6,7 @@ import {
   type HttpMethod,
   type HttpReply,
   type HubTransport,
-} from "./types";
+} from "../transportContract";
 
 export class DirectHttpTransport implements HubTransport {
   readonly mode = "direct" as const;

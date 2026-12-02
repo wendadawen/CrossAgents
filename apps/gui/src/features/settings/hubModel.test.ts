@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HubStatus } from "../../bridge.d.ts";
-import { busyAgents, formatUptime, isRemoteRefusal, staleHubText, toHubView } from "./hubModel.ts";
+import { isRemoteRefusal } from "../../lib/hubControl.ts";
+import { busyAgents, formatUptime, staleHubText, toHubView } from "./hubModel.ts";
 
 const status = (extra: Partial<HubStatus> = {}): HubStatus => ({
   running: true, pid: 1, running_version: "0.3.70", shipped_version: "0.3.70", ui_version: "0.3.71",

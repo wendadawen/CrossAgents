@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { createRemoteBridge } from "./remoteBridge.ts";
 import { loadHubStore, saveHubStore } from "./storage.ts";
-import { TransportError, type EventHandle, type HttpMethod, type HttpReply, type HubTransport } from "./transport/types.ts";
+import { TransportError, type EventHandle, type HttpMethod, type HttpReply, type HubTransport } from "./transportContract.ts";
 import type { PairingRecord } from "./types.ts";
 
 function installMemoryStorage(): Map<string, string> {
@@ -188,7 +188,7 @@ test("revoking 1 of 2 connected hosts via device.revoked SSE removes only that h
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 
   // Dismissing notice clears it on both remoteClient snapshot and connection state
-  client.dismissRevokedNotice?.();
+  client.dismissRevokedNotice();
   assert.equal(client.getSnapshot().revokedNotice, undefined);
   assert.equal((await bridge.connection!.get()).revokedNotice, undefined);
 });
@@ -216,7 +216,7 @@ test("renameHost writes POST /v1/hub/name canonically and clears stale alias; fa
   const client = bridge.remoteClient!;
   await flush();
 
-  await client.renameHost!("mac-a", "Studio-Mac");
+  await client.renameHost("mac-a", "Studio-Mac");
   let snap = client.getSnapshot();
   assert.equal(snap.hosts?.[0].rawHost, "Studio-Mac");
   assert.equal(snap.hosts?.[0].name, "Studio-Mac");
@@ -229,7 +229,7 @@ test("renameHost writes POST /v1/hub/name canonically and clears stale alias; fa
     status: 403,
     body: JSON.stringify({ error: { code: "forbidden", message: "admin required" } }),
   }));
-  await client.renameHost!("mac-a", "MyLocalRemark");
+  await client.renameHost("mac-a", "MyLocalRemark");
   snap = client.getSnapshot();
   assert.equal(snap.hosts?.[0].alias, "MyLocalRemark");
   assert.equal(snap.hosts?.[0].name, "MyLocalRemark");

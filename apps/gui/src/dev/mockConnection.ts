@@ -1,12 +1,13 @@
 // An in-memory `bridge.connection` for the mock preview (`npm run preview:mock`) and page tests.
 // Whether pairing works, why it fails and whether the tunnel drops are set by the options.
 
-import type { ConnectionState, CrossAgentsBridge, PairStep, RemoteTarget } from "../bridge";
+import type { ConnectionState, CrossAgentsBridge, PairStep } from "../bridge";
+import type { HostSummary } from "../hostTypes";
 
 export type MockConnectionOptions = {
   bundledHub?: boolean;
-  /** Start in remote mode, paired with this target. */
-  paired?: RemoteTarget;
+  /** Start with this paired remote host active. */
+  paired?: { host: string };
   /** Pairing by code fails with this reason (as crossagents-link would say). */
   codeError?: string;
   /** Pairing mode (`link` hole-punching or `direct`); `path` is what link settles on. */
@@ -28,19 +29,62 @@ export type MockConnection = NonNullable<CrossAgentsBridge["connection"]>;
 
 const REVOKED = "这台设备已被吊销或 token 失效，请重新配对";
 
+function makeLocalHost(bundledHub: boolean, defaultDeviceName: string): HostSummary {
+  return {
+    id: "local",
+    kind: "local",
+    name: defaultDeviceName,
+    rawHost: defaultDeviceName,
+    status: bundledHub ? "connected" : "offline",
+    path: "local",
+    waitingCount: 0,
+    runningCount: 0,
+  };
+}
+
+function makeRemoteHost(
+  id: string,
+  host: string,
+  via: "link" | "direct",
+  deviceName: string,
+): HostSummary {
+  return {
+    id,
+    kind: "remote",
+    name: host,
+    rawHost: host,
+    status: "connecting",
+    via,
+    deviceName,
+    deviceId: id,
+    pairedAt: new Date().toISOString(),
+    waitingCount: 0,
+    runningCount: 0,
+  };
+}
+
 /** The mock `connection`; `#connect-page` plugs it into MockBridge. */
 export function createMockConnection(options: MockConnectionOptions = {}): MockConnection {
   const stepMs = options.stepMs ?? 300;
+  const bundledHub = options.bundledHub ?? true;
+  const defaultDeviceName = options.defaultDeviceName ?? "mock-pc-gui";
   const stateListeners = new Set<(state: ConnectionState) => void>();
   const stepListeners = new Set<(step: PairStep) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let state: ConnectionState = { mode: "local", bundledHub: options.bundledHub ?? true, defaultDeviceName: options.defaultDeviceName ?? "mock-pc-gui" };
+
+  const initialHosts: HostSummary[] = [makeLocalHost(bundledHub, defaultDeviceName)];
+  let state: ConnectionState = {
+    bundledHub,
+    activeHostId: "local",
+    hosts: initialHosts,
+    defaultDeviceName,
+  };
   if (options.paired) {
+    const remoteHost = makeRemoteHost("dev-mock", options.paired.host, options.via ?? "link", defaultDeviceName);
     state = {
       ...state,
-      mode: "remote",
-      remote: { target: options.paired, via: options.via ?? "link", deviceName: state.defaultDeviceName, deviceId: "dev-mock", pairedAt: new Date().toISOString() },
-      tunnel: { status: "connecting" },
+      activeHostId: remoteHost.id,
+      hosts: [...initialHosts, remoteHost],
     };
   }
 
@@ -53,27 +97,49 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
   const step = (s: PairStep) => {
     for (const listener of stepListeners) listener(s);
   };
+  const patchHost = (hostId: string, patch: Partial<HostSummary>) => {
+    set({
+      ...state,
+      hosts: state.hosts.map((h) => (h.id === hostId ? { ...h, ...patch } : h)),
+    });
+  };
+  const activeHost = () => state.hosts.find((h) => h.id === state.activeHostId);
 
-  /** Brings the tunnel up, then drops or stops it as the options say. */
-  const connect = () => {
+  /** Brings a remote host's tunnel up, then drops or stops it as the options say. */
+  const connect = (hostId: string) => {
     if (timer) clearTimeout(timer);
-    set({ ...state, tunnel: { status: "connecting" } });
+    patchHost(hostId, { status: "connecting", reason: undefined, stopped: undefined });
     timer = setTimeout(() => {
-      if (state.mode !== "remote") return;
+      const target = state.hosts.find((h) => h.id === hostId && h.kind === "remote");
+      if (!target) return;
       if (options.offline) {
-        set({ ...state, tunnel: { status: "offline", reason: options.offline.reason, stopped: !options.offline.retry } });
-        if (options.offline.retry) timer = setTimeout(connect, 1_000);
+        patchHost(hostId, {
+          status: options.offline.retry ? "offline" : "revoked",
+          reason: options.offline.reason,
+          stopped: !options.offline.retry,
+        });
+        if (options.offline.retry) timer = setTimeout(() => connect(hostId), 1_000);
         return;
       }
-      const link = state.remote?.via === "link";
-      set({ ...state, tunnel: link ? { status: "connected", localPort: 50123, path: options.path ?? "relay" } : { status: "connected", localPort: 50123 } });
-      if (link && !options.path) timer = setTimeout(() => state.tunnel?.status === "connected" && set({ ...state, tunnel: { ...state.tunnel, path: "direct" } }), 2_000);
+      const link = target.via === "link";
+      patchHost(hostId, {
+        status: "connected",
+        path: link ? (options.path ?? "relay") : "direct",
+        reason: undefined,
+        stopped: undefined,
+      });
+      if (link && !options.path) {
+        timer = setTimeout(() => {
+          const cur = state.hosts.find((h) => h.id === hostId);
+          if (cur?.status === "connected") patchHost(hostId, { path: "direct" });
+        }, 2_000);
+      }
       if (options.revoked) {
-        timer = setTimeout(() => set({ ...state, tunnel: { ...state.tunnel!, status: "offline", reason: REVOKED, stopped: true } }), stepMs);
+        timer = setTimeout(() => patchHost(hostId, { status: "revoked", reason: REVOKED, stopped: true }), stepMs);
       } else if (options.dropAfterMs !== undefined) {
         timer = setTimeout(() => {
-          set({ ...state, tunnel: { ...state.tunnel!, status: "offline", reason: options.dropReason ?? "隧道已断开" } });
-          timer = setTimeout(connect, 1_000);
+          patchHost(hostId, { status: "offline", reason: options.dropReason ?? "隧道已断开" });
+          timer = setTimeout(() => connect(hostId), 1_000);
         }, options.dropAfterMs);
       }
     }, stepMs);
@@ -82,7 +148,7 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
     if (timer) clearTimeout(timer);
     timer = undefined;
   };
-  if (state.mode === "remote") connect();
+  if (activeHost()?.kind === "remote") connect(state.activeHostId);
 
   return {
     get: async () => copy(),
@@ -92,35 +158,58 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
       await wait(stepMs * 2);
       if (options.codeError) throw new Error(options.codeError);
       disconnect();
+      const remoteHost = makeRemoteHost("dev-mock", "DESKTOP-CENTRE", "link", deviceName);
+      const others = state.hosts.filter((h) => h.id !== remoteHost.id);
       state = {
         ...state,
-        mode: "remote",
-        remote: { target: { host: "DESKTOP-CENTRE" }, via: "link", deviceName, deviceId: "dev-mock", pairedAt: new Date().toISOString() },
+        activeHostId: remoteHost.id,
+        hosts: [...others, remoteHost],
       };
       step("forward");
-      connect();
+      connect(remoteHost.id);
       await wait(stepMs);
       step("check");
       return copy();
     },
-    async use(mode) {
-      if (mode === "remote" && !state.remote) throw new Error("还没有配对远程 hub");
-      if (mode === "local") {
+    async switchHost(hostId) {
+      const target = state.hosts.find((h) => h.id === hostId);
+      if (!target) throw new Error(`未知主机: ${hostId}`);
+      if (target.kind === "local") {
         disconnect();
-        set({ ...state, mode, tunnel: undefined });
+        set({ ...state, activeHostId: hostId });
       } else {
-        state = { ...state, mode };
-        connect();
+        set({ ...state, activeHostId: hostId });
+        if (target.status !== "connected") connect(hostId);
       }
       return copy();
     },
-    async reconnect() {
-      if (state.mode === "remote") connect();
+    async renameHost(hostId, alias) {
+      const trimmed = alias.trim();
+      set({
+        ...state,
+        hosts: state.hosts.map((h) => {
+          if (h.id !== hostId) return h;
+          const { alias: _prev, ...rest } = h;
+          return trimmed ? { ...rest, alias: trimmed, name: trimmed } : { ...rest, name: h.rawHost };
+        }),
+      });
       return copy();
     },
-    async forget() {
+    async reconnectHost(hostId) {
+      const target = state.hosts.find((h) => h.id === hostId && h.kind === "remote");
+      if (target) connect(hostId);
+      return copy();
+    },
+    async forgetHost(hostId) {
       disconnect();
-      set({ mode: "local", bundledHub: state.bundledHub, defaultDeviceName: state.defaultDeviceName });
+      const hosts = state.hosts.filter((h) => h.id !== hostId);
+      const activeHostId = state.activeHostId === hostId ? (hosts[0]?.id ?? "local") : state.activeHostId;
+      set({ ...state, activeHostId, hosts });
+      return copy();
+    },
+    async dismissRevokedNotice() {
+      const { revokedNotice: _drop, ...rest } = state;
+      set(rest);
       return copy();
     },
     onState(listener) {

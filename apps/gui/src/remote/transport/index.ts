@@ -3,9 +3,9 @@ import type { PairingRecord } from "../types";
 import { DirectHttpTransport } from "./directTransport";
 import { HybridTransport } from "./hybridTransport";
 import { IrohWasmTransport } from "./irohTransport";
-import type { HubTransport } from "./types";
+import type { HubTransport } from "../transportContract";
 
-export * from "./types";
+export * from "../transportContract";
 export * from "./diagnostics";
 export * from "./wasmLoader";
 export * from "./irohTransport";

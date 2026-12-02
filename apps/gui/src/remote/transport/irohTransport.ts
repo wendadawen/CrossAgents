@@ -8,7 +8,7 @@ import {
   type HttpMethod,
   type HttpReply,
   type HubTransport,
-} from "./types";
+} from "../transportContract";
 import { loadWasm, parseWasmError, type WasmLinkSessionInstance } from "./wasmLoader";
 
 export async function decodeInviteLocal(code: string): Promise<InvitePreview> {

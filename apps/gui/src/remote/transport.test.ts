@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { HybridTransport } from "./transport/hybridTransport.ts";
-import type { EventHandle, HttpMethod, HttpReply, HubTransport, TransportError } from "./transport/types.ts";
+import type { EventHandle, HttpMethod, HttpReply, HubTransport, TransportError } from "./transportContract.ts";
 import { gunzipBase64 } from "./webrtc.ts";
 
 class FakePrimaryTransport implements HubTransport {

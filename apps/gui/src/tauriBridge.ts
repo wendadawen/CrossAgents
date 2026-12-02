@@ -74,8 +74,7 @@ export function installTauriBridge() {
     if (started) void relayLoop(relayEpoch);
   }
 
-  const hostIdOf = (state: ConnectionState): string =>
-    state.activeHostId ?? (state.mode === "remote" ? state.remote?.deviceId ?? "remote" : "local");
+  const hostIdOf = (state: ConnectionState): string => state.activeHostId || "local";
 
   const emitConnection = (state: ConnectionState) => {
     const nextHostId = hostIdOf(state);
@@ -205,14 +204,11 @@ export function installTauriBridge() {
     connection: {
       get: getConnection,
       pairCode: (code, deviceName) => switchConnection("connection_pair_code", { code, deviceName, steps: steps() }),
-      use: (mode) => switchConnection("connection_use", { mode }),
       switchHost: (hostId) => switchConnection("connection_switch_host", { hostId }),
       renameHost: (hostId, alias) => changeConnection("connection_rename_host", { hostId, alias }, false),
       reconnectHost: (hostId) => changeConnection("connection_reconnect_host", { hostId }, false),
       forgetHost: (hostId) => switchConnection("connection_forget_host", { hostId }),
       dismissRevokedNotice: () => changeConnection("connection_dismiss_revoked_notice", {}, false),
-      reconnect: () => changeConnection("connection_reconnect", {}, false),
-      forget: () => switchConnection("connection_forget", {}),
       onState(listener) {
         connectionListeners.add(listener);
         connectionPoll ??= setInterval(() => { void getConnection().catch(console.warn); }, 2000);

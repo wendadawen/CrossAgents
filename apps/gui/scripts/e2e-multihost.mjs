@@ -340,22 +340,9 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       }));
     const active = hostData[activeHostId] || hostData.local;
     return {
-      mode: active.kind === "remote" ? "remote" : "local",
       bundledHub: true,
       activeHostId: active.id,
       hosts,
-      ...(active.kind === "remote"
-        ? {
-            remote: {
-              target: { host: active.hostname },
-              via: "link",
-              deviceName: active.deviceName,
-              deviceId: active.deviceId,
-              pairedAt: active.pairedAt,
-            },
-            tunnel: { status: "connected", localPort: 41234, path: "direct" },
-          }
-        : {}),
       defaultDeviceName: "MacBook Pro",
       ...(revokedNotice ? { revokedNotice } : {}),
     };
@@ -464,9 +451,6 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
           revokedNotice = undefined;
           return buildConnectionState();
         case "connection_reconnect_host":
-        case "connection_reconnect":
-        case "connection_forget":
-        case "connection_use":
           return buildConnectionState();
         case "hub_request":
           return handleHubRequest(args.method, args.path, args.body);

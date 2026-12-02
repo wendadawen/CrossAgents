@@ -101,43 +101,23 @@ function getConnectionBridge() {
 
 async function switchHostBridge(hostId: string): Promise<void> {
   const conn = getConnectionBridge();
-  if (conn?.switchHost) {
-    await conn.switchHost(hostId);
-    return;
-  }
-  if (conn?.use) {
-    await conn.use(hostId === "local" ? "local" : "remote");
-  }
+  if (conn) await conn.switchHost(hostId);
 }
 
 export async function renameHost(hostId: string, alias: string): Promise<void> {
   const conn = getConnectionBridge();
-  if (conn?.renameHost) {
-    await conn.renameHost(hostId, alias);
-  }
+  if (conn) await conn.renameHost(hostId, alias);
 }
 
 export async function reconnectHost(hostId: string): Promise<void> {
   const conn = getConnectionBridge();
-  if (conn?.reconnectHost) {
-    await conn.reconnectHost(hostId);
-    return;
-  }
-  if (conn?.reconnect) {
-    await conn.reconnect();
-  }
+  if (conn) await conn.reconnectHost(hostId);
 }
 
 export async function forgetHost(hostId: string): Promise<void> {
   clearHostRoute(hostId);
   const conn = getConnectionBridge();
-  if (conn?.forgetHost) {
-    await conn.forgetHost(hostId);
-    return;
-  }
-  if (conn?.forget) {
-    await conn.forget();
-  }
+  if (conn) await conn.forgetHost(hostId);
 }
 
 /**
@@ -182,9 +162,7 @@ export async function switchHostWithRoute(hostId: string, targetHash?: string): 
 
 async function dismissRevokedNoticeBridge(): Promise<void> {
   const conn = getConnectionBridge();
-  if (conn?.dismissRevokedNotice) {
-    await conn.dismissRevokedNotice();
-  }
+  if (conn) await conn.dismissRevokedNotice();
 }
 
 export type HostsHandle = MultiHostView & {

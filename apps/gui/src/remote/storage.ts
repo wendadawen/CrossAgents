@@ -1,6 +1,5 @@
 import type { HubStore, PairingRecord } from "./types.ts";
 
-const PAIRING_KEY_V1 = "crossagents.mobile.pairing.v1";
 const HUBS_KEY_V2 = "crossagents.mobile.hubs.v2";
 
 function getStorage(): Storage | null {
@@ -109,9 +108,6 @@ export function saveHubStore(store: HubStore): void {
   if (!storage) return;
   try {
     storage.setItem(HUBS_KEY_V2, JSON.stringify(store));
-    if (store.hubs.length === 0) {
-      storage.removeItem(PAIRING_KEY_V1);
-    }
   } catch {
     // ignore storage quota errors
   }
@@ -127,25 +123,7 @@ export function loadHubStore(): HubStore {
       if (parsed) return parsed;
     }
   } catch {
-    // fall through to v1 migration
-  }
-
-  try {
-    const rawV1 = storage.getItem(PAIRING_KEY_V1);
-    if (rawV1) {
-      const rec = JSON.parse(rawV1) as PairingRecord | null;
-      if (rec && typeof rec === "object" && (typeof rec.token === "string" || typeof rec.host === "string")) {
-        const id = rec.id?.trim() || rec.deviceId?.trim() || deriveHubId(rec, new Set());
-        const migrated: HubStore = {
-          activeId: id,
-          hubs: [{ ...rec, id }],
-        };
-        saveHubStore(migrated);
-        return migrated;
-      }
-    }
-  } catch {
-    // ignore corrupt v1 record
+    // ignore corrupt v2 store
   }
 
   return { activeId: "", hubs: [] };
@@ -206,26 +184,4 @@ export function renameHubRecord(store: HubStore, hostId: string, alias: string):
 export function setActiveHubId(store: HubStore, hostId: string): HubStore {
   if (!store.hubs.some((h) => h.id === hostId)) return store;
   return { ...store, activeId: hostId };
-}
-
-export function loadPairing(): PairingRecord | null {
-  const store = loadHubStore();
-  if (store.hubs.length === 0) return null;
-  return store.hubs.find((h) => h.id === store.activeId) ?? store.hubs[0] ?? null;
-}
-
-export function savePairing(record: PairingRecord): void {
-  const next = upsertHubRecord(loadHubStore(), record, true);
-  saveHubStore(next);
-}
-
-export function clearPairing(): void {
-  const storage = getStorage();
-  if (!storage) return;
-  try {
-    storage.removeItem(HUBS_KEY_V2);
-    storage.removeItem(PAIRING_KEY_V1);
-  } catch {
-    // ignore
-  }
 }

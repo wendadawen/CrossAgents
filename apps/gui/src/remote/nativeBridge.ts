@@ -5,7 +5,7 @@ import {
   type HttpMethod,
   type HttpReply,
   type HubTransport,
-} from "./transport/types.ts";
+} from "./transportContract.ts";
 import type { InvitePreview, LinkStatus, PairingRecord } from "./types.ts";
 
 type TauriCore = {

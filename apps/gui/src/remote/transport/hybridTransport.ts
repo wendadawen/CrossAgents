@@ -6,7 +6,7 @@ import {
   type HttpMethod,
   type HttpReply,
   type HubTransport,
-} from "./types.ts";
+} from "../transportContract.ts";
 
 interface ManagedSse {
   lastSeq: number | undefined;

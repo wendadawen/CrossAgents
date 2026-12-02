@@ -1,4 +1,5 @@
 import { useHubInfo } from "../hub";
+import { activeHostOfConnection } from "./hosts";
 import { useConnectionState } from "./useConnection";
 import type { HubPerspective } from "./perspective";
 
@@ -6,10 +7,12 @@ import type { HubPerspective } from "./perspective";
 export function useHubPerspective(): HubPerspective {
   const connection = useConnectionState();
   const hubInfo = useHubInfo();
-  const remote = connection?.mode === "remote";
+  const active = activeHostOfConnection(connection);
+  const remote = active?.kind === "remote";
   const hubName =
     hubInfo.data?.machine?.hostname?.trim() ||
-    connection?.remote?.target.host?.trim() ||
+    active?.rawHost?.trim() ||
+    active?.name?.trim() ||
     undefined;
   return { remote, hubName };
 }

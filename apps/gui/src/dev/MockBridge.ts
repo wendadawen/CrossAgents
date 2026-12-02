@@ -122,7 +122,12 @@ export class MockBridge implements CrossAgentsBridge {
     if (state.update) this.update = state.update;
     if (state.remote) {
       const snapshot: RemoteClientSnapshot = { platform: "android", pairing: null, ...state.remote };
-      this.remoteClient = { platform: "android", getSnapshot: () => snapshot, onSnapshot: () => () => {}, reconnectNow: async () => {} } as unknown as RemoteClientBridge;
+      const noopAsync = async () => {};
+      this.remoteClient = {
+        platform: "android", getSnapshot: () => snapshot, onSnapshot: () => () => {},
+        pairWithRecord: noopAsync, switchHost: noopAsync, renameHost: noopAsync, reconnectHost: noopAsync, forgetHost: noopAsync,
+        dismissRevokedNotice: () => {}, reconnectNow: noopAsync,
+      } as unknown as RemoteClientBridge;
     }
   }
 

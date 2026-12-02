@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   appendRevokedNotice,
+  buildRemoteConnectionState,
   formatRevokedNotice,
   isCancelledError,
   isUnauthorizedError,
@@ -83,4 +84,18 @@ test("error classifiers and status strings match transport contract without lega
   assert.equal(slotStatusString({ phase: "connecting", detail: "dial" }), "connecting");
   assert.equal(slotStatusString({ phase: "offline", detail: "timeout" }), "offline: timeout");
   assert.equal(slotStatusString({ phase: "revoked", detail: "401" }), "offline: 401");
+
+  const conn = buildRemoteConnectionState({
+    active: null,
+    hosts: [],
+    defaultDeviceName: "我的 Android",
+    revokedNotice: "已移除",
+  });
+  assert.deepEqual(conn, {
+    bundledHub: false,
+    activeHostId: "",
+    hosts: [],
+    defaultDeviceName: "我的 Android",
+    revokedNotice: "已移除",
+  });
 });

@@ -2,7 +2,11 @@
 // looks at it. Remote mode and a plain browser have no local hub to control: `local` is false.
 import { useSyncExternalStore } from "react";
 import type { HubStatus } from "../bridge";
-import { isRemoteRefusal } from "../features/settings/hubModel.ts";
+
+/** Whether a hub_* rejection means "not the local hub" (remote mode, or no bundled hub). */
+export function isRemoteRefusal(message: string): boolean {
+  return message.includes("远程模式");
+}
 
 export type HubSnapshot = {
   /** The last answer; kept while a later poll fails. */
@@ -15,7 +19,7 @@ export type HubSnapshot = {
 };
 
 const POLL_MS = 8000;
-let snap: HubSnapshot = { local: !!window.crossagents?.hub };
+let snap: HubSnapshot = { local: typeof window !== "undefined" && !!window.crossagents?.hub };
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;
 

@@ -7,9 +7,8 @@ import {
   refreshSlotHubStatus,
   refreshSlotPairingMeta,
   slotToHostSummary,
-  toTunnelState,
 } from "./hubSlot.ts";
-import { TransportError, type EventHandle, type HttpMethod, type HttpReply, type HubTransport } from "./transport/types.ts";
+import { TransportError, type EventHandle, type HttpMethod, type HttpReply, type HubTransport } from "./transportContract.ts";
 import type { PairingRecord } from "./types.ts";
 
 function makeRecord(overrides: Partial<PairingRecord> = {}): PairingRecord {
@@ -89,27 +88,12 @@ test("slotToHostSummary cleans hostname, prefers alias, and maps link path/rtt",
   assert.equal(summary.runningCount, 3);
 });
 
-test("toTunnelState maps phases to tunnel states accurately", () => {
-  const rec = makeRecord();
-  assert.equal(toTunnelState("connecting", "dialing", null), undefined);
-  assert.deepEqual(toTunnelState("connecting", "dialing", rec), { status: "connecting", reason: "dialing" });
-  assert.deepEqual(toTunnelState("revoked", "bad token", rec), { status: "offline", reason: "bad token", stopped: true });
-  assert.deepEqual(toTunnelState("connected", "", rec, { kind: "relay", p2pState: "fallback" }), {
-    status: "connected",
-    path: "relay",
-  });
-});
-
-test("refreshSlotHubStatus prefers authoritative HubInfo.summary and skips legacy fan-out requests", async () => {
+test("refreshSlotHubStatus consumes only GET /v1/info summary and never fans out to legacy endpoints", async () => {
   const slot = createSlot(makeRecord());
   const transport = new FakeTransport();
   transport.setResponse("/v1/info", {
     machine: { os: "macos", hostname: "workstation.local" },
     summary: { waiting_count: 0, running_count: 3 },
-  });
-  // Legacy endpoints intentionally hold conflicting numbers that MUST NOT be queried or applied
-  transport.setResponse("/v1/questions", {
-    items: [{ id: "q1", status: "open", kind: "question" }],
   });
 
   let changedCalls = 0;
@@ -126,34 +110,12 @@ test("refreshSlotHubStatus prefers authoritative HubInfo.summary and skips legac
   assert.equal(changedCalls, 1);
 });
 
-test("refreshSlotHubStatus fallback excludes notice items and avoids double-counting approvals", async () => {
+test("refreshSlotHubStatus defaults counts to 0 when /v1/info omits summary without legacy fallback requests", async () => {
   const slot = createSlot(makeRecord());
+  slot.waitingCount = 5;
+  slot.runningCount = 2;
   const transport = new FakeTransport();
   transport.setResponse("/v1/info", { machine: { os: "linux", hostname: "gpu-box.lan" } });
-  transport.setResponse("/v1/questions", {
-    items: [
-      { id: "q1", status: "open", kind: "question", action: null, run_id: null, task_id: null },
-      { id: "q2", status: "open", kind: "notice", action: null, run_id: null, task_id: null },
-      { id: "q3", status: "open", kind: "approval", action: "approval", run_id: "r1", task_id: null },
-      { id: "q4", status: "answered", kind: "question", action: null, run_id: null, task_id: null },
-    ],
-  });
-  transport.setResponse("/v1/runs", {
-    runs: [
-      { id: "r1", status: "awaiting_approval", config: { auto_approve: false, policy: { plan_approval: "required" } } },
-      { id: "r2", status: "awaiting_approval", config: { auto_approve: false, policy: { plan_approval: "required" } } },
-      { id: "r3", status: "completed", landed: null, in_place: false, nothing_to_land: false },
-      { id: "r4", status: "running" },
-    ],
-  });
-  transport.setResponse("/v1/agents", {
-    agents: [
-      { id: "a1", status: "running", archived_at: null },
-      { id: "a2", status: "starting", archived_at: null },
-      { id: "a3", status: "running", archived_at: "2026-12-01T00:00:00Z" },
-      { id: "a4", status: "idle", archived_at: null },
-    ],
-  });
 
   const persisted: Array<Partial<PairingRecord>> = [];
   let changedCalls = 0;
@@ -168,10 +130,11 @@ test("refreshSlotHubStatus fallback excludes notice items and avoids double-coun
     onUnauthorized: () => { assert.fail("should not be unauthorized"); },
   });
 
+  assert.deepEqual(transport.requestedPaths, ["/v1/info"]);
   assert.equal(slot.os, "linux");
   assert.deepEqual(persisted, [{ host: "gpu-box.lan" }]);
-  assert.equal(slot.waitingCount, 4);
-  assert.equal(slot.runningCount, 2);
+  assert.equal(slot.waitingCount, 0);
+  assert.equal(slot.runningCount, 0);
   assert.equal(changedCalls, 1);
 });
 
@@ -191,12 +154,11 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
     assert.deepEqual(reasons, ["token revoked"]);
   }
 
-  // 2) Fallback /v1/questions returns HTTP 401
+  // 2) /v1/info returns HTTP 401
   {
     const slot = createSlot(makeRecord());
     const transport = new FakeTransport();
-    transport.setResponse("/v1/info", { machine: { os: "macos", hostname: "workstation.local" } });
-    transport.setResponse("/v1/questions", { error: { code: "unauthorized" } }, 401);
+    transport.setResponse("/v1/info", { error: { code: "unauthorized" } }, 401);
     const reasons: string[] = [];
     await refreshSlotHubStatus(slot, transport, {
       isCurrent: () => true,

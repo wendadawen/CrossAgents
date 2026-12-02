@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LinkStatus } from "@bindings/LinkStatus";
-import { CODE_STEPS, codeFailure, codeStepIndex, countdown, entranceWords, linkDetails, pathWords, previewCode } from "./link.ts";
+import { CODE_STEPS, codeFailure, codeStepIndex, countdown, entranceWords, linkDetails, previewCode } from "./link.ts";
 
 const now = new Date("2026-11-10T10:00:00Z");
 const code = (fields: Record<string, unknown> = {}) =>
@@ -42,10 +42,7 @@ test("the entrance says what to do in each state", () => {
   assert.deepEqual(entranceWords({ ...base, state: "failed", error: "boom" }), { word: "没有开起来", tone: "danger", detail: "boom" });
 });
 
-test("path words and what a failure means", () => {
-  assert.equal(pathWords({ status: "connected", path: "direct" })?.word, "P2P 直连");
-  assert.equal(pathWords({ status: "connected", path: "relay" })?.word, "经中继");
-  assert.equal(pathWords({ status: "connecting", path: "relay" }), undefined);
+test("what a pairing failure means", () => {
   assert.equal(codeFailure("这个配对码已经用过、过期，或主机的 hub 重启过").title, "配对码不能用了");
   assert.equal(codeFailure("这不是 CrossAgents 的配对码（配对码以 ca1- 开头）").title, "配对码不对");
   assert.equal(codeFailure("找不到 crossagents-link（x）：这个安装包里缺少打洞程序").title, "这个安装包缺少打洞程序");

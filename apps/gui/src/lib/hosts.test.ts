@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConnectionState, RemoteClientSnapshot } from "../bridge";
 import type { HostSummary } from "../hostTypes";
-import { cleanHostName, deriveMultiHostView, hostCacheIdentity, hostIdOfConnection, HostSnapshotPark, hostShortBadge } from "./hosts.ts";
+import { activeHostOfConnection, cleanHostName, deriveMultiHostView, hostCacheIdentity, hostIdOfConnection, HostSnapshotPark, hostShortBadge } from "./hosts.ts";
 
 test("cleanHostName prefers trimmed alias and strips trailing .local/.lan case-insensitively", () => {
   assert.equal(cleanHostName("wendadawens-MacBook-Pro.local"), "wendadawens-MacBook-Pro");
@@ -37,7 +37,7 @@ test("deriveMultiHostView falls back to local host in plain browser and merges l
   assert.equal(browserView.totalOtherWaiting, 0);
 
   const namedView = deriveMultiHostView({
-    connection: { mode: "local", bundledHub: true, defaultDeviceName: "my-mac.local" },
+    connection: { bundledHub: true, activeHostId: "local", hosts: [], defaultDeviceName: "my-mac.local" },
     localHubName: "Work-MacBook-Pro.local",
     localOs: "darwin",
     localWaiting: 2,
@@ -49,28 +49,47 @@ test("deriveMultiHostView falls back to local host in plain browser and merges l
   assert.equal(namedView.activeHost?.runningCount, 3);
 });
 
-test("deriveMultiHostView handles legacy single-remote desktop and mobile snapshots", () => {
-  const legacyDesktop: ConnectionState = {
-    mode: "remote",
+test("deriveMultiHostView handles desktop multi-host pools and mobile snapshots cleanly", () => {
+  const desktopConn: ConnectionState = {
     bundledHub: true,
-    remote: {
-      target: { host: "gpu-box.local" },
-      via: "link",
-      deviceName: "mac",
-      deviceId: "dev-gpu",
-      pairedAt: "2026-12-01T10:00:00Z",
-    },
-    tunnel: { status: "connected", path: "direct" },
+    activeHostId: "dev-gpu",
+    hosts: [
+      {
+        id: "local",
+        kind: "local",
+        name: "my-mac",
+        rawHost: "my-mac",
+        status: "connected",
+        path: "local",
+        waitingCount: 0,
+        runningCount: 0,
+      },
+      {
+        id: "dev-gpu",
+        kind: "remote",
+        name: "gpu-box",
+        rawHost: "gpu-box.local",
+        status: "connected",
+        path: "direct",
+        via: "link",
+        deviceName: "mac",
+        deviceId: "dev-gpu",
+        pairedAt: "2026-12-01T10:00:00Z",
+        waitingCount: 0,
+        runningCount: 0,
+      },
+    ],
     defaultDeviceName: "my-mac",
   };
-  const desktopView = deriveMultiHostView({ connection: legacyDesktop, localHubName: "本地 Mac.local" });
+  assert.equal(activeHostOfConnection(desktopConn)?.id, "dev-gpu");
+  const desktopView = deriveMultiHostView({ connection: desktopConn, localHubName: "本地 Mac.local" });
   assert.equal(desktopView.isMultiHost, true);
   assert.equal(desktopView.activeHostId, "dev-gpu");
   assert.equal(desktopView.activeHost?.name, "gpu-box");
   assert.equal(desktopView.hosts[0].id, "local");
   assert.equal(desktopView.hosts[0].name, "本地 Mac");
 
-  const legacyMobile: RemoteClientSnapshot = {
+  const mobileSnap: RemoteClientSnapshot = {
     platform: "android",
     phase: "connected",
     detail: "",
@@ -89,7 +108,7 @@ test("deriveMultiHostView handles legacy single-remote desktop and mobile snapsh
       p2pInfo: { rttMs: 14, localType: "host", remoteType: "host", ipFamily: "IPv4", hubCandidates: [], connectedAt: 1 },
     },
   };
-  const mobileView = deriveMultiHostView({ remote: legacyMobile });
+  const mobileView = deriveMultiHostView({ remote: mobileSnap });
   assert.equal(mobileView.hosts.length, 1);
   assert.equal(mobileView.activeHostId, "dev-office");
   assert.equal(mobileView.activeHost?.name, "办公室 Mac");
@@ -156,7 +175,6 @@ test("deriveMultiHostView normalizes multi-host pool and sorts otherWaitingHosts
     },
   ];
   const connection: ConnectionState = {
-    mode: "local",
     bundledHub: true,
     activeHostId: "local",
     hosts,
@@ -193,15 +211,28 @@ test("HostSnapshotPark isolates and prunes per-host cached entries and hostCache
   assert.deepEqual(park.get("host-b")?.resources.get("agents"), ["b1"]);
 
   const connA: ConnectionState = {
-    mode: "remote",
     bundledHub: true,
     activeHostId: "host-a",
+    hosts: [
+      {
+        id: "host-a",
+        kind: "remote",
+        name: "old-name",
+        rawHost: "old-name",
+        status: "connected",
+        via: "link",
+        deviceName: "d",
+        deviceId: "d1",
+        pairedAt: "2026-12-01",
+        waitingCount: 0,
+        runningCount: 0,
+      },
+    ],
     defaultDeviceName: "mac",
-    remote: { target: { host: "old-name" }, via: "link", deviceName: "d", deviceId: "d1", pairedAt: "2026-12-01" },
   };
   const connRenamed: ConnectionState = {
     ...connA,
-    remote: { target: { host: "new-name" }, via: "link", deviceName: "d-renamed", deviceId: "d1", pairedAt: "2026-12-01" },
+    hosts: [{ ...connA.hosts[0], name: "new-name", rawHost: "new-name", deviceName: "d-renamed" }],
   };
   assert.equal(hostCacheIdentity(connA), hostCacheIdentity(connRenamed));
   assert.equal(hostCacheIdentity(undefined, { platform: "web", phase: "connected", detail: "", activeHostId: "host-b", pairing: null }), "host-b");
@@ -232,7 +263,7 @@ test("deriveMultiHostView applies live activeHubName and activeHubOs to the acti
     },
   ];
   const view = deriveMultiHostView({
-    connection: { mode: "remote", bundledHub: true, activeHostId: "mac-b", hosts, defaultDeviceName: "LocalMac" },
+    connection: { bundledHub: true, activeHostId: "mac-b", hosts, defaultDeviceName: "LocalMac" },
     activeHubName: "RenamedRemote.local",
     activeHubOs: "linux",
     localHubName: "LocalMac.local",

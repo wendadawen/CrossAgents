@@ -47,7 +47,7 @@ function RemoteAppShell({
       <PairingGate
         onPaired={(record) => client.pairWithRecord(record)}
         revokedNotice={snap.revokedNotice}
-        onDismissRevokedNotice={() => client.dismissRevokedNotice?.()}
+        onDismissRevokedNotice={() => client.dismissRevokedNotice()}
       />
     );
   }

@@ -1,6 +1,6 @@
 import * as wasmBindings from "../wasm-pkg/crossagents_link_wasm.js";
 import wasmAssetUrl from "../wasm-pkg/crossagents_link_wasm_bg.wasm?url";
-import { TransportError } from "./types";
+import { TransportError } from "../transportContract";
 
 const WASM_CACHE_NAME = "crossagents-mobile-assets-v1";
 const WASM_CHUNK_CACHE_NAME = "crossagents-mobile-chunks-v1";

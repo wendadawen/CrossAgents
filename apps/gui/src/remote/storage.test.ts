@@ -2,13 +2,10 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import {
   cleanHostName,
-  clearPairing,
   loadHubStore,
-  loadPairing,
   removeHubRecord,
   renameHubRecord,
   saveHubStore,
-  savePairing,
   setActiveHubId,
   upsertHubRecord,
 } from "./storage.ts";
@@ -77,25 +74,25 @@ beforeEach(() => {
   backing = installMemoryStorage();
 });
 
-test("loadHubStore returns empty store when nothing is persisted", () => {
+test("loadHubStore returns empty store when nothing is persisted or JSON is corrupt", () => {
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
-  assert.equal(loadPairing(), null);
+  backing.set("crossagents.mobile.hubs.v2", "{not valid json");
+  assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 });
 
-test("loadHubStore automatically migrates legacy v1 single pairing to v2", () => {
-  const legacy = makeIroh();
-  backing.set("crossagents.mobile.pairing.v1", JSON.stringify(legacy));
+test("saveHubStore and loadHubStore round-trip v2 multi-hub store cleanly", () => {
+  let store = upsertHubRecord(loadHubStore(), makeIroh());
+  saveHubStore(store);
 
-  const store = loadHubStore();
-  assert.equal(store.activeId, "dev-a");
-  assert.equal(store.hubs.length, 1);
-  assert.equal(store.hubs[0].id, "dev-a");
-  assert.equal(store.hubs[0].host, "mac-a.local");
+  const loaded = loadHubStore();
+  assert.equal(loaded.activeId, "dev-a");
+  assert.equal(loaded.hubs.length, 1);
+  assert.equal(loaded.hubs[0].id, "dev-a");
+  assert.equal(loaded.hubs[0].host, "mac-a.local");
 
   const rawV2 = backing.get("crossagents.mobile.hubs.v2");
   assert.ok(rawV2);
-  assert.deepEqual(JSON.parse(rawV2), store);
-  assert.equal(loadPairing()?.id, "dev-a");
+  assert.deepEqual(JSON.parse(rawV2), loaded);
 });
 
 test("upsertHubRecord adds Mac A and Mac B without overwriting either", () => {
@@ -184,14 +181,10 @@ test("removeHubRecord falls back to remaining host or empty when active host is 
   assert.equal(store.hubs.length, 1);
   assert.equal(store.activeId, "dev-a");
 
-  // Remove last Mac A -> empty store
+  // Remove last Mac A -> empty store persists cleanly in v2
   store = removeHubRecord(store, "dev-a");
   assert.deepEqual(store, { activeId: "", hubs: [] });
-
-  // Saving empty store clears v1 too so legacy migration does not resurrect it
-  backing.set("crossagents.mobile.pairing.v1", JSON.stringify(makeIroh()));
   saveHubStore(store);
-  assert.equal(backing.has("crossagents.mobile.pairing.v1"), false);
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 });
 
@@ -201,15 +194,4 @@ test("cleanHostName strips .local and .lan suffixes and prefers trimmed alias", 
   assert.equal(cleanHostName("  server.local  ", "  工作室 Mac  "), "工作室 Mac");
   assert.equal(cleanHostName("server.local", "   "), "server");
   assert.equal(cleanHostName(""), "");
-});
-
-test("legacy savePairing and clearPairing wrappers operate over v2 store", () => {
-  savePairing(makeIroh({ endpoint: "ep-1", deviceId: "dev-1", host: "one.local" }));
-  savePairing(makeIroh({ endpoint: "ep-2", deviceId: "dev-2", host: "two.local" }));
-  assert.equal(loadPairing()?.id, "dev-2");
-  assert.equal(loadHubStore().hubs.length, 2);
-
-  clearPairing();
-  assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
-  assert.equal(loadPairing(), null);
 });

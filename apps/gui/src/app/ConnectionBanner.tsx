@@ -12,12 +12,13 @@ export function ConnectionBanner() {
 
   const revokedNotice = snap?.revokedNotice?.trim() || conn?.revokedNotice?.trim();
   const snapRevoked = snap?.phase === "revoked";
+  const forgetActive = () => forgetPairing(snap?.activeHostId || conn?.activeHostId);
   const noticeBanner = revokedNotice ? (
     <Banner
       tone="error"
       actions={
         snapRevoked ? (
-          <Button size="sm" variant="ghost" onClick={forgetPairing}>
+          <Button size="sm" variant="ghost" onClick={forgetActive}>
             重新配对
           </Button>
         ) : undefined
@@ -37,7 +38,7 @@ export function ConnectionBanner() {
           <Banner
             tone="error"
             actions={
-              <Button size="sm" variant="ghost" onClick={forgetPairing}>
+              <Button size="sm" variant="ghost" onClick={forgetActive}>
                 重新配对
               </Button>
             }

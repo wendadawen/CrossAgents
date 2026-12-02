@@ -53,8 +53,3 @@ export function staleHubText(status: HubStatus | undefined): string | null {
   if (!status || !status.running || !status.older_than_ui) return null;
   return `后台 Hub 是旧版本 ${status.running_version ?? "?"}，部分功能用不了`;
 }
-
-/** Whether a hub_* rejection means "not the local hub" (remote mode, or no bundled hub). */
-export function isRemoteRefusal(message: string): boolean {
-  return message.includes("远程模式");
-}

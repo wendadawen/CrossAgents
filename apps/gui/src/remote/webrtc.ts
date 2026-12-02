@@ -4,7 +4,7 @@ import {
   type HttpMethod,
   type HttpReply,
   type HubTransport,
-} from "./transport/types.ts";
+} from "./transportContract.ts";
 import type { WebRtcInfo } from "./types.ts";
 
 export type { WebRtcInfo };

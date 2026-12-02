@@ -1,4 +1,4 @@
-import type { RelayDiagItem } from "./types";
+import type { RelayDiagItem } from "../transportContract";
 
 const DEFAULT_N0_RELAYS = [
   "https://usw1-1.relay.n0.iroh.link/",
