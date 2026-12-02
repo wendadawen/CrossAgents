@@ -5,6 +5,7 @@
 }
 
 .table.table > .row {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -15,7 +16,6 @@
   border: 0;
   background: transparent;
   text-align: left;
-  cursor: pointer;
   transition: background var(--duration-fast) var(--ease-standard);
 }
 
@@ -67,6 +67,12 @@
   background: transparent;
 }
 
+.openBtn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
 .summary {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
@@ -98,6 +104,8 @@
 }
 
 .actionPill {
+  position: relative;
+  z-index: 1;
   height: auto;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-line-strong);
@@ -206,7 +214,6 @@
   border-bottom: 1px solid var(--line);
   min-height: 48px;
   color: var(--ink);
-  cursor: pointer;
 }
 :global(.ca-svc-row:hover),
 :global(.ca-svc-row.on) {

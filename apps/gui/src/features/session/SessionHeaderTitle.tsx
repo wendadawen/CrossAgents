@@ -49,31 +49,37 @@ export function SessionHeaderTitle({
         )}
         {sub ?? (
           <span
-            className={`ca-chat-who ${styles.chatWho} ${group ? "ca-chat-who-link" : ""}`}
-            title={
-              group
-                ? "这是和 Leader 的对话，放在团队里看；点一下打开它自己的会话页"
-                : driver
-                  ? `${vendorName(agent.plugin)}，driver ${driver}`
-                  : undefined
-            }
-            {...(group
-              ? {
-                  role: "link",
-                  tabIndex: 0,
-                  onClick: () => navigate("s", agent.id),
-                  onKeyDown: (e: ReactKeyboardEvent) => {
-                    if (e.key === "Enter") navigate("s", agent.id);
-                  },
-                }
-              : {})}
+            className={`ca-chat-who ${styles.chatWho}`}
+            title={!group && driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}
           >
             {(topic || titled) && named && <AgentName agent={agent} small onRename={onRenameAgent} />}
-            {model && (
-              <span className={(topic || titled) && named ? "ca-chat-model" : undefined}>
-                {(topic || titled) && named ? "，" : ""}
-                {model}
+            {group ? (
+              <span
+                className={`ca-chat-who-link ${(topic || titled) && named ? "ca-chat-model" : ""}`}
+                title="这是和 Leader 的对话，放在团队里看；点一下打开它自己的会话页"
+                role="link"
+                tabIndex={0}
+                onClick={() => navigate("s", agent.id)}
+                onKeyDown={(e: ReactKeyboardEvent) => {
+                  if (e.key === "Enter") navigate("s", agent.id);
+                }}
+              >
+                {model ? (
+                  <>
+                    {(topic || titled) && named ? "，" : ""}
+                    {model}
+                  </>
+                ) : (
+                  <>{(topic || titled) && named ? " · 打开会话" : "打开会话"}</>
+                )}
               </span>
+            ) : (
+              model && (
+                <span className={(topic || titled) && named ? "ca-chat-model" : undefined}>
+                  {(topic || titled) && named ? "，" : ""}
+                  {model}
+                </span>
+              )
             )}
           </span>
         )}
