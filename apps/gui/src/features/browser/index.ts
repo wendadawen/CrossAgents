@@ -1,10 +1,5 @@
+import "./navigation";
 export { BrowserBody } from "./BrowserBody";
 export { BrowserHost } from "./BrowserHostPage";
-export { isHtmlPath } from "./model";
-export { openBrowserFile } from "./navigation";
-export {
-  browserAvailable,
-  closeBrowserTab,
-  newBrowserTab,
-  useBrowserLabel,
-} from "./store";
+export { browserAvailable, useBrowserLabel } from "./store";
+export { closeBrowserTab, newBrowserTab } from "./tabs";

@@ -1,7 +1,7 @@
 // Props-only local Chrome/Edge bookmark strip with folder dropdowns.
 
 import { useRef, useState } from "react";
-import type { BookmarkEntry } from "../../bridge";
+import type { BookmarkEntry } from "../../browserBridge";
 import { Icon } from "../../ui";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import styles from "./Browser.module.css";

@@ -2,18 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   FEATURES,
-  currentState,
   featureOf,
-  forgetHub,
   hiddenByHub,
   missingText,
-  noteForbidden,
-  noteHub,
   offeredOf,
   operationOf,
   operationSupport,
   supportOf,
   type FeatureState,
+} from "./featureModel.ts";
+import {
+  currentState,
+  forgetHub,
+  noteForbidden,
+  noteHub,
 } from "./features.ts";
 
 test("a request belongs to the entry it came from", () => {

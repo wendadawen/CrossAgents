@@ -1,0 +1,76 @@
+import { useEffect, useRef } from "react";
+import { listCovered, requestConvSearch } from "../lib/convSearch";
+import { hostIndexFromShortcut, switchHostWithRoute } from "../lib/useHosts";
+import { toggleRail } from "../shell/rail";
+import { toggleTerminal } from "../shell/terminal";
+import type { TabId } from "../state/paneTypes";
+import { navigate } from "../state/router";
+import { toggleSidebar } from "../state/sidebarState";
+import { startNew } from "./startNew";
+
+/** Global keyboard shortcuts: host switch, terminal toggle, new chat, search, sidebar, rail, history. */
+export function useAppShortcuts({
+  hosts,
+  activeHostId,
+  listHidden,
+  bottomTab,
+  bottomShows,
+}: {
+  hosts: readonly { id: string }[];
+  activeHostId: string;
+  listHidden: boolean;
+  bottomTab: TabId | null;
+  bottomShows: boolean;
+}) {
+  const hostsRef = useRef({ hosts, activeHostId });
+  hostsRef.current = { hosts, activeHostId };
+  const listShownRef = useRef(true);
+  listShownRef.current = !listHidden;
+  const terminalKey = useRef(() => {});
+  terminalKey.current = () => toggleTerminal(bottomTab, bottomShows);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const hostIdx = hostIndexFromShortcut(e);
+      if (hostIdx !== null) {
+        const { hosts: list } = hostsRef.current;
+        if (list.length >= 2 && hostIdx < list.length) {
+          e.preventDefault();
+          void switchHostWithRoute(list[hostIdx].id);
+          return;
+        }
+      }
+      const mod = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+      if (mod && e.key === "`") {
+        e.preventDefault();
+        terminalKey.current();
+      } else if (mod && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        startNew("chat");
+      } else if (mod && e.key === ",") {
+        e.preventDefault();
+        window.location.hash = "/settings";
+      } else if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (!listShownRef.current) toggleSidebar();
+        if (!document.querySelector("[data-conv-search] input") || listCovered()) navigate();
+        requestConvSearch();
+      } else if (e.key === "F11") {
+        e.preventDefault();
+        window.crossagents?.command?.("fullscreen");
+      } else if (mod && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (mod && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        toggleRail();
+      } else if (e.altKey && !e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        if (e.key === "ArrowLeft") history.back();
+        else history.forward();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}

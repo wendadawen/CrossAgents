@@ -5,31 +5,29 @@ import { getBrowserBridge, runBrowserWait } from "../../lib/browserControl";
 import { ownedBy, refusal } from "../../lib/browserTabs";
 import { showDockOf } from "../../state/paneTabs";
 import { viewerNow } from "../../state/paneStore";
+import { isChromeTab, pageName } from "./model";
 import {
   HUMAN_CONTROL,
-  isChromeTab,
-  pageName,
   refOf,
   resolveRequestedUrl,
   tabInfoOf,
   type BrowserRequest,
-} from "./model";
+} from "./requestModel";
 import {
   navigatePage,
   stepAndWaitPage,
   whenAttached,
   whenLoaded,
 } from "./navigation";
+import { noteAgentRequest, type Page } from "./store";
 import {
   closeBrowserTab,
   getPage,
   isPageLive,
   listOwnedPages,
   mustOwnedPage,
-  noteAgentRequest,
   openBrowserTab,
-  type Page,
-} from "./store";
+} from "./tabs";
 
 type ToolResult = { ok: boolean; output?: unknown; error?: string };
 

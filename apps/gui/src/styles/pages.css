@@ -327,7 +327,7 @@ button kbd, .plan-dock kbd { font-family: var(--font-ui); font-size: var(--text-
 .dialog-backdrop { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; background: var(--color-dialog-backdrop); -webkit-app-region: no-drag; }
 .dialog {
   width: min(440px, 92vw);
-  max-height: 80vh;
+  max-height: 80dvh;
   overflow: auto;
   background: var(--glass-bg-strong);
   backdrop-filter: var(--glass-blur);

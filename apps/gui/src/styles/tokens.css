@@ -273,6 +273,29 @@
   --color-scroll-thumb-hover: color-mix(in srgb, var(--color-text) 26%, transparent);
   --color-scroll-thumb-active: color-mix(in srgb, var(--color-text) 40%, transparent);
 
+  /* Pairing QR quiet zone stays bright white even in dark theme so cameras scan reliably */
+  --qr-card-bg: #ffffff;
+  --qr-card-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  --qr-placeholder-bg: #f9fafb;
+  --qr-placeholder-fg: #6b7280;
+  --qr-caption-fg: #374151;
+
+  /* Categorical series colours (dataviz reference palette, validated for both modes). */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --series-7: #6250d6;
+  --series-8: #e34948;
+
+  /* Component elevation & scrim tokens */
+  --color-rail-scrim: rgba(0, 0, 0, 0.28);
+  --shadow-toggle-knob: 0 1px 2px rgb(0 0 0 / 0.25);
+  --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.25);
+  --shadow-apply-report: 0 4px 20px rgba(0, 0, 0, 0.13);
+
   color-scheme: light;
 }
 

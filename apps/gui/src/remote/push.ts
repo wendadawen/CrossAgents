@@ -97,14 +97,21 @@ export async function forceRefreshPwa(): Promise<void> {
         const installing = reg.installing || reg.waiting;
         if (installing) {
           await new Promise<void>((resolve) => {
-            const timer = window.setTimeout(resolve, 2500);
+            const finish = () => {
+              window.clearTimeout(timer);
+              installing.removeEventListener("statechange", onChange);
+              resolve();
+            };
+            const timer = window.setTimeout(finish, 2500);
             const onChange = () => {
               if (installing.state === "activated" || installing.state === "redundant") {
-                window.clearTimeout(timer);
-                resolve();
+                finish();
               }
             };
             installing.addEventListener("statechange", onChange);
+            if (installing.state === "activated" || installing.state === "redundant") {
+              finish();
+            }
           });
         }
       }

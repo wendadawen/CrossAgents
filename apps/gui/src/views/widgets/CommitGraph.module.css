@@ -16,7 +16,7 @@
 :global(.cgraph-legend-wrap) { display: flex; align-items: flex-start; gap: 8px; position: relative; flex: none; min-width: 0; }
 :global(.cgraph-legend) { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--text-2); max-height: 44px; overflow: auto; flex: 1; }
 :global(.cgraph-legend-more) { position: relative; flex: none; }
-:global(.cgraph-legend-popover) { position: absolute; right: 0; top: 100%; z-index: 10; width: min(300px, 75vw); padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 4px 16px #0004; }
+:global(.cgraph-legend-popover) { position: absolute; right: 0; top: 100%; z-index: 10; width: min(300px, 75vw); padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-popover); }
 :global(.cgraph-legend-popover input) { width: 100%; }
 :global(.cgraph-legend-results) { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; padding-top: 8px; }
 :global(.cgraph-legend-item) { display: inline-flex; align-items: center; gap: 5px; }

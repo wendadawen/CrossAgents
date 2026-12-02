@@ -22,7 +22,7 @@
   z-index: 1;
   width: 100%;
   max-width: 440px;
-  max-height: calc(100vh - var(--space-6));
+  max-height: calc(100dvh - var(--space-6));
   overflow-y: auto;
   background: var(--color-raised);
   border: 1px solid var(--glass-border);
@@ -43,7 +43,7 @@
   z-index: 1;
   width: 100%;
   max-width: 520px;
-  max-height: 90vh;
+  max-height: 90dvh;
   overflow-y: auto;
   background: var(--color-raised);
   border: 1px solid var(--glass-border);

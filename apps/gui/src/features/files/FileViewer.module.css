@@ -15,7 +15,7 @@
   width: var(--fv-w, 820px);
   height: var(--fv-h, 640px);
   max-width: calc(100vw - var(--space-4));
-  max-height: calc(100vh - var(--space-4));
+  max-height: calc(100dvh - var(--space-4));
   display: flex;
   flex-direction: column;
   background: var(--color-raised);

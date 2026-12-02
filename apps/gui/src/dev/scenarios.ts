@@ -1,6 +1,7 @@
 // Compact core scenarios for `npm run preview:mock` and `scripts/screenshot.mjs`.
 import type { Work } from "@bindings/Work";
-import { agent, ago, clone, devices, emptyHub, fileDiff, NOTES_REPO, planned, REPO, run, say, task, team, think, tool, transcript, turn, uid } from "./fixtures";
+import { agent, ago, clone, devices, emptyHub, NOTES_REPO, REPO, team, uid } from "./fixtures";
+import { fileDiff, planned, run, say, task, think, tool, transcript, turn } from "./transcriptFixtures";
 import { MockBridge, type Step } from "./MockBridge";
 import type { MockState } from "./mockState";
 import { calmScene, listScene } from "./listScenes.mock";

@@ -2,12 +2,12 @@ import { type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Task } from "@bindings/Task";
 import { api } from "../../api";
-import { ChangeStat } from "./diffview";
+import { ChangeStat } from "../../ui/DiffView";
 import { useHubData } from "../../state/hub";
 import { sumStats } from "../../lib/diff";
 import { clock } from "../../lib/time";
 import { openTool } from "../../state/panes";
-import { DiffStat } from "./Prose";
+import { DiffStat } from "../../ui/Prose";
 
 /**
  * What a task changed: every turn of its worker that changed files, summed, each one opening

@@ -8,15 +8,6 @@
 :global(.ctx-pop) { position: relative; display: inline-flex; }
 /* In the rail it is the 上下文 card's first row, as wide as the card. */
 :global(.ctx-pop.ctx-pop-rail) { display: flex; width: 100%; min-width: 0; }
-:global(.meter-btn) {
-  display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border: 1px solid transparent;
-  border-radius: 999px; background: transparent; color: var(--text-2); font-size: 12px;
-}
-:global(.meter-btn:hover), :global(.meter-btn.open) { background: var(--hover); border-color: var(--border); color: var(--text); }
-:global(.meter-btn > svg:last-child) { color: var(--muted); }
-/* Over half full the meter is the conspicuous way in on a narrow topbar (the labeled button folds). */
-:global(.meter-btn.attention) { border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn-text); background: color-mix(in srgb, var(--warn) 10%, transparent); }
-:global(.meter-btn.attention > svg:last-child) { color: var(--warn-text); }
 :global(button.ca-ctx) { display: inline-flex; align-items: center; gap: var(--space-1); height: var(--hit); padding: 0 var(--space-2); border: 1px solid transparent; border-radius: var(--radius-full); background: transparent; color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: var(--weight-medium); white-space: nowrap; font-variant-numeric: tabular-nums; }
 :global(button.ca-ctx:hover:not(:disabled)), :global(button.ca-ctx.open) { background: var(--color-hover); color: var(--color-text); }
 :global(button.ca-ctx.high) { color: var(--color-danger); }

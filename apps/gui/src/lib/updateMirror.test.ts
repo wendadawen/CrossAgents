@@ -11,6 +11,13 @@ test("normalizeMirrorPrefix enforces https and normalizes trailing slash", () =>
   assert.equal(normalizeMirrorPrefix("https://gh-proxy.org"), "https://gh-proxy.org/");
   assert.equal(normalizeMirrorPrefix("https://mirror.example.com/proxy///"), "https://mirror.example.com/proxy/");
   assert.equal(normalizeMirrorPrefix("http://insecure.example.com/"), null);
+  assert.equal(normalizeMirrorPrefix("https://user:pass@mirror.example.com/"), null);
+  assert.equal(normalizeMirrorPrefix("https://user@mirror.example.com/"), null);
+  assert.equal(normalizeMirrorPrefix("https://@mirror.example.com/"), null);
+  assert.equal(normalizeMirrorPrefix("https://mirror.example.com/?token=1"), null);
+  assert.equal(normalizeMirrorPrefix("https://mirror.example.com/?"), null);
+  assert.equal(normalizeMirrorPrefix("https://mirror.example.com/#frag"), null);
+  assert.equal(normalizeMirrorPrefix("https://mirror.example.com/#"), null);
   assert.equal(normalizeMirrorPrefix("not-a-url"), null);
   assert.equal(normalizeMirrorPrefix("   "), null);
 });

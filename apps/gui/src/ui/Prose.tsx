@@ -20,7 +20,7 @@ export type ProseRuntime = {
   renderMedia?: (props: { kind: InlineMediaKind; alt: string; path: string; agent: string }) => ReactNode;
 };
 
-export type ProseProps = {
+type ProseProps = {
   text: string;
   doc?: boolean;
   headingIds?: string[];
@@ -28,7 +28,19 @@ export type ProseProps = {
 };
 
 const noopResolve = () => null;
-const ProseRuntimeContext = createContext<ProseRuntime>({});
+let defaultProseRuntime: ProseRuntime = {};
+
+/** Registers the app-level default prose runtime once at startup so callers do not re-wire it. */
+export function registerDefaultProseRuntime(runtime: ProseRuntime) {
+  defaultProseRuntime = runtime;
+}
+
+const ProseRuntimeContext = createContext<ProseRuntime | undefined>(undefined);
+
+/** Active prose runtime (explicit prop -> context -> registered default). */
+export function useProseRuntime(): ProseRuntime {
+  return useContext(ProseRuntimeContext) ?? defaultProseRuntime;
+}
 
 /**
  * Whose files the paths in the prose below are relative to: a session's working directory, a
@@ -67,8 +79,10 @@ export const Prose = memo(function Prose({ text, doc = false, headingIds, runtim
     ? renderBlocks(docBlocks, doc, headingIds, { n: 0 })
     : chunks!.map((chunk, i) => <ProseChunk key={i} source={chunk} doc={doc} />);
 
+  const inheritedRuntime = useContext(ProseRuntimeContext);
+  const activeRuntime = runtime ?? inheritedRuntime ?? defaultProseRuntime;
   const body = <div className={doc ? "prose prose-doc" : "prose"}>{content}</div>;
-  return runtime ? <ProseRuntimeContext.Provider value={runtime}>{body}</ProseRuntimeContext.Provider> : body;
+  return <ProseRuntimeContext.Provider value={activeRuntime}>{body}</ProseRuntimeContext.Provider>;
 });
 
 /** A thumbnail that opens full size. */
@@ -116,7 +130,7 @@ export function DiffStat({ text }: { text: string }) {
 function FileLink({ path, line, children }: { path: string; line?: number; children: ReactNode }) {
   const scope = useFileScope();
   const doc = useContext(DocLinksContext);
-  const { onOpenFile } = useContext(ProseRuntimeContext);
+  const { onOpenFile } = useProseRuntime();
   if (!scope || (!doc && !onOpenFile)) return <>{children}</>;
   return (
     <button
@@ -134,7 +148,7 @@ function InlineCode({ text }: { text: string }) {
   const scope = useFileScope();
   const target = scope ? codeFileTarget(text) : undefined;
   const doc = useContext(DocLinksContext);
-  const { onOpenFile, useResolve } = useContext(ProseRuntimeContext);
+  const { onOpenFile, useResolve } = useProseRuntime();
   const resolveHook = useResolve ?? noopResolve;
   const found = resolveHook(target ? scope : null, target?.path);
   if (!scope || !target || !found || (!doc && !onOpenFile)) return <code>{text}</code>;
@@ -152,7 +166,7 @@ function InlineCode({ text }: { text: string }) {
 /** `![alt](path)` in a reply. Outside a conversation there is no agent to ask: the path stays a link. */
 function ProseImage({ alt, src, path }: { alt: string; src?: string; path?: string }) {
   const agent = useContext(AgentImageContext);
-  const { loadImage } = useContext(ProseRuntimeContext);
+  const { loadImage } = useProseRuntime();
   const [loaded, setLoaded] = useState<ImageLoad>();
   useEffect(() => {
     if (!agent || !path || !loadImage) return;
@@ -175,7 +189,7 @@ function ProseImage({ alt, src, path }: { alt: string; src?: string; path?: stri
 /** `![alt](path)` or `[label](audio/video)` in a reply: inline player or preview card via injected renderer. */
 function ProseMedia({ kind, alt, path }: { kind: InlineMediaKind; alt: string; path: string }) {
   const agent = useContext(AgentImageContext);
-  const { renderMedia } = useContext(ProseRuntimeContext);
+  const { renderMedia } = useProseRuntime();
   if (!agent || !renderMedia) return <FileLink path={path}>{alt || path}</FileLink>;
   return <>{renderMedia({ kind, alt, path, agent })}</>;
 }

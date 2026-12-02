@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import type { Attachment } from "@bindings/Attachment";
 import { TurnFiles } from "./widgets/attach";
 import { CopyButton } from "../ui";
-import { Prose, useFileScope } from "./widgets/Prose";
+import { Prose, useFileScope } from "../ui/Prose";
 import type { TranscriptItem } from "../state/session";
 import { PersonMessage } from "./SessionMessage";
 import "./Steer.module.css";

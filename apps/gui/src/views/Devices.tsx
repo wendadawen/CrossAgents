@@ -13,7 +13,7 @@ import { useHubInfo } from "../state/hub";
 import "./Settings.module.css";
 import { useSharedHubResource } from "../state/hubCacheStore";
 import { isOnline, isThisWindow, LEVEL_LABELS, OS_UNKNOWN_HINT, sortDevices } from "../lib/devices";
-import { OsIcon, osName } from "./widgets/osIcon";
+import { OsIcon, osName } from "../ui/OsIcon";
 import { useConnectionState } from "../lib/useConnection";
 import { clearRefusals, useOperation } from "../lib/features";
 import { isImeEvent } from "../lib/ime";

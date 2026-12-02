@@ -3,17 +3,19 @@ import { test } from "node:test";
 import type { AccountQuota } from "@bindings/AccountQuota";
 import type { Agent } from "@bindings/Agent";
 import {
-  asLead,
   buildCreateRunPayload,
   buildStartChatPayload,
-  buildWorkspaceList,
-  CHATS_SCOPE,
   firstUsableChoice,
   homeMissingNote,
   isUsableChoice,
   leadingModel,
   matchSlashModel,
   resolveHomeReady,
+} from "./choiceModel.ts";
+import {
+  asLead,
+  buildWorkspaceList,
+  CHATS_SCOPE,
   resolveWorkspaceContext,
   type OfferedPlugin,
   type WorkspaceSummary,

@@ -12,8 +12,8 @@ import { shutTab } from "../../state/paneTabs";
 import { useLayout } from "../../state/panes";
 import { webOwner, webUrl } from "../../state/paneStore";
 import { serveBrowserRequest } from "./agentTools";
-import { parseBrowserRequest } from "./model";
-import { adoptTab, browserAvailable, closeBrowserTab, openBrowserUrl, syncClosedTabs } from "./store";
+import { parseBrowserRequest } from "./requestModel";
+import { adoptTab, closeBrowserTab, openBrowserUrl, syncClosedTabs } from "./tabs";
 
 export function BrowserHost() {
   const { state } = useLayout();
@@ -27,7 +27,7 @@ export function BrowserHost() {
       if (!isWebTab(tab)) continue;
       const url = webUrl(tab);
       const owner = webOwner(tab);
-      if (!url || !owner || !browserAvailable()) shutTab(tab);
+      if (!url || !owner || !getBrowserBridge()) shutTab(tab);
       else adoptTab(tab, url, owner);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

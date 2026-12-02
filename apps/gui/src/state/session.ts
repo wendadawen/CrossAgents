@@ -11,7 +11,7 @@ import { noteDelivery } from "./activity";
 import { api, errorText } from "../api";
 import { onHubReset } from "./hubCacheStore";
 import { onHubEvent, useConnectionStatus, type HubEvent } from "../hubEvents";
-import { keepEarlier, withEarlier } from "../lib/conversation";
+import { keepEarlier, withEarlier } from "../lib/conversationMeta";
 import {
   assertValidTranscript,
   reconcileTranscriptWithBuffer,

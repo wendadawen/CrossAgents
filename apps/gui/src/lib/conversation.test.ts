@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { agentStateWord, answerOf, contextLevel, inConversation, inNextUp, inQueue, isNotice, isPerson, questionsFrom, sentByPerson, tokenCount, typedByPerson, keepEarlier, withEarlier } from "./conversation.ts";
+import { answerOf, inConversation, inNextUp, inQueue, isNotice, isPerson, questionsFrom, sentByPerson, typedByPerson } from "./conversation.ts";
+import { agentStateWord, contextLevel, keepEarlier, tokenCount, withEarlier } from "./conversationMeta.ts";
 
 const turn = (id: string, from: { kind: string } | null, started = false) => ({
   message_id: id,

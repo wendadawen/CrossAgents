@@ -6,15 +6,14 @@ import { api, errorText } from "../../api";
 import { refreshPluginCatalog } from "../../state/hubInstallJobs";
 import { ErrorBox, Icon, InfoTip } from "../../ui";
 import { FamilyMark } from "../../ui/Marks";
+import { groupModels, prettyModel } from "../../lib/models";
 import {
-  groupModels,
-  prettyModel,
   resolvedEnabledSet,
   selectAll,
   selectNone,
   selectOnly,
   toggleModels,
-} from "../../lib/models";
+} from "../../lib/modelSelection";
 import { cursorFamilies, usesVariantReasoning } from "../../lib/reasoning";
 import { SettingRow } from "../../ui/SettingRow";
 

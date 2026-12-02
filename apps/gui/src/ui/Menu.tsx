@@ -14,7 +14,7 @@ import { MoreHorizontal } from "lucide-react";
 import { isImeEvent } from "../lib/ime";
 import { filterMenu } from "../lib/menuSearch";
 import { usePlatform } from "../platform";
-import { AdaptiveSheet } from "../shell/AdaptiveSheet";
+import { AdaptiveSheet } from "./AdaptiveSheet";
 import { Icon } from "./Marks";
 import { useFloatingMenu } from "./useFloatingMenu";
 import styles from "./Menu.module.css";

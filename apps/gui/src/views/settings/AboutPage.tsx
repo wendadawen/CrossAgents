@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { UpdateMirrorConfig, UpdateMirrorMode } from "../../bridge";
+import type { UpdateMirrorConfig, UpdateMirrorMode } from "../../lib/updateMirror";
 import { useConnectionStatus } from "../../hubEvents";
 import { useHubInfo } from "../../state/hub";
 import { buildTag } from "../../lib/build";

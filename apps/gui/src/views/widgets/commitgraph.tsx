@@ -8,7 +8,7 @@ import type { GraphRef } from "@bindings/GraphRef";
 import { api } from "../../api";
 import { ErrorBox } from "../../ui";
 import { when as ago, full as time } from "../../lib/time";
-import { ChangeStat, DiffView } from "./diffview";
+import { ChangeStat, DiffView } from "../../ui/DiffView";
 import { openFile } from "../../lib/fileViewer";
 import { useHubData } from "../../state/hub";
 import type { Event as HubEvent } from "@bindings/Event";

@@ -1,79 +1,9 @@
-:global(.account) { background: var(--surface); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); box-shadow: var(--shadow-raised); }
-:global(.account-head) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-:global(.account-head .provider) { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text); }
-:global(.account-head .provider + .account-name) { font-weight: 400; color: var(--text-2); }
-:global(.account-name) { font-weight: 600; }
-
-:global(.quota) { display: flex; flex-direction: column; gap: 12px; }
-:global(.quota-title) { font-size: 12px; color: var(--muted); }
-:global(.quota-row) { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(120px, 2fr) 150px; gap: 16px; align-items: center; }
-:global(.quota-label) { font-size: 13.5px; }
 :global(.quota-sub) { font-size: 12px; color: var(--muted); margin-top: 1px; }
 :global(.quota-bar) { height: 6px; border-radius: 3px; background: var(--surface-sunk); overflow: hidden; }
 :global(.quota-bar span) { display: block; height: 100%; border-radius: 3px; background: var(--text-2); transition: width 0.3s; }
 :global(.quota-bar.warn span) { background: var(--warn); }
 :global(.quota-bar.danger span) { background: var(--danger); }
-:global(.quota-value) { font-size: 12.5px; color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-:global(.quota-row.plain .quota-value) { grid-column: 2 / -1; }
-:global(.table.compact th), :global(.table.compact td) { padding: 6px 10px; font-size: 12.5px; }
-:global(.models) { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted); }
-:global(.choice) { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-:global(.choice label) { display: flex; gap: 6px; align-items: center; }
-@container app (max-width: 719px) {
-  :global(.quota-row) { grid-template-columns: minmax(0, 1fr) auto; }
-  :global(.quota-row .quota-bar) { grid-column: 1 / -1; grid-row: 2; }
-}
-
-/* Sidebar footer: compact quota pill + vendor-grouped popover. */
-:global(.foot-quota-wrap) { position: static; display: inline-flex; align-items: center; }
-:global(.foot-quota-pill) {
-  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 7px;
-  border-radius: 999px; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums;
-  color: var(--text-2); background: color-mix(in srgb, var(--text) 4%, transparent);
-  border: 1px solid var(--border); text-decoration: none;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-}
-:global(.foot-quota-pill:hover) { background: var(--surface-sunk); border-color: var(--border-strong); color: var(--text); text-decoration: none; }
-:global(.foot-quota-pill .dot) { width: 6px; height: 6px; flex-shrink: 0; }
-:global(.foot-quota-pill.danger) { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); color: var(--danger-text); }
-:global(.foot-quota-count) { line-height: 1; }
-
-:global(.quota-peek) { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: var(--z-menu); background: var(--glass-bg-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-overlay), var(--glass-specular); padding: var(--space-2); display: none; flex-direction: column; gap: var(--space-2); box-sizing: border-box; }
-:global(.quota-peek::after) { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px; }
-:global(.foot-quota-wrap:hover .quota-peek), :global(.foot-quota-wrap:focus-within .quota-peek) { display: flex; }
-:global(.quota-peek-head) {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  font-size: 11.5px; font-weight: 600; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 7px;
-}
-:global(.quota-peek-head-right) { display: inline-flex; align-items: center; gap: 7px; }
-:global(.quota-peek-summary) { font-size: 10.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-:global(.quota-peek-manage) { font-size: 11px; font-weight: 500; color: var(--accent-text); text-decoration: none; }
-:global(.quota-peek-manage:hover) { text-decoration: underline; }
-:global(.quota-peek-groups) { display: flex; flex-direction: column; gap: 9px; max-height: 300px; overflow-y: auto; }
-:global(.quota-peek-group) { display: flex; flex-direction: column; gap: 4px; }
-:global(.quota-peek-vendor) {
-  display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
-  color: var(--text-2); padding: 0 2px;
-}
-:global(.quota-peek-vendor-name) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:global(.quota-peek-vendor-count) { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
-:global(.quota-peek-vendor-count.ok) { color: var(--ok); }
-:global(.quota-peek-vendor-count.warn) { color: var(--warn-text); }
-:global(.quota-peek-vendor-count.danger) { color: var(--danger-text); }
-:global(.quota-peek-list) { display: flex; flex-direction: column; gap: 4px; }
-:global(.quota-peek-item) { display: flex; flex-direction: column; gap: 2px; padding: 2px 3px; border-radius: 5px; }
-:global(.quota-peek-item.is-down) { opacity: 0.56; }
-:global(.quota-peek-row) { display: flex; align-items: center; gap: 6px; font-size: 11.5px; min-width: 0; }
-:global(.quota-peek-row .dot) { width: 6px; height: 6px; flex-shrink: 0; }
-:global(.quota-peek-name) { flex: 1; min-width: 0; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:global(.quota-peek-val) { flex-shrink: 0; font-variant-numeric: tabular-nums; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
-:global(.quota-peek-val.warn) { color: var(--warn-text); font-weight: 500; }
-:global(.quota-peek-val.danger) { color: var(--danger-text); font-weight: 600; }
-:global(.quota-peek-sub) { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-left: 12px; min-width: 0; }
-:global(.quota-peek-agents) { font-family: var(--font-mono); font-size: 10px; color: var(--accent-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:global(.quota-peek-reset) { flex-shrink: 0; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 :global(.peer-reply) { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
-
 
 /* Quota health: green while there is room, amber from 75%, red from 90%. The track is a light
    step of the same colour, and a label with a glyph says it in words. */
@@ -83,18 +13,10 @@
 :global(.quota-bar.ok span) { background: var(--ok); }
 :global(.quota-bar.warn) { background: color-mix(in srgb, var(--warn) 18%, transparent); }
 :global(.quota-bar.danger) { background: color-mix(in srgb, var(--danger) 18%, transparent); }
-:global(.quota-value) { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
 :global(.health) { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 500; border-radius: 999px; padding: 0 8px; line-height: 20px; }
 :global(.health.ok) { background: var(--ok-bg); color: var(--ok-text); }
 :global(.health.warn) { background: var(--warn-bg); color: var(--warn-text); }
 :global(.health.danger) { background: var(--danger-bg); color: var(--danger-text); }
-
-/* Categorical series colours (dataviz reference palette, validated for both modes). Assigned in
-   this order to entities that keep their slot (accounts in list order), never cycled. */
-:root {
-  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
-  --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
-}
 
 /* Subscription overview */
 :global(.quota-section) { container-type: inline-size; display: grid; gap: 14px; }
@@ -144,6 +66,6 @@
 :global(.account-alert.danger) { background: var(--danger-bg); color: var(--danger-text); }
 :global(.account-alert.warn) { background: var(--warn-bg); color: var(--warn-text); }
 :global(.account-alert-title) { font-weight: 600; }
-:global(.account-alert-text), :global(.account-alert-hint) { overflow-wrap: anywhere; }
+:global(.account-alert-text) { overflow-wrap: anywhere; }
 :global(.account-alert-actions) { display: flex; justify-content: flex-end; margin-top: 2px; }
 

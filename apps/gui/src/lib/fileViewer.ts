@@ -21,8 +21,8 @@ export function showFile(target: OpenFile) {
   changed();
 }
 
-export function openFile(target: OpenFile) {
-  const show = () => showFile(target);
+export function openFile(target: OpenFile, fallback?: () => void) {
+  const show = fallback ?? (() => showFile(target));
   if (customOpener) customOpener(target, show);
   else show();
 }

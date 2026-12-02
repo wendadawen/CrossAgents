@@ -1,7 +1,8 @@
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { Icon } from "../../ui";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
-import { DEFAULT_EFFORT_LABEL, vendorLabel } from "../../lib/models";
+import { vendorLabel } from "../../lib/models";
+import { DEFAULT_EFFORT_LABEL } from "../../lib/modelSelection";
 import { t } from "../../lib/i18n";
 import { cursorModeLabel, cursorVariantsOrdered, reasoningChoices, reasoningText, usesVariantReasoning } from "../../lib/reasoning";
 

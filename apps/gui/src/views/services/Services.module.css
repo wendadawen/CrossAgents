@@ -249,10 +249,6 @@
   background: var(--color-accent-soft); color: var(--color-accent); font-weight: var(--weight-strong);
   border-color: var(--accent);
 }
-:global(.service-tab-dot) { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
-:global(.service-tab-dot.ok) { background: var(--ok); }
-:global(.service-tab-dot.warn) { background: var(--warn); }
-:global(.service-tab-dot.off) { background: var(--muted); opacity: 0.55; }
 
 :global(.error-banner-row) {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
@@ -304,17 +300,4 @@
 :global(.model-account-pill:hover) { background: var(--hover); color: var(--text); }
 :global(.model-account-pill.active) {
   background: var(--accent-bg); color: var(--accent-text); border-color: var(--accent); font-weight: 600;
-}
-
-
-@container app (max-width: 719px) {
-  :global(.ca-pg-in .ca-svc-row) { display: flex; align-items: center; gap: var(--sp-3); min-height: 56px; padding: 0; }
-  :global(.ca-pg-in .ca-svc-name) { display: contents; }
-  :global(.ca-pg-in .ca-svc-open) { flex: none; padding: 0; font-size: var(--fs-body); font-weight: var(--fw-medium); }
-  :global(.ca-pg-in .ca-svc-cell) { flex-direction: row; align-items: center; }
-  :global(.ca-pg-in .ca-svc-cell::before) { content: none; }
-  :global(.ca-pg-in .ca-svc-cell[data-label="账号"]) { order: 2; flex: 1 1 0; min-width: 0; justify-content: flex-end; color: var(--ink-3); font-size: var(--fs-ui); }
-  :global(.ca-pg-in .ca-svc-cell[data-label="状态"]) { order: 3; flex: none; font-size: var(--fs-ui); }
-  :global(.ca-pg-in .ca-svc-more) { display: none; }
-  :global(.ca-pg-in .ca-svc-chev) { order: 4; flex: none; }
 }

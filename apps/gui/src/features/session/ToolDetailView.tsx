@@ -1,14 +1,16 @@
 import { useContext, useEffect, useMemo, useState } from "react";
-import { DiffView } from "../../views/widgets/diffview";
+import { DiffView } from "../../ui/DiffView";
 import { writeClipboard } from "../../lib/clipboard";
 import { parseDiff, tailLines, type DiffFile } from "../../lib/diff";
 import { toolChanges, toolError, toolFailed } from "../../lib/toolcall";
 import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
-import { duration } from "../../lib/workGroups";
-import { AgentImageContext, loadAgentImage, type ImageLoad } from "../../views/widgets/Prose";
+import { duration } from "../../lib/workLive";
+import { AgentImageContext, useProseRuntime, type ImageLoad } from "../../ui/Prose";
 import { ToolImages } from "../../views/widgets/toolimages";
 import { useLazyToolDetail } from "./sessionContext";
 import type { ToolCall } from "./types";
+
+export const formatStepDuration = (ms: number) => (ms < 1000 ? `${ms}ms` : duration(ms));
 
 const OPEN_LINES = 400;
 const took = (ms: number) => (ms < 1000 ? `${ms}ms` : duration(ms));
@@ -16,6 +18,7 @@ const took = (ms: number) => (ms < 1000 ? `${ms}ms` : duration(ms));
 /** Lazy-loaded detail view for a tool step (supports `slim=true` transcript loading). */
 export function ToolDetailView({ step, changes }: { step: ToolCall; changes: DiffFile[] }) {
   const agent = useContext(AgentImageContext);
+  const { loadImage } = useProseRuntime();
   const useDetail = useLazyToolDetail();
   const lazy = useDetail(agent, step, true);
   const resolvedStep = lazy.step;
@@ -27,18 +30,18 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
   const paths = useMemo(() => extractToolImagePaths(d?.arguments ?? ""), [d?.arguments]);
   const [loaded, setLoaded] = useState<Record<string, ImageLoad>>({});
   useEffect(() => {
-    if (!agent) return;
+    if (!agent || !loadImage) return;
     let active = true;
     setLoaded({});
     for (const path of paths) {
-      void loadAgentImage(agent, path).then((value) => {
+      void loadImage(agent, path).then((value) => {
         if (active) setLoaded((old) => ({ ...old, [path]: value }));
       });
     }
     return () => {
       active = false;
     };
-  }, [agent, paths]);
+  }, [agent, loadImage, paths]);
 
   if (lazy.loading) {
     return (

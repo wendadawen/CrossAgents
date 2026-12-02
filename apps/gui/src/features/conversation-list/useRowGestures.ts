@@ -82,6 +82,13 @@ export function createClickSuppressor(
   return { arm, consume, clear, isSuppressed: () => suppressed };
 }
 
+export function sameTarget(a: DropTarget | null, b: DropTarget | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind || a.groupKey !== b.groupKey) return false;
+  if (a.kind === "row" && b.kind === "row") return a.key === b.key && a.after === b.after;
+  return true;
+}
+
 export function targetAt(x: number, y: number): DropTarget | null {
   const hit = document.elementFromPoint(x, y);
   const rowEl = hit?.closest<HTMLElement>("[data-row-key]");
@@ -144,7 +151,7 @@ export function useRowGestures(opts: RowGestureOptions) {
       else if (e.clientY > box.bottom - EDGE) scroller.scrollTop += 12;
     }
     const over = targetAt(e.clientX, e.clientY);
-    setDrag((d) => (d ? { ...d, over } : d));
+    setDrag((d) => (!d || sameTarget(d.over, over) ? d : { ...d, over }));
   };
 
   const up = (e: PointerEvent) => {

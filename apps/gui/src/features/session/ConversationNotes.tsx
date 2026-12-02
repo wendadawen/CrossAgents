@@ -3,7 +3,6 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import { useWorkGroupMembers } from "../../state/agents";
 import { errorHint } from "../../lib/errors";
-import { DEFAULT_EFFORT_LABEL, effortLabel, prettyModel } from "../../lib/models";
 import { runHash } from "../../lib/routes";
 import { segmentAnchor, type SegmentMark } from "../../lib/segments";
 import { runState } from "../../lib/taskState";
@@ -15,6 +14,7 @@ import { Icon } from "../../ui";
 import type { Execution, RoundMark } from "./types";
 import styles from "./Session.module.css";
 
+export { SwitchNote } from "./SwitchNote";
 export type { RoundMark };
 
 /** Empty conversation welcome banner before the first turn. */
@@ -185,22 +185,6 @@ export function TimelineNoticeRow({
         )}
       </div>
       <span className="switch-at">{clock(notice.at)}</span>
-    </div>
-  );
-}
-
-/** "模型 Haiku → Sonnet · 推理 Default → Low": only what changed. */
-export function SwitchNote({ change }: { change: Extract<TimelineEntry, { kind: "model_switch" }> }) {
-  const model = (m: string | null) => (m ? prettyModel(m) : "默认模型");
-  const effort = (e: string | null) => (e ? effortLabel(e) : DEFAULT_EFFORT_LABEL);
-  const parts: string[] = [];
-  if (change.model !== change.from_model) parts.push(`模型 ${model(change.from_model)} → ${model(change.model)}`);
-  if (change.effort !== change.from_effort) parts.push(`推理 ${effort(change.from_effort)} → ${effort(change.effort)}`);
-  return (
-    <div className="switch-note" title={`${time(change.at)} · 下一条消息会告诉 agent 这次切换`}>
-      <Icon name="brain" size={13} />
-      <span>{parts.join("，")}</span>
-      <span className="switch-at">{clock(change.at)}</span>
     </div>
   );
 }

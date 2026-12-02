@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { Icon, VendorMark } from "../../ui";
 import { ChipMenu } from "../../ui/Menu";
-import { effortLevels, speedKept, speedsOf } from "../../lib/models";
+import { effortLevels, speedKept, speedsOf } from "../../lib/modelSelection";
 import { type Member, nextMember, teamConcurrencyTip, teamLine } from "../../lib/team";
 import { sameChoice, useModelChoices } from "./modelChoices";
 import { ReasoningPicks } from "./reasoningPicks";

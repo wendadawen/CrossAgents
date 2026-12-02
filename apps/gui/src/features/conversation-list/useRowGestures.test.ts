@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createClickSuppressor, endOfPress } from "./useRowGestures.ts";
+import { createClickSuppressor, endOfPress, sameTarget } from "./useRowGestures.ts";
+
+test("sameTarget compares drop targets structurally", () => {
+  assert.equal(sameTarget(null, null), true);
+  assert.equal(sameTarget(null, { kind: "group", groupKey: "g1" }), false);
+  assert.equal(sameTarget({ kind: "group", groupKey: "g1" }, { kind: "group", groupKey: "g1" }), true);
+  assert.equal(sameTarget({ kind: "group", groupKey: "g1" }, { kind: "group", groupKey: "g2" }), false);
+  assert.equal(
+    sameTarget({ kind: "row", groupKey: "g1", key: "a1", after: false }, { kind: "row", groupKey: "g1", key: "a1", after: false }),
+    true,
+  );
+  assert.equal(
+    sameTarget({ kind: "row", groupKey: "g1", key: "a1", after: false }, { kind: "row", groupKey: "g1", key: "a1", after: true }),
+    false,
+  );
+});
 
 test("a lifted drag drops and swallows the click", () => {
   assert.deepEqual(endOfPress({ dragging: true, armed: true }, "up"), { drop: true, swallowClick: true });

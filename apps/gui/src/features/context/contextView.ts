@@ -2,7 +2,7 @@
 // the window is known, the plain token count when only the usage is (a model whose CLI and
 // vendor never report its window), nothing when there is no usage at all.
 
-import { contextLevel, tokenCount } from "../../lib/conversation.ts";
+import { contextLevel, tokenCount } from "../../lib/conversationMeta.ts";
 
 export type ContextMeter =
   | { kind: "ring"; pct: number; high: boolean; text: string; title: string; aria: string }

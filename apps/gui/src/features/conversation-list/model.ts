@@ -77,7 +77,7 @@ export type ConversationListView = {
   empty: "empty" | "no-match" | null;
 };
 
-export type SavedOrder = { rows: readonly string[]; groups: readonly string[] };
+type SavedOrder = { rows: readonly string[]; groups: readonly string[] };
 
 export type ConversationListInput = {
   agents: readonly Agent[];
@@ -117,7 +117,7 @@ function isConversation(agent: Agent, byId: ReadonlyMap<string, Agent>): boolean
 
 export { applyOrder, moveTo } from "./modelOrder.ts";
 
-export const DOT_WORD: Record<Exclude<ConversationDot, "none">, string> = { wait: "等你", failed: "失败", busy: "在做" };
+const DOT_WORD: Record<Exclude<ConversationDot, "none">, string> = { wait: "等你", failed: "失败", busy: "在做" };
 
 /** 一行的点：等你 > 失败 > 在做；正看着的那一行不再提醒等你。 */
 export function dotFor(state: { waiting: boolean; failed: boolean; busy: boolean; current: boolean }): ConversationDot {

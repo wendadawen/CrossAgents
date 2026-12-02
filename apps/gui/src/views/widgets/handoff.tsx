@@ -9,7 +9,7 @@ import type { HandoffKind } from "@bindings/HandoffKind";
 import type { HandoffOutcome } from "@bindings/HandoffOutcome";
 import { Avatar } from "../../ui/Avatar";
 import { List } from "../../ui";
-import { Prose } from "./Prose";
+import { Prose } from "../../ui/Prose";
 import { displayName } from "../../lib/text";
 import { full as time } from "../../lib/time";
 import { clock } from "../../lib/time";

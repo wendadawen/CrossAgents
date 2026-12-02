@@ -1,7 +1,7 @@
 // Direct controller around Tauri's native child webview (`window.crossagents.nativeBrowser`),
 // handling bounds syncing, navigation history, and SPA load probing.
 
-import type { NativeBrowser } from "../../bridge";
+import type { NativeBrowser } from "../../browserBridge";
 import {
   canGoBack,
   canGoForward,
@@ -10,7 +10,7 @@ import {
   stepHistory,
   type NavAction,
   type NavHistory,
-} from "./model.ts";
+} from "./historyModel.ts";
 
 /** Neutral thin scrollbar injected once after the webview finishes its first load. */
 const PAGE_SCROLLBAR = `

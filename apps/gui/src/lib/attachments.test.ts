@@ -4,17 +4,15 @@ import type { AttachmentSupport } from "@bindings/AttachmentSupport";
 import {
   MAX_FILE_BYTES,
   MAX_FILES,
-  IMAGE_MAX_SIDE,
   acceptFor,
   bytes,
   kindOf,
   mediaKindOfPath,
   mimeOf,
   refusal,
-  shrinkPlan,
-  shrunkName,
   supportNote,
 } from "./attachments.ts";
+import { IMAGE_MAX_SIDE, shrinkPlan, shrunkName } from "./imageShrink.ts";
 
 const ALL: AttachmentSupport = { image: true, pdf: true, text: true };
 const NO_PDF: AttachmentSupport = { image: true, pdf: false, text: true };

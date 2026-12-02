@@ -133,7 +133,7 @@
 }
 :global(.media-modal-sheet) {
   width: min(980px, 94vw);
-  height: min(86vh, 860px);
+  height: min(86dvh, 860px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;

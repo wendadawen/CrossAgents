@@ -2,19 +2,22 @@
 
 import { useEffect, useState } from "react";
 import { errorText, scopePath, type FileScope } from "../../api";
-import type { BookmarkEntry, ChromeBridgeStatus } from "../../bridge";
+import type { BookmarkEntry, ChromeBridgeStatus } from "../../browserBridge";
 import { getBrowserBridge, isHashOnlyChange } from "../../lib/browserControl";
 import type { DockId } from "../../lib/docks";
+import { registerFileOpener } from "../../lib/fileViewer";
 import { rememberWeb } from "../../state/paneStore";
-import { browserUrl, type NavAction } from "./model";
+import type { NavAction } from "./historyModel";
+import { browserUrl, isHtmlPath } from "./model";
 import {
+  browserAvailable,
   mockBrowser,
-  openBrowserTab,
   publishPages,
   settlePage,
   type Page,
   type Waiter,
 } from "./store";
+import { openBrowserTab } from "./tabs";
 
 const LOAD_TIMEOUT_MS = 20_000;
 const ATTACH_TIMEOUT_MS = 10_000;
@@ -27,6 +30,14 @@ export async function openBrowserFile(scope: FileScope, path: string, dock?: Doc
   const url = await browser.scopedFileUrl(scopePath(scope), path);
   openBrowserTab({ url, dock, title: path.split(/[\\/]/).pop() });
 }
+
+registerFileOpener((target, show) => {
+  if (isHtmlPath(target.path) && browserAvailable()) {
+    void openBrowserFile(target.scope, target.path).catch(show);
+    return;
+  }
+  show();
+});
 
 export function navigatePage(page: Page, text: string) {
   const url = browserUrl(text);

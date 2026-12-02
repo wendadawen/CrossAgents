@@ -1,13 +1,21 @@
 // Renders a one-time `ca1-...` pairing code as a scannable QR code data URL (`img-src data:` is
 // allowed by CSP in index.html), so mobile clients can scan and pair with one tap.
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import "./PairingQr.module.css";
 
 export function PairingQr({ code, size = 168 }: { code: string; size?: number }) {
   const [dataUrl, setDataUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
+  const placeholderRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const el = placeholderRef.current;
+    if (!el) return;
+    el.style.width = `${size}px`;
+    el.style.height = `${size}px`;
+  }, [size, dataUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,7 +52,7 @@ export function PairingQr({ code, size = 168 }: { code: string; size?: number })
           alt="CrossAgents 配对二维码"
         />
       ) : (
-        <div className="pairing-qr-placeholder" style={{ width: size, height: size }}>
+        <div ref={placeholderRef} className="pairing-qr-placeholder">
           生成二维码…
         </div>
       )}

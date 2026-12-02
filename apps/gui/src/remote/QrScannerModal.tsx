@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
 import { X } from "lucide-react";
 import { useBackHandler } from "../lib/useBackHandler";
+import { useEscapeKey } from "../lib/useEscapeKey";
 import "./PairingGate.module.css";
 
 export function QrScannerModal({
@@ -17,6 +18,7 @@ export function QrScannerModal({
   const [error, setError] = useState<string>();
 
   useBackHandler(true, onClose);
+  useEscapeKey(true, onClose);
 
   useEffect(() => {
     let active = true;

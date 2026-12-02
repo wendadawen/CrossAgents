@@ -1,12 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect } from "react";
 import { X } from "lucide-react";
-import type { PairStep, RemotePairingRecord } from "../../bridge";
+import type { RemotePairingRecord } from "../../bridge";
 import { refusalHint } from "../../lib/errors";
-import { CODE_STEPS, codeFailure, codeStepIndex, countdown, previewCode, type CodeFailure } from "../../lib/link";
 import { useBackHandler } from "../../lib/useBackHandler";
+import { usePairingCode } from "../../lib/usePairingCode";
 import { usePlatform } from "../../platform";
-import { closeAddHostModal, useAddHostModalOpen } from "./hostStore";
+import { PairingCodeForm } from "../../ui/PairingCodeForm";
 import styles from "./AddHostModal.module.css";
+import { closeAddHostModal, useAddHostModalOpen } from "./hostStore";
 
 const LazyPairingGate = lazy(() =>
   import("../../remote/PairingGate").then((m) => ({ default: m.PairingGate })),
@@ -17,25 +18,33 @@ export type AddHostModalProps = {
   onPairRecord?: (record: RemotePairingRecord) => void | Promise<void>;
 };
 
+const NOOP_UNSUB = () => () => {};
+
 /** In-app modal for pairing an additional host on desktop or mobile without leaving the workspace. */
 export function AddHostModal({ onPairRecord }: AddHostModalProps) {
   const open = useAddHostModalOpen();
   const { input, can } = usePlatform();
   const touch = input === "touch";
+  const conn = window.crossagents?.connection;
 
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [step, setStep] = useState<PairStep>();
-  const [failure, setFailure] = useState<{ error: string; next: CodeFailure }>();
-  const [now, setNow] = useState(() => new Date());
+  const state = usePairingCode({
+    active: open,
+    onPairCode: async (code) => {
+      if (!conn) return;
+      await conn.pairCode(code);
+    },
+    onSubscribePairStep: conn ? conn.onPairStep : NOOP_UNSUB,
+    onSuccess: closeAddHostModal,
+    formatError: (raw) => refusalHint(raw) ?? raw,
+  });
+
+  const { busy, reset } = state;
 
   const close = useCallback(() => {
     if (busy) return;
-    setCode("");
-    setFailure(undefined);
-    setStep(undefined);
+    reset();
     closeAddHostModal();
-  }, [busy]);
+  }, [busy, reset]);
 
   useBackHandler(open && !busy, close);
 
@@ -51,12 +60,6 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [open, busy, close]);
 
-  useEffect(() => {
-    if (!open || !code.trim()) return;
-    const timer = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(timer);
-  }, [open, code]);
-
   if (!open) return null;
 
   if (can.pairing && onPairRecord) {
@@ -70,34 +73,6 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
         </div>
       </div>
     );
-  }
-
-  const conn = window.crossagents?.connection;
-  const preview = previewCode(code, now);
-  const stepIdx = codeStepIndex(step);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!conn || !preview?.ok || busy) return;
-    setBusy(true);
-    setFailure(undefined);
-    setStep(undefined);
-    const off = conn.onPairStep(setStep);
-    try {
-      await conn.pairCode(code.trim());
-      setCode("");
-      setStep(undefined);
-      setFailure(undefined);
-      closeAddHostModal();
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : String(err);
-      const error = refusalHint(raw) ?? raw;
-      setFailure({ error, next: codeFailure(error) });
-    } finally {
-      off();
-      setStep(undefined);
-      setBusy(false);
-    }
   }
 
   return (
@@ -121,81 +96,7 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
         {!conn ? (
           <p className={styles.noticeText}>请使用桌面端或移动端 App 配对主机。</p>
         ) : (
-          <form className={styles.form} onSubmit={onSubmit}>
-            <label className={styles.field}>
-              <span className={styles.label}>配对码</span>
-              <textarea
-                className={styles.codeInput}
-                value={code}
-                onChange={(e) => {
-                  setCode(e.target.value);
-                  setFailure(undefined);
-                }}
-                placeholder="ca1-…"
-                rows={3}
-                spellCheck={false}
-                autoComplete="off"
-                autoFocus={!touch}
-                disabled={busy}
-              />
-            </label>
-
-            {preview && (
-              <div
-                className={`${styles.preview} ${preview.ok ? styles.previewOk : styles.previewBad}`}
-                role="status"
-              >
-                {preview.ok
-                  ? `${preview.host} · ${countdown(preview.expires, now)} 后过期 · ${
-                      preview.relay ? "中继可用" : "仅局域网"
-                    }`
-                  : preview.error}
-              </div>
-            )}
-
-            {busy && (
-              <div className={styles.steps} role="status">
-                <div className={styles.stepLead}>
-                  {stepIdx >= 0
-                    ? `第 ${stepIdx + 1}/${CODE_STEPS.length} 步：${CODE_STEPS[stepIdx].label}`
-                    : "正在连接…"}
-                </div>
-                <ol className={styles.stepList}>
-                  {CODE_STEPS.map((s, i) => (
-                    <li
-                      key={s.key}
-                      className={
-                        i < stepIdx ? styles.stepDone : i === stepIdx ? styles.stepNow : styles.stepIdle
-                      }
-                    >
-                      {s.label}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )}
-
-            {failure && (
-              <div className={styles.errorBox} role="alert">
-                <div className={styles.errorTitle}>{failure.next.title}</div>
-                <div className={styles.errorMsg}>{failure.error}</div>
-                <div className={styles.errorHint}>{failure.next.next}</div>
-              </div>
-            )}
-
-            <div className={styles.actions}>
-              <button type="button" className={styles.cancelBtn} onClick={close} disabled={busy}>
-                取消
-              </button>
-              <button
-                type="submit"
-                className={styles.submitBtn}
-                disabled={busy || !preview?.ok}
-              >
-                {busy ? "连接中…" : "连接"}
-              </button>
-            </div>
-          </form>
+          <PairingCodeForm state={state} variant="modal" autoFocus={!touch} onCancel={close} modalClasses={styles} />
         )}
       </div>
     </div>

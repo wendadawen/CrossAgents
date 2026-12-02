@@ -7,7 +7,7 @@ import type { AttachmentSupport } from "@bindings/AttachmentSupport";
 /** The same limits as the hub (crates/api-types: MAX_ATTACHMENTS …). */
 export const MAX_FILES = 8;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
-export const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
 
 const BY_EXTENSION: Record<string, string> = {
   png: "image/png",
@@ -170,42 +170,11 @@ export function mediaKindOfPath(path: string): Kind | undefined {
 }
 
 /** Whether the hub takes files of this type. */
-export function mimeAllowed(mime: string): boolean {
+function mimeAllowed(mime: string): boolean {
   return kindOf(mime) !== undefined;
 }
 
 export const isImage = (mime: string) => kindOf(mime) === "image";
-export const isAudio = (mime: string) => kindOf(mime) === "audio";
-export const isVideo = (mime: string) => kindOf(mime) === "video";
-export const isPdf = (mime: string) => kindOf(mime) === "pdf";
-export const isText = (mime: string) => kindOf(mime) === "text";
-
-/**
- * Model APIs refuse an image over 5 MB (base64 a third larger) or with a side over 8000 px, and
- * scale anything past ~2000 px down anyway. A picture past either bound is re-encoded smaller
- * before it is sent, rather than refused.
- */
-export const IMAGE_SEND_BYTES = 3.5 * 1024 * 1024;
-export const IMAGE_MAX_SIDE = 2560;
-
-/**
- * Whether an image of this type, size and pixel dimensions should be shrunk before sending, and
- * to what dimensions. GIFs are left alone (re-encoding drops the animation).
- */
-export function shrinkPlan(mime: string, size: number, width: number, height: number): { width: number; height: number } | undefined {
-  if (!/^image\/(png|jpeg|webp)$/.test(mime)) return undefined;
-  const side = Math.max(width, height);
-  if (size <= IMAGE_SEND_BYTES && side <= IMAGE_MAX_SIDE) return undefined;
-  const scale = Math.min(1, IMAGE_MAX_SIDE / side);
-  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
-}
-
-/** The name a shrunk picture goes by: its own, with the extension of the type it became. */
-export function shrunkName(name: string, mime: string): string {
-  const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
-  const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
-  return `${stem || "图片"}.${ext}`;
-}
 
 function allows(support: AttachmentSupport, kind: Kind): boolean {
   if (kind === "image") return support.image;

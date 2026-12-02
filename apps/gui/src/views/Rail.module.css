@@ -6,71 +6,24 @@
 :global(.pane.with-rail .resume-pop) { position: relative; left: calc(var(--rail-width, 300px) / -2); max-width: min(820px, calc(100% - var(--rail-width, 300px) - 32px)); }
 :global(.rail) { position: absolute; top: 0; right: 0; bottom: 0; width: var(--rail-width, 300px); overflow: auto; display: flex; flex-direction: column; gap: 0; z-index: 2; background: var(--color-canvas); border-left: 1px solid var(--glass-border); }
 :global(.pane > .topbar ~ .rail) { top: var(--hdr-h); max-height: none; }
-:global(.rail-card) { background: transparent; border: 0; border-bottom: 1px solid var(--glass-border); border-radius: 0; padding: var(--space-2) var(--space-3) var(--space-3); box-shadow: none; }
-:global(.rail-card:last-child) { border-bottom: 0; }
-:global(.rail-head) { display: flex; align-items: center; gap: 4px; width: 100%; border: none; background: none; padding: 3px 4px 5px; font-size: 12px; font-weight: 600; color: var(--text-2); }
-:global(.rail-head:hover:not(:disabled)) { background: none; color: var(--text); }
-:global(.rail-body) { display: flex; flex-direction: column; gap: 1px; }
-:global(.rail-line) { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 4px; border: none; border-radius: 6px; background: none; font-size: 12.5px; color: var(--text); text-align: left; text-decoration: none; }
-:global(.rail-line > .icon), :global(.rail-line > svg) { color: var(--text-2); flex-shrink: 0; }
-:global(.rail-line.link:hover:not(:disabled)) { background: var(--hover); color: var(--text); }
 :global(.rail-main) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :global(.rail-dim) { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
-:global(.rail-line .add), :global(.rail-line .del) { font-size: 12px; font-variant-numeric: tabular-nums; }
-:global(.rail-empty) { margin: 0; padding: 2px 4px 4px; font-size: 12px; color: var(--muted); }
 :global(.rail-context) { display: flex; align-items: baseline; gap: 8px; padding: 0 4px 6px; font-size: 12.5px; }
-:global(.rail-bar) { display: flex; height: 6px; margin: 0 4px; border-radius: 3px; overflow: hidden; }
-:global(.rail-bar span) { display: block; height: 100%; border-radius: 3px; }
-:global(.rail-bar.warn span) { background: var(--warn); }
-:global(.rail-bar.danger span) { background: var(--danger); }
-:global(.ctx-bar) { background: var(--surface-sunk); gap: 1px; }
-:global(.ctx-bar span) { border-radius: 0; min-width: 2px; }
-:global(.ctx-messages) { background: var(--accent); }
-:global(.ctx-system_tools) { background: var(--claude); }
-:global(.ctx-mcp_tools) { background: #2fa68c; }
-:global(.ctx-system_prompt) { background: #8b7cf6; }
-:global(.ctx-skills) { background: var(--warn); }
-:global(.ctx-other) { background: var(--muted); }
-:global(.ctx-buffer) { background: repeating-linear-gradient(135deg, var(--border-strong) 0 3px, transparent 3px 6px); }
-:global(.ctx-parts dt) { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:global(.ctx-parts .deferred) { opacity: 0.6; }
-:global(.ctx-dot) { display: inline-block; width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
-:global(.ctx-dot.ctx-other) { background: var(--muted); }
-:global(.ctx-share) { display: inline-block; min-width: 42px; text-align: right; margin-left: 8px; color: var(--muted); }
-:global(.rail-rows) { display: grid; gap: 2px; margin: 8px 0 0; padding: 0 4px; font-size: 12px; }
-:global(.rail-rows div) { display: flex; justify-content: space-between; gap: 8px; }
-:global(.rail-rows dt) { color: var(--muted); }
-:global(.rail-rows dd) { margin: 0; font-variant-numeric: tabular-nums; color: var(--text-2); }
-
 
 /* ---- A run's rail (views/Run.tsx): the run's structure beside its conversation -------------- */
-/* Wider than the info rail: task rows carry a handoff chain, and the plan carries specs. The
-   conversation steps aside by just that much. */
 :global(.rail.rail-run) { width: var(--rail-width, 300px); }
 :global(.pane.with-rail.run-side .convo), :global(.pane.with-rail.run-side .dock) { padding-right: var(--rail-width, 300px); }
 :global(.pane.with-rail.run-side .turn-map) { right: calc(var(--rail-width, 300px) + 12px); }
 /* Panels inside a panel: no second border, no second title. */
 :global(.rail .board) { border: none; border-radius: 0; background: none; }
-:global(.rail .board-group) { margin-bottom: 10px; }
-:global(.rail .board-group:last-child) { margin-bottom: 0; }
-:global(.rail .plan-card) { border: none; }
 :global(.rail .plan-task) { padding: 6px 2px; }
 :global(.rail .plan-task .head) { gap: 6px; }
 :global(.rail .plan-title) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-:global(.rail-facts) { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-:global(.rail-facts .rail-line) { align-items: flex-start; }
-:global(.rail-facts .rail-line .rail-main) { overflow-wrap: anywhere; }
-:global(.rail .trace-head) { padding: 6px 2px; }
-:global(.rail .trace-body) { padding: 6px 0 2px; }
-:global(.rail .participants .part-task) { margin: 6px 0 10px; }
-:global(.rail .participants .part-row) { font-size: 12.5px; }
-:global(.rail-head-title) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-:global(.rail-head-aside) { flex-shrink: 0; max-width: 60%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* A run's header keeps its title when it gets crowded; the chips around it give way. */
 :global(.topbar .title) { min-width: 0; }
 
 /* No room beside the conversation: the same panels over it, from the header's button. */
-:global(.rail-scrim) { position: absolute; inset: 0; z-index: var(--z-panel); background: rgba(0, 0, 0, 0.28); }
+:global(.rail-scrim) { position: absolute; inset: 0; z-index: var(--z-panel); background: var(--color-rail-scrim); }
 :global(.pane .rail.rail-drawer) {
   position: absolute; top: var(--hdr-h); right: 0; bottom: 0; left: auto; width: min(360px, 94%);
   max-height: none; padding: var(--space-2) var(--space-3) var(--space-4); overflow: auto;
@@ -78,55 +31,4 @@
   border-left: 1px solid var(--glass-border); box-shadow: var(--shadow-overlay); z-index: calc(var(--z-panel) + 1);
 }
 :global(.rail-drawer-head) { display: flex; align-items: center; gap: 8px; padding: 0 2px 4px; font-size: 12px; color: var(--text-2); }
-
-
-/* Lead phase model switching card in Run rail. */
-:global(.phase-models) {
-  margin-top: 8px;
-  font-size: 12.5px;
-}
-:global(.phase-models > summary) {
-  cursor: pointer;
-  user-select: none;
-  padding: 2px 0;
-}
-:global(.phase-models-hint) {
-  margin: 6px 0 8px;
-  line-height: 1.45;
-}
-:global(.phase-models-grid) {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-:global(.phase-models-row) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--text);
-}
-:global(.phase-models-row > span) {
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-:global(.phase-models-row > select) {
-  flex: 1;
-  width: auto;
-  min-width: 0;
-  max-width: 210px;
-  padding: 4px 26px 4px 8px;
-  font-size: 12px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background-color: var(--surface);
-  color: var(--text);
-}
-:global(.phase-models-actions) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
 

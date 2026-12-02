@@ -7,6 +7,7 @@ import { Download, Eye, FileAudio, FileText, FileVideo, Film, File as FileIcon, 
 import { CopyButton } from "../../ui/CopyControls";
 import "./MediaCard.module.css";
 import { bytes, type Kind } from "../../lib/attachments";
+import { useEscapeKey } from "../../lib/useEscapeKey";
 import {
   attachmentCacheKey,
   getCachedMedia,
@@ -59,6 +60,8 @@ export function MediaCard({
   const [error, setError] = useState<string | undefined>();
   const [pdfOpen, setPdfOpen] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
+
+  useEscapeKey(pdfOpen && !!loaded, () => setPdfOpen(false));
 
   const displayName = loaded?.name || fileNameOf(source.kind === "agentMedia" ? source.path : label);
   const titleText = label && label !== displayName ? label : displayName;

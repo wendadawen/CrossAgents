@@ -1,7 +1,8 @@
 // Drag bars between the list column, the main area and the panel (wide layout only): the width goes
 // to --sidebar-width / --panel-width on the frame and is remembered per browser; a double click
 // puts it back.
-import { useCallback, useEffect, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { startWindowPointerDrag } from "../lib/pointerDrag";
 
 export type Column = "sidebar" | "panel";
 
@@ -32,6 +33,9 @@ export function clampWidth(col: Column, v: number, appWidth: number): number {
 
 export function useColumnResize(frame: RefObject<HTMLElement | null>, enabled: boolean) {
   const [widths, setWidths] = useState<Record<Column, number | null>>(() => ({ sidebar: read("sidebar"), panel: read("panel") }));
+  const stopDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => stopDragRef.current?.(), []);
 
   // Written to the frame, so the CSS defaults stay in tokens.css when nothing is stored.
   useEffect(() => {
@@ -53,19 +57,26 @@ export function useColumnResize(frame: RefObject<HTMLElement | null>, enabled: b
     const el = frame.current;
     if (!el || e.button !== 0) return;
     e.preventDefault();
+    stopDragRef.current?.();
     const box = el.getBoundingClientRect();
-    document.body.classList.add("col-resizing");
-    const move = (ev: PointerEvent) => {
-      const raw = col === "sidebar" ? ev.clientX - box.left : box.right - ev.clientX;
-      set(col, clampWidth(col, raw, box.width));
-    };
-    const up = () => {
-      document.body.classList.remove("col-resizing");
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    let latest: number | null = null;
+    stopDragRef.current = startWindowPointerDrag(
+      (ev) => {
+        const raw = col === "sidebar" ? ev.clientX - box.left : box.right - ev.clientX;
+        latest = clampWidth(col, raw, box.width);
+        el.style.setProperty(VARS[col], `${latest}px`);
+      },
+      (cancelled) => {
+        stopDragRef.current = null;
+        if (cancelled) {
+          const prev = enabled ? widths[col] : null;
+          if (prev === null) el.style.removeProperty(VARS[col]);
+          else el.style.setProperty(VARS[col], `${prev}px`);
+          return;
+        }
+        if (latest !== null) set(col, latest);
+      },
+    );
   };
   const onDoubleClick = (col: Column) => () => set(col, null);
   return { widths, defaults: DEFAULTS, onPointerDown, onDoubleClick };

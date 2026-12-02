@@ -15,7 +15,7 @@ import { displayName } from "../../lib/text";
 import { contextMeter, hasContextUsage, NO_WINDOW_NOTE } from "../../features/context/contextView";
 import { useBackHandler } from "../../lib/useBackHandler";
 import { usePlatform } from "../../platform";
-import { AdaptiveSheet } from "../../shell/AdaptiveSheet";
+import { AdaptiveSheet } from "../../ui/AdaptiveSheet";
 import { getVisualViewportBox, placeFloating, type Placement } from "../../ui/floating";
 
 /** Why 压缩上下文 cannot start now, in the words on screen; undefined when it can. */

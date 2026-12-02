@@ -1,13 +1,14 @@
 // Props-only browser navigation bar, address input, external open action, and Chrome bridge popover.
 
 import { useEffect, useRef, useState } from "react";
-import type { ChromeBridgeStatus } from "../../bridge";
+import type { ChromeBridgeStatus } from "../../browserBridge";
 import { Icon } from "../../ui/Marks";
 import { writeClipboard } from "../../lib/clipboard";
 import { Button } from "../../ui/Button";
 import { Dot } from "../../ui/Dot";
 import styles from "./Browser.module.css";
-import { addressBarValue, hostLabel, isExternalHttpUrl, type NavAction } from "./model";
+import type { NavAction } from "./historyModel";
+import { addressBarValue, hostLabel, isExternalHttpUrl } from "./model";
 
 export type BrowserToolbarProps = {
   url: string;

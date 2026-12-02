@@ -89,7 +89,6 @@
 
 /* Connection form & host guide steps (migrated from styles.css, tokenized). */
 :global(.conn-form) { padding: var(--space-3) var(--space-4) var(--space-4); }
-:global(.conn-row) { display: flex; flex-wrap: wrap; gap: calc(var(--space-2) + var(--space-1) * 0.5); }
 :global(.conn-steps) { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); color: var(--color-text-secondary); }
 :global(.conn-steps ol) { display: flex; flex-wrap: wrap; gap: calc(var(--space-1) * 0.5) var(--space-3); margin: 0; padding: 0; list-style: none; }
 :global(.conn-steps li::before) { content: "○ "; color: var(--color-text-tertiary); }
@@ -99,13 +98,6 @@
 :global(.conn-steps li.now::before) { content: "→ "; color: var(--color-accent); }
 :global(.settings-section > .notice) { margin: 0; }
 
-:global(.guide-goals) { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-2); }
-:global(.guide-goals button) { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); padding: var(--space-2) var(--space-3); text-align: left; border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-raised); }
-:global(.guide-goals button:hover) { border-color: var(--color-line-strong); }
-:global(.guide-goals button.active) { border-color: var(--color-accent); background: var(--color-accent-soft); }
-:global(.guide-goal-title) { font-weight: var(--weight-medium); color: var(--color-text); display: inline-flex; align-items: center; gap: calc(var(--space-1) * 1.5); }
-:global(.guide-goals button.active .guide-goal-title) { color: var(--color-accent); }
-:global(.guide-goal-hint) { font-size: var(--text-xs); color: var(--color-text-secondary); }
 :global(.guide-steps) { counter-reset: guide; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 :global(.host-steps) { padding: var(--space-3) var(--space-4) var(--space-4); }
 :global(.guide-steps > li) { counter-increment: guide; position: relative; padding-left: var(--space-6); display: flex; flex-direction: column; gap: calc(var(--space-1) * 1.5); min-width: 0; }
@@ -122,7 +114,6 @@
 :global(.host-steps .guide-actions) { justify-content: flex-end; flex-wrap: nowrap; gap: var(--space-2); }
 :global(.host-steps .guide-actions button) { height: 30px; min-width: 88px; padding: 0 var(--space-3); font-size: var(--text-sm); white-space: nowrap; }
 @container app (max-width: 719px) {
-  :global(.guide-goals) { grid-template-columns: minmax(0, 1fr); }
   :global(.host-steps .guide-line) { grid-template-columns: minmax(0, 1fr); }
   :global(.host-steps .guide-actions) { justify-content: flex-start; }
 }

@@ -1,6 +1,6 @@
 import type { ModelSpeed } from "@bindings/ModelSpeed";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import { DEFAULT_EFFORT_LABEL, effortLabel, effortLevels, speedLabel, speedsOf } from "./models.ts";
+import { DEFAULT_EFFORT_LABEL, effortLabel, effortLevels, speedLabel, speedsOf } from "./modelSelection.ts";
 
 /** Vendors whose CLI encodes reasoning modes/effort directly in offered model IDs. */
 export function usesVariantReasoning(plugin: string | undefined): boolean {

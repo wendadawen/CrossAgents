@@ -1,29 +1,18 @@
-// A work group: the conversation with its Leader, plus one column for
-// 「执行进度」. The header is the Leader's own (SessionView's Header: the Leader's name and
-// model, its context ring, 置顶, ⋯), with the group's name as its title (click to rename), the
-// round's state word only while it is 在做 / 等你 / 失败, and in ⋯ 看改动, 终端恢复, 终止团队任务
-// beside the Leader's 中断 / 停止 (the Leader's name under the title opens its session page).
-// 设置 lives in the side; delete is only the `/delete` route. Beside the conversation sits the
-// selected round's side (RunSide.tsx); a phone gets the progress under the title, in the header,
-// and it opens the same side.
+// A work group: the conversation with its Leader, plus one column for 「执行进度」.
 
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
-import { api, errorText } from "../api";
-import { useAgents } from "../state/agents";
-import { useHubData } from "../state/hub";
-import { waitingInRun } from "../state/notices";
-import { openTool } from "../state/panes";
-import { FileScopeProvider } from "./widgets/Prose";
-import { useQuestions } from "./widgets/questions";
-import { DeleteRunDialog } from "./widgets/deleteRun";
-import { replaceNavigate } from "../state/router";
-import { NarrowBackButton } from "../shell/BackButton";
-import { ErrorBox } from "../ui";
-import { WORK_RENAMED_TOAST, WorkTitleEditor } from "../lib/WorkTitleEditor";
-import { pinKey } from "../lib/pins";
-import { Ending, useRun } from "./Run";
 import { ProgressStrip, RoundPicker, RunNeeds, RunSide, SessionView, headWord, type HeaderMenuItem, type RoundMark } from "../features/session";
+import { pinKey } from "../lib/pins";
+import { WorkTitleEditor } from "../lib/WorkTitleEditor";
+import { NarrowBackButton } from "../shell/BackButton";
+import { openTool } from "../state/panes";
+import { replaceNavigate } from "../state/router";
+import { ErrorBox } from "../ui";
+import { Ending } from "./Run";
+import { useWorkPageData } from "./useWorkPageData";
+import { DeleteRunDialog } from "./widgets/deleteRun";
+import { FileScopeProvider } from "../ui/Prose";
 import "./Work.module.css";
 
 /** How a round reads in the conversation's separators. */
@@ -32,13 +21,23 @@ function marksOf(runs: Run[]): RoundMark[] {
 }
 
 export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { workId: string; roundId?: string; selectedTask?: string; confirmDelete?: boolean }) {
-  const detail = useHubData(
-    () => api.getWork(workId),
-    [workId],
-    (e) => e.type.startsWith("run.") || e.type.startsWith("work."),
-  );
-  const agents = useAgents();
-  const questions = useQuestions();
+  const {
+    detail,
+    agents,
+    rounds,
+    selected,
+    runDetail,
+    currentRun,
+    tasks,
+    asks,
+    allEnded,
+    deleted,
+    roundNo,
+    reloadAll,
+    renameWork,
+  } = useWorkPageData({ workId, roundId });
+  const marks = useMemo(() => marksOf(rounds), [rounds]);
+
   const [renaming, setRenaming] = useState(false);
   // `#/work/<id>/<round>/delete` opens the confirmation for the round (a link the person can be sent).
   const [deleting, setDeleting] = useState(false);
@@ -51,10 +50,6 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
     const timer = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(timer);
   }, [toast]);
-  const rounds = useMemo(() => (detail.data?.runs ?? []).slice().sort((a, b) => a.created_at.localeCompare(b.created_at)), [detail.data]);
-  const marks = useMemo(() => marksOf(rounds), [rounds]);
-  const selected = rounds.find((r) => r.id === roundId) ?? rounds[rounds.length - 1];
-  const runDetail = useRun(selected?.id ?? "");
 
   // Picking a round (or arriving with one in the route) brings its separator into view. Without
   // one in the route the conversation opens at its end, as a conversation does.
@@ -82,20 +77,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
       </>
     );
   }
-  const { work, history } = detail.data;
-  const deleted = history
-    .filter((h) => h.deleted)
-    .map((h) => ({ id: h.run_id, title: h.title, at: h.ended_at ?? h.created_at }))
-    .sort((a, b) => b.at.localeCompare(a.at));
-  const currentRun = runDetail.data?.run ?? selected;
-  const tasks = runDetail.data?.tasks ?? [];
-  // Only what needs a hand counts as 等你; a notice (a run_finish summary) does not.
-  const asks = currentRun ? waitingInRun(questions.data?.items ?? [], currentRun) : [];
-  const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
-  const reloadAll = () => {
-    detail.reload();
-    runDetail.reload();
-  };
+  const { work } = detail.data;
 
   const menu: HeaderMenuItem[] = [
     ...(currentRun && !currentRun.in_place ? [{ key: "graph", label: "看改动", sub: "在右侧查看当前分支与提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
@@ -109,13 +91,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
       onCancel={() => setRenaming(false)}
       onSave={(next) => {
         setRenaming(false);
-        api.renameWork(work.id, next).then(
-          () => {
-            detail.reload();
-            setToast(WORK_RENAMED_TOAST);
-          },
-          (err) => setToast(errorText(err)),
-        );
+        renameWork(work.id, next, setToast);
       }}
     />
   ) : (
@@ -143,8 +119,6 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
     </div>
   ) : null;
 
-  // The round's number is its place in the group (marksOf): the line names it.
-  const roundNo = currentRun ? rounds.findIndex((r) => r.id === currentRun.id) + 1 : 0;
   // Only the closing line (the Leader wrapping up) stands under the conversation; a finished round
   // shows nothing there (one that awaits a merge is in 「等你」 on the list).
   const bottom =

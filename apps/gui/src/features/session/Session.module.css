@@ -499,12 +499,6 @@
   color: var(--color-text-secondary);
 }
 
-.moreMenu > button :global(.more-icon-gap) {
-  display: inline-block;
-  width: var(--icon-sm);
-  flex-shrink: 0;
-}
-
 .moreMenu > button:hover:not(:disabled),
 .moreMenu > button:focus-visible {
   background: var(--color-hover);
@@ -520,20 +514,6 @@
   color: var(--color-danger);
 }
 
-.moreMenu :global(.more-text) {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.moreMenu :global(.more-text) small {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  white-space: normal;
-}
-
 .moreMenu kbd {
   font: inherit;
   font-size: var(--text-xs);
@@ -541,12 +521,6 @@
   border: 1px solid var(--color-line);
   border-radius: var(--radius-sm);
   color: var(--color-text-tertiary);
-}
-
-.moreMenu :global(.more-sep) {
-  height: 1px;
-  margin: var(--space-1) var(--space-2);
-  background: var(--glass-border);
 }
 
 :global(.live-turn) :global(.working-row) {
