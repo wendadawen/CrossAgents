@@ -2,9 +2,8 @@
 
 mod env;
 mod net_probe;
+mod proxy_url;
 mod spawn;
-#[cfg(test)]
-mod tests;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -72,3 +71,6 @@ impl StderrTail {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
