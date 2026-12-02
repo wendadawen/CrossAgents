@@ -1,41 +1,23 @@
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use crossagents_core::{CoreError, Device, DeviceLevel, DeviceOs};
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
 
-use crate::{SqliteStore, storage};
+use crate::{SqliteStore, enum_from, storage, time_from};
 
 fn device_row(row: SqliteRow) -> Result<Device, CoreError> {
-    let parse = |key: &str| -> Result<DateTime<Utc>, CoreError> {
-        let value: String = row.try_get(key).map_err(storage)?;
-        Ok(DateTime::parse_from_rfc3339(&value)
-            .map_err(storage)?
-            .with_timezone(&Utc))
-    };
-    let optional = |key: &str| -> Result<Option<DateTime<Utc>>, CoreError> {
-        let value: Option<String> = row.try_get(key).map_err(storage)?;
-        value
-            .map(|v| {
-                DateTime::parse_from_rfc3339(&v)
-                    .map(|t| t.with_timezone(&Utc))
-                    .map_err(storage)
-            })
-            .transpose()
-    };
+    let text = |key: &str| row.try_get::<String, _>(key).map_err(storage);
+    let optional = |key: &str| row.try_get::<Option<String>, _>(key).map_err(storage);
     Ok(Device {
-        id: row.try_get("id").map_err(storage)?,
-        name: row.try_get("name").map_err(storage)?,
-        level: serde_json::from_value(serde_json::Value::String(
-            row.try_get("level").map_err(storage)?,
-        ))
-        .map_err(storage)?,
-        created_at: parse("created_at")?,
-        last_seen_at: optional("last_seen_at")?,
-        revoked_at: optional("revoked_at")?,
-        os: row
-            .try_get::<Option<String>, _>("os")
-            .map_err(storage)?
-            .and_then(|v| DeviceOs::parse_reported(&v)),
+        id: text("id")?,
+        name: text("name")?,
+        level: enum_from(&text("level")?)?,
+        created_at: time_from(&text("created_at")?)?,
+        last_seen_at: optional("last_seen_at")?
+            .as_deref()
+            .map(time_from)
+            .transpose()?,
+        os: optional("os")?.and_then(|v| DeviceOs::parse_reported(&v)),
     })
 }
 
@@ -54,6 +36,13 @@ fn map_device_db_err(err: sqlx::Error, id: &str, name: &str) -> CoreError {
     }
 }
 
+fn device_not_found(id: &str) -> CoreError {
+    CoreError::NotFound {
+        kind: "device",
+        id: id.into(),
+    }
+}
+
 impl SqliteStore {
     pub(super) async fn insert_device_impl(
         &self,
@@ -61,7 +50,7 @@ impl SqliteStore {
         hash: &str,
     ) -> Result<(), CoreError> {
         sqlx::query(
-            "INSERT INTO devices (id,name,kind,level,token_hash,created_at,os) VALUES (?,?,'client',?,?,?,?)",
+            "INSERT INTO devices (id,name,level,token_hash,created_at,os) VALUES (?,?,?,?,?,?)",
         )
         .bind(&d.id)
         .bind(&d.name)
@@ -89,7 +78,7 @@ impl SqliteStore {
         &self,
         hash: &str,
     ) -> Result<Option<Device>, CoreError> {
-        sqlx::query("SELECT * FROM devices WHERE token_hash = ? AND revoked_at IS NULL")
+        sqlx::query("SELECT * FROM devices WHERE token_hash = ?")
             .bind(hash)
             .fetch_optional(&self.pool)
             .await
@@ -98,33 +87,22 @@ impl SqliteStore {
             .transpose()
     }
 
-    pub(super) async fn revoke_device_impl(&self, id: &str) -> Result<(Device, bool), CoreError> {
-        let row = sqlx::query("DELETE FROM devices WHERE id = ? RETURNING *")
+    pub(super) async fn revoke_device_impl(&self, id: &str) -> Result<Device, CoreError> {
+        sqlx::query("DELETE FROM devices WHERE id = ? RETURNING *")
             .bind(id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(storage)?;
-        match row {
-            Some(row) => {
-                let mut device = device_row(row)?;
-                let newly_revoked = device.revoked_at.is_none();
-                if newly_revoked {
-                    device.revoked_at = Some(Utc::now());
-                }
-                Ok((device, newly_revoked))
-            }
-            None => Err(CoreError::NotFound {
-                kind: "device",
-                id: id.into(),
-            }),
-        }
+            .map_err(storage)?
+            .map(device_row)
+            .transpose()?
+            .ok_or_else(|| device_not_found(id))
     }
 
     pub(super) async fn touch_device_impl(&self, id: &str) -> Result<(), CoreError> {
         let now = Utc::now();
         sqlx::query(
             "UPDATE devices SET last_seen_at = ?
-             WHERE id = ? AND revoked_at IS NULL
+             WHERE id = ?
                AND (last_seen_at IS NULL OR julianday(last_seen_at) <= julianday(?))",
         )
         .bind(now.to_rfc3339())
@@ -142,7 +120,7 @@ impl SqliteStore {
         os: DeviceOs,
     ) -> Result<(), CoreError> {
         sqlx::query(
-            "UPDATE devices SET os = ? WHERE id = ? AND revoked_at IS NULL AND (os IS NULL OR os <> ?)",
+            "UPDATE devices SET os = ? WHERE id = ? AND (os IS NULL OR os <> ?)",
         )
         .bind(os.word())
         .bind(id)
@@ -159,28 +137,16 @@ impl SqliteStore {
         level: DeviceLevel,
     ) -> Result<Device, CoreError> {
         let row = sqlx::query(
-            "UPDATE devices SET level = ? WHERE id = ? AND revoked_at IS NULL RETURNING *",
+            "UPDATE devices SET level = ? WHERE id = ? RETURNING *",
         )
         .bind(level.word())
         .bind(id)
         .fetch_optional(&self.pool)
         .await
         .map_err(storage)?;
-        if let Some(row) = row {
-            return device_row(row);
-        }
-        let existing = sqlx::query("SELECT * FROM devices WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
-        if existing.is_some() {
-            return Err(CoreError::Conflict(format!("device {id} is revoked")));
-        }
-        Err(CoreError::NotFound {
-            kind: "device",
-            id: id.into(),
-        })
+        row.map(device_row)
+            .transpose()?
+            .ok_or_else(|| device_not_found(id))
     }
 
     pub(super) async fn rename_device_impl(
@@ -189,27 +155,15 @@ impl SqliteStore {
         name: &str,
     ) -> Result<Device, CoreError> {
         let row = sqlx::query(
-            "UPDATE devices SET name = ? WHERE id = ? AND revoked_at IS NULL RETURNING *",
+            "UPDATE devices SET name = ? WHERE id = ? RETURNING *",
         )
         .bind(name)
         .bind(id)
         .fetch_optional(&self.pool)
         .await
         .map_err(|e| map_device_db_err(e, id, name))?;
-        if let Some(row) = row {
-            return device_row(row);
-        }
-        let existing = sqlx::query("SELECT * FROM devices WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
-        if existing.is_some() {
-            return Err(CoreError::Conflict(format!("device {id} is revoked")));
-        }
-        Err(CoreError::NotFound {
-            kind: "device",
-            id: id.into(),
-        })
+        row.map(device_row)
+            .transpose()?
+            .ok_or_else(|| device_not_found(id))
     }
 }

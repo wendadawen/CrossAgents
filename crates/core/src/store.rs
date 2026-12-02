@@ -331,8 +331,8 @@ pub trait Store: Send + Sync {
         let _ = hash;
         Err(CoreError::Unsupported("devices".into()))
     }
-    /// Returns the device and whether this call newly revoked it.
-    async fn revoke_device(&self, id: &str) -> Result<(crate::Device, bool), CoreError> {
+    /// Deletes the device (its token stops working at once) and returns it.
+    async fn revoke_device(&self, id: &str) -> Result<crate::Device, CoreError> {
         let _ = id;
         Err(CoreError::Unsupported("devices".into()))
     }

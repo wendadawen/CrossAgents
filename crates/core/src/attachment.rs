@@ -243,14 +243,6 @@ impl Attachment {
         self.kind() == Some(AttachmentKind::Pdf)
     }
 
-    pub fn is_audio(&self) -> bool {
-        self.kind() == Some(AttachmentKind::Audio)
-    }
-
-    pub fn is_video(&self) -> bool {
-        self.kind() == Some(AttachmentKind::Video)
-    }
-
     /// Text a driver can put in the prompt as it is.
     pub fn is_text(&self) -> bool {
         self.kind() == Some(AttachmentKind::Text)

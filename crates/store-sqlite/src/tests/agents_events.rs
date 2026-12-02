@@ -10,20 +10,6 @@ use super::agent;
 use crate::{SqliteStore, time_from};
 
 #[tokio::test]
-async fn agent_legacy_columns_are_ignored_on_read() {
-    let store = SqliteStore::open_in_memory().await.unwrap();
-    let local = agent("local");
-    store.insert_agent(&local).await.unwrap();
-    sqlx::query("UPDATE agents SET role = 'planner', profile = '{\"avatar\":\"A\"}', node = 'old-node' WHERE id = ?")
-        .bind(local.id.to_string())
-        .execute(store.pool())
-        .await
-        .unwrap();
-    let back = store.get_agent(local.id).await.unwrap();
-    assert_eq!(back, local);
-}
-
-#[tokio::test]
 async fn agent_crud() {
     let store = SqliteStore::open_in_memory().await.unwrap();
     let alice = agent("alice");
@@ -720,4 +706,124 @@ async fn incremental_search_sync_preserves_active_turn_across_queued_input_and_c
         .unwrap();
     assert_eq!(post_hits.len(), 1);
     assert_eq!(post_hits[0].message_id, None);
+}
+
+fn text_input(id: AgentId, message_id: MessageId, text: &str) -> EventKind {
+    EventKind::AgentInput {
+        id,
+        message_id,
+        text: text.into(),
+        queued: false,
+        queued_reason: None,
+        from: Some(MessageSource::Human),
+        reply_to: None,
+        thread: None,
+        reply_excerpt: None,
+        attachments: Vec::new(),
+        notices: Vec::new(),
+    }
+}
+
+fn text_output(id: AgentId, text: &str) -> EventKind {
+    EventKind::AgentOutput {
+        id,
+        stream: OutputStream::Text,
+        text: text.into(),
+    }
+}
+
+fn turn_completed(id: AgentId, message_id: MessageId) -> EventKind {
+    EventKind::AgentTurnCompleted {
+        id,
+        message_id,
+        stop_reason: StopReason::EndTurn,
+    }
+}
+
+async fn search_one(store: &super::SqliteStore, query: &str) -> Vec<crossagents_core::SessionSearchHit> {
+    store
+        .search_sessions(&SessionSearchQuery {
+            query: query.into(),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_turn_completed_inside_one_sync_batch_ends_the_active_turn() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let a = agent("zeta");
+    store.insert_agent(&a).await.unwrap();
+    let m1 = MessageId::new();
+    for kind in [
+        text_input(a.id, m1, "batch_prompt_text"),
+        EventKind::AgentTurnStarted { id: a.id, message_id: m1 },
+        text_output(a.id, "batch_answer_before_done"),
+        turn_completed(a.id, m1),
+        text_output(a.id, "batch_answer_after_done"),
+    ] {
+        store.append_event(kind).await.unwrap();
+    }
+
+    // One sync sees all five events.
+    let before = search_one(&store, "batch_answer_before_done").await;
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].message_id, Some(m1));
+    let after = search_one(&store, "batch_answer_after_done").await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].message_id, None, "the turn was over by then");
+}
+
+#[tokio::test]
+async fn an_input_before_the_last_completion_is_not_an_active_turn_after_a_resync() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let a = agent("eta");
+    store.insert_agent(&a).await.unwrap();
+    let m1 = MessageId::new();
+    // An input that never gets a `turn_started` (the fallback case), then its completion.
+    store.append_event(text_input(a.id, m1, "fallback_prompt_text")).await.unwrap();
+    assert_eq!(search_one(&store, "fallback_prompt_text").await.len(), 1);
+    store.append_event(turn_completed(a.id, m1)).await.unwrap();
+    assert!(search_one(&store, "fallback_prompt_text").await.len() == 1);
+
+    // This sync starts from a stored cursor past the completion.
+    store.append_event(text_output(a.id, "fallback_late_output")).await.unwrap();
+    let late = search_one(&store, "fallback_late_output").await;
+    assert_eq!(late.len(), 1);
+    assert_eq!(late[0].message_id, None);
+}
+
+#[tokio::test]
+async fn clearing_a_topic_removes_its_search_document() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let a = agent("theta");
+    store.insert_agent(&a).await.unwrap();
+    let with_topic = Agent { topic: Some("quarterly roadmap".into()), ..a.clone() };
+    let without_topic = Agent { topic: None, ..a.clone() };
+
+    store.append_event(EventKind::AgentUpdated { agent: with_topic.clone() }).await.unwrap();
+    let found = search_one(&store, "roadmap").await;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].role, "topic");
+
+    store.append_event(EventKind::AgentUpdated { agent: without_topic.clone() }).await.unwrap();
+    assert!(search_one(&store, "roadmap").await.is_empty(), "the cleared topic must not be found");
+    let fts_rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_search_fts WHERE id = ?")
+            .bind(format!("topic:{}", a.id))
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(fts_rows, 0);
+
+    // Set, cleared and set again within one sync: the last word wins.
+    let renamed = Agent { topic: Some("hiring plan".into()), ..a.clone() };
+    for agent in [with_topic, without_topic, renamed] {
+        store.append_event(EventKind::AgentUpdated { agent }).await.unwrap();
+    }
+    assert_eq!(search_one(&store, "hiring").await.len(), 1);
+    assert!(search_one(&store, "roadmap").await.is_empty());
 }

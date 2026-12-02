@@ -34,11 +34,6 @@ base_branch: string,
  */
 branch: string, 
 /**
- * The directory is not under version control: tasks run one at a time in it directly,
- * with no branches, worktrees, diffs or merges (and nothing to roll back to).
- */
-in_place: boolean, 
-/**
  * Where the lead works, whether the workspace is versioned, who owns it and whether it
  * is kept afterwards.
  */

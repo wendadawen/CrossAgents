@@ -205,9 +205,16 @@ pub fn cleanup(locks_dir: &Path, older_than: Duration) -> Result<Cleanup, ExecEr
             if !matches!(lock.try_lock(Access::Exclusive), Ok(true)) {
                 continue;
             }
+            let records = locks_dir.join(format!("{hash}.holders"));
+            // A record whose command still runs is how a newcomer finds (and ends) the tree
+            // of an executor that died: deleting it would let that tree run on unseen.
+            if names_running_process(&records) {
+                lock.unlock();
+                continue;
+            }
             // Both while the exclusive lock is held: nobody can have taken the lock and
             // written a record in between, so the records this removes are all orphans.
-            let _ = std::fs::remove_dir_all(locks_dir.join(format!("{hash}.holders")));
+            let _ = std::fs::remove_dir_all(&records);
             // Unlink while the lock is held: whoever takes the lock next gets a new file.
             if std::fs::remove_file(&path).is_ok() {
                 done.locks += 1;
@@ -219,6 +226,14 @@ pub fn cleanup(locks_dir: &Path, older_than: Duration) -> Result<Cleanup, ExecEr
         }
     }
     Ok(done)
+}
+
+/// Whether a record in `dir` names a command process that is still running. A record
+/// without a PID has no command yet and names nothing.
+fn names_running_process(dir: &Path) -> bool {
+    read_records(dir)
+        .iter()
+        .any(|holder| holder.root_pid.is_some() && holder.alive())
 }
 
 /// Removes the records in `dir` that belong to processes which are gone.

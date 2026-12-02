@@ -127,3 +127,55 @@ async fn put_human_item_persists_status_column_and_round_trips() {
     assert_eq!(store.list_human_items(true).await.unwrap(), vec![open]);
     assert_eq!(store.list_human_items(false).await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn release_stranded_notices_clears_unparseable_carriers_and_keeps_live_ones() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let agent = AgentId::new();
+    let at = time_from("2026-01-01T00:00:00Z").unwrap();
+    for topic in ["live", "dead", "garbage"] {
+        store
+            .upsert_pending_notice(&PendingNotice {
+                agent,
+                topic: topic.into(),
+                line: format!("{topic} line"),
+                class: NoticeClass::Batch,
+                first_at: at,
+                updated_at: at,
+                carried_by: None,
+                wake_tries: 0,
+            })
+            .await
+            .unwrap();
+    }
+    let (live, dead) = (MessageId::new(), MessageId::new());
+    for (topic, carrier) in [
+        ("live", live.to_string()),
+        ("dead", dead.to_string()),
+        ("garbage", "not-a-message-id".to_owned()),
+    ] {
+        sqlx::query("UPDATE pending_notices SET carried_by = ?1 WHERE agent = ?2 AND topic = ?3")
+            .bind(carrier)
+            .bind(agent.to_string())
+            .bind(topic)
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+
+    store.release_stranded_notices(&[live]).await.unwrap();
+
+    let carriers: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT topic, carried_by FROM pending_notices ORDER BY topic")
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        carriers,
+        vec![
+            ("dead".to_owned(), None),
+            ("garbage".to_owned(), None),
+            ("live".to_owned(), Some(live.to_string())),
+        ]
+    );
+}

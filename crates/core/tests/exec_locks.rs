@@ -672,6 +672,48 @@ async fn exec_cleanup_removes_idle_locks_and_dead_records() {
     );
 }
 
+#[tokio::test]
+async fn exec_cleanup_keeps_the_records_of_a_command_that_still_runs() {
+    let dir = temp();
+    let locks = dir.path().join("locks");
+    let build = resource(dir.path(), "build");
+    // An executor that died without ending its tree leaves a lock nobody holds and a record
+    // whose command (here: this test process) still runs.
+    drop(
+        acquire(
+            &locks,
+            &request(
+                "cargo test",
+                &[("build", build.as_path(), Access::Exclusive)],
+                Duration::from_secs(5),
+                millis(100),
+            ),
+            |_| {},
+        )
+        .await
+        .expect("take and release the lock"),
+    );
+    let mut orphan = record("orphan", &build, Some(std::process::id()));
+    orphan.root_created = None;
+    let orphan_path = holders_dir(&locks, &build).join("orphan.json");
+    std::fs::create_dir_all(holders_dir(&locks, &build)).expect("create the holders directory");
+    orphan.write(&orphan_path).expect("write the live record");
+
+    let done = cleanup(&locks, Duration::ZERO).expect("cleanup");
+    assert_eq!(done.locks, 0, "the lock of a running command stays");
+    assert!(lock_path(&locks, &build).exists());
+    assert!(orphan_path.exists(), "so does its record");
+
+    // Once that process is gone the whole set goes.
+    record("orphan", &build, Some(4))
+        .write(&orphan_path)
+        .expect("rewrite the record as dead");
+    let done = cleanup(&locks, Duration::ZERO).expect("cleanup again");
+    assert_eq!(done.locks, 1);
+    assert!(!lock_path(&locks, &build).exists());
+    assert!(!holders_dir(&locks, &build).exists());
+}
+
 // --- §4.1: a deleted-and-recreated lock file is not a lock --------------------------------
 
 #[tokio::test]

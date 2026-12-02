@@ -10,7 +10,7 @@ impl EventKind {
             Self::DeviceCreated { .. } => "device.created",
             Self::DeviceRevoked { .. } => "device.revoked",
             Self::DeviceUpdated { .. } => "device.updated",
-            Self::NodeChanged { .. } => "node.changed",
+            Self::HubChanged { .. } => "hub.changed",
             Self::HubStarted { .. } => "hub.started",
             Self::HubStopping => "hub.stopping",
             Self::AgentCreated { .. } => "agent.created",
@@ -122,7 +122,7 @@ impl EventKind {
             Self::DeviceCreated { .. }
             | Self::DeviceRevoked { .. }
             | Self::DeviceUpdated { .. }
-            | Self::NodeChanged { .. }
+            | Self::HubChanged { .. }
             | Self::HubStarted { .. }
             | Self::HubStopping
             | Self::WorkCreated { .. }

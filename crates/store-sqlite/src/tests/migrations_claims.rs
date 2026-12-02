@@ -9,6 +9,56 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use super::agent;
 use crate::{MIGRATOR, SqliteStore, known_migration, time_from};
 
+/// A database file as 0.6.0 left it: only `0001_init` applied, and recorded as such.
+async fn pool_at_migration_one(path: &std::path::Path) -> sqlx::SqlitePool {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true);
+    let pool = SqlitePoolOptions::new()
+        .connect_with(options)
+        .await
+        .unwrap();
+    let init_sql = include_str!("../../migrations/0001_init.sql");
+    sqlx::raw_sql(init_sql).execute(&pool).await.unwrap();
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS _sqlx_migrations (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            success BOOLEAN NOT NULL,
+            checksum BLOB NOT NULL,
+            execution_time BIGINT NOT NULL
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let v1 = MIGRATOR
+        .migrations
+        .iter()
+        .find(|m| m.version == 1)
+        .expect("0001_init");
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES (?1, ?2, TRUE, ?3, 0)",
+    )
+    .bind(v1.version)
+    .bind(&*v1.description)
+    .bind(&*v1.checksum)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool
+}
+
+async fn columns_of(store: &SqliteStore, table: &str) -> Vec<String> {
+    sqlx::query_scalar("SELECT name FROM pragma_table_info(?1)")
+        .bind(table)
+        .fetch_all(store.pool())
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn revoke_device_hard_deletes_row_and_keeps_list_clean() {
     let store = SqliteStore::open_in_memory().await.unwrap();
@@ -19,17 +69,14 @@ async fn revoke_device_hard_deletes_row_and_keeps_list_clean() {
         level: DeviceLevel::Write,
         created_at: now,
         last_seen_at: None,
-        revoked_at: None,
         os: None,
     };
     store.insert_device(&device, "hash-1").await.unwrap();
     assert_eq!(store.list_devices().await.unwrap().len(), 1);
     assert!(store.device_by_hash("hash-1").await.unwrap().is_some());
 
-    let (revoked, newly_revoked) = store.revoke_device("dev-1").await.unwrap();
-    assert!(newly_revoked);
+    let revoked = store.revoke_device("dev-1").await.unwrap();
     assert_eq!(revoked.id, "dev-1");
-    assert!(revoked.revoked_at.is_some());
 
     assert!(store.list_devices().await.unwrap().is_empty());
     assert!(store.device_by_hash("hash-1").await.unwrap().is_none());
@@ -55,44 +102,7 @@ async fn migration_0002_backfills_agent_id_updated_at_and_cleans_revoked_devices
     let now = Utc::now().to_rfc3339();
 
     {
-        let options = SqliteConnectOptions::new()
-            .filename(&path)
-            .create_if_missing(true);
-        let pool = SqlitePoolOptions::new()
-            .connect_with(options)
-            .await
-            .unwrap();
-        let init_sql = include_str!("../../migrations/0001_init.sql");
-        sqlx::raw_sql(init_sql).execute(&pool).await.unwrap();
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS _sqlx_migrations (
-                version BIGINT PRIMARY KEY,
-                description TEXT NOT NULL,
-                installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                success BOOLEAN NOT NULL,
-                checksum BLOB NOT NULL,
-                execution_time BIGINT NOT NULL
-            )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let v1 = MIGRATOR
-            .migrations
-            .iter()
-            .find(|m| m.version == 1)
-            .expect("0001_init");
-        sqlx::query(
-            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
-             VALUES (?1, ?2, TRUE, ?3, 0)",
-        )
-        .bind(v1.version)
-        .bind(&*v1.description)
-        .bind(&*v1.checksum)
-        .execute(&pool)
-        .await
-        .unwrap();
-
+        let pool = pool_at_migration_one(&path).await;
         sqlx::query(
             "INSERT INTO agents (id, name, plugin, role, home, cwd, status, created_at)
              VALUES (?, ?, 'claude', 'worker', '/tmp', '/tmp', 'stopped', ?)",
@@ -177,6 +187,124 @@ async fn migration_0002_backfills_agent_id_updated_at_and_cleans_revoked_devices
         .collect();
     assert!(works_cols.iter().any(|c| c == "archived_at"));
     store.close().await;
+}
+
+#[tokio::test]
+async fn migration_0004_drops_legacy_columns_and_renames_the_hub_changed_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.db");
+    let now = Utc::now().to_rfc3339();
+    {
+        let pool = pool_at_migration_one(&path).await;
+        sqlx::query(
+            "INSERT INTO agents (id, name, plugin, role, profile, node, home, cwd, status, created_at)
+             VALUES (?, 'old', 'claude', 'worker', '{\"avatar\":\"A\"}', 'old-node', '/tmp', '/tmp', 'stopped', ?)",
+        )
+        .bind(AgentId::new().to_string())
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO devices (id, name, kind, level, token_hash, created_at)
+             VALUES ('d1', 'phone', 'client', 'write', 'h1', ?)",
+        )
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (kind, data) in [("node.changed", r#"{"id":"hub-1"}"#), ("hub.started", r#"{"version":"0"}"#)] {
+            sqlx::query("INSERT INTO events (id, ts, schema, type, data) VALUES (?, ?, 1, ?, ?)")
+                .bind(uuid::Uuid::now_v7().to_string())
+                .bind(&now)
+                .bind(kind)
+                .bind(data)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        pool.close().await;
+    }
+
+    let store = SqliteStore::open(&path).await.unwrap();
+    let kinds: Vec<String> = sqlx::query_scalar("SELECT type FROM events ORDER BY seq")
+        .fetch_all(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(kinds, ["hub.changed", "hub.started"]);
+    assert!(matches!(
+        store.events_since(0, 10).await.unwrap()[0].kind,
+        crossagents_core::EventKind::HubChanged { .. }
+    ));
+
+    let devices = columns_of(&store, "devices").await;
+    assert!(!devices.iter().any(|c| c == "revoked_at" || c == "kind"), "{devices:?}");
+    let agents = columns_of(&store, "agents").await;
+    assert!(
+        !agents.iter().any(|c| c == "role" || c == "profile" || c == "node"),
+        "{agents:?}"
+    );
+    let indexes: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM pragma_index_list('devices')",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap();
+    assert!(indexes.iter().any(|i| i == "devices_name_unique"), "{indexes:?}");
+    assert!(!indexes.iter().any(|i| i == "devices_active_name"), "{indexes:?}");
+
+    // Rows survive, and the new unique index still refuses a second device of that name.
+    let kept = store.list_devices().await.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].name, "phone");
+    let twin = Device { id: "d2".into(), ..kept[0].clone() };
+    assert!(matches!(
+        store.insert_device(&twin, "h2").await,
+        Err(CoreError::Conflict(_))
+    ));
+    assert_eq!(store.list_agents().await.unwrap().len(), 1);
+    store.close().await;
+}
+
+#[tokio::test]
+async fn sqlite_device_conflicts_and_timestamp_comparison() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let device = Device {
+        id: "dev-1".into(),
+        name: "conflict".into(),
+        level: DeviceLevel::Read,
+        created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
+        last_seen_at: None,
+        os: None,
+    };
+    store.insert_device(&device, "hash-1").await.unwrap();
+
+    let mut other = Device { id: "dev-2".into(), ..device.clone() };
+    let name_error = store.insert_device(&other, "hash-2").await.unwrap_err();
+    assert!(matches!(&name_error, CoreError::Conflict(m) if m.contains("name")), "{name_error:?}");
+    other.name = "another-name".into();
+    let hash_error = store.insert_device(&other, "hash-1").await.unwrap_err();
+    assert!(matches!(&hash_error, CoreError::Conflict(m) if m.contains("hash")), "{hash_error:?}");
+    let id_error = store
+        .insert_device(&Device { name: "third".into(), ..device.clone() }, "hash-3")
+        .await
+        .unwrap_err();
+    assert!(matches!(&id_error, CoreError::Conflict(m) if m.contains("id")), "{id_error:?}");
+
+    // Timestamps compare as instants, whatever their spelling: a stamp two minutes old (in
+    // whole seconds with a `Z`) is stale and is replaced, one inside the minute is kept.
+    let stale = (Utc::now() - chrono::Duration::minutes(2))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    sqlx::query("UPDATE devices SET last_seen_at = ? WHERE id = 'dev-1'")
+        .bind(&stale)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    store.touch_device("dev-1").await.unwrap();
+    let seen = store.list_devices().await.unwrap()[0].last_seen_at.unwrap();
+    assert!(seen > Utc::now() - chrono::Duration::seconds(30), "{seen}");
+    store.touch_device("dev-1").await.unwrap();
+    assert_eq!(store.list_devices().await.unwrap()[0].last_seen_at, Some(seen));
 }
 
 #[tokio::test]
@@ -267,7 +395,6 @@ async fn rename_device_conflict_returns_conflict() {
         level: DeviceLevel::Write,
         created_at: now,
         last_seen_at: None,
-        revoked_at: None,
         os: None,
     };
     let dev2 = Device {
@@ -276,7 +403,6 @@ async fn rename_device_conflict_returns_conflict() {
         level: DeviceLevel::Read,
         created_at: now,
         last_seen_at: None,
-        revoked_at: None,
         os: None,
     };
     store.insert_device(&dev1, "hash-1").await.unwrap();

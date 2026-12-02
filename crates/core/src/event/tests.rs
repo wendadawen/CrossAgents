@@ -49,7 +49,6 @@ fn sample_device() -> Device {
         level: DeviceLevel::Write,
         created_at: Utc::now(),
         last_seen_at: None,
-        revoked_at: None,
         os: None,
     }
 }
@@ -96,7 +95,6 @@ fn sample_run(run_id: RunId, agent_id: AgentId) -> Run {
         repo: PathBuf::from("/tmp/repo"),
         base_branch: "main".into(),
         branch: "crossagents/run".into(),
-        in_place: false,
         mode: RunMode::worktree(),
         note: None,
         plan: vec![],
@@ -120,7 +118,7 @@ fn variant_index(kind: &EventKind) -> usize {
         EventKind::DeviceCreated { .. } => 0,
         EventKind::DeviceRevoked { .. } => 1,
         EventKind::DeviceUpdated { .. } => 2,
-        EventKind::NodeChanged { .. } => 3,
+        EventKind::HubChanged { .. } => 3,
         EventKind::HubStarted { .. } => 4,
         EventKind::HubStopping => 5,
         EventKind::AgentCreated { .. } => 6,
@@ -237,7 +235,7 @@ fn all_event_kinds() -> Vec<EventKind> {
         EventKind::DeviceCreated { device: device.clone() },
         EventKind::DeviceRevoked { device: device.clone() },
         EventKind::DeviceUpdated { device },
-        EventKind::NodeChanged { id: "node-1".into() },
+        EventKind::HubChanged { id: "hub-1".into() },
         EventKind::HubStarted { version: "0".into() },
         EventKind::HubStopping,
         EventKind::AgentCreated { agent: agent.clone() },

@@ -4,7 +4,7 @@ use crossagents_core::{
     Reminder, RunId, Watch,
 };
 
-use crate::{SqliteStore, enum_str, storage, time_from};
+use crate::{SqlEnum, SqliteStore, storage, time_from};
 
 fn carried_by_from(value: Option<String>) -> Option<MessageId> {
     value.and_then(|text| text.parse().ok())
@@ -219,10 +219,11 @@ impl SqliteStore {
         .await
         .map_err(storage)?;
         for (agent, topic, carried) in rows {
-            let Ok(message) = carried.parse::<MessageId>() else {
-                continue;
-            };
-            if keep.contains(&message) {
+            // A carrier that is not even a message id cannot be alive: release it too.
+            if carried
+                .parse::<MessageId>()
+                .is_ok_and(|message| keep.contains(&message))
+            {
                 continue;
             }
             sqlx::query(
@@ -356,7 +357,7 @@ impl SqliteStore {
              ON CONFLICT(id) DO UPDATE SET status = ?2, run_id = ?4, data = ?5",
         )
         .bind(&item.id)
-        .bind(enum_str(&item.status)?)
+        .bind(item.status.sql_word())
         .bind(item.created_at.to_rfc3339())
         .bind(item.run_id.map(|id| id.to_string()))
         .bind(serde_json::to_string(item).map_err(storage)?)

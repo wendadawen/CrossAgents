@@ -88,10 +88,6 @@ pub struct Run {
     /// Integration branch that collects every merged task. Empty when the run works in the
     /// person's own directory: there is no branch of the hub's there.
     pub branch: String,
-    /// The directory is not under version control: tasks run one at a time in it directly,
-    /// with no branches, worktrees, diffs or merges (and nothing to roll back to).
-    #[serde(default)]
-    pub in_place: bool,
     /// Where the lead works, whether the workspace is versioned, who owns it and whether it
     /// is kept afterwards.
     pub mode: RunMode,
@@ -236,14 +232,6 @@ impl Run {
     /// and landed, and it is the hub's directory to remove.
     pub fn works_in_checkout(&self) -> bool {
         self.versioned() && !self.leads_in_place()
-    }
-
-    pub fn owner(&self) -> WorkspaceOwner {
-        self.mode().owner
-    }
-
-    pub fn retention(&self) -> Retention {
-        self.mode().retain
     }
 }
 

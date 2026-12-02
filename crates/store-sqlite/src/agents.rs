@@ -7,7 +7,7 @@ use crossagents_core::{
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
 
-use crate::{SqliteStore, enum_from, enum_str, not_found, storage, time_from};
+use crate::{SqlEnum, SqliteStore, enum_from, not_found, storage, time_from};
 
 fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
     let get = |col: &str| row.try_get::<String, _>(col).map_err(storage);
@@ -78,8 +78,8 @@ impl SqliteStore {
 
     pub(super) async fn insert_agent_impl(&self, agent: &Agent) -> Result<(), CoreError> {
         let result = sqlx::query(
-            "INSERT INTO agents (id, name, plugin, driver, model, role, cwd, config, status, created_at, updated_at, profile, name_source, topic, archived_at, home, node)
-             VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, NULL)",
+            "INSERT INTO agents (id, name, plugin, driver, model, cwd, config, status, created_at, updated_at, name_source, topic, archived_at, home)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(agent.id.to_string())
         .bind(&agent.name)
@@ -88,10 +88,10 @@ impl SqliteStore {
         .bind(&agent.model)
         .bind(agent.cwd.to_string_lossy().into_owned())
         .bind(serde_json::to_string(&agent.config).map_err(storage)?)
-        .bind(enum_str(&agent.status)?)
+        .bind(agent.status.sql_word())
         .bind(agent.created_at.to_rfc3339())
         .bind(agent.updated_at.to_rfc3339())
-        .bind(enum_str(&agent.name_source)?)
+        .bind(agent.name_source.sql_word())
         .bind(&agent.topic)
         .bind(agent.archived_at.map(|t| t.to_rfc3339()))
         .bind(agent.home().to_string_lossy().into_owned())
@@ -181,7 +181,7 @@ impl SqliteStore {
         .bind(claim.agent_id.to_string())
         .bind(claim.run_id.to_string())
         .bind(claim.task_id.map(|t| t.to_string()))
-        .bind(enum_str(&claim.role)?)
+        .bind(claim.role.sql_word())
         .bind(claim.fresh)
         .bind(claim.since.to_rfc3339())
         .execute(&self.pool)
@@ -260,7 +260,7 @@ impl SqliteStore {
             "UPDATE agents SET name = ?, name_source = ?, updated_at = ? WHERE id = ?",
         )
         .bind(name)
-        .bind(enum_str(&source)?)
+        .bind(source.sql_word())
         .bind(Utc::now().to_rfc3339())
         .bind(id.to_string())
         .execute(&self.pool)
@@ -361,7 +361,7 @@ impl SqliteStore {
         status: AgentStatus,
     ) -> Result<(), CoreError> {
         let result = sqlx::query("UPDATE agents SET status = ?, updated_at = ? WHERE id = ?")
-            .bind(enum_str(&status)?)
+            .bind(status.sql_word())
             .bind(Utc::now().to_rfc3339())
             .bind(id.to_string())
             .execute(&self.pool)

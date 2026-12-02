@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crossagents_core::{
     AgentId, CoreError, EventKind, MessageId, OutputStream, SessionSearchHit, SessionSearchQuery,
@@ -241,16 +241,13 @@ impl SqliteStore {
                     _ => {}
                 }
             }
+            // Only what happened after the last completion can still be the active turn.
             for (aid, state) in per_agent {
-                if let Some((start_seq, start_mid)) = state.turn_started {
-                    if !state
-                        .turn_completed_seq
-                        .is_some_and(|done_seq| done_seq > start_seq)
-                    {
-                        active_turn.insert(aid, start_mid);
-                    }
-                } else if let Some((_, input_mid)) = state.input {
-                    active_turn.insert(aid, input_mid);
+                let after_completion = |seq: i64| state.turn_completed_seq.is_none_or(|done| seq > done);
+                let live_start = state.turn_started.filter(|&(seq, _)| after_completion(seq));
+                let live_input = state.input.filter(|&(seq, _)| after_completion(seq));
+                if let Some((_, mid)) = live_start.or(live_input) {
+                    active_turn.insert(aid, mid);
                 }
             }
         }
@@ -283,10 +280,13 @@ impl SqliteStore {
             }
 
             let mut deltas: HashMap<String, DocDelta> = HashMap::new();
+            // Documents whose source went away (a cleared topic).
+            let mut removals: HashSet<String> = HashSet::new();
             for row in batch {
                 let event_type: String = row.try_get("type").map_err(storage)?;
                 if event_type != "agent.input"
                     && event_type != "agent.turn_started"
+                    && event_type != "agent.turn_completed"
                     && event_type != "agent.output"
                     && event_type != "agent.updated"
                 {
@@ -305,6 +305,9 @@ impl SqliteStore {
                 match kind {
                     EventKind::AgentTurnStarted { id, message_id } => {
                         active_turn.insert(id, message_id);
+                    }
+                    EventKind::AgentTurnCompleted { id, .. } => {
+                        active_turn.remove(&id);
                     }
                     EventKind::AgentInput {
                         id,
@@ -364,23 +367,26 @@ impl SqliteStore {
                             });
                     }
                     EventKind::AgentUpdated { agent } => {
-                        if let Some(topic) = agent.topic.as_deref()
-                            && !topic.trim().is_empty()
-                        {
-                            let doc_id = format!("topic:{}", agent.id);
-                            deltas.insert(
-                                doc_id,
-                                DocDelta {
-                                    agent_id: agent.id.to_string(),
-                                    message_id: None,
-                                    seq,
-                                    role: "topic",
-                                    ts,
-                                    text: truncate_utf8(topic, 2048).to_owned(),
-                                    append: false,
-                                },
-                            );
-                        }
+                        let doc_id = format!("topic:{}", agent.id);
+                        let topic = agent.topic.as_deref().filter(|t| !t.trim().is_empty());
+                        let Some(topic) = topic else {
+                            deltas.remove(&doc_id);
+                            removals.insert(doc_id);
+                            continue;
+                        };
+                        removals.remove(&doc_id);
+                        deltas.insert(
+                            doc_id,
+                            DocDelta {
+                                agent_id: agent.id.to_string(),
+                                message_id: None,
+                                seq,
+                                role: "topic",
+                                ts,
+                                text: truncate_utf8(topic, 2048).to_owned(),
+                                append: false,
+                            },
+                        );
                     }
                     _ => {}
                 }
@@ -391,6 +397,18 @@ impl SqliteStore {
                 .begin_with("BEGIN IMMEDIATE")
                 .await
                 .map_err(storage)?;
+            for doc_id in removals {
+                sqlx::query("DELETE FROM session_search_docs WHERE id = ?")
+                    .bind(&doc_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                sqlx::query("DELETE FROM session_search_fts WHERE id = ?")
+                    .bind(&doc_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+            }
             for (doc_id, delta) in deltas {
                 let final_text = if delta.append {
                     let prev: Option<String> =

@@ -27,8 +27,8 @@ pub enum EventKind {
     #[serde(rename = "device.updated")]
     DeviceUpdated { device: crate::Device },
     /// The hub's metadata changed (emitted on hub rename).
-    #[serde(rename = "node.changed")]
-    NodeChanged { id: String },
+    #[serde(rename = "hub.changed")]
+    HubChanged { id: String },
     #[serde(rename = "hub.started")]
     HubStarted { version: String },
     #[serde(rename = "hub.stopping")]

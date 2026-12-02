@@ -61,7 +61,6 @@ pub(super) fn finished_run() -> Run {
         repo: PathBuf::from("/repo"),
         base_branch: "main".into(),
         branch: "crossagents/login".into(),
-        in_place: false,
         mode: RunMode::worktree(),
         note: None,
         plan: vec![],

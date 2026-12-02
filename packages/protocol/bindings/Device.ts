@@ -2,7 +2,7 @@
 import type { DeviceLevel } from "./DeviceLevel";
 import type { DeviceOs } from "./DeviceOs";
 
-export type Device = { id: string, name: string, level: DeviceLevel, created_at: string, last_seen_at?: string, revoked_at?: string, 
+export type Device = { id: string, name: string, level: DeviceLevel, created_at: string, last_seen_at?: string, 
 /**
  * The system the device last reported (`x-crossagents-client-os`); absent until it does.
  */

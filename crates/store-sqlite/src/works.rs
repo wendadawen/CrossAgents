@@ -3,7 +3,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use crossagents_core::{CoreError, Run, RunHistory, RunId, Task, TaskId, Work, WorkId};
 
-use crate::{SqliteStore, enum_str, storage, time_from};
+use crate::{SqlEnum, SqliteStore, storage, time_from};
 
 fn work_from_row(data: &str, archived_at: Option<&str>) -> Result<Work, CoreError> {
     let mut work: Work = serde_json::from_str(data).map_err(storage)?;
@@ -111,7 +111,7 @@ impl SqliteStore {
             "INSERT INTO runs (id, status, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?)",
         )
         .bind(run.id.to_string())
-        .bind(enum_str(&run.status)?)
+        .bind(run.status.sql_word())
         .bind(run.created_at.to_rfc3339())
         .bind(run.updated_at.to_rfc3339())
         .bind(serde_json::to_string(run).map_err(storage)?)
@@ -148,7 +148,7 @@ impl SqliteStore {
     pub(super) async fn update_run_impl(&self, run: &Run) -> Result<(), CoreError> {
         let result =
             sqlx::query("UPDATE runs SET status = ?, updated_at = ?, data = ? WHERE id = ?")
-                .bind(enum_str(&run.status)?)
+                .bind(run.status.sql_word())
                 .bind(run.updated_at.to_rfc3339())
                 .bind(serde_json::to_string(run).map_err(storage)?)
                 .bind(run.id.to_string())
@@ -245,7 +245,7 @@ impl SqliteStore {
         .bind(history.run_id.to_string())
         .bind(history.work_id.map(|id| id.to_string()))
         .bind(history.repo.to_string_lossy().into_owned())
-        .bind(enum_str(&history.status)?)
+        .bind(history.status.sql_word())
         .bind(i64::from(history.deleted))
         .bind(history.created_at.to_rfc3339())
         .bind(history.ended_at.map(|t| t.to_rfc3339()))
@@ -302,7 +302,7 @@ impl SqliteStore {
         )
         .bind(task.id.to_string())
         .bind(task.run_id.to_string())
-        .bind(enum_str(&task.status)?)
+        .bind(task.status.sql_word())
         .bind(task.created_at.to_rfc3339())
         .bind(task.updated_at.to_rfc3339())
         .bind(serde_json::to_string(task).map_err(storage)?)
@@ -341,7 +341,7 @@ impl SqliteStore {
     pub(super) async fn update_task_impl(&self, task: &Task) -> Result<(), CoreError> {
         let result =
             sqlx::query("UPDATE tasks SET status = ?, updated_at = ?, data = ? WHERE id = ?")
-                .bind(enum_str(&task.status)?)
+                .bind(task.status.sql_word())
                 .bind(task.updated_at.to_rfc3339())
                 .bind(serde_json::to_string(task).map_err(storage)?)
                 .bind(task.id.to_string())

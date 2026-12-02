@@ -1,8 +1,5 @@
 //! SQLite implementation of [`crossagents_core::Store`].
 
-#[doc(hidden)]
-pub use sqlx;
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
@@ -16,8 +13,6 @@ use crossagents_core::{
     PendingNotice, Reminder, Run, RunHistory, RunId, SessionSearchHit, SessionSearchQuery, Store,
     Task, TaskId, Watch, Work, WorkId,
 };
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
@@ -29,7 +24,10 @@ mod devices;
 mod events;
 mod notices;
 mod search;
+mod sql_enum;
 mod works;
+
+pub(crate) use sql_enum::{SqlEnum, enum_from};
 
 #[cfg(test)]
 mod tests;
@@ -81,7 +79,8 @@ impl SqliteStore {
         })
     }
 
-    pub fn pool(&self) -> &SqlitePool {
+    #[cfg(test)]
+    pub(crate) fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
@@ -117,18 +116,6 @@ fn known_migration() -> i64 {
 
 pub(crate) fn storage(err: impl std::fmt::Display) -> CoreError {
     CoreError::Storage(err.to_string())
-}
-
-/// Serializes a unit-like serde enum (e.g. `Role`) to its string form.
-pub(crate) fn enum_str<T: Serialize>(value: &T) -> Result<String, CoreError> {
-    match serde_json::to_value(value).map_err(storage)? {
-        serde_json::Value::String(s) => Ok(s),
-        other => Err(storage(format!("expected string enum, got {other}"))),
-    }
-}
-
-pub(crate) fn enum_from<T: DeserializeOwned>(s: &str) -> Result<T, CoreError> {
-    serde_json::from_value(serde_json::Value::String(s.to_owned())).map_err(storage)
 }
 
 pub(crate) fn time_from(s: &str) -> Result<DateTime<Utc>, CoreError> {
@@ -339,7 +326,7 @@ impl Store for SqliteStore {
     async fn device_by_hash(&self, hash: &str) -> Result<Option<Device>, CoreError> {
         self.device_by_hash_impl(hash).await
     }
-    async fn revoke_device(&self, id: &str) -> Result<(Device, bool), CoreError> {
+    async fn revoke_device(&self, id: &str) -> Result<Device, CoreError> {
         self.revoke_device_impl(id).await
     }
     async fn touch_device(&self, id: &str) -> Result<(), CoreError> {
