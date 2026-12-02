@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crossagents_core::{
-    Agent, AgentId, AgentStatus, DiffSource, DriverSession, EventBus, EventKind, MessageId,
-    MessageSource, Prompt, SessionEvent, SessionEventKind, StopReason, Store,
+    Agent, AgentId, AgentStatus, DiffSource, DriverSession, EventBus, EventKind, MessageId, Prompt,
+    SessionEvent, SessionEventKind, StopReason, Store,
 };
 use tokio::sync::mpsc;
 

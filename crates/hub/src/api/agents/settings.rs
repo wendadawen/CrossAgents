@@ -16,7 +16,7 @@ use super::{CURSOR_WINDOWS_GUARD_ERROR, resolve_agent_id};
 /// `POST /v1/agents/{key}/settings`: which of Claude Code's settings the agent loads, and
 /// whether their hooks may run. Persists immediately and stops an idle session asynchronously
 /// when a restart is required so the HTTP response never blocks on runtime shutdown.
-pub(super) async fn agent_settings(
+pub(in crate::api) async fn agent_settings(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
     Json(req): Json<AgentSettingsRequest>,
@@ -123,7 +123,7 @@ pub(super) async fn agent_settings(
     Ok(Json(agent))
 }
 
-pub(super) async fn start_agent(
+pub(in crate::api) async fn start_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<Agent>> {
@@ -134,7 +134,7 @@ pub(super) async fn start_agent(
     ))
 }
 
-pub(super) async fn rename_agent(
+pub(in crate::api) async fn rename_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
     Json(req): Json<RenameAgentRequest>,
@@ -143,7 +143,7 @@ pub(super) async fn rename_agent(
     Ok(Json(state.runtime.rename(id, &req.name).await?))
 }
 
-pub(super) async fn set_topic(
+pub(in crate::api) async fn set_topic(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
     Json(req): Json<SetTopicRequest>,
@@ -153,7 +153,7 @@ pub(super) async fn set_topic(
 }
 
 /// Moves a session to another working directory (rehoming a chat into a project).
-pub(super) async fn set_agent_cwd(
+pub(in crate::api) async fn set_agent_cwd(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
     Json(req): Json<crossagents_api_types::SetCwdRequest>,
@@ -182,7 +182,7 @@ pub(super) async fn set_agent_cwd(
 }
 
 /// What the session works on for a run now.
-pub(super) async fn agent_execution(
+pub(in crate::api) async fn agent_execution(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<AgentExecutionResponse>> {
@@ -205,7 +205,7 @@ pub(super) async fn agent_execution(
 
 /// The command that carries the session on in its own CLI. Always 200
 /// for a known agent: why it cannot be done is part of the answer.
-pub(super) async fn resume_command(
+pub(in crate::api) async fn resume_command(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<crossagents_api_types::ResumeCommandResponse>> {
@@ -216,7 +216,7 @@ pub(super) async fn resume_command(
 /// The person stops what the session does on a task: the execution ends as interrupted, the
 /// session goes back to its workspace (or is archived, an execution session), and the task's
 /// issuer is told. Returns the task.
-pub(super) async fn interrupt_execution(
+pub(in crate::api) async fn interrupt_execution(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<Task>> {
@@ -226,7 +226,7 @@ pub(super) async fn interrupt_execution(
     ))
 }
 
-pub(super) async fn archive_agent(
+pub(in crate::api) async fn archive_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
     Json(req): Json<ArchiveAgentRequest>,
@@ -245,7 +245,7 @@ pub(super) async fn archive_agent(
     Ok(Json(agent))
 }
 
-pub(super) async fn set_model(
+pub(in crate::api) async fn set_model(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
     Json(req): Json<SetModelRequest>,
@@ -305,7 +305,7 @@ async fn compatible_speed(
     if takes { asked } else { Some(String::new()) }
 }
 
-pub(super) async fn stop_agent(
+pub(in crate::api) async fn stop_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
@@ -314,7 +314,7 @@ pub(super) async fn stop_agent(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn cancel_agent(
+pub(in crate::api) async fn cancel_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
@@ -324,7 +324,7 @@ pub(super) async fn cancel_agent(
 }
 
 /// Has the agent summarise its history to free context.
-pub(super) async fn compact_agent(
+pub(in crate::api) async fn compact_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
@@ -334,7 +334,7 @@ pub(super) async fn compact_agent(
 }
 
 /// The slash commands and skills the agent's own CLI brings, when it reports them.
-pub(super) async fn agent_commands(
+pub(in crate::api) async fn agent_commands(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<AgentCommandsResponse>> {

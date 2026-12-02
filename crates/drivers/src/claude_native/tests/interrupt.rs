@@ -769,5 +769,4 @@ async fn review_plain_failed_interrupt_must_not_end_next_turn() {
     shared.handle(result("next"));
     assert_eq!(next.await.unwrap(), StopReason::Error);
 }
-}
 
