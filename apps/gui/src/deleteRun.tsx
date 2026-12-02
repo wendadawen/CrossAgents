@@ -49,17 +49,17 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
 
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="删除这一轮" onMouseDown={(e) => e.stopPropagation()}>
-        <h2>{live ? "取消并删除这一轮？" : "删除这一轮？"}</h2>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label="删除执行记录" onMouseDown={(e) => e.stopPropagation()}>
+        <h2>{live ? "取消并删除本次执行？" : "删除执行记录？"}</h2>
         <p className="setting-hint">
-          删除是彻底的：这一轮的记录、任务和它的工作目录都会消失。队员和它们的对话不删。事件日志保留。
+          将删除本次执行的记录、任务与工作目录，保留成员对话与事件日志。
         </p>
         <dl className="kv small">
           <dt>Leader</dt>
           <dd>
             {lead}
             {copiedLead ? (
-              <span className="muted"> · 这一轮专用的 Leader 副本，结束时已归档，对话保留、可以恢复</span>
+              <span className="muted"> · 本次执行专用的 Leader 副本，结束后已归档，对话保留且可恢复</span>
             ) : (
               <span className="muted"> · 在工作区里，不受影响</span>
             )}

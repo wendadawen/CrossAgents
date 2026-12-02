@@ -38,8 +38,7 @@ export function SessionModeration({ agent, turn, onCarryOn }: { agent: Agent; tu
         </button>
       </div>
       <p>
-        这一轮被网关的内容审查拦下了：它扫的是整段上下文，不只是你最后那句话。触发的内容还在历史里，
-        原样重试只会再烧一次 token。
+        当前请求被网关的内容审查拦截：审查范围为整段上下文，而非最后一条消息。触发内容仍在历史中，原样重试仍会消耗 token。
       </p>
       <div className="moderation-actions">
         <a className="button small" href="#/new" onClick={() => selectWorkspace(newChatWorkspace(agent))}>

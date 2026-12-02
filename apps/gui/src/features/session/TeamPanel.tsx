@@ -5,7 +5,7 @@ import type { Work } from "@bindings/Work";
 import { Avatar } from "../../components";
 import { displayName, sessionHref } from "../../lib/text";
 import { PERMISSION_OPTIONS, permissionOf, type PermissionChoice } from "../../lib/permission";
-import { nextMember, type Member } from "../../lib/team";
+import { nextMember, teamConcurrencyTip, teamLine, type Member } from "../../lib/team";
 import { PermissionPicks } from "../../permissionPicks";
 import { MemberRow, TeamFoot } from "../../team";
 import { memberOf } from "../../teamAgents";
@@ -211,12 +211,14 @@ export function TeamPanelView({
   };
   const permTitle = `${mixed ? `不一致：${members.map((a, i) => `${displayName(a)} ${permWord(perms[i])}`).join("，")}。` : ""}空闲的队员下次启动生效，忙的做完这次再生效；之后加的队员也用它`;
 
+  const memberCount = members.length + pendingAdds.length;
+
   return (
     <div className={styles.inspectorRail}>
       <RailSection
         id="team-members"
         title="团队成员"
-        aside={`${members.length + pendingAdds.length} 人`}
+        aside={<span title={teamConcurrencyTip(memberCount)}>{teamLine(memberCount)}</span>}
         defaultOpen
       >
         <div className={styles.teamBody}>

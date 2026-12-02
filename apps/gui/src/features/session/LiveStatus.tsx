@@ -114,7 +114,7 @@ export function WaitingTurn({
       </span>
       <button
         className="ghost small"
-        title="打断当前这一轮，先发这条（还是同一条消息）"
+        title="中断当前执行并立即发送"
         onClick={() => act(() => onSendNow(turn.message_id))}
       >
         立即发送

@@ -63,7 +63,7 @@ export function noticeText(name: string, who: NoticeWho, stopReason: string): { 
   if (failed) return { title, body: "出错了，需要你看一下" };
   switch (who.kind) {
     case "leader":
-      return { title, body: who.roundDone ? "这一轮做完了" : "回复完了" };
+      return { title, body: who.roundDone ? "当前任务已完成" : "回复完了" };
     case "teammate":
       return { title, body: who.task ? `#${who.task} 跑完了` : "跑完了" };
     case "solo":

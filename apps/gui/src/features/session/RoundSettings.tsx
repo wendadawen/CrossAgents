@@ -3,6 +3,7 @@ import type { LandPolicy } from "@bindings/LandPolicy";
 import type { PlanApproval } from "@bindings/PlanApproval";
 import type { Run } from "@bindings/Run";
 import { PRESETS, presetOf, presetPolicy, type Preset } from "../../lib/policy";
+import { InfoTip } from "../../ui";
 import { RailSection } from "./RailSection";
 import styles from "./Session.module.css";
 
@@ -75,11 +76,14 @@ export function RoundSettings({
     void save({ plan_approval: next.plan_approval, land: next.land });
   };
 
+  const presetTip = PRESETS.map((p) => `${p.label}：${p.hint}`).join("\n");
+
   return (
     <RailSection
       id="run-policy"
       title="托管方式"
-      aside={presetInfo?.label}
+      aside={presetInfo ? <span title={presetInfo.hint}>{presetInfo.label}</span> : undefined}
+      action={<InfoTip text={presetTip} />}
       defaultOpen
     >
       <div className={styles.presetWrap}>
@@ -91,9 +95,6 @@ export function RoundSettings({
           className={styles.presetSeg}
           onChange={pickPreset}
         />
-        <p className={styles.policyHint}>
-          {presetInfo ? presetInfo.hint : "点击上方预设切换托管方式"}
-        </p>
       </div>
       {error && (
         <p className="ca-work-foot-err" role="alert" title={error}>

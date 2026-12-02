@@ -35,7 +35,7 @@ export function StepProducts({ steps }: { steps: Step[] }) {
   }, [agent, key]);
 
   const thumbs = [
-    ...artifacts.images.map((src, i) => ({ src, alt: `这一轮的图 ${i + 1}` })),
+    ...artifacts.images.map((src, i) => ({ src, alt: `执行产物 ${i + 1}` })),
     ...paths.flatMap((path) => (loaded[path]?.src ? [{ src: loaded[path].src!, alt: path }] : [])),
   ];
   if (!thumbs.length && !artifacts.files.length) return null;

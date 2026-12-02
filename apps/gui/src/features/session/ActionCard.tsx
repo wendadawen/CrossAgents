@@ -14,8 +14,8 @@ const ACTION_LABEL: Record<ActionTool, string> = {
   agent_set_model: "换模型",
   task_accept: "合并任务",
   task_drop: "丢弃任务",
-  run_land: "落地这一轮",
-  run_finish: "结束这一轮",
+  run_land: "合并结果",
+  run_finish: "结束任务",
   plan_submit: "提交计划",
 };
 

@@ -7,7 +7,7 @@ import { useConnectionState } from "../../lib/useConnection";
 import { useHosts } from "../../lib/useHosts";
 import { useRemoteSnapshot } from "../../lib/useRemoteSnapshot";
 import { usePlatform } from "../../platform";
-import { ErrorBox, SettingLabel } from "../../ui";
+import { ErrorBox, InfoTip, SettingLabel } from "../../ui";
 import styles from "./Connection.module.css";
 import { HostPoolCard } from "./HostPoolCard";
 import { PairingPanel } from "./PairingPanel";
@@ -160,13 +160,10 @@ function LocalHubCard({
         ? { label: "未运行", cls: "" }
         : { label: "未安装", cls: "warn" };
 
-  const hint = !status
-    ? "正在检测本机 Hub 服务…"
-    : status.running
-      ? [status.hostname, status.url].filter(Boolean).join(" · ") || "本机 Hub 正在运行"
-      : status.installed
-        ? "作为独立后台服务运行，可按需启动并以标准客户端身份连接。"
-        : "未在本机找到 crossagents 程序，可通过完整安装包或命令行安装。";
+  const localHubTip = status && !status.installed
+    ? "未检测到本机 crossagents 程序，可通过完整安装包或命令行安装"
+    : "独立后台服务，可按需启停并以客户端身份连接";
+  const liveMeta = status?.running ? [status.hostname, status.url].filter(Boolean).join(" · ") : undefined;
 
   return (
     <section className="settings-section" data-section="local-hub">
@@ -178,10 +175,11 @@ function LocalHubCard({
           <div className={styles.hostIdentity}>
             <div className={styles.hostTitleRow}>
               <span className={styles.hostName}>本机后台服务</span>
+              <InfoTip text={localHubTip} />
               <span className={`chip small ${badge.cls}`}>{badge.label}</span>
               {alreadyActive && <span className="chip small accent">当前已连接</span>}
             </div>
-            <div className="setting-hint">{hint}</div>
+            {liveMeta && <div className="setting-hint">{liveMeta}</div>}
           </div>
 
           <div className={styles.hostActions}>

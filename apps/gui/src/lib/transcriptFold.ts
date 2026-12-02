@@ -163,7 +163,7 @@ export function applyTranscriptEvent(t: Transcript, event: HubEvent): FoldResult
       return pushNotice("info", "上下文已压缩");
     case "agent.adopted": {
       const active = Boolean(event.data.message_id);
-      const msg = active ? "hub 已重启，这一轮由新的 hub 接管，继续运行" : "hub 已重启，会话已由新的 hub 接管";
+      const msg = active ? "hub 已重启，当前执行已由新 hub 接管并继续运行" : "hub 已重启，会话已由新 hub 接管";
       const idx = active ? runningTurnIndex(t.entries) : -1;
       return idx >= 0 ? appendTurnItem(t, idx, seq, { type: "warning", message: msg }, carryExit) : pushNotice("info", msg);
     }

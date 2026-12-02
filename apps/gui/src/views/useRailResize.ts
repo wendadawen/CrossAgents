@@ -1,4 +1,4 @@
-// The drag bar on the left edge of a work group's side (「这一轮」, RunSide) where it sits beside
+// The drag bar on the left edge of a work group's side (「执行进度」, RunSide) where it sits beside
 // the conversation: the width goes to --run-side-w on the pane and is remembered per browser; a
 // double click puts it back. Written like app/useColumnResize.ts (the frame's columns), to be
 // merged with it later.

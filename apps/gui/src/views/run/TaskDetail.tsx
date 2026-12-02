@@ -20,7 +20,7 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
   return (
     <div className="task-detail">
       {!detail.data && (detail.error ? <ErrorBox error={detail.error} /> : <p className="muted">加载中…</p>)}
-      {detail.data && !task && <ErrorBox error={`这一轮里没有任务 ${taskId}`} />}
+      {detail.data && !task && <ErrorBox error={`未找到任务 ${taskId}`} />}
       {task && (
         // Paths in the task's words are its worktree's; once that is gone, the run's branch has them.
         <FileScopeProvider value={task.worktree ? { kind: "task", run: detail.data!.run.id, task: task.id } : { kind: "run", run: detail.data!.run.id }}>

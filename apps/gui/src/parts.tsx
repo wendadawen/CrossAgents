@@ -223,7 +223,7 @@ export function TaskChanges({ task, agents, title }: { task: Task; agents: Agent
             ✎ {changed.length} 轮改了 {total.files.length} 个文件 <ChangeStat files={[total]} />
           </div>
           {changed.map(({ turn, n }) => (
-            <button key={turn.message_id} className="tt-row" onClick={() => openTool("changes", { agent: worker.id, turn: turn.message_id })} title="在右侧查看这一轮的改动">
+            <button key={turn.message_id} className="tt-row" onClick={() => openTool("changes", { agent: worker.id, turn: turn.message_id })} title="查看改动">
               <span className="tt-n">第 {n} 轮</span>
               <span className="muted">{clock(turn.completed_at ?? turn.started_at!)}</span>
               <span className="tt-files">{turn.diff!.files.map((f) => f.path.split("/").pop()).join(" · ")}</span>

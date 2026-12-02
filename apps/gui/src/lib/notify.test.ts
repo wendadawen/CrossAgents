@@ -63,7 +63,7 @@ test("a teammate is its own name; a one-person chat is its topic, else 新对话
 });
 
 test("the notice names who finished and how", () => {
-  assert.deepEqual(noticeText("Yara", { kind: "leader", roundDone: true }, "end_turn"), { title: "Leader · Yara", body: "这一轮做完了" });
+  assert.deepEqual(noticeText("Yara", { kind: "leader", roundDone: true }, "end_turn"), { title: "Leader · Yara", body: "当前任务已完成" });
   assert.deepEqual(noticeText("Yara", { kind: "leader", roundDone: false }, "end_turn"), { title: "Leader · Yara", body: "回复完了" });
   assert.deepEqual(noticeText("Orion", { kind: "teammate", task: "auth" }, "end_turn"), { title: "队员 · Orion", body: "#auth 跑完了" });
   assert.deepEqual(noticeText("Orion", { kind: "teammate" }, "max_tokens"), { title: "队员 · Orion", body: "跑完了" });

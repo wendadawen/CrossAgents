@@ -13,7 +13,7 @@ import {
 
 test("scopeLabel describes each FileScope variant in Chinese", () => {
   assert.equal(scopeLabel({ kind: "agent", agent: "a1" }), "会话工作目录");
-  assert.equal(scopeLabel({ kind: "run", run: "r1" }), "这一轮的集成分支");
+  assert.equal(scopeLabel({ kind: "run", run: "r1" }), "当前集成分支");
   assert.equal(scopeLabel({ kind: "task", run: "r1", task: "t1" }), "任务工作树");
 });
 
