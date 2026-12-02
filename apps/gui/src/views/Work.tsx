@@ -14,6 +14,7 @@ import { useWorkPageData } from "./useWorkPageData";
 import { DeleteRunDialog } from "./widgets/deleteRun";
 import { FileScopeProvider } from "../ui/Prose";
 import "./Work.module.css";
+import { isVersionedRun } from "../lib/runMode.ts";
 
 /** How a round reads in the conversation's separators. */
 function marksOf(runs: Run[]): RoundMark[] {
@@ -80,7 +81,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
   const { work } = detail.data;
 
   const menu: HeaderMenuItem[] = [
-    ...(currentRun && !currentRun.in_place ? [{ key: "graph", label: "看改动", sub: "在右侧查看当前分支与提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
+    ...(currentRun && isVersionedRun(currentRun) ? [{ key: "graph", label: "看改动", sub: "在右侧查看当前分支与提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
   ];
 
   const title = renaming ? (

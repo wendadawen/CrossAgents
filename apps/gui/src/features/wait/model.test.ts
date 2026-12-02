@@ -19,7 +19,7 @@ const human = (id: string, extra: Partial<HumanItem> = {}): HumanItem => ({
 });
 const run = (extra: Partial<Run> = {}): Run =>
   ({ id: "r1", planner: "theo", title: "登录页", status: "running", created_at: at(1), updated_at: at(10), note: null, work_id: null,
-    base_branch: "main", landed: null, in_place: false, summary: null, config: { auto_approve: false, policy: DEFAULT_POLICY }, ...extra }) as Run;
+    base_branch: "main", landed: null, mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" }, summary: null, config: { auto_approve: false, policy: DEFAULT_POLICY }, ...extra }) as Run;
 const derive = (items: HumanItem[] = [], runs: WaitRun[] = [], extra: Partial<WaitInput> = {}) =>
   toWaitItems({ items, runs, agents, works, now, ...extra });
 
@@ -91,7 +91,7 @@ test("待合并的轮：做完、没合并；已合并、原目录里做的、�
   assert.equal(merge.doneWord, "已合并到 main");
   assert.equal(merge.since, at(10));
   assert.deepEqual(derive([], [{ run: { ...done, landed: { mode: "merge", by: "person", reference: "abc", at: at(11) } }, tasks: [] }]), []);
-  assert.deepEqual(derive([], [{ run: { ...done, in_place: true }, tasks: [] }]), []);
+  assert.deepEqual(derive([], [{ run: { ...done, mode: { lead: "in_place", vcs: "none", owner: "person", retain: "keep" } }, tasks: [] }]), []);
   assert.deepEqual(derive([], [{ run: { ...done, nothing_to_land: true }, tasks: [] }]), []);
   for (const status of ["running", "failed", "paused", "cancelled", "planning"] as const) {
     assert.deepEqual(derive([], [{ run: run({ status }), tasks: [] }]), []);

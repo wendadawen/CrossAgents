@@ -1,10 +1,9 @@
 // Pure hub feature-gate and 403 refusal classification helpers.
 
-export const FEATURES = ["git", "work", "apply", "devices", "link"] as const;
+export const FEATURES = ["work", "apply", "devices", "link"] as const;
 export type Feature = (typeof FEATURES)[number];
 
 const FEATURE_LABELS: Record<Feature, string> = {
-  git: "Git 页",
   work: "团队",
   apply: "应用到原目录",
   devices: "设备",
@@ -38,7 +37,6 @@ export const INITIAL: FeatureState = { known: false, listed: [], refused: {} };
 /** The feature an API path belongs to; `undefined` for what every hub has. */
 export function featureOf(path: string): Feature | undefined {
   const p = path.split("?")[0];
-  if (/^\/v1\/git(?:\/|$)/.test(p)) return "git";
   if (/^\/v1\/works?(?:\/|$)/.test(p)) return "work";
   if (/^\/v1\/runs\/[^/]+\/(?:apply|integration)$/.test(p)) return "apply";
   if (/^\/v1\/devices(?:\/|$)/.test(p)) return "devices";

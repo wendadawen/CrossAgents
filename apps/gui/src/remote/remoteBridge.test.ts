@@ -244,7 +244,7 @@ test("renameHost writes POST /v1/hub/name strictly and throws on 403 or offline 
   assert.equal(snap.hosts?.[0].name, "Canonical-Mac");
 });
 
-test("setClientName persists and broadcasts POST /v1/devices/self/name, and node.changed with UUID refreshes /v1/info", async () => {
+test("setClientName persists and broadcasts POST /v1/devices/self/name, and hub.changed with UUID refreshes /v1/info", async () => {
   const recA = makeRecord("mac-a", "Mac-A.local");
   const recB = makeRecord("mac-b", "Mac-B.local");
   saveHubStore({ activeId: "mac-a", hubs: [recA, recB] });
@@ -275,9 +275,9 @@ test("setClientName persists and broadcasts POST /v1/devices/self/name, and node
   assert.equal(client.getSnapshot().hosts?.[0].deviceName, "我的主力手机");
   assert.equal(client.getSnapshot().hosts?.[1].deviceName, "我的主力手机");
 
-  // Hub emits node.changed with hub_id UUID (NOT "local") -> triggers debounced /v1/info refresh
+  // Hub emits hub.changed with hub_id UUID (NOT "local") -> triggers debounced /v1/info refresh
   hostAName = "Renamed-By-Other-Client";
-  tA.emitEvent({ seq: 20, type: "node.changed", data: { id: "hub-mac-a" } });
+  tA.emitEvent({ seq: 20, type: "hub.changed", data: { id: "hub-mac-a" } });
   await new Promise<void>((r) => setTimeout(r, 320));
   assert.equal(client.getSnapshot().hosts?.[0].name, "Renamed-By-Other-Client");
 });

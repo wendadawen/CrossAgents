@@ -145,7 +145,7 @@ test("draft, pins, and features stay completely isolated per host and purge remo
   assert.equal(keyOf({ kind: "home" }), "crossagents.draft.home@mac-a");
   write({ kind: "home" }, { text: "Mac A draft", title: "", held: [] });
   pinStore.toggle("s:agent-a");
-  noteHub(["git", "work"]);
+  noteHub(["devices", "work"]);
   assert.equal(currentState().known, true);
   assert.equal(read({ kind: "home" })?.text, "Mac A draft");
   assert.equal(storageMap.get("crossagents.testPins@mac-a"), JSON.stringify(["s:agent-a"]));

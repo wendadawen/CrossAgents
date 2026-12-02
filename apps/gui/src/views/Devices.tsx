@@ -12,7 +12,7 @@ import { onHubEvent } from "../hubEvents";
 import { useHubInfo } from "../state/hub";
 import "./Settings.module.css";
 import { useSharedHubResource } from "../state/hubCacheStore";
-import { isOnline, isThisWindow, LEVEL_LABELS, OS_UNKNOWN_HINT, sortDevices } from "../lib/devices";
+import { isOnline, isThisWindow, LEVEL_LABELS, OS_UNKNOWN_HINT } from "../lib/devices";
 import { OsIcon, osName } from "../ui/OsIcon";
 import { useConnectionState } from "../lib/useConnection";
 import { clearRefusals, useOperation } from "../lib/features";
@@ -34,7 +34,7 @@ export function DevicesPage() {
   const refused = revoke.refused ? revoke.reason : undefined;
   const [error, setError] = useState<string>();
   const [editingHub, setEditingHub] = useState(false);
-  const list = sortDevices(devices.data ?? []);
+  const list = devices.data ?? [];
   const hubInfo = useHubInfo();
   const hub = hubInfo.data;
   const conn = useConnectionState();

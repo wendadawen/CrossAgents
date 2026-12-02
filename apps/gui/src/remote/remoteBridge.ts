@@ -179,7 +179,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
       if (parsed.type === "device.updated" && slot.record.deviceId && eventDevice?.id === slot.record.deviceId) {
         syncDeviceMeta(slot, eventDevice.name, eventDevice.level);
       }
-      if (parsed.type === "node.changed" || (parsed.type && STATUS_REFRESH_EVENTS.has(parsed.type))) {
+      if (parsed.type === "hub.changed" || (parsed.type && STATUS_REFRESH_EVENTS.has(parsed.type))) {
         scheduleSlotStatusRefresh(lifecycleHost, slot);
       }
     } catch {

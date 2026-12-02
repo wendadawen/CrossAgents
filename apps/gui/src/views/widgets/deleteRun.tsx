@@ -11,6 +11,7 @@ import { ErrorBox } from "../../ui";
 import { agentName } from "../../lib/text";
 import { useEscapeKey } from "../../lib/useEscapeKey";
 import { useAgents } from "../../state/agents";
+import { worksInCheckout } from "../../lib/runMode.ts";
 export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClose: () => void }) {
   const { run } = detail;
   const agents = useAgents();
@@ -73,8 +74,8 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
           </dd>
           <dt>分支</dt>
           <dd>
-            {run.in_place ? (
-              <span className="muted">没有版本控制，直接改在工作目录里</span>
+            {!worksInCheckout(run) ? (
+              <span className="muted">没有单独的分支，直接改在工作目录里</span>
             ) : (
               <>
                 <code>{run.branch}</code>
@@ -90,7 +91,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
                 已落地到 <code>{run.base_branch}</code>
                 <span className="muted">（{run.landed!.reference}）</span>
               </>
-            ) : run.in_place ? (
+            ) : !worksInCheckout(run) ? (
               <span className="muted">改动已直接写在工作目录里</span>
             ) : (
               <span className="chip warn" title="改动只在分支上，还没有进 base 分支">
@@ -99,7 +100,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
             )}
           </dd>
         </dl>
-        {!run.in_place && (
+        {worksInCheckout(run) && (
           <label className="row small" style={{ gap: 8 }}>
             <input type="checkbox" checked={branches} disabled={busy} onChange={(e) => setBranches(e.target.checked)} />
             <span>

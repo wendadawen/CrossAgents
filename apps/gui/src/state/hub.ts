@@ -37,7 +37,7 @@ function clearRetryTimer() {
   }
 }
 
-const isHubInfoEvent = (e: HubEvent) => e.type === "node.changed" || e.type === "hub.started";
+const isHubInfoEvent = (e: HubEvent) => e.type === "hub.changed" || e.type === "hub.started";
 const isAgentEvent = (e: HubEvent) => e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed" || e.type === "agent.status_changed";
 const isWorkEvent = (e: HubEvent) => e.type.startsWith("work.") || e.type.startsWith("run.");
 const isQuestionEvent = (e: HubEvent) => e.type.startsWith("human.");

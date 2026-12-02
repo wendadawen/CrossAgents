@@ -14,7 +14,6 @@ import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { CrossAgentsBridge, HubResponse, LocalHubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import { turnStat } from "../lib/diff";
 import { FEATURES, operationOf } from "../lib/featureModel";
-import type { AgentRelations } from "../lib/relations";
 import { turnsOf } from "../lib/transcriptFold";
 import { applyEvent } from "../state/session";
 import { createMockBrowser, type MockBrowser } from "./browser.mock";
@@ -22,6 +21,7 @@ import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./fi
 import { capabilitiesOf, driverOf, HUB_MACHINE, uid } from "./fixtures";
 import { contextParts, transcript } from "./transcriptFixtures";
 import { createMockConnection, type MockConnection } from "./mockConnection";
+import { activityCounts, relationsFor } from "./mockDerived";
 import type { MockState } from "./mockState";
 
 const MOCK_NAMES = ["Nova", "Iris", "Atlas", "Orion", "Vega", "Lyra", "Mira", "Sage"];
@@ -180,15 +180,6 @@ export class MockBridge implements CrossAgentsBridge {
 
   private agent = (key: string) => { const k = decodeURIComponent(key); return this.state.agents.find((a) => a.id === k || a.name.toLowerCase() === k.toLowerCase()); };
 
-  private relationsFor(agent: Agent): { now: AgentRelations["now"] } {
-    const x = this.state.executions?.[agent.id];
-    if (x) { const kind = x.role === "lead" ? "lead" : x.role === "reviewer" ? "reviewing" : "working"; return { now: { kind, run_id: x.run_id, run_title: x.run_title, task_key: kind === "lead" ? null : x.task_key } }; }
-    const live = new Set(["planning", "awaiting_approval", "running", "paused"]);
-    const led = this.state.runs.find((d) => d.run.planner === agent.id && live.has(d.run.status));
-    if (led) return { now: { kind: "lead", run_id: led.run.id, run_title: led.run.title, task_key: null } };
-    return { now: null };
-  }
-
   private linkStatus() {
     const link = this.state.link;
     const enabled = !!link?.enabled;
@@ -200,39 +191,6 @@ export class MockBridge implements CrossAgentsBridge {
     };
   }
 
-  private computeSummary() {
-    const s = this.state;
-    const approvalRunIds = new Set<string>();
-    let openQuestions = 0;
-    for (const q of s.questions) {
-      if (q.status !== "open" || q.kind === "notice") continue;
-      openQuestions += 1;
-      if (q.action === "approval" && q.run_id && !q.task_id) approvalRunIds.add(q.run_id);
-    }
-    let waitingRuns = 0;
-    let runningRuns = 0;
-    for (const d of s.runs) {
-      const r = d.run;
-      if (r.status === "running" || r.status === "planning") {
-        runningRuns += 1;
-      } else if (
-        r.status === "awaiting_approval" &&
-        (r.config?.policy?.plan_approval ?? "required") === "required" &&
-        !r.config?.auto_approve &&
-        !approvalRunIds.has(r.id)
-      ) {
-        waitingRuns += 1;
-      } else if (r.status === "completed" && !r.landed && !r.in_place && !r.nothing_to_land) {
-        waitingRuns += 1;
-      }
-    }
-    let runningAgents = 0;
-    for (const a of s.agents) {
-      if (!a.archived_at && (a.status === "running" || a.status === "starting")) runningAgents += 1;
-    }
-    return { waiting_count: openQuestions + waitingRuns, running_count: Math.max(runningAgents, runningRuns) };
-  }
-
   private infoBody() {
     const s = this.state;
     const features = s.features === null ? undefined : (s.features ?? FEATURES);
@@ -240,7 +198,7 @@ export class MockBridge implements CrossAgentsBridge {
       version: s.version ?? __BUILD__.version, commit: __BUILD__.commit,
       machine: { os: HUB_MACHINE.os, hostname: this.hubName ?? HUB_MACHINE.hostname },
       debug: false, api: s.api ?? API_VERSION, pid: 0, home: "（mock 模式，无 hub）", started_at: new Date().toISOString(),
-      summary: this.computeSummary(),
+      summary: activityCounts(this.state),
       ...(features ? { features } : {}),
     };
   }
@@ -260,7 +218,7 @@ export class MockBridge implements CrossAgentsBridge {
 
     if (method === "GET") {
       if (p === "/v1/info") return json(200, this.infoBody());
-      if (p === "/v1/agents") return json(200, { agents: s.agents.map((a) => ({ ...this.relationsFor(a), ...a })) });
+      if (p === "/v1/agents") return json(200, { agents: s.agents.map((a) => ({ ...relationsFor(s, a), ...a })) });
       if ((m = p.match(/^\/v1\/agents\/([^/]+)$/))) return this.agent(m[1]) ? json(200, this.agent(m[1])) : notFound("agent");
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/commands$/))) { const a = this.agent(m[1]); return a ? json(200, s.agentCommands?.[a.id] ?? { commands: [], known: false, note: "这个驱动不报告自带指令" }) : notFound("agent"); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/execution$/))) { const a = this.agent(m[1]); return a ? json(200, { execution: s.executions?.[a.id] ?? null }) : notFound("agent"); }
@@ -325,7 +283,7 @@ export class MockBridge implements CrossAgentsBridge {
 
     if (method === "POST") {
       if ((m = p.match(FILES_ROUTE)) && m[1] === "resolve") return json(200, { entries: mockResolve((body as { paths: string[] }).paths ?? []) });
-      if (p === "/v1/hub/name") { this.hubName = ((body as { name?: string })?.name ?? "").trim() || undefined; this.emit({ type: "node.changed", data: { id: "local" } }); return json(200, this.infoBody()); }
+      if (p === "/v1/hub/name") { this.hubName = ((body as { name?: string })?.name ?? "").trim() || undefined; this.emit({ type: "hub.changed", data: { id: "local" } }); return json(200, this.infoBody()); }
       if (p === "/v1/devices/self/name") {
         const next = ((body as { name?: string })?.name ?? "").trim();
         const dev = (s.devices ?? []).find((d) => d.id === "dev-mock") ?? (s.devices ?? [])[0];
@@ -389,7 +347,7 @@ export class MockBridge implements CrossAgentsBridge {
         const idx = (s.devices ?? []).findIndex((x) => x.id === decodeURIComponent(m![1]));
         if (idx < 0) return notFound("device");
         const [removed] = s.devices!.splice(idx, 1);
-        return json(200, { ...removed, revoked_at: new Date().toISOString() });
+        return json(200, removed);
       }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)$/))) { s.runs = s.runs.filter((x) => x.run.id !== m![1]); this.emit({ type: "run.deleted", data: { run_id: m[1] } }); return json(200, { agents: { returned: [], archived: [] }, worktrees: [], branches: [], warnings: [] }); }
       return json(204);

@@ -58,7 +58,7 @@ function makeRun(partial: Partial<Run> = {}): Run {
       policy: { plan_approval: "auto", land: "manual" } as unknown as Run["config"]["policy"],
     } as unknown as Run["config"],
     landed: null,
-    in_place: false,
+    mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
     nothing_to_land: false,
     note: null,
     ...partial,
@@ -160,7 +160,7 @@ test("turnStopNote returns null on end_turn and danger metadata on failure stops
 });
 
 test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => {
-  const awaitingLand = makeRun({ status: "completed", landed: null, in_place: false, nothing_to_land: false });
+  const awaitingLand = makeRun({ status: "completed", landed: null, nothing_to_land: false });
   assert.equal(awaitsLanding(awaitingLand), true);
   assert.equal(runWord(awaitingLand).word, "等你");
   assert.equal(headWord(awaitingLand)?.word, "等你");

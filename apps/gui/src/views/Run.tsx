@@ -8,6 +8,7 @@ import { Prose } from "../ui/Prose";
 import { RunChanges } from "./widgets/review";
 import { ErrorBox } from "../ui";
 import "./widgets/RunWidgets.module.css";
+import { worksInCheckout } from "../lib/runMode.ts";
 
 export { useRun } from "./run/useRun";
 export { PlanTasks, SpecView } from "./run/PlanTasks";
@@ -49,9 +50,9 @@ export function Ending({
   }
   const landed = run.landed;
   // A run that only answered has nothing to land.
-  const diff = useHubData(() => (landed || run.in_place ? Promise.resolve(undefined) : api.runDiff(run.id)), [run.id, !!landed], () => false);
+  const diff = useHubData(() => (landed || !worksInCheckout(run) ? Promise.resolve(undefined) : api.runDiff(run.id)), [run.id, !!landed], () => false);
   const empty = !!diff.data && !diff.data.diff.trim();
-  const landable = !landed && !run.in_place && !empty;
+  const landable = !landed && worksInCheckout(run) && !empty;
   // The line's gist: what the lead concluded, else where it ended.
   const gist = run.summary
     ? firstSentence(run.summary)
@@ -59,7 +60,7 @@ export function Ending({
       ? "任务都结束了，等 Leader 合并和写总结"
       : landed
         ? `已经在 ${run.base_branch} 上`
-        : run.in_place
+        : !worksInCheckout(run)
           ? "改动已直接写在文件夹里"
           : empty
             ? "没有改动，不用合并"
@@ -90,7 +91,7 @@ export function Ending({
       </div>
       {open && (
         <div className="ca-end-detail">
-          {run.in_place ? (
+          {!worksInCheckout(run) ? (
             <p>
               改动已直接写在 <code>{run.repo}</code>
             </p>
