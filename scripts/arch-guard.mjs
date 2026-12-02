@@ -1685,7 +1685,9 @@ function checkAxis8(root) {
   } else {
     const ci = readFileSync(ciPath, "utf8");
     const requiredChecks = [
+      { label: "Clippy warnings-as-errors", re: /cargo\s+clippy\s+--workspace[^\n]*-D\s+warnings/ },
       { label: "Core tests", re: /crossagents-core\b/ },
+      { label: "API types tests", re: /crossagents-api-types\b/ },
       { label: "SQLite store tests", re: /crossagents-store-sqlite\b/ },
       { label: "Orchestrator tests", re: /crossagents-orchestrator\b/ },
       { label: "Drivers tests", re: /crossagents-drivers\b/ },
@@ -1693,9 +1695,11 @@ function checkAxis8(root) {
       { label: "Link tests", re: /crossagents-link\b/ },
       { label: "CLI tests", re: /crossagents-cli\b/ },
       { label: "Hub tests", re: /cargo\s+test\s+-p\s+crossagents-hub\b/ },
+      { label: "Mock-agent integration tests", re: /crossagents-mock-agent\b/ },
       { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml\b/ },
       { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml\b/ },
       { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml\b/ },
+      { label: "Desktop native macOS/Windows CI", re: /macos-latest[\s\S]*windows-latest/ },
       { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
       { label: "Multi-host E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
       { label: "Real-Hub E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e:real-hub\b/ },

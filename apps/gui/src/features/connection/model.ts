@@ -1,4 +1,4 @@
-// Pure view-model & state helpers for 设置 → 主机与连接.
+// Pure view-model & state helpers for 设置 → 我的连接.
 // Zero React, DOM, or data-layer imports.
 
 import type { LinkInvite } from "@bindings/LinkInvite";

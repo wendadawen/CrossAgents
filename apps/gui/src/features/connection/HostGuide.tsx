@@ -202,7 +202,7 @@ export function HostGuideView({
           <li className={invite && !expired ? "now" : ""}>
             <div className="guide-step-title">
               扫码或复制配对码
-              <InfoTip text="手机端扫码连接；电脑端在「设置 → 主机与连接」粘贴。" />
+              <InfoTip text="手机端扫码连接；电脑端在「设置 → 我的连接」粘贴。" />
             </div>
             {invite && !expired ? (
               <div className="pairing-invite-layout">

@@ -290,3 +290,21 @@ test("Settings proxy label/status, decoupled model selection, and install lifecy
   assert.equal(cliSectionTsx.includes("isInstalling"), true);
   assert.equal(cliSectionTsx.includes("dismissInstallJob"), true);
 });
+
+test("Settings uses 连接与Hub naming, flush-left natural drag nav (no collapse button), font-size controls, and hidden mobile back button on desktop", () => {
+  const settingsTsx = readGui("views/Settings.tsx");
+  const settingsCss = readGui("views/Settings.module.css");
+  const prefsTsx = readGui("views/settings/PreferencesPage.tsx");
+  const shellCss = readGui("shell/shell.css");
+
+  assert.equal(settingsTsx.includes('label: "连接与Hub"'), true);
+  assert.equal(settingsTsx.includes('label: "我的连接"'), true);
+  assert.equal(settingsTsx.includes('label: "我的Hub"'), true);
+  for (const banned of ["主机与设备", "主机与连接", "当前主机与设备", "收起分类", "navToggle", "navExpand", "PanelLeftClose", "PanelLeftOpen"]) {
+    assert.equal(settingsTsx.includes(banned), false, `Settings.tsx must not contain "${banned}"`);
+  }
+  assert.equal(settingsCss.includes("justify-content: center"), false, "Settings.module.css must keep nav flush-left without centered dead void");
+  assert.equal(shellCss.includes("button.ca-only-narrow"), true, "shell.css must beat button.icon specificity on desktop wide screens");
+  assert.equal(prefsTsx.includes("字体大小"), true);
+  assert.equal(prefsTsx.includes("FONT_SIZES"), true);
+});

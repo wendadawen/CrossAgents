@@ -1,4 +1,4 @@
-// 设置 → 主机与连接: Client identity, uniform Multi-Hub host pool, desktop local Hub switch, and mobile diagnostics.
+// 设置 → 我的连接: Client identity, uniform Multi-Hub host pool, desktop local Hub switch, and mobile diagnostics.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { errorText } from "../../api";

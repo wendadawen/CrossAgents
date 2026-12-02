@@ -42,8 +42,8 @@ jobs:
       - name: Workspace compile check
         run: cargo check --workspace --tests --locked
 
-      - name: Clippy check
-        run: cargo clippy --workspace --locked
+      - name: Clippy check (warnings as errors)
+        run: cargo clippy --workspace --locked -- -D warnings
 
       - name: Verify ts-rs bindings are up to date
         run: |
@@ -53,6 +53,7 @@ jobs:
       - name: Full workspace crate tests
         run: |
           cargo test -p crossagents-core --locked
+          cargo test -p crossagents-api-types --locked
           cargo test -p crossagents-store-sqlite --locked
           cargo test -p crossagents-orchestrator --locked
           cargo test -p crossagents-drivers --locked
@@ -60,6 +61,7 @@ jobs:
           cargo test -p crossagents-link --locked
           cargo test -p crossagents-cli --locked
           cargo test -p crossagents-hub --locked
+          cargo test -p crossagents-mock-agent --locked
 
       - name: WASM protocol & HTTP/1.1 tests
         run: cargo test --manifest-path apps/android/wasm/Cargo.toml
@@ -107,6 +109,39 @@ jobs:
 
       - name: Android native multi-session pool tests
         run: cargo test --manifest-path apps/android/src-tauri/Cargo.toml
+
+  tauri-desktop-native:
+    name: Desktop Tauri Native (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/gui/src-tauri
+
+      - name: Prepare frontendDist directory for Tauri compile context
+        shell: bash
+        run: |
+          mkdir -p apps/gui/dist-tauri
+          touch apps/gui/dist-tauri/index.html
+
+      - name: Desktop Tauri native check & tests
+        shell: bash
+        run: |
+          cargo check --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
+          cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
 
   gui:
     name: GUI Typecheck, Unit/Remote Tests, Builds & E2E

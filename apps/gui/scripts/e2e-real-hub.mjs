@@ -417,7 +417,7 @@ async function startGuiProxyServer(hubPort, hubToken) {
 }
 
 function assertNoLegacyCopy(text, context) {
-  for (const banned of ["中心", "远端执行节点", "满血"]) {
+  for (const banned of ["中心", "远端执行节点", "满血", "这一轮", "收起分类", "展开分类", "主机与连接", "当前主机与设备"]) {
     assert.equal(
       text.includes(banned),
       false,
@@ -769,16 +769,34 @@ async function runTest3RealChromeDom(hub, initialInfo, agent) {
       consoleErrors,
     );
 
-    // Assert Settings nav renders exact 4 canonical pages and zero deleted Git / Notes / Hub pages.
-    const navItems = await page.evaluate(`(() => {
-      return [...document.querySelectorAll('nav button, [class*="nav"] button')]
+    // Assert Settings nav renders exact 4 canonical pages under 连接与Hub, sits flush-left beside the sidebar,
+    // and removes deleted Git / Notes / Hub pages & 收起分类 button.
+    const settingsLayout = await page.evaluate(`(() => {
+      const nav = document.querySelector('nav[aria-label="设置分类"]');
+      const list = document.querySelector('.frame-list');
+      const items = [...document.querySelectorAll('nav button, [class*="nav"] button')]
         .map((b) => b.textContent?.trim() || "")
-        .filter((t) => ["主机与连接", "当前主机与设备", "AI 服务与用量", "偏好与关于", "Git", "团队笔记", "Hub"].includes(t));
+        .filter((t) => ["我的连接", "我的Hub", "主机与连接", "当前主机与设备", "AI 服务与用量", "偏好与关于", "Git", "团队笔记", "Hub"].includes(t));
+      const navRect = nav?.getBoundingClientRect();
+      const listRect = list?.getBoundingClientRect();
+      return {
+        items,
+        navText: nav?.innerText || "",
+        gapPx: navRect && listRect ? Math.round(navRect.left - listRect.right) : null,
+      };
     })()`);
     assert.deepEqual(
-      navItems,
-      ["主机与连接", "当前主机与设备", "AI 服务与用量", "偏好与关于"],
-      `Expected exact 4 Settings pages, got ${JSON.stringify(navItems)}`,
+      settingsLayout.items,
+      ["我的连接", "我的Hub", "AI 服务与用量", "偏好与关于"],
+      `Expected exact 4 Settings pages, got ${JSON.stringify(settingsLayout.items)}`,
+    );
+    assert.ok(
+      settingsLayout.navText.includes("连接与Hub"),
+      `Expected Settings group label '连接与Hub', got: ${settingsLayout.navText}`,
+    );
+    assert.ok(
+      settingsLayout.gapPx !== null && settingsLayout.gapPx >= -2 && settingsLayout.gapPx <= 24,
+      `Settings nav must sit flush-left next to sidebar without dead gap, got gapPx=${settingsLayout.gapPx}`,
     );
     assertNoLegacyCopy(await page.evaluate("document.body.innerText"), "#/settings/device (initial)");
 
@@ -898,6 +916,30 @@ async function runTest3RealChromeDom(hub, initialInfo, agent) {
         for (const bannedUi of ["自定义规则", "改动与文件", "名片"]) {
           assert.equal(bodyText.includes(bannedUi), false, `[wide ${hash}] Deleted UI '${bannedUi}' must not appear`);
         }
+        const leakedNarrowBack = await page.evaluate(`(() => {
+          return [...document.querySelectorAll('.ca-only-narrow')].some((el) => getComputedStyle(el).display !== 'none');
+        })()`);
+        assert.equal(leakedNarrowBack, false, `[wide ${hash}] Mobile-only back arrow (.ca-only-narrow) must stay hidden on wide desktop`);
+      }
+      if (hash === "#/settings/preferences") {
+        const fontCheck = await page.evaluate(`(() => {
+          const basePx = parseFloat(getComputedStyle(document.body).fontSize);
+          const group = document.querySelector('[aria-label="字体大小"]');
+          if (!group) return { ok: false, reason: "missing 字体大小 radiogroup" };
+          const lgBtn = [...group.querySelectorAll('button')].find((b) => b.textContent?.trim() === '大');
+          const mdBtn = [...group.querySelectorAll('button')].find((b) => b.textContent?.trim() === '标准');
+          if (!lgBtn || !mdBtn) return { ok: false, reason: "missing 大/标准 buttons" };
+          lgBtn.click();
+          const lgDataset = document.documentElement.dataset.fontSize;
+          const lgPx = parseFloat(getComputedStyle(document.body).fontSize);
+          mdBtn.click();
+          const mdDataset = document.documentElement.dataset.fontSize;
+          return { ok: true, basePx, lgDataset, lgPx, mdDataset };
+        })()`);
+        assert.equal(fontCheck.ok, true, `Font size control check failed: ${JSON.stringify(fontCheck)}`);
+        assert.equal(fontCheck.lgDataset, "lg");
+        assert.ok(fontCheck.lgPx > fontCheck.basePx + 1, `Expected lg font size (${fontCheck.lgPx}) > base (${fontCheck.basePx})`);
+        assert.equal(fontCheck.mdDataset, "md");
       }
     }
 
