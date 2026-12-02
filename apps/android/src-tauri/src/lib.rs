@@ -119,7 +119,7 @@ enum InvitePreviewReply {
 enum RedeemInviteReply {
     Ok {
         ok: bool,
-        paired: PairedRecord,
+        paired: Box<PairedRecord>,
     },
     Err {
         ok: bool,
@@ -248,7 +248,10 @@ async fn link_redeem_invite(
     });
 
     match outcome {
-        Ok(paired) => Ok(RedeemInviteReply::Ok { ok: true, paired }),
+        Ok(paired) => Ok(RedeemInviteReply::Ok {
+            ok: true,
+            paired: Box::new(paired),
+        }),
         Err(error) => Ok(RedeemInviteReply::Err {
             ok: false,
             error,
@@ -630,7 +633,11 @@ mod tests {
         };
         let reply = super::RedeemInviteReply::Ok {
             ok: true,
-            paired: PairedRecord::new(credentials, &invite, "https://relay.example/".into()),
+            paired: Box::new(PairedRecord::new(
+                credentials,
+                &invite,
+                "https://relay.example/".into(),
+            )),
         };
         let reply_json = serde_json::to_value(&reply).unwrap();
         assert_eq!(reply_json["ok"], true);

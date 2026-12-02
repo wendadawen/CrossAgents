@@ -60,12 +60,6 @@ impl StderrTail {
         lines.push_back(line);
     }
 
-    /// Joined lines captured so far.
-    pub(crate) async fn text(&self) -> String {
-        let lines: Vec<String> = self.0.lock().await.iter().cloned().collect();
-        lines.join("\n")
-    }
-
     /// `"<what>"`, or `"<what>:\n<tail>"` when stderr said something.
     pub(crate) async fn describe(&self, what: &str) -> String {
         let lines: Vec<String> = self.0.lock().await.iter().cloned().collect();

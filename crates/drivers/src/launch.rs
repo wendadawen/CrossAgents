@@ -161,6 +161,7 @@ fn notify_system_host(spec: &LaunchSpec, launched: &Launched) {
 /// Owns the process: dropping it stops the process, unless the hub is leaving its hosted
 /// processes running ([`host::leave`]).
 pub struct ProcessHandle {
+    #[cfg(windows)]
     pid: Option<u32>,
     /// Runs in a host; the hub generation that owns it.
     hosted: Option<u64>,
@@ -176,7 +177,10 @@ impl ProcessHandle {
         exit: watch::Receiver<Option<ExitInfo>>,
         killer: Arc<dyn Killer>,
     ) -> Self {
+        #[cfg(not(windows))]
+        let _ = pid;
         Self {
+            #[cfg(windows)]
             pid,
             hosted,
             exit,
@@ -194,6 +198,7 @@ impl ProcessHandle {
     }
 
     /// The agent's process id.
+    #[cfg(windows)]
     pub(crate) fn pid(&self) -> Option<u32> {
         self.pid
     }
@@ -220,6 +225,7 @@ impl ProcessHandle {
     }
 
     /// Waits for the process to end.
+    #[cfg(any(windows, test))]
     pub(crate) async fn wait(&self) -> Option<ExitInfo> {
         let mut exit = self.exit.clone();
         exit.wait_for(Option::is_some).await.ok().and_then(|e| *e)

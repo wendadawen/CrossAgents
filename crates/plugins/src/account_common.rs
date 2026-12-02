@@ -1,7 +1,7 @@
 //! Shared helpers for built-in account providers: status defaults, CLI lookup,
 //! ephemeral local ports, and mtime/size-cached transcript scanning.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -63,7 +63,7 @@ pub(crate) fn login_env<F>(
     account: &Account,
     base_env: impl IntoIterator<Item = (String, String)>,
     prepare_env: F,
-) -> (Vec<(String, String)>, Vec<String>)
+) -> (BTreeMap<String, String>, Vec<String>)
 where
     F: FnOnce(&mut Vec<(String, String)>) -> Vec<String>,
 {
