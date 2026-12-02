@@ -362,8 +362,6 @@ impl Machine {
     }
 }
 
-/// Whether two directories name the same place, for the merge above (Windows ignores case).
-
 impl Locator {
     pub fn is_empty(&self) -> bool {
         self.env.is_empty()

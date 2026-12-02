@@ -588,10 +588,10 @@ impl ProxyUrl {
 /// switching nodes while the hub runs is picked up without restarting it.
 const SYSTEM_PROXY_TTL: Duration = Duration::from_secs(45);
 
+type CachedSystemProxy = Option<(std::time::Instant, Option<String>)>;
 /// The Windows system proxy, cached for [`SYSTEM_PROXY_TTL`] with when it was read.
-static SYSTEM_PROXY: std::sync::LazyLock<
-    std::sync::Mutex<Option<(std::time::Instant, Option<String>)>>,
-> = std::sync::LazyLock::new(Default::default);
+static SYSTEM_PROXY: std::sync::LazyLock<std::sync::Mutex<CachedSystemProxy>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// `ProxyServer` from the user's Internet Settings when `ProxyEnable` is on, as a URL, read
 /// at most every [`SYSTEM_PROXY_TTL`].

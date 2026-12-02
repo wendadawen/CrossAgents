@@ -221,21 +221,19 @@ pub async fn prepare(
     };
     let timeout =
         crate::project::run_checks(checkout).map_or(DEFAULT_TIMEOUT, |checks| checks.timeout);
+    let verifier = crate::verify::ShellVerifier {
+        timeout,
+        max_output: MAX_OUTPUT,
+        worktrees: Some(worktrees.to_path_buf()),
+        locks: Some(locks.to_path_buf()),
+        shims: shims.map(Path::to_path_buf),
+        tool_dirs: tool_dirs.to_vec(),
+    };
     let mut results = Vec::new();
     for command in commands.iter().filter(|c| c.applies(checkout)) {
         let dir = checkout.join(&command.dir);
         let result = if dir.is_dir() {
-            crate::verify::run_command(
-                &dir,
-                &command.command,
-                timeout,
-                MAX_OUTPUT,
-                worktrees,
-                locks,
-                shims,
-                tool_dirs,
-            )
-            .await
+            crate::verify::run_command(&dir, &command.command, &verifier).await
         } else {
             CheckResult {
                 command: command.command.clone(),

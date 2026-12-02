@@ -113,7 +113,7 @@ impl SqliteStore {
         &self,
         agent: Option<AgentId>,
     ) -> Result<Vec<PendingNotice>, CoreError> {
-        let rows: Vec<(
+        type PendingNoticeRow = (
             String,
             String,
             String,
@@ -122,7 +122,8 @@ impl SqliteStore {
             String,
             Option<String>,
             i64,
-        )> = sqlx::query_as(
+        );
+        let rows: Vec<PendingNoticeRow> = sqlx::query_as(
             "SELECT agent, topic, line, class, first_at, updated_at, carried_by, wake_tries
              FROM pending_notices
              WHERE ?1 IS NULL OR agent = ?1

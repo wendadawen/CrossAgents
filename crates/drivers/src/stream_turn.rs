@@ -50,10 +50,11 @@ where
         match next {
             Ok(Some(line)) => {
                 let terminal = on_line(&line);
-                if terminal && kill_deadline.is_none() {
-                    if let TurnTermination::KillAfterResult { grace } = termination {
-                        kill_deadline = Some(tokio::time::Instant::now() + grace);
-                    }
+                if terminal
+                    && kill_deadline.is_none()
+                    && let TurnTermination::KillAfterResult { grace } = termination
+                {
+                    kill_deadline = Some(tokio::time::Instant::now() + grace);
                 }
             }
             Ok(None) => return Ok(false),

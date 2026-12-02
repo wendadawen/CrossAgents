@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fs, io::Write, path::Path, process::Stdio, sync::LazyLock};
+use std::{collections::HashSet, fs, io::Write, path::Path, sync::LazyLock};
 
 use regex::Regex;
 use reqwest::{RequestBuilder, Url};
@@ -125,8 +125,8 @@ pub(super) fn default_client_name() -> String {
     if raw.trim().is_empty() {
         raw = std::process::Command::new("scutil")
             .args(["--get", "LocalHostName"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -137,8 +137,8 @@ pub(super) fn default_client_name() -> String {
     if raw.trim().is_empty() {
         raw = std::process::Command::new("hostname")
             .arg("-s")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -237,7 +237,7 @@ pub(super) fn resolved_active_host_id(saved: &Saved) -> &str {
     }
 }
 
-pub(super) fn credential(id: &str) -> Result<keyring::Entry, String> {
+pub(crate) fn credential(id: &str) -> Result<keyring::Entry, String> {
     if !cfg!(any(windows, target_os = "macos")) {
         return Err("当前系统没有配置配对凭据存储".into());
     }

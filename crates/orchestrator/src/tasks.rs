@@ -19,7 +19,7 @@ use crate::brief;
 use crate::engine::Orchestrator;
 use crate::plan;
 use crate::tools::args;
-use crate::verify::{all_passed, run_command};
+use crate::verify::{ShellVerifier, all_passed, run_command};
 
 /// Largest diff or file text a tool returns.
 const READ_LIMIT: usize = 60 * 1024;
@@ -1408,17 +1408,15 @@ impl Orchestrator {
             .map_or(RUN_DEFAULT, Duration::from_secs)
             .min(RUN_MAX);
         let started = Instant::now();
-        let result = run_command(
-            &dir,
-            &a.command,
-            limit,
-            RUN_OUTPUT,
-            &self.config.worktrees,
-            &self.config.locks,
-            self.config.shims.as_deref(),
-            &self.config.tool_dirs,
-        )
-        .await;
+        let verifier = ShellVerifier {
+            timeout: limit,
+            max_output: RUN_OUTPUT,
+            worktrees: Some(self.config.worktrees.clone()),
+            locks: Some(self.config.locks.clone()),
+            shims: self.config.shims.clone(),
+            tool_dirs: self.config.tool_dirs.clone(),
+        };
+        let result = run_command(&dir, &a.command, &verifier).await;
         let duration_ms = started.elapsed().as_millis() as u64;
         self.publish(EventKind::TaskCommand {
             run_id: run.id,

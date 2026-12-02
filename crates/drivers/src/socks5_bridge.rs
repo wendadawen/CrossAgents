@@ -203,7 +203,7 @@ fn compact_shadowed_proxy_keys(env: &mut Vec<(String, String)>) {
             if !is_proxy_env_key(key) {
                 continue;
             }
-            if seen_keys.iter().any(|seen| *seen == key.as_str()) {
+            if seen_keys.contains(&key.as_str()) {
                 keep_idx[idx] = false;
             } else {
                 seen_keys.push(key.as_str());
