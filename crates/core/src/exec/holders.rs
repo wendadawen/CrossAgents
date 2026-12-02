@@ -330,24 +330,51 @@ mod proc {
 #[cfg(unix)]
 #[allow(unsafe_code)]
 mod proc {
-    /// Whether `pid` exists. A process we may not signal still exists (`EPERM`).
+    /// Parses `(state, starttime)` from Linux `/proc/<pid>/stat`.
+    /// Field 2 (the command) may contain spaces and parentheses, so count from the last
+    /// `)`: the next field is 3 (state), and `starttime` is field 22.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn parse_linux_stat(stat: &str) -> Option<(&str, u64)> {
+        let rest = &stat[stat.rfind(')')? + 1..];
+        let mut fields = rest.split_whitespace();
+        let state = fields.next()?;
+        let starttime = fields.nth(18)?.parse().ok()?;
+        Some((state, starttime))
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn is_dead_linux_state(state: &str) -> bool {
+        matches!(state, "Z" | "X" | "x")
+    }
+
+    /// Whether `pid` exists and is not a zombie. A process we may not signal still exists (`EPERM`).
     pub(super) fn alive(pid: u32) -> bool {
         // SAFETY: signal 0 sends nothing; it only asks whether the pid exists.
-        if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
-            return true;
+        let exists = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        if !exists {
+            return false;
         }
-        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        #[cfg(target_os = "linux")]
+        if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            && let Some((state, _)) = parse_linux_stat(&stat)
+            && is_dead_linux_state(state)
+        {
+            return false;
+        }
+        true
     }
 
     /// `starttime` from `/proc/<pid>/stat`, in clock ticks since boot: the closest thing to a
-    /// Windows creation time. Only Linux has it; elsewhere a reused PID cannot be told apart.
+    /// Windows creation time. Returns `None` for gone or zombie processes (matching Apple).
     #[cfg(target_os = "linux")]
     pub(super) fn created(pid: u32) -> Option<u64> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        // Field 2 (the command) may contain spaces and parentheses, so count from the last
-        // `)`: the next field is 3 (state), and `starttime` is field 22.
-        let rest = &stat[stat.rfind(')')? + 1..];
-        rest.split_whitespace().nth(19)?.parse().ok()
+        let (state, starttime) = parse_linux_stat(&stat)?;
+        if is_dead_linux_state(state) {
+            return None;
+        }
+        Some(starttime)
     }
 
     /// The process's start time from `proc_pidinfo(PROC_PIDTBSDINFO)`, in microseconds since
@@ -408,4 +435,26 @@ pub(super) fn alive_since(pid: u32, created: Option<u64>) -> bool {
 /// The creation time to record for `pid`, if the platform can tell.
 pub(super) fn created(pid: u32) -> Option<u64> {
     proc::created(pid)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::proc::{is_dead_linux_state, parse_linux_stat};
+
+    #[test]
+    fn linux_stat_parses_state_and_starttime_with_parens_in_comm() {
+        let stat = "12345 (my (weird) proc) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987654 20";
+        assert_eq!(parse_linux_stat(stat), Some(("S", 987654)));
+        assert!(!is_dead_linux_state("S"));
+    }
+
+    #[test]
+    fn linux_stat_marks_zombie_and_dead_states_exited() {
+        let zombie = "12345 (exec_sleeper) Z 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 555 20";
+        let (state, start) = parse_linux_stat(zombie).expect("parse zombie stat");
+        assert_eq!((state, start), ("Z", 555));
+        assert!(is_dead_linux_state(state));
+        assert!(is_dead_linux_state("X"));
+        assert!(is_dead_linux_state("x"));
+    }
 }
