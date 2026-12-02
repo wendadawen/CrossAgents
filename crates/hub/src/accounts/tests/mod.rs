@@ -374,15 +374,26 @@ pub(super) async fn worker_on(
     account: &Account,
     status: AgentStatus,
 ) -> Agent {
+    worker_named(bus, dir, account, "worker", status).await
+}
+
+/// An agent with a caller-chosen name bound to `account`.
+pub(super) async fn worker_named(
+    bus: &Arc<EventBus>,
+    dir: &tempfile::TempDir,
+    account: &Account,
+    name: &str,
+    status: AgentStatus,
+) -> Agent {
     let agent = Agent {
         id: AgentId::new(),
-        name: "worker".into(),
+        name: name.into(),
         name_source: Default::default(),
         plugin: "qoder".into(),
         driver: None,
         model: None,
-        home: dir.path().join("worker"),
-        cwd: dir.path().join("worker"),
+        home: dir.path().join(name),
+        cwd: dir.path().join(name),
         config: serde_json::json!({ "account": account.id }),
         status,
         created_at: Utc::now(),

@@ -22,7 +22,7 @@ pub(crate) struct ProxyUrl {
     pub(crate) auth: Option<String>,
 }
 
-fn parse_proxy_host_port(host_port: &str, default_port: u16) -> Option<(String, u16)> {
+fn parse_proxy_host_port(host_port: &str, default_port: Option<u16>) -> Option<(String, u16)> {
     if host_port.is_empty() || host_port.bytes().any(|b| b.is_ascii_whitespace()) {
         return None;
     }
@@ -32,7 +32,7 @@ fn parse_proxy_host_port(host_port: &str, default_port: u16) -> Option<(String, 
             let (host, after) = rest.split_once(']')?;
             let port = match after.strip_prefix(':') {
                 Some(p) => p.parse::<u16>().ok().filter(|p| *p > 0)?,
-                None if after.is_empty() => default_port,
+                None if after.is_empty() => default_port?,
                 None => return None,
             };
             (host.to_owned(), port)
@@ -46,7 +46,7 @@ fn parse_proxy_host_port(host_port: &str, default_port: u16) -> Option<(String, 
                     let parsed = port.parse::<u16>().ok().filter(|p| *p > 0)?;
                     (host.to_owned(), parsed)
                 }
-                None => (host_port.to_owned(), default_port),
+                None => (host_port.to_owned(), default_port?),
             }
         }
     };
@@ -62,7 +62,10 @@ impl ProxyUrl {
         if raw.is_empty() || raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
             return None;
         }
-        let (scheme, rest) = raw.split_once("://").unwrap_or(("http", raw));
+        let (has_scheme, scheme, rest) = match raw.split_once("://") {
+            Some((scheme, rest)) => (true, scheme, rest),
+            None => (false, "http", raw),
+        };
         let scheme = scheme.to_ascii_lowercase();
         if !matches!(
             scheme.as_str(),
@@ -70,11 +73,13 @@ impl ProxyUrl {
         ) {
             return None;
         }
-        let default_port = match scheme.as_str() {
+        // Bare strings without a scheme must include an explicit `:port` so stray words
+        // like `"not-a-valid-proxy"` or `"directx"` fail closed instead of becoming `:80`.
+        let default_port = has_scheme.then(|| match scheme.as_str() {
             "https" => 443,
             "socks" | "socks4" | "socks4a" | "socks5" | "socks5h" => 1080,
             _ => 80,
-        };
+        });
         let (auth, host, port) = if let Some((creds, after_at)) = rest.rsplit_once('@') {
             let hp = after_at.split(['/', '?', '#']).next()?;
             if let Some((h, p)) = parse_proxy_host_port(hp, default_port) {

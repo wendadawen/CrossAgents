@@ -12,7 +12,7 @@ use crossagents_core::{
 
 use super::{
     BrowserLogin, FlipLogin, GatedModels, PrintLogin, accounts_with, accounts_with_any, refused,
-    status, wait_for, wait_for_login, worker_on,
+    status, wait_for, wait_for_login, worker_named, worker_on,
 };
 use crate::accounts::login::{find_url, page_address};
 use crate::accounts::status::record_status;
@@ -894,8 +894,8 @@ async fn pause_and_stop_invokes_agent_stopper_for_active_agents_on_paused_accoun
     let trait_obj: Arc<dyn crate::accounts::AgentStopper> = stopper.clone();
     accounts.set_stopper(Arc::downgrade(&trait_obj));
 
-    let running = worker_on(&bus, &dir, &account, AgentStatus::Running).await;
-    let stopped = worker_on(&bus, &dir, &account, AgentStatus::Stopped).await;
+    let running = worker_named(&bus, &dir, &account, "worker-running", AgentStatus::Running).await;
+    let stopped = worker_named(&bus, &dir, &account, "worker-stopped", AgentStatus::Stopped).await;
 
     accounts
         .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Auth)

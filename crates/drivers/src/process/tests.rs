@@ -638,11 +638,13 @@ use super::*;
             "http://user:***@proxy.example.test:18080"
         );
 
-        // Invalid or out-of-range ports are rejected instead of wrapped as IPv6.
+        // Invalid or out-of-range ports and bare schemeless/portless words are rejected.
         assert_eq!(normalize_proxy_url("http://proxy.local:99999"), None);
         assert_eq!(normalize_proxy_url("http://proxy.local:0"), None);
         assert_eq!(normalize_proxy_url("http://proxy.local:"), None);
         assert_eq!(normalize_proxy_url("http://2001:db8::1"), None);
+        assert_eq!(normalize_proxy_url("not-a-valid-proxy"), None);
+        assert_eq!(normalize_proxy_url("directx"), None);
         assert_eq!(
             normalize_proxy_url("socks5://[::1]:1080").as_deref(),
             Some("socks5://[::1]:1080")
