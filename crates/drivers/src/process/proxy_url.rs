@@ -75,7 +75,7 @@ impl ProxyUrl {
         }
         // Bare strings without a scheme must include an explicit `:port` so stray words
         // like `"not-a-valid-proxy"` or `"directx"` fail closed instead of becoming `:80`.
-        let default_port = has_scheme.then(|| match scheme.as_str() {
+        let default_port = has_scheme.then_some(match scheme.as_str() {
             "https" => 443,
             "socks" | "socks4" | "socks4a" | "socks5" | "socks5h" => 1080,
             _ => 80,
