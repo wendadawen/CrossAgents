@@ -1,5 +1,5 @@
 /* 本机的 CLI：确认框里的命令，和正在跑的安装的输出。 */
-:global(.cli-line) { flex-wrap: wrap; row-gap: 4px; }
+:global(.cli-line) { flex-wrap: wrap; row-gap: var(--space-1); }
 :global(.cli-line .model-name) { flex: 1 1 0; min-width: 0; }
 :global(.cli-title) { flex-wrap: nowrap; min-width: 0; }
 :global(.cli-name) { flex: none; white-space: nowrap; }
@@ -8,11 +8,11 @@
 :global(.cli-dot.ok) { background: var(--ok); }
 :global(.cli-dot.warn) { background: var(--you); }
 :global(.cli-dot.bad) { background: var(--back); }
-:global(.cli-actions) { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex: none; }
+:global(.cli-actions) { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: nowrap; flex: none; }
 :global(.cli-one) { display: block; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-:global(.cli-job) { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-:global(.cli-job-head) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-:global(.cli-out) { margin: 0; padding: 6px 8px; max-height: 180px; overflow: auto; background: var(--surface-sunk); border: 1px solid var(--border); border-radius: var(--radius); font-size: var(--mono-size); white-space: pre-wrap; word-break: break-all; color: var(--text-2); }
+:global(.cli-job) { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-1-5); margin-top: var(--space-1-5); }
+:global(.cli-job-head) { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+:global(.cli-out) { margin: 0; padding: var(--space-1-5) var(--space-2); max-height: 180px; overflow: auto; background: var(--surface-sunk); border: 1px solid var(--border); border-radius: var(--radius); font-size: var(--mono-size); white-space: pre-wrap; word-break: break-all; color: var(--text-2); }
 :global(.cli-done) { flex: 1 0 100%; min-width: 0; max-width: 100%; font-size: var(--fs-sm); line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :global(.cli-done.ok) { color: var(--text-2); }
 :global(.cli-done.bad) { color: var(--danger); }
@@ -22,7 +22,7 @@
 /* Every text here is one line: names and labels end in an ellipsis, never wrap. */
 :global(.network-exit-pill) {
   display: inline-block; flex: 0 1 auto; min-width: 0; max-width: 100%;
-  padding: 2px 8px; border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: var(--fw-medium);
+  padding: var(--space-0-5) var(--space-2); border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: var(--fw-medium);
   font-variant-numeric: tabular-nums; line-height: 18px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   background: var(--surface-sunk); color: var(--ink-2);
@@ -46,7 +46,7 @@
 :global(.net-pick:disabled) { opacity: 0.6; cursor: default; }
 :global(.net-pick-chev) { flex: none; margin-inline-start: auto; color: var(--ink-3); }
 :global(.net-region) {
-  flex: none; min-width: 26px; padding: 0 4px; border-radius: var(--radius-xs);
+  flex: none; min-width: 26px; padding: 0 var(--space-1); border-radius: var(--radius-xs);
   background: var(--surface-sunk); color: var(--ink-2);
   font: var(--fw-strong) var(--fs-2xs)/18px ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0.04em; text-align: center;
@@ -61,7 +61,7 @@
 :global(.net-sheet) { width: min(420px, 100%); }
 :global(.net-choices) { display: flex; flex-direction: column; padding: var(--sp-1); overflow-y: auto; min-height: 0; }
 :global(.net-choice) {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 var(--sp-3);
+  display: flex; align-items: center; gap: var(--space-2-5); width: 100%; min-height: 44px; padding: 0 var(--sp-3);
   border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink);
   font-size: var(--fs-row); text-align: left; cursor: pointer;
 }
@@ -69,24 +69,24 @@
 :global(.net-choice.on) { font-weight: var(--fw-medium); }
 :global(.net-choice-check) { flex: none; width: 16px; display: inline-flex; color: var(--act); }
 
-:global(.network-add-line) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+:global(.network-add-line) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 :global(.network-add-line input) { flex: 1 1 200px; min-width: 0; }
-:global(.network-add-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
-:global(.network-custom-proxy-line) { flex-wrap: nowrap; gap: 10px; justify-content: flex-start; }
+:global(.network-add-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); flex-shrink: 0; }
+:global(.network-custom-proxy-line) { flex-wrap: nowrap; gap: var(--space-2-5); justify-content: flex-start; }
 :global(.network-custom-proxy-text) { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-weight: var(--fw-medium); }
 :global(.network-custom-proxy-line > button) { flex-shrink: 0; white-space: nowrap; }
-:global(.network-provider-label) { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+:global(.network-provider-label) { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 
 /* An account: name · dot · exit on one line, account · plan under it, then its picker. */
-:global(.network-account-line) { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; }
-:global(.net-acc-head) { display: flex; align-items: center; gap: 6px; min-width: 0; }
+:global(.network-account-line) { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: var(--space-1-5); }
+:global(.net-acc-head) { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
 :global(.net-acc-name) { flex: 0 1 auto; min-width: 0; font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :global(.net-acc-head .network-exit-pill) { margin-inline-start: auto; }
 :global(.net-dot) { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--wait); }
 :global(.net-dot.ok) { background: var(--ok); }
 :global(.net-dot.warn) { background: var(--you); }
 :global(.net-acc-meta) { min-width: 0; font-size: var(--fs-sm); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-:global(.network-account-controls) { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; min-width: 0; }
+:global(.network-account-controls) { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-2); min-width: 0; }
 :global(.network-account-controls .net-pick) { flex: 1 1 auto; }
 :global(.network-probe-btn) { flex-shrink: 0; min-width: 60px; white-space: nowrap; justify-content: center; }
 :global(.cli-check-btn) { min-width: 78px; white-space: nowrap; justify-content: center; }
@@ -104,4 +104,4 @@
 }
 :global(.cli-check-result.warn) { color: var(--you); }
 :global(.cli-check-result.bad) { color: var(--back); }
-:global(.p2p-diag-note) { flex: 1 0 100%; font-size: 12px; line-height: 1.5; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+:global(.p2p-diag-note) { flex: 1 0 100%; font-size: var(--text-xs); line-height: 1.5; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }

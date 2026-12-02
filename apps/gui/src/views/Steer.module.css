@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 /* A .bubble, but inserted rather than spoken: dashed edge, no fill, quieter text. */
@@ -16,7 +16,7 @@
 }
 
 :global(.steer-note) {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -28,5 +28,5 @@
 /* Files under a steer bubble, on the same edge as it. */
 :global(.steer-files) {
   justify-content: flex-end;
-  margin-top: 6px;
+  margin-top: var(--space-1-5);
 }

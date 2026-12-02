@@ -2,9 +2,9 @@
 :global(.media-card) {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 8px 0;
-  padding: 10px 12px;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  padding: var(--space-2-5) var(--space-3);
   max-width: min(520px, 100%);
   border-radius: 10px;
   border: 1px solid var(--border);
@@ -14,7 +14,7 @@
 :global(.media-head) {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2-5);
   min-width: 0;
 }
 :global(.media-icon) {
@@ -25,40 +25,40 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 700;
   letter-spacing: 0.02em;
   background: var(--surface-sunk);
   color: var(--accent);
   border: 1px solid var(--border);
 }
-:global(.media-icon.pdf) { color: #e05252; }
-:global(.media-icon.video) { color: #8b5cf6; }
+:global(.media-icon.pdf) { color: var(--danger); }
+:global(.media-icon.video) { color: var(--color-file-video); }
 :global(.media-icon.audio) { color: var(--accent); }
-:global(.media-icon.text) { color: var(--ok, #10b981); }
+:global(.media-icon.text) { color: var(--ok); }
 :global(.media-icon.file) { color: var(--muted); }
 :global(.media-meta) {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 :global(.media-title) {
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 :global(.media-sub) {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 :global(.media-actions) {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   flex-shrink: 0;
 }
 :global(.media-audio-el) {
@@ -70,13 +70,13 @@
   width: 100%;
   max-height: 360px;
   border-radius: 8px;
-  background: #000;
+  background: var(--color-media-bg);
 }
 :global(.media-status) {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 :global(.media-bar) {
@@ -93,15 +93,15 @@
   transition: width 120ms ease;
 }
 :global(.media-error) {
-  font-size: 12px;
-  color: var(--danger, #e05252);
+  font-size: var(--text-xs);
+  color: var(--danger);
 }
 :global(.media-text-body) {
   border-top: 1px solid var(--border);
-  padding-top: 8px;
+  padding-top: var(--space-2);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 :global(.media-text-tools) {
   display: flex;
@@ -109,14 +109,14 @@
 }
 :global(.media-text-pre) {
   margin: 0;
-  padding: 10px;
+  padding: var(--space-2-5);
   max-height: 320px;
   overflow: auto;
   border-radius: 8px;
   background: var(--surface-sunk);
   border: 1px solid var(--border);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
@@ -125,11 +125,11 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
-  background: rgba(0, 0, 0, 0.65);
+  background: var(--overlay-strong);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: var(--space-5);
 }
 :global(.media-modal-sheet) {
   width: min(980px, 94vw);
@@ -140,19 +140,19 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 24px 64px var(--overlay-soft);
 }
 :global(.media-modal-bar) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-3-5);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
 :global(.media-modal-title) {
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -162,7 +162,7 @@
   flex: 1;
   width: 100%;
   border: 0;
-  background: #fff;
+  background: var(--color-paper);
 }
 @keyframes spin {
   from { transform: rotate(0deg); }

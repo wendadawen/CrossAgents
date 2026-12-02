@@ -3,12 +3,12 @@
 :global(.inline-needs) {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0 0 12px;
+  gap: var(--space-1-5);
+  margin: 0 0 var(--space-3);
 }
 
 :global(.in-head) {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   letter-spacing: 0.02em;
   color: var(--warn-text);
 }
@@ -16,8 +16,8 @@
 :global(.ia) {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--warn);
   border-radius: var(--radius-lg);
   background: var(--warn-bg);
@@ -26,14 +26,14 @@
 :global(.ia-head) {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12px;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
 }
 
 :global(.ia-who) {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1-5);
   color: var(--text);
   text-decoration: none;
   font-weight: 500;
@@ -48,19 +48,19 @@
 }
 
 :global(.ia-time) {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--warn-text);
   opacity: 0.85;
 }
 
 :global(.ia-text) {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text);
   white-space: pre-wrap;
 }
 
 :global(.ia-detail summary) {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-2);
   cursor: pointer;
 }
@@ -68,12 +68,12 @@
 :global(.ia-options) {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 
 :global(.ia-opt) {
-  padding: 3px 10px;
-  font-size: 12.5px;
+  padding: var(--space-1) var(--space-2-5);
+  font-size: var(--text-xs);
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface);
@@ -88,18 +88,18 @@
 :global(.ia-opt.default::after) {
   content: " · 默认";
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 :global(.ia-reply) {
   display: flex;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 
 :global(.ia-reply input) {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 :global(.ia :is(.ask-text, .approval-command)) {

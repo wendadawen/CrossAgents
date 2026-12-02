@@ -236,7 +236,7 @@
 }
 
 /* ---- Unified Settings -> AI 服务 & folded external MCP ---------------------------- */
-:global(.services-page) { display: flex; flex-direction: column; gap: 20px; }
+:global(.services-page) { display: flex; flex-direction: column; gap: var(--space-4-5); }
 :global(.service-tabs) { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 :global(.service-tab) {
   display: inline-flex; align-items: center; gap: var(--space-2);
@@ -251,19 +251,19 @@
 }
 
 :global(.error-banner-row) {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2-5); flex-wrap: wrap;
 }
 :global(.error-banner-text) { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
-:global(.error-banner-actions) { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+:global(.error-banner-actions) { display: flex; align-items: center; gap: var(--space-1-5); flex-shrink: 0; }
 
-:global(.service-account-list) { display: flex; flex-direction: column; gap: 10px; }
+:global(.service-account-list) { display: flex; flex-direction: column; gap: var(--space-2-5); }
 :global(.service-account-card) {
   display: flex; flex-direction: column; gap: var(--space-2);
   padding: var(--space-3) var(--space-2) var(--space-3) var(--sp-4);
   border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-raised);
 }
-:global(.service-account-card.is-risk) { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
-:global(.service-account-card.is-blocked) { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
+:global(.service-account-card.is-risk) { border-color: var(--edge-danger); }
+:global(.service-account-card.is-blocked) { border-color: var(--edge-warn); }
 /* Line one: dot · name · (登录) ⋯. Line two: account · plan. Both end in an ellipsis. */
 :global(.service-account-head) { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 28px; }
 :global(.service-account-dot) { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--wait); }
@@ -271,27 +271,27 @@
 :global(.service-account-dot.warn) { background: var(--you); }
 :global(.service-account-dot.danger) { background: var(--back); }
 :global(.service-account-name) { flex: 1 1 auto; min-width: 0; font-size: var(--fs-row); font-weight: var(--fw-strong); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-:global(.service-account-acts) { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+:global(.service-account-acts) { flex: none; display: inline-flex; align-items: center; gap: var(--space-0-5); }
 :global(.service-account-meta), :global(.service-account-check) {
-  min-width: 0; padding-inline: 15px 8px; font-size: var(--fs-sm); line-height: 1.5; color: var(--ink-3);
+  min-width: 0; padding-inline: var(--space-4) var(--space-2); font-size: var(--fs-sm); line-height: 1.5; color: var(--ink-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 :global(.service-account-check.warn) { color: var(--you); }
 :global(.service-account-check.danger) { color: var(--back); }
-:global(.service-account-card .account-alert), :global(.service-account-card .notice), :global(.service-account-edit) { margin-inline-end: 8px; }
+:global(.service-account-card .account-alert), :global(.service-account-card .notice), :global(.service-account-edit) { margin-inline-end: var(--space-2); }
 :global(.service-account-edit) {
-  display: flex; flex-direction: column; gap: 10px;
-  padding: 12px; border-radius: var(--radius); background: var(--surface-sunk); border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: var(--space-2-5);
+  padding: var(--space-3); border-radius: var(--radius); background: var(--surface-sunk); border: 1px solid var(--border);
 }
-:global(.service-account-edit-fields), :global(.account-form-fields) { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+:global(.service-account-edit-fields), :global(.account-form-fields) { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--space-2-5); }
 /* 可用模型 takes the whole row, whatever the width. */
 :global(.account-form-wide) { grid-column: 1 / -1; display: flex; }
 :global(.account-form-wide textarea) { font-family: var(--font-mono); font-size: var(--fs-sm); }
 :global(.account-form .segmented) { align-self: flex-start; }
-:global(.service-account-edit-actions) { display: flex; align-items: center; gap: 8px; }
+:global(.service-account-edit-actions) { display: flex; align-items: center; gap: var(--space-2); }
 :global(.service-account-details) { margin: 0; }
 
-:global(.model-account-pills) { display: flex; flex-wrap: wrap; gap: 6px; }
+:global(.model-account-pills) { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
 :global(.model-account-pill) {
   display: inline-flex; align-items: center; gap: var(--space-2);
   padding: var(--space-1) var(--space-3); border: 1px solid var(--glass-border); border-radius: var(--radius-full);
