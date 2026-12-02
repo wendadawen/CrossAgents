@@ -26,7 +26,7 @@ const QODER_INIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Declarative protocol & launch capabilities for a stream-json CLI [`Flavor`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DialectCaps {
+pub(crate) struct DialectCaps {
     /// Whether messages written mid-turn are read before the turn finishes.
     pub steer: bool,
     /// Whether `get_context_usage` control requests are supported.
@@ -49,7 +49,7 @@ pub struct DialectCaps {
 
 impl Flavor {
     /// Returns the static capability matrix for this stream-json flavor.
-    pub fn caps(self) -> DialectCaps {
+    pub(crate) fn caps(self) -> DialectCaps {
         match self {
             Self::Claude => DialectCaps {
                 steer: true,
@@ -89,7 +89,7 @@ impl Flavor {
 }
 
 /// Dialect-specific lifecycle hooks injected by sibling stream-json drivers.
-pub trait StreamJsonHooks: Send + Sync {
+pub(crate) trait StreamJsonHooks: Send + Sync {
     /// Copies or prepares an existing session transcript before resuming or forking into `cwd`.
     fn adopt_transcript(&self, _session_id: &str, _cwd: &Path, _env: &[(String, String)]) {}
 
@@ -113,7 +113,7 @@ pub trait StreamJsonHooks: Send + Sync {
 }
 
 /// Default no-op hooks for upstream Claude Code (`Flavor::Claude`).
-pub struct ClaudeHooks;
+pub(crate) struct ClaudeHooks;
 
 impl StreamJsonHooks for ClaudeHooks {}
 

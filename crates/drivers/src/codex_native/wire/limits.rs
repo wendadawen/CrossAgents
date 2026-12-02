@@ -71,7 +71,7 @@ pub(super) fn rate_limits(snapshot: &Value) -> RateLimits {
 }
 
 /// A full read (`account/rateLimits/read`): every limit, and the reset credits.
-pub fn rate_limits_read(result: &Value) -> Option<RateLimits> {
+pub(crate) fn rate_limits_read(result: &Value) -> Option<RateLimits> {
     let main = result.get("rateLimits").filter(|v| v.is_object())?;
     let mut limits = rate_limits(main);
     if let Some(by_id) = result.get("rateLimitsByLimitId").and_then(Value::as_object) {
@@ -122,7 +122,7 @@ pub fn rate_limits_read(result: &Value) -> Option<RateLimits> {
 }
 
 /// The request as the hub sees it, or `None` for requests that are not permission asks.
-pub fn permission_request(method: &str, params: &Value) -> Option<PermissionRequest> {
+pub(crate) fn permission_request(method: &str, params: &Value) -> Option<PermissionRequest> {
     let str_of = |key: &str| params.get(key).and_then(Value::as_str);
     let (kind, title) = match method {
         method::COMMAND_APPROVAL | method::LEGACY_EXEC_APPROVAL => {
@@ -167,7 +167,7 @@ pub fn permission_request(method: &str, params: &Value) -> Option<PermissionRequ
 
 /// The reply to a permission request, and the decision actually given (an MCP form cannot
 /// be filled in on the hub's behalf, so elicitations are always declined).
-pub fn permission_response(
+pub(crate) fn permission_response(
     method: &str,
     params: &Value,
     decision: PermissionDecision,
@@ -227,7 +227,7 @@ pub fn permission_response(
 /// Sandbox and approval policy from the session's `config` (`sandbox`, `approval`) or, by
 /// default, from its permission policy: bypass runs unrestricted (isolation comes from
 /// the worktree), deny keeps Codex's workspace sandbox and asks.
-pub fn policies(
+pub(crate) fn policies(
     config: &Value,
     permission: crossagents_core::PermissionPolicy,
 ) -> (String, String) {
@@ -245,7 +245,7 @@ pub fn policies(
 }
 
 /// Environment variables as a sorted list (process identity).
-pub fn sorted_env(env: &[(String, String)]) -> Vec<(String, String)> {
+pub(crate) fn sorted_env(env: &[(String, String)]) -> Vec<(String, String)> {
     let map: BTreeMap<_, _> = env.iter().cloned().collect();
     map.into_iter().collect()
 }

@@ -54,7 +54,7 @@ const CONNECT_ANSWER_LIMIT: usize = 8 * 1024;
 ///   for [`DIRECT_TTL`] so later launches skip the wait. This is the right choice for a
 ///   vendor or gateway that is reachable without the proxy anyway, where a direct
 ///   connection exposes nothing extra.
-pub async fn check_proxy(
+pub(crate) async fn check_proxy(
     env: &[(String, String)],
     reach: Option<&str>,
     policy: EgressPolicy,

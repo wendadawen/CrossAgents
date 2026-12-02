@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 /// rejects every MCP tool call unless the server says so.
 const MCP_APPROVAL_MODE: &str = "approve";
 
-pub fn initialize_params() -> Value {
+pub(crate) fn initialize_params() -> Value {
     json!({
         // Becomes the rollout's `originator`, used to attribute usage.
         "clientInfo": { "name": "crossagents", "title": "CrossAgents", "version": env!("CARGO_PKG_VERSION") },
@@ -18,7 +18,7 @@ pub fn initialize_params() -> Value {
 /// Settings a thread needs on every start, resume and fork: Codex does not carry them
 /// over (a fork falls back to config.toml defaults).
 #[derive(Debug, Clone, PartialEq)]
-pub struct ThreadSettings {
+pub(crate) struct ThreadSettings {
     pub model: Option<String>,
     pub cwd: String,
     /// `never`, `on-request`, `untrusted`.
@@ -56,7 +56,7 @@ impl ThreadSettings {
 
 /// `config.mcp_servers` for a thread: the same shape as `[mcp_servers.<name>]` in
 /// config.toml.
-pub fn mcp_config(servers: &[McpServerSpec]) -> Value {
+pub(crate) fn mcp_config(servers: &[McpServerSpec]) -> Value {
     let map: Map<String, Value> = servers
         .iter()
         .map(|s| {
@@ -78,7 +78,7 @@ fn path_str(path: &Path) -> String {
     path.display().to_string()
 }
 
-pub fn thread_start(settings: &ThreadSettings, instructions: Option<&str>) -> Value {
+pub(crate) fn thread_start(settings: &ThreadSettings, instructions: Option<&str>) -> Value {
     let mut params = settings.params();
     if let Some(text) = instructions {
         params.insert("developerInstructions".into(), text.into());
@@ -86,14 +86,14 @@ pub fn thread_start(settings: &ThreadSettings, instructions: Option<&str>) -> Va
     Value::Object(params)
 }
 
-pub fn thread_resume(thread_id: &str, settings: &ThreadSettings) -> Value {
+pub(crate) fn thread_resume(thread_id: &str, settings: &ThreadSettings) -> Value {
     let mut params = settings.params();
     params.insert("threadId".into(), thread_id.into());
     params.insert("excludeTurns".into(), true.into());
     Value::Object(params)
 }
 
-pub fn thread_fork(
+pub(crate) fn thread_fork(
     thread_id: &str,
     last_turn_id: Option<&str>,
     settings: &ThreadSettings,
@@ -111,7 +111,7 @@ pub fn thread_fork(
     Value::Object(params)
 }
 
-pub fn turn_start(
+pub(crate) fn turn_start(
     thread_id: &str,
     prompt: &crossagents_core::Prompt,
     model: Option<&str>,
@@ -144,7 +144,7 @@ pub fn turn_start(
 
 /// `turn/steer`: more input for the running turn. `expectedTurnId` makes Codex refuse it
 /// when the turn it was meant for has ended (the hub then queues the message).
-pub fn turn_steer(
+pub(crate) fn turn_steer(
     thread_id: &str,
     prompt: &crossagents_core::Prompt,
     expected_turn_id: &str,
@@ -158,7 +158,7 @@ pub fn turn_steer(
 
 /// `turn/start` input items: the text, images by path
 /// (`localImage`, which Codex reads itself), small text files inline, the rest by path.
-pub fn user_input(prompt: &crossagents_core::Prompt) -> Value {
+pub(crate) fn user_input(prompt: &crossagents_core::Prompt) -> Value {
     let text = |text: String| json!({ "type": "text", "text": text, "text_elements": [] });
     let mut items = vec![text(prompt.text.clone())];
     for a in &prompt.attachments {

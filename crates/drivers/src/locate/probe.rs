@@ -125,7 +125,7 @@ impl Cli {
         Self::new(argv, Locator::default(), Install::default())
     }
 
-    pub fn configured(&self) -> &[String] {
+    pub(crate) fn configured(&self) -> &[String] {
         &self.inner.configured
     }
 
@@ -170,7 +170,7 @@ impl Cli {
     /// A probe that is out is not cancelled, but it stops owning the "probing" flag: the next
     /// status read asks the file as it is now, and that older answer must not clear the flag
     /// of the newer probe.
-    pub fn forget(&self) {
+    pub(crate) fn forget(&self) {
         {
             let mut cache = self.cache();
             cache.found = None;
@@ -180,15 +180,9 @@ impl Cli {
         self.inner.probe_done.send_modify(|n| *n = n.wrapping_add(1));
     }
 
-    /// Looks again, cache aside (after an install or an upgrade).
-    pub fn relocate(&self) -> Option<Located> {
-        self.forget();
-        self.found()
-    }
-
     /// Where the description would look on this machine, for a failure report: the
     /// variable, the names on `PATH`, the paths tried, the copies another app keeps.
-    pub fn searched(&self) -> Vec<String> {
+    pub(crate) fn searched(&self) -> Vec<String> {
         self.inner.locator.searched(&Machine::default())
     }
 
@@ -218,12 +212,13 @@ impl Cli {
         self.found().map(|found| found.path)
     }
 
-    pub fn source(&self) -> Option<CliSource> {
+    #[cfg(test)]
+    pub(super) fn source(&self) -> Option<CliSource> {
         self.found().map(|found| found.source)
     }
 
     /// The name the description looks for (`codex`), for the arguments a driver adds itself.
-    pub fn default_name(&self) -> Option<String> {
+    pub(crate) fn default_name(&self) -> Option<String> {
         self.inner
             .locator
             .commands
@@ -231,17 +226,17 @@ impl Cli {
             .and_then(|names| names.first().cloned())
     }
 
-    pub fn installed(&self) -> bool {
+    pub(crate) fn installed(&self) -> bool {
         self.found().is_some()
     }
 
     /// `argv` with its program resolved as the description resolves one.
-    pub fn launch(&self, argv: &[String]) -> Vec<String> {
+    pub(crate) fn launch(&self, argv: &[String]) -> Vec<String> {
         self.inner.locator.resolve(argv, &Machine::default())
     }
 
     /// What to say when a session is asked of a CLI that is not installed.
-    pub fn missing_message(&self, name: &str) -> Option<String> {
+    pub(crate) fn missing_message(&self, name: &str) -> Option<String> {
         self.inner
             .install
             .missing_message(name, &Machine::default())
@@ -252,12 +247,13 @@ impl Cli {
     /// The version is reported only once it has been asked: `/v1/plugins` must not wait for
     /// a subprocess, so a stale one is asked for in the background and the next call reports
     /// it (`None` meanwhile).
-    pub async fn status(&self) -> CliStatus {
+    pub(crate) async fn status(&self) -> CliStatus {
         self.status_in(&Machine::default()).await
     }
 
     /// [`Self::status`], on `machine` rather than this process's environment (tests).
-    pub async fn status_in(&self, machine: &Machine) -> CliStatus {
+    #[cfg(test)]
+    pub(super) async fn status_in(&self, machine: &Machine) -> CliStatus {
         let mut located = self.found_in(machine);
         if let Some(found) = &mut located {
             match self.known_version(found) {
@@ -295,12 +291,13 @@ impl Cli {
 
     /// What `<argv> <version args>` prints, asked again when the file changed since it was
     /// last asked (5 s at most).
-    pub async fn version(&self) -> Option<String> {
+    pub(crate) async fn version(&self) -> Option<String> {
         self.version_in(&Machine::default()).await
     }
 
     /// [`Self::version`], on `machine` rather than this process's environment (tests).
-    pub async fn version_in(&self, machine: &Machine) -> Option<String> {
+    #[cfg(test)]
+    pub(super) async fn version_in(&self, machine: &Machine) -> Option<String> {
         let found = self.found_in(machine)?;
         let mut rx = self.inner.probe_done.subscribe();
         loop {

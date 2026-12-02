@@ -43,9 +43,6 @@ impl AcpDriver {
         }
     }
 
-    pub fn command(&self) -> &[String] {
-        &self.command
-    }
 }
 
 #[async_trait]

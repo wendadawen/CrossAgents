@@ -333,7 +333,7 @@ pub struct PluginConfig {
 }
 
 impl PluginConfig {
-    pub fn default_driver(&self) -> DriverKind {
+    pub(crate) fn default_driver(&self) -> DriverKind {
         self.driver.unwrap_or_default()
     }
 
@@ -362,7 +362,7 @@ impl PluginConfig {
     }
 
     /// The CLI this entry launches, found once it is first asked for.
-    pub fn cli(&self) -> Cli {
+    pub(crate) fn cli(&self) -> Cli {
         Cli::new(
             self.native_command.clone(),
             self.locate.clone(),

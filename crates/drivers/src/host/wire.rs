@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Sent by the hub.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
-pub enum ToHost {
+pub(crate) enum ToHost {
     /// First line of every connection.
     Hello { id: String, token: String },
     /// A line for the agent's stdin.
@@ -25,7 +25,7 @@ pub enum ToHost {
 /// Sent by the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
-pub enum FromHost {
+pub(crate) enum FromHost {
     /// Answers [`ToHost::Hello`]; frames not yet acknowledged follow.
     Hello { child_pid: Option<u32> },
     /// The hello was not accepted (wrong id or token).
@@ -44,7 +44,7 @@ pub enum FromHost {
 }
 
 impl FromHost {
-    pub fn seq(&self) -> Option<u64> {
+    pub(crate) fn seq(&self) -> Option<u64> {
         match self {
             Self::Out { seq, .. } | Self::Err { seq, .. } | Self::Exit { seq, .. } => Some(*seq),
             Self::Hello { .. } | Self::Refused { .. } => None,
@@ -55,7 +55,7 @@ impl FromHost {
 /// What to run, written by the hub to `<dir>/<id>.spec.json` for the host to read (and
 /// delete) at start: it holds the agent's environment, which stays off the command line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HostSpec {
+pub(crate) struct HostSpec {
     pub id: String,
     /// Who may take the process over, e.g. `claude-native:claude:<session id>`.
     pub owner: String,
@@ -90,7 +90,7 @@ pub struct HostRecord {
     pub error: Option<String>,
 }
 
-pub fn encode<T: Serialize>(frame: &T) -> String {
+pub(crate) fn encode<T: Serialize>(frame: &T) -> String {
     let mut line = serde_json::to_string(frame).unwrap_or_else(|err| {
         serde_json::json!({ "t": "refused", "reason": format!("frame serialize failed: {err}") })
             .to_string()

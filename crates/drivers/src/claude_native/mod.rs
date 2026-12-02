@@ -9,13 +9,14 @@
 
 pub(crate) mod dialect;
 mod dispatch;
+pub(crate) mod fork_driver;
 mod probe;
 mod session;
 mod shared;
 pub mod wire;
 
 pub use probe::{auth_status, probe_account};
-pub use session::ClaudeSession;
+use session::ClaudeSession;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,7 +34,7 @@ use crate::locate::Cli;
 
 
 /// `entrypoint` of the sessions CrossAgents starts, in Claude Code's transcripts.
-pub const ENTRYPOINT: &str = "crossagents";
+pub(crate) const ENTRYPOINT: &str = "crossagents";
 
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// For interrupting and reading the quota after a turn.
@@ -79,7 +80,7 @@ impl ClaudeNativeDriver {
     }
 
     /// The CLI behind this driver, as this machine has it.
-    pub async fn status(&self) -> CliStatus {
+    pub(crate) async fn status(&self) -> CliStatus {
         self.cli.status().await
     }
 

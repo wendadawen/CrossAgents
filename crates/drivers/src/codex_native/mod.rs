@@ -14,7 +14,7 @@ pub(crate) mod wire;
 
 pub use models::{cached_model_efforts, parse_model_efforts, parse_model_speeds};
 pub use server::relay_overrides;
-pub use session::CodexSession;
+use session::CodexSession;
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -94,7 +94,7 @@ impl CodexNativeDriver {
     }
 
     /// The CLI behind this driver, as this machine has it.
-    pub async fn status(&self) -> CliStatus {
+    async fn status(&self) -> CliStatus {
         self.cli.status().await
     }
 

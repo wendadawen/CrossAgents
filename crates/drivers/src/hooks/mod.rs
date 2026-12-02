@@ -32,22 +32,22 @@
 use serde_json::Value;
 
 /// The key on an agent's config: `config.allow_hooks`.
-pub const KEY: &str = "allow_hooks";
+pub(crate) const KEY: &str = "allow_hooks";
 
 /// Passed as `--settings` while hooks are off. Top-level settings merge, so naming only
 /// `disableAllHooks` replaces nothing else the agent configured.
 #[cfg(test)]
-pub const DISABLED_SETTINGS: &str = r#"{"disableAllHooks":true}"#;
+pub(crate) const DISABLED_SETTINGS: &str = r#"{"disableAllHooks":true}"#;
 
 /// Whether this agent may run hooks. Absent, `null`, or anything that is not `true` means
 /// off: the switch is turned on deliberately, never by a typo.
-pub fn allowed(config: &Value) -> bool {
+pub(crate) fn allowed(config: &Value) -> bool {
     config.get(KEY).and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// The launch arguments that keep hooks off; empty when they are allowed.
 #[cfg(test)]
-pub fn args(allow: bool) -> Vec<String> {
+pub(crate) fn args(allow: bool) -> Vec<String> {
     if allow {
         Vec::new()
     } else {

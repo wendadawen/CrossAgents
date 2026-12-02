@@ -21,6 +21,45 @@ fn model_list_names_that_state_a_window_give_it() {
     assert_eq!(w.get("bad-nan"), None);
 }
 
+#[tokio::test]
+async fn cli_command_withholds_internal_and_inherited_env() {
+    let env = vec![
+        (crossagents_core::EGRESS_ENV.to_owned(), "direct".to_owned()),
+        ("HTTPS_PROXY".to_owned(), String::new()),
+        ("CURSOR_API_KEY".to_owned(), "account-key".to_owned()),
+    ];
+    let cmd = files::cli_command(
+        Path::new("cursor-agent"),
+        &["--list-models".to_owned()],
+        Path::new("."),
+        &env,
+    )
+    .await
+    .unwrap();
+    let envs: BTreeMap<String, Option<String>> = cmd
+        .as_std()
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|v| v.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    assert!(!envs.contains_key(crossagents_core::EGRESS_ENV));
+    assert_eq!(envs.get("HTTPS_PROXY"), Some(&None), "empty proxy removes");
+    assert_eq!(
+        envs.get("CURSOR_API_KEY"),
+        Some(&Some("account-key".to_owned())),
+        "the account's own value wins"
+    );
+    for key in crossagents_core::inherited_account_env_keys() {
+        if key != "CURSOR_API_KEY" {
+            assert_eq!(envs.get(&key), Some(&None), "{key} must not be inherited");
+        }
+    }
+}
+
 #[test]
 fn platform_permission_validation() {
     for permission in [PermissionPolicy::Guard, PermissionPolicy::Deny] {

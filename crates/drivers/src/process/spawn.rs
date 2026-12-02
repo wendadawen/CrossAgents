@@ -24,7 +24,7 @@ impl std::fmt::Display for TimedOutputError {
 impl std::error::Error for TimedOutputError {}
 
 /// Kills `child` and its process tree, then reaps the child handle.
-pub async fn kill_and_reap(
+pub(crate) async fn kill_and_reap(
     child: &mut tokio::process::Child,
     tree: &mut crossagents_core::process::Tree,
 ) {
@@ -108,14 +108,10 @@ pub fn resolve_program(program: &str) -> PathBuf {
     path
 }
 
-/// `program` as found on `PATH` (with the Windows executable extensions), else as given.
-pub fn find_in_path(program: &str) -> PathBuf {
-    find_in_path_in(program, None)
-}
-
-/// [`find_in_path`], looking in `dirs` instead of this process's `PATH` when one is given
-/// (tests run in parallel and must not touch the real environment).
-pub fn find_in_path_in(program: &str, dirs: Option<&[PathBuf]>) -> PathBuf {
+/// `program` as found on `PATH` (with the Windows executable extensions), else as given,
+/// looking in `dirs` instead of this process's `PATH` when one is given (tests run in
+/// parallel and must not touch the real environment).
+pub(crate) fn find_in_path_in(program: &str, dirs: Option<&[PathBuf]>) -> PathBuf {
     let path = PathBuf::from(program);
     if path.components().count() > 1 {
         return path;

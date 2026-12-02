@@ -12,7 +12,7 @@
 
 /// A version, read from what a CLI prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Version {
+pub(crate) struct Version {
     /// `2.1.317` → `[2, 1, 317]`.
     numbers: Vec<u64>,
     /// A `-beta.1` / `+build` suffix on the numbers: `2.0.0-beta` is older than `2.0.0`.
@@ -22,7 +22,7 @@ pub struct Version {
 impl Version {
     /// The first run of numbers in `text` (`1.2.3`, `v1.2`, `2.1.317 (Claude Code)`), or
     /// `None` when there is none (`unknown`).
-    pub fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let bytes = text.as_bytes();
         let start = bytes.iter().position(u8::is_ascii_digit)?;
         let mut numbers = Vec::new();
@@ -66,7 +66,7 @@ impl Version {
     }
 
     /// Whether this version is at least `other`.
-    pub fn at_least(&self, other: &Self) -> bool {
+    pub(crate) fn at_least(&self, other: &Self) -> bool {
         let count = self.numbers.len().max(other.numbers.len());
         for index in 0..count {
             match self.at(index).cmp(&other.at(index)) {
@@ -82,7 +82,7 @@ impl Version {
     /// Whether this version falls in `series`, the leading components of a version:
     /// `"2.1"` holds `2.1.317`, `"2"` holds every 2.x. The series' own pre-release flag is
     /// ignored, since it names a range rather than a build.
-    pub fn in_series(&self, series: &Self) -> bool {
+    pub(crate) fn in_series(&self, series: &Self) -> bool {
         series
             .numbers
             .iter()
@@ -99,7 +99,8 @@ pub(crate) fn is_at_least(version: &str, minimum: &str) -> Option<bool> {
 
 /// Whether `version` is in `series` (`"2.1"`); `None` when either cannot be read.
 #[cfg(test)]
-pub fn is_in_series(version: &str, series: &str) -> Option<bool> {
+#[cfg(test)]
+pub(crate) fn is_in_series(version: &str, series: &str) -> Option<bool> {
     Some(Version::parse(version)?.in_series(&Version::parse(series)?))
 }
 

@@ -15,13 +15,13 @@ use crate::process::resolve_program;
 
 /// Prompts longer than this (UTF-16 units) go in a file: a Windows command line
 /// holds 32767, and the other arguments need room too.
-pub const PROMPT_ARG_LIMIT: usize = 24_000;
+pub(crate) const PROMPT_ARG_LIMIT: usize = 24_000;
 
 /// `node.exe` and `index.js` that `cursor-agent.ps1` would run for the install
 /// that contains `program` (`agent.cmd` / `cursor-agent.cmd`). `None` when this
 /// is not that layout, or the files the script would run are not both there:
 /// the caller then starts `program` itself.
-pub fn resolve_cursor_node(program: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(crate) fn resolve_cursor_node(program: &Path) -> Option<(PathBuf, PathBuf)> {
     let ext = program.extension().and_then(|ext| ext.to_str())?;
     if !ext.eq_ignore_ascii_case("cmd") && !ext.eq_ignore_ascii_case("bat") {
         return None;
@@ -154,7 +154,7 @@ fn command_path(program: &str) -> PathBuf {
 /// is Cursor's Windows shim, this is `node.exe index.js` plus the words that
 /// followed the `.cmd`. Otherwise it is `command` unchanged, with its program
 /// resolved the usual way.
-pub fn launch_command(
+pub(crate) fn launch_command(
     command: &[String],
     turn_args: Vec<String>,
 ) -> Option<(PathBuf, Vec<String>)> {
@@ -178,7 +178,7 @@ pub fn launch_command(
 /// only when the launch is still a `.cmd` / `.bat`: Rust will not start one
 /// with a newline in its arguments, and `cmd.exe` would mangle the rest.
 /// Resolved to `node.exe`, the newline stays in the argument.
-pub fn prompt_via_file(program: Option<&str>, text: &str) -> bool {
+pub(crate) fn prompt_via_file(program: Option<&str>, text: &str) -> bool {
     if command_line_units(text) > PROMPT_ARG_LIMIT {
         return true;
     }

@@ -15,10 +15,10 @@ fn attach(dir: &std::path::Path, name: &str, mime: &str, body: &[u8]) -> Attachm
     }
 }
 
-#[test]
-fn files_become_content_blocks() {
+#[tokio::test]
+async fn files_become_content_blocks() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(user_content(&Prompt::text("hi")), json!("hi"));
+    assert_eq!(user_content(&Prompt::text("hi")).await, json!("hi"));
     let prompt = Prompt {
         text: "see".into(),
         attachments: vec![
@@ -27,7 +27,7 @@ fn files_become_content_blocks() {
             attach(dir.path(), "c.txt", "text/plain", b"note"),
         ],
     };
-    let blocks = user_content(&prompt);
+    let blocks = user_content(&prompt).await;
     assert_eq!(blocks[0], json!({ "type": "text", "text": "see" }));
     assert_eq!(blocks[1]["type"], "image");
     assert_eq!(

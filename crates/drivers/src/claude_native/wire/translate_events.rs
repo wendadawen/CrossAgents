@@ -11,7 +11,7 @@ use super::translator::{CodebuddyCounts, Translator};
 
 impl Translator {
     /// Events for one printed message. `result` messages go through [`Self::turn_end`].
-    pub fn translate(&mut self, message: &Value) -> Vec<SessionEventKind> {
+    pub(crate) fn translate(&mut self, message: &Value) -> Vec<SessionEventKind> {
         // A subagent's own steps stay inside its tool call.
         if message
             .get("parent_tool_use_id")
@@ -258,7 +258,7 @@ impl Translator {
     }
 
     /// The end of a turn (`result`): how it stopped, and the usage and error events.
-    pub fn turn_end(
+    pub(crate) fn turn_end(
         &mut self,
         result: &Value,
         interrupted: bool,

@@ -68,7 +68,8 @@ impl Default for CursorAccounts {
 }
 
 impl CursorAccounts {
-    pub fn new(command: Option<Vec<String>>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(command: Option<Vec<String>>) -> Self {
         Self {
             command: CliLookup::Fixed(command),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
@@ -464,6 +465,7 @@ impl AccountProvider for CursorAccounts {
             return status;
         }
         let (status, models) = self.read_status(account).await;
+        // An unknown login is a failed probe, not a fact: ask again next time.
         if !status.login_unknown {
             self.live.insert(account, (status.clone(), models));
         }

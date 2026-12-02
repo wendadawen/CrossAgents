@@ -35,7 +35,7 @@ use tokio::process::Command;
 
 use crate::locate::Cli;
 use crate::process::hide_console;
-pub use session::AntigravitySession;
+use session::AntigravitySession;
 use session::ATTACHMENTS;
 
 /// Disables the `agy` CLI background auto-updater across all platforms (so it does not

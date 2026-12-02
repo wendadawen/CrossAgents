@@ -6,6 +6,11 @@ use crossagents_core::{CoreError, McpServerSpec};
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
 
+use crate::process::{
+    apply_cli_path_with_env, apply_env_with_proxy_overrides, hide_console,
+    strip_inherited_account_env, without_internal_env,
+};
+
 pub(super) struct SessionFiles {
     pub(super) dir: PathBuf,
     has_plugin: bool,
@@ -121,6 +126,28 @@ fn parse_token(value: &Value) -> Option<u64> {
     (n.is_finite() && n >= 0.0 && n.fract() == 0.0).then_some(n as u64)
 }
 
+/// A Cursor CLI child for `program args` in `cwd`, started the way every vendor CLI is: the
+/// hub-internal egress entry withheld, the person's own `CURSOR_*` and other account
+/// variables not inherited, empty proxy values removing the inherited proxy, SOCKS5 and
+/// authenticated proxies rewritten to the local gateway, `PATH` augmented, no console window.
+/// Stdio and `kill_on_drop` stay with the caller.
+pub(super) async fn cli_command(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+) -> Result<Command, CoreError> {
+    let mut process_env = without_internal_env(env);
+    crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
+    let mut cmd = Command::new(program);
+    strip_inherited_account_env(&mut cmd);
+    cmd.args(args).current_dir(cwd);
+    apply_env_with_proxy_overrides(&mut cmd, &process_env);
+    apply_cli_path_with_env(&mut cmd, program, &process_env);
+    hide_console(&mut cmd);
+    Ok(cmd)
+}
+
 /// Each model's context window as the CLI's own list states it: `--list-models` prints
 /// `slug - Display Name`, and some display names carry the window (`Claude Opus 5 1M
 /// Thinking`). Empty when the CLI cannot list; models whose names say nothing are absent.
@@ -133,11 +160,10 @@ pub(super) async fn fetch_windows(
     else {
         return Default::default();
     };
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .current_dir(cwd)
-        .envs(env.iter().cloned())
-        .stdin(Stdio::null())
+    let Ok(mut cmd) = cli_command(&program, &args, cwd, env).await else {
+        return Default::default();
+    };
+    cmd.stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
     match crate::process::output_with_timeout(&mut cmd, Duration::from_secs(10)).await {

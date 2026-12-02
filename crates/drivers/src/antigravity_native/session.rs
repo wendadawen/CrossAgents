@@ -45,7 +45,7 @@ impl Drop for RunningGuard<'_> {
     }
 }
 
-pub struct AntigravitySession {
+pub(super) struct AntigravitySession {
     id: String,
     /// The CLI's conversation id, once it has said it.
     pub(super) conversation: Mutex<Option<String>>,
@@ -317,37 +317,29 @@ impl AntigravitySession {
         let kind = tool_kind(&name);
         let title = tool_title(&name, info);
         let detail = tool_detail(&name, step);
-        if step.running() {
-            let first_sight = crate::lock_unpoisoned(&self.tools).insert(id.clone());
-            if first_sight {
-                self.emit(SessionEventKind::ToolCall {
-                    tool_call_id: id.clone(),
-                    title,
-                    kind: Some(kind.to_owned()),
-                    status: ToolStatus::InProgress,
-                });
-            } else {
-                self.emit(SessionEventKind::ToolCallUpdated {
-                    tool_call_id: id.clone(),
-                    title: (title != name).then_some(title),
-                    status: None,
-                });
-            }
-            if detail != ToolDetail::default() {
-                self.emit(SessionEventKind::ToolDetail {
-                    tool_call_id: id,
-                    detail,
-                });
-            }
-            return;
-        }
-        let failed = info.and_then(|i| i.error.as_ref()).is_some()
-            || detail.exit_code.is_some_and(|code| code != 0);
-        let status = if failed {
-            ToolStatus::Failed
+        let status = if step.running() {
+            ToolStatus::InProgress
         } else {
-            ToolStatus::Completed
+            let failed = info.and_then(|i| i.error.as_ref()).is_some()
+                || detail.exit_code.is_some_and(|code| code != 0);
+            if failed {
+                ToolStatus::Failed
+            } else {
+                ToolStatus::Completed
+            }
         };
+        self.emit_tool_step(id, &name, kind, title, detail, status);
+    }
+
+    fn emit_tool_step(
+        &self,
+        id: String,
+        name: &str,
+        kind: &str,
+        title: String,
+        detail: ToolDetail,
+        status: ToolStatus,
+    ) {
         let first_sight = crate::lock_unpoisoned(&self.tools).insert(id.clone());
         if first_sight {
             self.emit(SessionEventKind::ToolCall {
@@ -360,7 +352,7 @@ impl AntigravitySession {
             self.emit(SessionEventKind::ToolCallUpdated {
                 tool_call_id: id.clone(),
                 title: (title != name).then_some(title),
-                status: Some(status),
+                status: (status != ToolStatus::InProgress).then_some(status),
             });
         }
         if detail != ToolDetail::default() {

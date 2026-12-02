@@ -52,7 +52,7 @@ impl Default for ClaudeAccounts {
 }
 
 impl ClaudeAccounts {
-    pub fn new(program: impl Into<String>) -> Self {
+    pub(crate) fn new(program: impl Into<String>) -> Self {
         Self {
             program: program.into(),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
@@ -355,7 +355,10 @@ impl AccountProvider for ClaudeAccounts {
                 models = last_models;
             }
         }
-        self.live.insert(account, (status.clone(), models));
+        // An unknown login is a failed probe, not a fact: ask again next time.
+        if !status.login_unknown {
+            self.live.insert(account, (status.clone(), models));
+        }
         status
     }
 
@@ -496,6 +499,19 @@ mod tests {
         );
         assert_eq!(models[1].efforts, Some(Vec::new()));
         assert_eq!(models[2].efforts, None);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_login_is_not_cached() {
+        let home = tempfile::tempdir().unwrap();
+        let provider = ClaudeAccounts::new("/nonexistent/claude-for-test");
+        let acct = account(home.path().to_path_buf());
+        let status = provider.status(&acct).await;
+        assert!(status.login_unknown);
+        assert!(
+            !provider.live.contains(&acct),
+            "a failed probe must be asked again, not served for a minute"
+        );
     }
 
     fn account(home: PathBuf) -> Account {

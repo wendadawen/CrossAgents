@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 /// How to launch `claude` for a session; the same for every process of the session.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Launch {
+pub(crate) struct Launch {
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Run without asking (`--dangerously-skip-permissions`); otherwise every ask goes to
@@ -28,7 +28,7 @@ pub struct Launch {
 
 /// Which conversation the process continues.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Start {
+pub(crate) enum Start {
     /// A new session with the id we chose.
     New(String),
     Resume(String),
@@ -42,7 +42,7 @@ pub enum Start {
 
 /// Which CLI is driven: Claude Code, or a fork that keeps the protocol but not every flag.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Flavor {
+pub(crate) enum Flavor {
     #[default]
     Claude,
     /// WorkBuddy's CodeBuddy CLI: it routes permission asks over the stream-json channel by
@@ -50,8 +50,9 @@ pub enum Flavor {
     Codebuddy,
     /// Qoder CLI (`qodercli`): speaks the full stream-json control protocol (`initialize`,
     /// `can_use_tool`, `set_model`, `get_context_usage`, `get_usage_info`, `--strict-mcp-config`,
-    /// `--permission-prompt-tool stdio`, `--replay-user-messages`), with `--reasoning-effort`
-    /// instead of `--effort`, snake_case `--permission-mode`, and no `--verbose`.
+    /// `--replay-user-messages`), with `--reasoning-effort` instead of `--effort`, snake_case
+    /// `--permission-mode`, and no `--verbose`. Not `--permission-prompt-tool stdio`:
+    /// `qodercli >= 1.1.101` rejects it together with `--input-format stream-json`.
     Qoder,
 }
 
@@ -65,7 +66,7 @@ const CODEBUDDY_KEPT_ENV: [&str; 3] = [
 
 impl Flavor {
     /// The CLI's name, for messages.
-    pub fn program(self) -> &'static str {
+    pub(crate) fn program(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codebuddy => "codebuddy",
@@ -78,7 +79,7 @@ impl Flavor {
     /// runtime role, or config directory), which would tie the worker to the enclosing
     /// session; everything but sign-in credentials is dropped. An agent's own `env` is
     /// applied after this and can set any of them again.
-    pub fn withholds(self, key: &str) -> bool {
+    pub(crate) fn withholds(self, key: &str) -> bool {
         match self {
             Self::Codebuddy => {
                 key.to_ascii_uppercase().starts_with("CODEBUDDY_")
@@ -102,7 +103,7 @@ impl Flavor {
     /// agent's own environment counts, never the hub's: a CLI does not inherit that. Otherwise Claude Code calls `api.anthropic.com`, a CodeBuddy
     /// login talks to `www.workbuddy.cn` or `www.codebuddy.ai`, and Qoder CLI talks to
     /// `api.qoder.sh` (or `gateway.qoder.com.cn` for the mainland site).
-    pub fn api_host(self, env: &[(String, String)]) -> String {
+    pub(crate) fn api_host(self, env: &[(String, String)]) -> String {
         if self == Self::Claude
             && let Some(host) = base_url_host(env)
         {
@@ -162,7 +163,7 @@ fn base_url_host(env: &[(String, String)]) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
-pub const DEFAULT_SETTING_SOURCES: &str = "project,local";
+pub(crate) const DEFAULT_SETTING_SOURCES: &str = "project,local";
 
 /// The `--settings` object a launch passes, if any: hooks off unless allowed, and for
 /// Claude Code no attribution lines in the commits and pull requests it writes.

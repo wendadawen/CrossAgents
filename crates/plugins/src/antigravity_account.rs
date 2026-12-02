@@ -73,7 +73,8 @@ impl Default for AntigravityAccounts {
 }
 
 impl AntigravityAccounts {
-    pub fn new(cli: Option<Vec<String>>, login: Option<Vec<String>>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(cli: Option<Vec<String>>, login: Option<Vec<String>>) -> Self {
         Self {
             cli: CliLookup::Fixed(cli),
             login,
@@ -320,7 +321,10 @@ impl AccountProvider for AntigravityAccounts {
             status.note = (!notes.is_empty()).then(|| notes.join("\n"));
         }
         status.note = status.note.map(eligibility_note);
-        self.live.insert(account, status.clone());
+        // An unknown login is a failed probe, not a fact: ask again next time.
+        if !status.login_unknown {
+            self.live.insert(account, status.clone());
+        }
         status
     }
 

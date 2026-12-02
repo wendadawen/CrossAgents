@@ -14,7 +14,7 @@
 
 mod client;
 mod serve;
-pub mod wire;
+pub(crate) mod wire;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,7 +22,8 @@ use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 pub use serve::serve;
-pub use wire::{HostRecord, HostSpec};
+pub use wire::HostRecord;
+pub(crate) use wire::HostSpec;
 
 pub(crate) use client::{connect, spawn};
 
@@ -132,7 +133,7 @@ pub fn disable() {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
-pub fn settings() -> Option<Settings> {
+pub(crate) fn settings() -> Option<Settings> {
     SETTINGS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -218,7 +219,7 @@ pub async fn discover() -> Discovery {
 }
 
 /// Takes the newest host left for `owner`, if any.
-pub fn claim(owner: &str) -> Option<HostRecord> {
+pub(crate) fn claim(owner: &str) -> Option<HostRecord> {
     let mut adoptable = crate::lock_unpoisoned(&ADOPTABLE);
     let index = adoptable.iter().rposition(|r| r.owner == owner)?;
     Some(adoptable.remove(index))

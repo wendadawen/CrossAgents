@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use super::events::{ClientHandler, choose_permission, parse_detail, parse_update};
 use super::session::bypass_mode;
-use super::wire::{PermissionOption, PermissionOutcome, SessionMode, method};
+use super::wire::{PermissionOption, PermissionOutcome, SessionMode, is_effort_option, method};
 use super::*;
 use crate::jsonrpc::RpcHandler;
 
@@ -245,4 +245,22 @@ async fn shutdown_sends_session_close_when_supported_and_awaits_reader_task() {
         recorded.contains("\"method\":\"session/close\""),
         "expected session/close in {recorded:?}"
     );
+}
+
+#[test]
+fn effort_option_matcher_covers_thinking_level_and_aliases() {
+    for id in [
+        "thought_level",
+        "reasoning_effort",
+        "effort",
+        "thinking",
+        "thinking_level",
+        "thinkingLevel",
+    ] {
+        assert!(is_effort_option(id, None), "{id} should match by id");
+    }
+    for cat in ["thought_level", "reasoning_effort", "effort", "thinking"] {
+        assert!(is_effort_option("custom", Some(cat)), "{cat} should match by category");
+    }
+    assert!(!is_effort_option("model", Some("model")));
 }

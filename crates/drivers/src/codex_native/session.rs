@@ -14,7 +14,7 @@ use super::wire::{self, TurnEnd, method};
 use super::{CLEANUP_TIMEOUT, REQUEST_TIMEOUT, settings_for, speed_of};
 
 /// A Codex thread.
-pub struct CodexSession {
+pub(super) struct CodexSession {
     server: Arc<AppServer>,
     thread_id: String,
     pub(super) sink: Arc<ThreadSink>,

@@ -25,11 +25,10 @@ use crossagents_core::{
     SessionUsage,
 };
 use crossagents_drivers::codebuddy_native;
-use crossagents_drivers::process::system_proxy_env;
 use serde_json::Value;
 
 use crate::account_common::{
-    CliLookup, ScanEntry, blank_account_status, free_port, project_transcript_files,
+    CliLookup, ScanEntry, blank_account_status, free_port, login_env, project_transcript_files,
     scan_cached_sessions,
 };
 use parse::{
@@ -78,7 +77,8 @@ impl Default for CodebuddyAccounts {
 }
 
 impl CodebuddyAccounts {
-    pub fn new(command: Option<Vec<String>>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(command: Option<Vec<String>>) -> Self {
         Self {
             command: CliLookup::Fixed(command),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
@@ -113,11 +113,10 @@ impl CodebuddyAccounts {
         if let Some(uid) = login.and_then(|a| a.get("uid")).and_then(Value::as_str) {
             let home = account.home.clone();
             let uid = uid.to_owned();
+            // One scan of the CLI's cache serves both readings.
             let (rates, efforts) = tokio::task::spawn_blocking(move || {
-                (
-                    multipliers(&home, &uid),
-                    codebuddy_native::cached_model_efforts(&home, Some(&uid)),
-                )
+                let cached = codebuddy_native::cached_models(&home, Some(&uid));
+                (multipliers(&cached), codebuddy_native::model_efforts(&cached))
             })
             .await
             .unwrap_or_default();
@@ -320,7 +319,10 @@ impl AccountProvider for CodebuddyAccounts {
             return status;
         }
         let (status, models) = self.read_status(account).await;
-        self.live.insert(account, (status.clone(), models));
+        // An unknown login is a failed probe, not a fact: ask again next time.
+        if !status.login_unknown {
+            self.live.insert(account, (status.clone(), models));
+        }
         status
     }
 
@@ -352,16 +354,7 @@ impl AccountProvider for CodebuddyAccounts {
         let port = free_port().unwrap_or(8322);
         let mut command = self.command().unwrap_or_else(|| vec!["codebuddy".into()]);
         command.extend(codebuddy_native::serve_args(port));
-        let mut combined: Vec<_> = system_proxy_env()
-            .into_iter()
-            .chain(self.env_for(account))
-            .collect();
-        combined = crate::proxy_env_with_base(combined, account.proxy.as_deref(), account.egress);
-        let mut env_remove = codebuddy_native::prepare_env(&mut combined);
-        let (env, proxy_remove) = crate::split_login_env(combined);
-        env_remove.extend(proxy_remove);
-        env_remove.sort();
-        env_remove.dedup();
+        let (env, env_remove) = login_env(account, self.env_for(account), codebuddy_native::prepare_env);
         LoginCommand {
             command,
             env,
