@@ -47,15 +47,15 @@ mod limits;
 mod requests;
 
 pub use events::{
-    TurnEnd, error_message, stop_reason, thread_id_of, thread_of, token_counts, translate,
-    turn_end, turn_started_id,
+    TurnEnd, stop_reason, thread_id_of, thread_of, token_counts, translate, turn_end,
+    turn_started_id,
 };
 pub use limits::{
     permission_request, permission_response, policies, rate_limits_read, sorted_env,
 };
 pub use requests::{
-    ThreadSettings, initialize_params, mcp_config, thread_fork, thread_resume, thread_start,
-    turn_start, turn_steer, user_input,
+    ThreadSettings, initialize_params, thread_fork, thread_resume, thread_start, turn_start,
+    turn_steer,
 };
 
 #[cfg(test)]

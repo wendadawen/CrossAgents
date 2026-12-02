@@ -1,5 +1,6 @@
 //! Byte endpoints for workspace files.
-use crate::api::{AppError, AppState, resolve_run, resolve_task};
+use super::runs::resolve_task;
+use crate::api::{AppError, AppState, resolve_run};
 use crate::api_bytes::MAX_RAW_FILE_BYTES;
 use axum::{
     Router,

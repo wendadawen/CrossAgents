@@ -39,7 +39,6 @@ use accounts::stop_idle_agents_without_own_proxy;
 use devices::hub_addr;
 pub(crate) use error::{ApiResult, AppError};
 pub(crate) use devices::issue_device;
-pub(super) use runs::resolve_task;
 pub(crate) use system::effective_hub_name;
 pub(crate) use works::resolve_run;
 

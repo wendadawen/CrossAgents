@@ -18,11 +18,11 @@ const GITHUB_HOSTS: &[&str] = &[
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MirrorMode {
+    Direct,
+    Custom,
     #[default]
     #[serde(other)]
     Auto,
-    Direct,
-    Custom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

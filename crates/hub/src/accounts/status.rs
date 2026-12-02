@@ -606,7 +606,7 @@ mod tests {
         notified.as_mut().enable();
         let guard = RefreshGuard {
             refreshing,
-            notify,
+            notify: Arc::clone(&notify),
             id: "acc-4".into(),
         };
         drop(guard);
