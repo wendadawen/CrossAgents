@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   rust:
-    name: Rust Check, Clippy, Hub & WASM Tests
+    name: Rust Check, Clippy, Full Workspace & WASM Tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -50,10 +50,16 @@ jobs:
           cargo test -p crossagents-api-types --lib --locked
           git diff --exit-code packages/protocol/bindings/
 
-      - name: Hub unit & contract tests
+      - name: Full workspace crate tests
         run: |
-          cargo test -p crossagents-hub --lib compute_hub_summary --locked
-          cargo test -p crossagents-hub --test hub_purify --test devices --locked
+          cargo test -p crossagents-core --locked
+          cargo test -p crossagents-store-sqlite --locked
+          cargo test -p crossagents-orchestrator --locked
+          cargo test -p crossagents-drivers --locked
+          cargo test -p crossagents-plugins --locked
+          cargo test -p crossagents-link --locked
+          cargo test -p crossagents-cli --locked
+          cargo test -p crossagents-hub --locked
 
       - name: WASM protocol & HTTP/1.1 tests
         run: cargo test --manifest-path apps/android/wasm/Cargo.toml
@@ -127,3 +133,37 @@ jobs:
       - run: npm --prefix apps/gui run build
       - run: npm --prefix apps/gui run build:android
       - run: npm --prefix apps/gui run test:e2e
+
+  real-hub-e2e:
+    name: Real-Hub Process & Headless Chrome E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+
+      - name: Install GUI dependencies
+        run: npm --prefix apps/gui ci
+
+      - name: Build GUI bundle
+        run: npm --prefix apps/gui run build
+
+      - name: Build crossagents Hub binary
+        run: cargo build -p crossagents-cli --bin crossagents --locked
+
+      - name: Real-Hub E2E (real SQLite + HTTP + SSE + Headless Chrome)
+        run: CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub
