@@ -180,12 +180,16 @@ function updatePackageJson(text, rel, from, to) {
 
 function updatePackageLock(text, rel, from, to) {
   const before = JSON.parse(text);
-  let remaining = 2;
-  const next = text.replaceAll(`"version": "${from}"`, (hit) =>
-    remaining-- > 0 ? `"version": "${to}"` : hit,
-  );
-  if (remaining !== 0) {
-    fail(`${rel} 仅匹配到 ${2 - remaining}/2 处 "version": "${from}"`);
+  let replaced = 0;
+  const next = text.replaceAll(`"version": "${from}"`, (hit) => {
+    if (replaced < 2) {
+      replaced += 1;
+      return `"version": "${to}"`;
+    }
+    return hit;
+  });
+  if (replaced !== 2) {
+    fail(`${rel} 仅匹配到 ${replaced}/2 处 "version": "${from}"`);
   }
   const after = JSON.parse(next);
   const aligned = after.version === to && after.packages?.[""]?.version === to;

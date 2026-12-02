@@ -93,7 +93,7 @@ pub(crate) trait AgentStopper: Send + Sync {
     async fn stop_agent(&self, id: AgentId) -> Result<(), CoreError>;
 }
 
-pub struct Accounts {
+pub(crate) struct Accounts {
     pub(in crate::accounts) bus: Arc<EventBus>,
     pub(in crate::accounts) providers: BTreeMap<String, Arc<dyn AccountProvider>>,
     /// Where new accounts' homes go: `<crossagents home>/accounts`.
@@ -136,7 +136,7 @@ pub struct Accounts {
 }
 
 impl Accounts {
-    pub fn with_fingerprint(
+    pub(crate) fn with_fingerprint(
         mut self,
         echo_url: Option<String>,
         history_days: u32,
@@ -150,11 +150,11 @@ impl Accounts {
         self
     }
 
-    pub fn echo_url(&self) -> Option<&str> {
+    pub(crate) fn echo_url(&self) -> Option<&str> {
         self.fingerprint_settings.echo_url.as_deref()
     }
 
-    pub fn new(
+    pub(crate) fn new(
         bus: Arc<EventBus>,
         providers: Vec<Arc<dyn AccountProvider>>,
         root: PathBuf,
@@ -204,7 +204,7 @@ impl Accounts {
         &self.network
     }
 
-    pub async fn invalidate_for_network_change(&self) {
+    pub(crate) async fn invalidate_for_network_change(&self) {
         self.statuses
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -223,7 +223,7 @@ impl Accounts {
         }
     }
 
-    pub fn effective_proxy_for(&self, account: &Account) -> Option<String> {
+    pub(crate) fn effective_proxy_for(&self, account: &Account) -> Option<String> {
         self.network.effective_proxy_choice(account.proxy.as_deref())
     }
 
@@ -251,7 +251,7 @@ impl Accounts {
         }
     }
 
-    pub fn cached_status(&self, id: &str) -> Option<AccountStatus> {
+    pub(crate) fn cached_status(&self, id: &str) -> Option<AccountStatus> {
         self.statuses
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -269,12 +269,12 @@ impl Accounts {
         self.bus.store()
     }
 
-    pub fn provider_names(&self) -> Vec<String> {
+    pub(crate) fn provider_names(&self) -> Vec<String> {
         self.providers.keys().cloned().collect()
     }
 
     /// Whether `plugin` runs on accounts the hub manages (Claude, Codex); others need none.
-    pub fn manages(&self, plugin: &str) -> bool {
+    pub(crate) fn manages(&self, plugin: &str) -> bool {
         self.providers.contains_key(plugin)
     }
 
@@ -289,7 +289,7 @@ impl Accounts {
 
     /// Reads every account's status in the background, so the first page to ask does not
     /// wait for the vendors' CLIs.
-    pub fn warm(self: &Arc<Self>) {
+    pub(crate) fn warm(self: &Arc<Self>) {
         let accounts = self.clone();
         tokio::spawn(async move {
             let Ok(list) = accounts.store().list_accounts().await else {
@@ -304,7 +304,7 @@ impl Accounts {
     }
 
     /// Follows agents' quota reports and announces changes per account.
-    pub fn watch(self: &Arc<Self>) {
+    pub(crate) fn watch(self: &Arc<Self>) {
         let mut events = self.bus.subscribe();
         let accounts = self.clone();
         tokio::spawn(async move {
@@ -322,7 +322,7 @@ impl Accounts {
     /// Publishes `EventKind::PluginChanged` for a user visibility toggle (`models.json`)
     /// without triggering `Accounts::on_event` to mark cached models stale or forget CLI
     /// status.
-    pub async fn publish_plugin_visibility_changed(&self, name: &str) -> Result<(), CoreError> {
+    pub(crate) async fn publish_plugin_visibility_changed(&self, name: &str) -> Result<(), CoreError> {
         let _gate = self.discovery_events.gate.lock().await;
         let event = self
             .bus
@@ -431,7 +431,7 @@ pub(super) fn same_path(a: &Path, b: &Path) -> bool {
     canon(a) == canon(b)
 }
 
-pub fn account_of(agent: &Agent) -> Option<String> {
+pub(crate) fn account_of(agent: &Agent) -> Option<String> {
     agent
         .config
         .get("account")

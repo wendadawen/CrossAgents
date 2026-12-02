@@ -13,15 +13,17 @@
       "features/wait": 0,
       "remote/transport": 0
     },
+    "hubPubLeaksIncludeModRs": true,
     "hubPubLeaks": {
-      "api": 0,
-      "runtime": 0,
+      "api": 2,
+      "runtime": 5,
       "accounts": 0,
-      "transport": 43,
-      "workspace": 41,
-      "plugins": 57,
-      "network": 6
+      "transport": 5,
+      "workspace": 5,
+      "plugins": 4,
+      "network": 0
     },
+    "orchPubLeaks": 138,
     "tsMaxFanOut": 12,
     "tsFanOutOver12": {
       "apps/gui/src/App.tsx": 29,
@@ -72,7 +74,8 @@
   "axis4": {
     "nakedReqwestClientNew": {
       "crates/hub/src": 0,
-      "crates/drivers/src": 0
+      "crates/drivers/src": 0,
+      "crates/plugins/src": 0
     },
     "rustProdUnwraps": {
       "crates/core/src": 0,
@@ -80,9 +83,26 @@
       "crates/store-sqlite/src": 0,
       "crates/link/src": 0,
       "crates/plugins/src": 0,
-      "crates/hub/src": 103,
+      "crates/hub/src": 0,
       "crates/orchestrator/src": 0,
       "crates/drivers/src": 0,
+      "crates/cli/src": 0,
+      "crates/mock-agent/src": 0,
+      "apps/gui/src-tauri/src": 0,
+      "apps/android/src-tauri/src": 0,
+      "apps/android/wasm/src": 0
+    },
+    "rustProdExpects": {
+      "crates/core/src": 0,
+      "crates/api-types/src": 0,
+      "crates/store-sqlite/src": 0,
+      "crates/link/src": 0,
+      "crates/plugins/src": 0,
+      "crates/hub/src": 0,
+      "crates/orchestrator/src": 0,
+      "crates/drivers/src": 0,
+      "crates/cli/src": 0,
+      "crates/mock-agent/src": 0,
       "apps/gui/src-tauri/src": 0,
       "apps/android/src-tauri/src": 0,
       "apps/android/wasm/src": 0
@@ -94,9 +114,13 @@
   "axis5": {
     "migrationsSha256": {
       "0001_init.sql": "0d32c427c1afe81128e0c12361764d5b9a7cb71d5778657c39fa0b806af98934",
-      "0002_perf_and_lifecycle.sql": "e28bd10fdc967f452c119646b5cf612ff9709d9ee8b5e831cc6df2b8fd64bca5"
+      "0002_perf_and_lifecycle.sql": "e28bd10fdc967f452c119646b5cf612ff9709d9ee8b5e831cc6df2b8fd64bca5",
+      "0003_event_and_human_indexes.sql": "3f495ed8c373b1434d2796b88d9d3a3fd9a84aab7a7596c750be549a7ad43acf"
     },
-    "storeSqliteWhereJsonExtract": 2
+    "storeSqliteWhereJsonExtract": 0
+  },
+  "axis6": {
+    "scanKtAndDocs": true
   },
   "axis7": {
     "mockAgentTestMaxFiles": 15,

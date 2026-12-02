@@ -52,7 +52,7 @@ pub(super) const EVENT_PAGE: u32 = 4000;
 const MESSAGE_BODY_LIMIT: usize =
     crossagents_api_types::MAX_ATTACHMENTS_TOTAL / 3 * 4 + 1024 * 1024;
 
-pub struct AppState {
+pub(crate) struct AppState {
     pub(crate) devices: crate::transport::devices::Devices,
     pub(crate) bus: Arc<EventBus>,
     pub(crate) runtime: Arc<Runtime>,
