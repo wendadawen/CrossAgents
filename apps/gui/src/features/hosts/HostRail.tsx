@@ -85,7 +85,6 @@ export function HostRail() {
               type="button"
               className={styles.addTile}
               onClick={openAddHostModal}
-              title="配对新主机"
               aria-label="配对新主机"
             >
               <Plus size={16} strokeWidth={1.75} />
@@ -99,7 +98,6 @@ export function HostRail() {
             type="button"
             className={styles.collapseBtn}
             onClick={() => setHostRailCollapsed(true)}
-            title="收起主机栏"
             aria-label="收起主机栏"
           >
             <PanelLeftClose size={16} strokeWidth={1.75} />
