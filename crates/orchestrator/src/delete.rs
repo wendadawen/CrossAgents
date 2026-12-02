@@ -495,16 +495,13 @@ impl Orchestrator {
                 .flatten()
                 .is_some();
             if had_session && !self.host.can_move(&agent).await {
-                self.mark_context_lost(
-                    &mut agent,
-                    format!(
-                        "run「{}」删除了，原执行目录 {} 也不在了，{} 的驱动只能在原目录延续会话",
-                        run.title,
-                        dir.display(),
-                        agent.name
-                    ),
-                )
-                .await;
+                let reason = format!(
+                    "run「{}」删除了，原执行目录 {} 也不在了，{} 的驱动只能在原目录延续会话",
+                    run.title,
+                    dir.display(),
+                    agent.name
+                );
+                self.mark_context_lost(&mut agent, reason).await;
             }
             match self.store.update_agent_cwd(agent.id, agent.home()).await {
                 Ok(()) => {

@@ -9,9 +9,9 @@ use crate::claim::ClaimRole;
 use crate::driver::{
     OutputStream, PermissionDecision, RateLimits, StopReason, ToolDetail, ToolStatus,
 };
-use crate::handoff::{Handoff, HandoffId, HandoffKind};
+use crate::handoff::{Handoff, HandoffKind};
 use crate::human::{HumanItem, HumanItemKind, HumanItemStatus};
-use crate::ids::{AgentId, MessageId, RunId, TaskId, WorkId};
+use crate::ids::{AgentId, HandoffId, MessageId, RunId, TaskId, WorkId};
 use crate::model::{
     Agent, AgentStatus, ContinuationState, Health, LandMode, Landing, NameSource, Run, RunConfig,
     RunMode, RunStatus, Work,
