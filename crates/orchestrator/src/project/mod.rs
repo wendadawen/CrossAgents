@@ -44,33 +44,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::presets::{self, Preset};
 
-pub const FILE: &str = "crossagents.toml";
+pub(crate) const FILE: &str = "crossagents.toml";
 
 /// The environment variable agents and checks in a run worktree get the resources in: a JSON
 /// array of `{"name", "path", "access"}`.
-pub const RESOURCES_ENV: &str = "CROSSAGENTS_RESOURCES";
+pub(crate) const RESOURCES_ENV: &str = "CROSSAGENTS_RESOURCES";
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The checks every run of the project must pass; none when the project declares none.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunChecks {
-    pub checks: Vec<RunCheck>,
-    pub timeout: Duration,
+pub(crate) struct RunChecks {
+    pub(crate) checks: Vec<RunCheck>,
+    pub(crate) timeout: Duration,
 }
 
 /// One command, the paths that call for it (empty: every change does), and when it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunCheck {
-    pub command: String,
-    pub paths: Vec<String>,
-    pub level: CheckLevel,
+pub(crate) struct RunCheck {
+    pub(crate) command: String,
+    pub(crate) paths: Vec<String>,
+    pub(crate) level: CheckLevel,
 }
 
 /// When a check runs (`level` in `crossagents.toml`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum CheckLevel {
+pub(crate) enum CheckLevel {
     /// On every task the hub verifies, in the task's worktree, and again before the run lands
     /// or finishes, on the merged result: the fast checks worth knowing early.
     Task,
@@ -81,7 +81,7 @@ pub enum CheckLevel {
 
 impl CheckLevel {
     /// The value checks get in [`CHECK_LEVEL_ENV`].
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Task => "task",
             Self::Land => "land",
@@ -93,20 +93,20 @@ impl CheckLevel {
 /// project can test only what the change touches: the files it changed, newline-separated
 /// and relative to the checkout, against [`BASE_ENV`]. Unset when that is not known (the
 /// list could not be read, or it is too long for the environment): test everything then.
-pub const CHANGED_FILES_ENV: &str = "CROSSAGENTS_CHANGED_FILES";
+pub(crate) const CHANGED_FILES_ENV: &str = "CROSSAGENTS_CHANGED_FILES";
 /// What the changes in [`CHANGED_FILES_ENV`] are against: the branch or commit the run or
 /// the task started from.
-pub const BASE_ENV: &str = "CROSSAGENTS_BASE";
+pub(crate) const BASE_ENV: &str = "CROSSAGENTS_BASE";
 /// `task` when the check runs on one task's worktree, `land` before the run lands or
 /// finishes.
-pub const CHECK_LEVEL_ENV: &str = "CROSSAGENTS_CHECK_LEVEL";
+pub(crate) const CHECK_LEVEL_ENV: &str = "CROSSAGENTS_CHECK_LEVEL";
 /// Past this many bytes the changed files are not passed (the environment has a limit):
 /// the check sees them as unknown and tests everything.
 const MAX_CHANGED_ENV: usize = 64 * 1024;
 
 /// The environment a check gets about its change (see [`CHANGED_FILES_ENV`]). `changed`
 /// is `None` when it is not known.
-pub fn check_env(
+pub(crate) fn check_env(
     level: CheckLevel,
     base: &str,
     changed: Option<&[String]>,
@@ -127,7 +127,7 @@ pub fn check_env(
 impl RunCheck {
     /// Whether a run that changed `changed` (paths relative to the checkout, `/`-separated)
     /// needs this check.
-    pub fn applies_to(&self, changed: &[String]) -> bool {
+    pub(crate) fn applies_to(&self, changed: &[String]) -> bool {
         self.paths.is_empty()
             || changed.iter().any(|file| {
                 self.paths.iter().any(|p| {
@@ -143,7 +143,7 @@ impl RunCheck {
 impl RunChecks {
     /// The commands a run that changed `changed` must pass; all of them when what changed is
     /// not known (empty), so that a failure to list the changes does not skip a check.
-    pub fn commands_for(&self, changed: &[String]) -> Vec<String> {
+    pub(crate) fn commands_for(&self, changed: &[String]) -> Vec<String> {
         self.checks
             .iter()
             .filter(|c| changed.is_empty() || c.applies_to(changed))
@@ -152,7 +152,7 @@ impl RunChecks {
     }
 
     /// [`Self::commands_for`] for one task: only the checks declared `level = "task"`.
-    pub fn task_commands_for(&self, changed: &[String]) -> Vec<String> {
+    pub(crate) fn task_commands_for(&self, changed: &[String]) -> Vec<String> {
         self.checks
             .iter()
             .filter(|c| c.level == CheckLevel::Task)
@@ -204,7 +204,7 @@ struct ResourceDecl {
 /// How a command holds a resource: alone, or alongside others that only read it
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
-pub enum ResourceAccess {
+pub(crate) enum ResourceAccess {
     Shared,
     /// The default: a build directory, or anything else one writer owns.
     #[default]
@@ -214,10 +214,10 @@ pub enum ResourceAccess {
 /// A resource of a run worktree: its name, its path (placeholders not filled in yet), and how
 /// it is held.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedResource {
-    pub name: String,
-    pub path: String,
-    pub access: ResourceAccess,
+pub(crate) struct ResolvedResource {
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) access: ResourceAccess,
 }
 
 /// A value in `[run.env]`: set, or `false` to drop a preset's.
@@ -265,7 +265,7 @@ fn read(dir: &Path) -> Result<File, String> {
 }
 
 /// The run checks `dir` declares. No file is no checks.
-pub fn run_checks(dir: &Path) -> Result<RunChecks, String> {
+pub(crate) fn run_checks(dir: &Path) -> Result<RunChecks, String> {
     let file = read(dir)?;
     let mut checks = Vec::new();
     for check in file.run.checks {
@@ -313,34 +313,34 @@ pub fn run_checks(dir: &Path) -> Result<RunChecks, String> {
 
 /// What a run worktree's environment may name: `{build}` its build directory, `{checkout}`
 /// the worktree itself.
-pub const PLACEHOLDERS: [&str; 2] = ["build", "checkout"];
+pub(crate) const PLACEHOLDERS: [&str; 2] = ["build", "checkout"];
 
 /// The variables agents and checks get in a run worktree, placeholders not filled in yet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RunEnv {
-    pub vars: Vec<EnvVar>,
+pub(crate) struct RunEnv {
+    pub(crate) vars: Vec<EnvVar>,
     /// Variables two presets set differently and the project did not settle: left unset.
-    pub conflicts: Vec<Conflict>,
+    pub(crate) conflicts: Vec<Conflict>,
     /// The presets in use.
-    pub presets: Vec<&'static Preset>,
+    pub(crate) presets: Vec<&'static Preset>,
     /// The worktree's resources ([`run_resources`]), placeholders not filled in yet.
-    pub resources: Vec<ResolvedResource>,
+    pub(crate) resources: Vec<ResolvedResource>,
     /// The programs the worktree's `PATH` sends through the executor ([`run_shims`]).
-    pub shims: Vec<String>,
+    pub(crate) shims: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EnvVar {
-    pub name: String,
-    pub value: String,
+pub(crate) struct EnvVar {
+    pub(crate) name: String,
+    pub(crate) value: String,
     /// `preset rust`, or the file's name.
-    pub source: String,
+    pub(crate) source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Conflict {
-    pub name: String,
-    pub presets: Vec<&'static str>,
+pub(crate) struct Conflict {
+    pub(crate) name: String,
+    pub(crate) presets: Vec<&'static str>,
 }
 
 /// The presets `dir`'s file turns on: what it lists, or every one whose marker is at the root.
@@ -363,7 +363,7 @@ fn presets_for(file: &File, dir: &Path) -> Result<Vec<&'static Preset>, String> 
 }
 
 /// The environment `dir` (a checkout) declares, with the presets it turns on.
-pub fn run_env(dir: &Path) -> Result<RunEnv, String> {
+pub(crate) fn run_env(dir: &Path) -> Result<RunEnv, String> {
     let file = read(dir)?;
     let presets = presets_for(&file, dir)?;
     let mut env = resolve(&presets, &file.run.env, &file.resources)?;
@@ -373,7 +373,7 @@ pub fn run_env(dir: &Path) -> Result<RunEnv, String> {
 
 /// What `dir`'s presets alone set: for a file that does not parse, whose mistake the checks
 /// report.
-pub fn preset_env(dir: &Path) -> RunEnv {
+pub(crate) fn preset_env(dir: &Path) -> RunEnv {
     let presets = presets::detect(dir);
     let mut env = resolve(&presets, &BTreeMap::new(), &BTreeMap::new()).unwrap_or_default();
     // No file to read: the presets' own shims, as if `[run] shims` were left out.
@@ -383,14 +383,14 @@ pub fn preset_env(dir: &Path) -> RunEnv {
 
 /// The resources agents and checks hold in a run worktree: the presets', then the project's
 /// over them by name, sorted by name.
-pub fn run_resources(dir: &Path) -> Result<Vec<ResolvedResource>, String> {
+pub(crate) fn run_resources(dir: &Path) -> Result<Vec<ResolvedResource>, String> {
     let file = read(dir)?;
     let presets = presets_for(&file, dir)?;
     resolve_resources(&presets, &file.resources)
 }
 
 /// `dir`'s `[run] shims`: what it lists; left out, those the presets it turns on carry
-pub fn run_shims(dir: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn run_shims(dir: &Path) -> Result<Vec<String>, String> {
     let file = read(dir)?;
     let presets = presets_for(&file, dir)?;
     Ok(shims_from(&file, &presets))
@@ -398,7 +398,7 @@ pub fn run_shims(dir: &Path) -> Result<Vec<String>, String> {
 
 /// `dir`'s `[run] setup`, as written: the commands the hub runs in a fresh worktree before an
 /// agent gets it (`setup.rs`).
-pub fn run_setup(dir: &Path) -> Result<Vec<crate::setup::SetupDecl>, String> {
+pub(crate) fn run_setup(dir: &Path) -> Result<Vec<crate::setup::SetupDecl>, String> {
     Ok(read(dir)?.run.setup)
 }
 
@@ -475,14 +475,14 @@ fn check_resource(name: &str, decl: &ResourceDecl) -> Result<(), String> {
 
 /// `resources` with their placeholders filled in, for a worktree whose build directory is
 /// `build` and whose checkout is `checkout`.
-pub fn fill_resources(resources: &mut [ResolvedResource], build: &Path, checkout: &Path) {
+pub(crate) fn fill_resources(resources: &mut [ResolvedResource], build: &Path, checkout: &Path) {
     for resource in resources {
         resource.path = fill(&resource.path, build, checkout);
     }
 }
 
 /// The value of [`RESOURCES_ENV`]: `[{"name","path","access"}]`, one per resource.
-pub fn resources_json(resources: &[ResolvedResource]) -> String {
+pub(crate) fn resources_json(resources: &[ResolvedResource]) -> String {
     serde_json::to_string(resources).unwrap_or_else(|_| "[]".to_owned())
 }
 
@@ -581,7 +581,7 @@ fn check_placeholders(what: &str, value: &str) -> Result<(), String> {
 
 /// `value` with its placeholders filled in.
 /// The `/` right after a placeholder is the platform's, so `{build}/cargo` reads as one path.
-pub fn fill(value: &str, build: &Path, checkout: &Path) -> String {
+pub(crate) fn fill(value: &str, build: &Path, checkout: &Path) -> String {
     let sep = std::path::MAIN_SEPARATOR;
     let (build, checkout) = (build.display(), checkout.display());
     value

@@ -25,32 +25,32 @@ use crate::workspace::NEVER_ADDED;
 
 /// Changed files bigger than this go into no snapshot: a worker's checkout would carry them
 /// whole, and a single large artefact (a database dump, a recording) is rarely the work.
-pub const MAX_FILE: u64 = 16 << 20;
+pub(crate) const MAX_FILE: u64 = 16 << 20;
 
 /// A snapshot: what the directory held, as a commit only the hub's refs name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Snapshot {
+pub(crate) struct Snapshot {
     /// The snapshot commit; a worker's branch starts here.
-    pub commit: String,
+    pub(crate) commit: String,
     /// The tree it points at.
-    pub tree: String,
+    pub(crate) tree: String,
     /// The commit checked out when the snapshot was taken.
-    pub head: String,
+    pub(crate) head: String,
     /// Which snapshot of the run it is, from 1.
-    pub number: u32,
+    pub(crate) number: u32,
     /// `refs/crossagents/snapshots/<run>/<n>`, which keeps the commit alive.
-    pub reference: String,
+    pub(crate) reference: String,
     /// How many changed or new files it holds.
-    pub files: usize,
+    pub(crate) files: usize,
     /// Changed files left out because they are above [`MAX_FILE`].
-    pub skipped: Vec<String>,
+    pub(crate) skipped: Vec<String>,
     /// Changed or new files whose names look like secrets, for the person to check.
-    pub secrets: Vec<String>,
+    pub(crate) secrets: Vec<String>,
 }
 
 /// Captures what `dir` holds now as a snapshot of `run`'s `number`th dispatch. Nothing in
 /// `dir` (its index above all) is written.
-pub async fn capture(dir: &Path, run: &str, number: u32) -> Result<Snapshot, CoreError> {
+pub(crate) async fn capture(dir: &Path, run: &str, number: u32) -> Result<Snapshot, CoreError> {
     let head = git(dir, &["rev-parse", "--verify", "HEAD"], None)
         .await
         .map_err(|err| {

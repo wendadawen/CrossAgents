@@ -81,8 +81,8 @@ async fn merged_run(
 
 async fn setup(repo: &Path) -> (TestHub, crossagents_core::AgentId, crossagents_core::AgentId) {
     let t = TestHub::start().await;
-    let boss = t.add_agent_in("boss", Some("opus"), "planner", repo).await;
-    let coder = t.add_agent_in("coder", Some("haiku"), "worker", repo).await;
+    let boss = t.add_agent_in("boss", Some("opus"), repo).await;
+    let coder = t.add_agent_in("coder", Some("haiku"), repo).await;
     (t, boss.id, coder.id)
 }
 

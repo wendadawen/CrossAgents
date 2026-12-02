@@ -14,7 +14,7 @@ const SPAWNED_BY: &str = "spawned_by_run";
 
 /// `config` key naming the work group (by id) an agent was recruited for; teammates picked
 /// from existing conversations do not carry it.
-pub const RECRUITED_FOR: &str = "recruited_for";
+pub(crate) const RECRUITED_FOR: &str = "recruited_for";
 
 fn spawned_by(agent: &Agent) -> Option<String> {
     agent
@@ -37,7 +37,7 @@ struct SpawnArgs {
 
 /// A conversation's recruiting policy: its `config.policy`, else up to 3 recruits, any model
 /// a logged-in account can run, no spend cap.
-pub fn chat_policy(agent: &Agent) -> RunPolicy {
+pub(crate) fn chat_policy(agent: &Agent) -> RunPolicy {
     agent
         .config
         .get("policy")

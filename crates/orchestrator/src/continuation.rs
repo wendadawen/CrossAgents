@@ -49,7 +49,7 @@ impl Orchestrator {
     /// Nothing is woken and no attempt is counted ([`Self::continue_run`] with `deliver`
     /// false): the lead has just finished the turn, and a due time that passed during it is
     /// left due for the clock to deliver.
-    pub async fn settle_continuation(&self, lead: AgentId) {
+    pub(crate) async fn settle_continuation(&self, lead: AgentId) {
         let runs = match self.store.list_runs().await {
             Ok(runs) => runs,
             Err(error) => {

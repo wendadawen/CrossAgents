@@ -33,6 +33,7 @@ use crate::scripted::{McpLaunch, Scripted};
 
 struct MockAgent {
     peer: Mutex<Option<RpcPeer>>,
+    peer_ready: Notify,
     model: Mutex<String>,
     mode: Mutex<String>,
     cancelled: Notify,
@@ -46,10 +47,13 @@ impl MockAgent {
     async fn peer(&self) -> RpcPeer {
         // `main` stores the peer right after spawning it; wait out that tiny window.
         loop {
+            let notified = self.peer_ready.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if let Some(peer) = self.peer.lock().await.clone() {
                 return peer;
             }
-            tokio::task::yield_now().await;
+            notified.await;
         }
     }
 
@@ -312,6 +316,7 @@ async fn main() {
     }
     let agent = Arc::new(MockAgent {
         peer: Mutex::new(None),
+        peer_ready: Notify::new(),
         model: Mutex::new("mock-opus".into()),
         mode: Mutex::new("default".into()),
         cancelled: Notify::new(),
@@ -321,5 +326,6 @@ async fn main() {
     });
     let (peer, reader) = RpcPeer::spawn(tokio::io::stdin(), tokio::io::stdout(), agent.clone());
     *agent.peer.lock().await = Some(peer);
+    agent.peer_ready.notify_waiters();
     let _ = reader.await;
 }

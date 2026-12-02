@@ -414,3 +414,137 @@ async fn concurrent_team_updates_serialize_on_work_lock_and_preserve_members() {
         assert!(updated_run.config.team.contains(&id), "missing {id} from run.config.team");
     }
 }
+
+#[tokio::test]
+async fn in_place_git_lead_is_never_misclassified_across_lifecycle() {
+    struct StaticHost;
+    #[async_trait]
+    impl AgentHost for StaticHost {
+        async fn send(&self, _: AgentId, _: MessageSource, _: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn send_envelope(&self, _: AgentId, _: Envelope, _: bool) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn interrupt(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn withdraw(&self, _: AgentId, _: MessageId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn notify(
+            &self,
+            _: AgentId,
+            _: &str,
+            _: &str,
+            _: crossagents_core::NoticeClass,
+        ) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("spawn".into()))
+        }
+        async fn available_models(&self, _: &str) -> Result<Vec<String>, CoreError> {
+            Ok(Vec::new())
+        }
+        fn denied_name_words(&self) -> Vec<String> {
+            Vec::new()
+        }
+        async fn set_model(&self, _: AgentId, _: Option<String>) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("model".into()))
+        }
+        async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
+            Ok(json!({}))
+        }
+        async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn stop_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn place(&self, _: AgentId, _: &Path, _: bool) -> Result<(), CoreError> {
+            Err(CoreError::Conflict("unexpected place for in-place git lead".into()))
+        }
+        async fn send_home(&self, _: AgentId) -> Result<bool, CoreError> {
+            Ok(true)
+        }
+        async fn is_busy(&self, _: AgentId) -> bool {
+            false
+        }
+        async fn can_move(&self, _: &Agent) -> bool {
+            false
+        }
+    }
+
+    let (home, store, _ws, orchestrator, work, mut run, task, _ann, _bob) =
+        setup_team_fixture(false).await;
+    store.delete_task(task.id).await.unwrap();
+    run.mode = crossagents_core::RunMode::in_place(crossagents_core::WorkspaceVcs::Git);
+    run.in_place = false;
+    run.branch = String::new();
+    store.update_run(&run).await.unwrap();
+
+    // 1. lead_self: even with can_move=false and cwd != repo, in-place git lead is never moved.
+    let mut moved_lead = store.get_agent(work.lead).await.unwrap();
+    moved_lead.cwd = home.path().join("other");
+    let static_orch = Orchestrator::new(
+        store.clone(),
+        Arc::new(EventBus::new(store.clone())),
+        Arc::new(StaticHost),
+        Arc::new(BlockingWorkspaces::default()),
+        Arc::new(NoChecks),
+        OrchestratorConfig {
+            worktrees: home.path().join("worktrees"),
+            locks: home.path().join("locks"),
+            shims: None,
+            tool_dirs: Vec::new(),
+            build_cache_limit: u64::MAX,
+        },
+    );
+    static_orch
+        .lead_self(&run, &moved_lead, false, true)
+        .await
+        .expect("in-place git lead must not require move");
+    store.release_agent(moved_lead.id, run.id).await.unwrap();
+
+    // 2. landing/finish: finishing with no changes must NOT mark nothing_to_land=true.
+    let finished = orchestrator.finish(run.id, None, true).await.unwrap();
+    assert!(finished.status.is_terminal());
+    assert!(
+        !finished.nothing_to_land,
+        "in-place git run has no branch to land"
+    );
+
+    // 3. work/round: run_next starts immediately instead of taking the worktree-move schedule path.
+    let next = orchestrator
+        .run_next(
+            &moved_lead,
+            json!({ "title": "round 2", "request": "follow up" }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        next.get("run_id").and_then(Value::as_str).is_some(),
+        "expected immediate next round, got {next}"
+    );
+    let next_id: RunId = next["run_id"].as_str().unwrap().parse().unwrap();
+    let next_run = store.get_run(next_id).await.unwrap();
+    assert!(next_run.leads_in_place());
+    assert!(next_run.versioned());
+    assert!(!next_run.works_in_checkout());
+
+    // 4. delete: deleting the latest in-place git round succeeds without touching run.repo.
+    orchestrator.cancel(next_id).await.unwrap();
+    let deleted = orchestrator
+        .delete_run(
+            next_id,
+            crate::delete::DeleteRun {
+                branches: true,
+                force: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(deleted.warnings.is_empty(), "{deleted:?}");
+    assert!(run.repo.exists(), "user repo must never be removed");
+}

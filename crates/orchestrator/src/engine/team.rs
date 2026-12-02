@@ -12,6 +12,13 @@ use crate::plan::PlannedTaskInput;
 
 use super::{COPIED_LEAD_NOTE, Orchestrator};
 
+struct PickSpec<'a> {
+    task: &'a str,
+    field: &'a str,
+    fresh: bool,
+    restore: bool,
+}
+
 impl Orchestrator {
     /// The run's lead, working in `dir`: `planner` itself, held for the run. Moved in with
     /// its conversation when its driver resumes a session in another directory (or it never
@@ -71,7 +78,7 @@ impl Orchestrator {
             && self.store.list_runs().await?.iter().any(|old| {
                 old.work_id == run.work_id && old.planner == planner.id && old.status.is_terminal()
             });
-        self.may_take_self_with_move(run, planner, restore, !run.in_place && !same_checkout)
+        self.may_take_self_with_move(run, planner, restore, run.works_in_checkout() && !same_checkout)
             .await?;
         if !allow_serving_person && self.host.serving_person(planner.id).await {
             return Err(CoreError::Busy(format!(
@@ -92,7 +99,7 @@ impl Orchestrator {
             let _ = self.store.release_agent(planner.id, run.id).await;
             return Err(err);
         }
-        if !run.in_place
+        if run.works_in_checkout()
             && !same_checkout
             && let Err(err) = self
                 .host
@@ -222,11 +229,13 @@ impl Orchestrator {
                 .pick_by_ref(
                     run,
                     &team,
-                    &input.key,
                     input.assignee.as_deref(),
-                    "assignee",
-                    input.fresh,
-                    input.restore,
+                    PickSpec {
+                        task: &input.key,
+                        field: "assignee",
+                        fresh: input.fresh,
+                        restore: input.restore,
+                    },
                     &mut problems,
                 )
                 .await;
@@ -234,11 +243,13 @@ impl Orchestrator {
                 .pick_by_ref(
                     run,
                     &team,
-                    &input.key,
                     input.reviewer.as_deref(),
-                    "reviewer",
-                    input.reviewer_fresh,
-                    false,
+                    PickSpec {
+                        task: &input.key,
+                        field: "reviewer",
+                        fresh: input.reviewer_fresh,
+                        restore: false,
+                    },
                     &mut problems,
                 )
                 .await;
@@ -271,11 +282,13 @@ impl Orchestrator {
                 .pick_by_id(
                     run,
                     &team,
-                    &t.key,
                     t.assignee,
-                    "assignee",
-                    t.fresh,
-                    t.restore,
+                    PickSpec {
+                        task: &t.key,
+                        field: "assignee",
+                        fresh: t.fresh,
+                        restore: t.restore,
+                    },
                     &mut problems,
                 )
                 .await;
@@ -283,11 +296,13 @@ impl Orchestrator {
                 .pick_by_id(
                     run,
                     &team,
-                    &t.key,
                     t.reviewer,
-                    "reviewer",
-                    t.reviewer_fresh,
-                    false,
+                    PickSpec {
+                        task: &t.key,
+                        field: "reviewer",
+                        fresh: t.reviewer_fresh,
+                        restore: false,
+                    },
                     &mut problems,
                 )
                 .await;
@@ -329,18 +344,20 @@ impl Orchestrator {
     }
 
     /// Boundary lookup for an LLM-provided teammate name or agent id.
-    #[allow(clippy::too_many_arguments)]
     async fn pick_by_ref(
         &self,
         run: &Run,
         team: &[Agent],
-        task: &str,
         raw: Option<&str>,
-        field: &str,
-        fresh: bool,
-        restore: bool,
+        spec: PickSpec<'_>,
         problems: &mut Vec<String>,
     ) -> Option<AgentId> {
+        let PickSpec {
+            task,
+            field,
+            fresh,
+            restore,
+        } = spec;
         let Some(raw) = raw else {
             if !fresh {
                 problems.push(format!(
@@ -378,18 +395,20 @@ impl Orchestrator {
     }
 
     /// Strict validation for an already-resolved `AgentId`.
-    #[allow(clippy::too_many_arguments)]
     async fn pick_by_id(
         &self,
         run: &Run,
         team: &[Agent],
-        task: &str,
         id: Option<AgentId>,
-        field: &str,
-        fresh: bool,
-        restore: bool,
+        spec: PickSpec<'_>,
         problems: &mut Vec<String>,
     ) -> Option<AgentId> {
+        let PickSpec {
+            task,
+            field,
+            fresh,
+            restore,
+        } = spec;
         let Some(id) = id else {
             if !fresh {
                 problems.push(format!(

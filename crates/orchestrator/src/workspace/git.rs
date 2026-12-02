@@ -69,7 +69,7 @@ pub(crate) async fn author_args(dir: &Path) -> Vec<&'static str> {
 /// `message` without the lines that credit a tool rather than a person: `Co-authored-by:`
 /// trailers for AI agents or the hub's own addresses, and "Generated with …" signatures.
 /// Commits the hub makes carry the person's name alone, whatever an agent wrote.
-pub fn without_ai_attribution(message: &str) -> String {
+pub(crate) fn without_ai_attribution(message: &str) -> String {
     let kept: Vec<&str> = message
         .lines()
         .filter(|line| !is_ai_attribution(line))

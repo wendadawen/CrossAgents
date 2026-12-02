@@ -81,7 +81,7 @@ pub(crate) fn validation_set(new: &[PlannedTaskInput], existing: &[Task]) -> Vec
 
 /// Checks a submitted plan; the error lists every problem so the planner can fix them in
 /// one go.
-pub fn validate(tasks: &[PlannedTask]) -> Result<(), String> {
+pub(crate) fn validate(tasks: &[PlannedTask]) -> Result<(), String> {
     let mut problems = Vec::new();
     if tasks.is_empty() {
         problems.push("the plan has no tasks".to_owned());
@@ -217,7 +217,7 @@ fn literal_prefix(pattern: &str) -> &str {
 }
 
 /// Whether two tasks may touch the same files. An empty `allow` means "anything".
-pub fn scopes_overlap(a: &Scope, b: &Scope) -> bool {
+pub(crate) fn scopes_overlap(a: &Scope, b: &Scope) -> bool {
     if a.allow.is_empty() || b.allow.is_empty() {
         return true;
     }
@@ -232,7 +232,7 @@ pub fn scopes_overlap(a: &Scope, b: &Scope) -> bool {
 /// Keys of planned tasks whose `scope.allow` is empty. The scheduler reads an empty allow as
 /// "may touch any file" ([`scopes_overlap`]), so such a task never runs beside another one:
 /// a plan that wants parallelism lists the files each task will change.
-pub fn empty_scope_keys(tasks: &[PlannedTask]) -> Vec<&str> {
+pub(crate) fn empty_scope_keys(tasks: &[PlannedTask]) -> Vec<&str> {
     tasks
         .iter()
         .filter(|t| t.spec.scope.allow.is_empty())
@@ -242,13 +242,13 @@ pub fn empty_scope_keys(tasks: &[PlannedTask]) -> Vec<&str> {
 
 /// Who may take a task: the run's default worker and its team.
 #[derive(Debug, Clone)]
-pub struct Roster {
+pub(crate) struct Roster {
     /// The run's default worker: what a task with no `worker_template` is given to.
-    pub default: AgentId,
+    pub(crate) default: AgentId,
     /// The teammates, in order. Empty: the default worker is the only (implicit) one.
-    pub team: Vec<AgentId>,
+    pub(crate) team: Vec<AgentId>,
     /// A directory outside version control is one place: one task at a time, whoever it is.
-    pub serial: bool,
+    pub(crate) serial: bool,
 }
 
 impl Roster {
@@ -273,9 +273,9 @@ impl Roster {
 /// A task that can start, and the teammate who takes it: its own `worker_template`, or, when
 /// it names nobody, the first idle member (the default worker if it is idle).
 #[derive(Debug)]
-pub struct Ready<'a> {
-    pub task: &'a Task,
-    pub member: AgentId,
+pub(crate) struct Ready<'a> {
+    pub(crate) task: &'a Task,
+    pub(crate) member: AgentId,
 }
 
 /// The member a task occupies while it is in progress.
@@ -292,7 +292,7 @@ fn occupied_by(task: &Task, roster: &Roster) -> Option<AgentId> {
 /// [`crate::stage`]), no scope overlap with work in progress or with each other, and a member
 /// free to take it: each member does one task at a time (a review occupies only its
 /// reviewer, and the worker when that is the teammate itself).
-pub fn ready_tasks<'a>(tasks: &'a [Task], roster: &Roster) -> Vec<Ready<'a>> {
+pub(crate) fn ready_tasks<'a>(tasks: &'a [Task], roster: &Roster) -> Vec<Ready<'a>> {
     let merged: HashSet<&str> = tasks
         .iter()
         .filter(|t| t.status == TaskStatus::Merged)
@@ -361,7 +361,7 @@ fn is_ancestor(tasks: &[Task], ancestor: &Task, task: &Task) -> bool {
 }
 
 /// Pending tasks that can never run because a dependency failed or was cancelled.
-pub fn blocked_tasks(tasks: &[Task]) -> Vec<&Task> {
+pub(crate) fn blocked_tasks(tasks: &[Task]) -> Vec<&Task> {
     let dead: HashSet<&str> = tasks
         .iter()
         .filter(|t| matches!(t.status, TaskStatus::Failed | TaskStatus::Cancelled))

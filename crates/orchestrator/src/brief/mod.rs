@@ -27,13 +27,13 @@ const PLAN_WAITS: &str = "\nplan: the person approves it and picks who runs each
 /// The dispatch protocol, appended to the lead's kickoff as a fixed section: the lead runs the
 /// work by delegating, and each time it is woken to evaluate it leaves one line saying what it
 /// decided. The person cannot edit it away.
-pub const DISPATCH: &str = "\ndispatch: you run the work by delegating it, not by doing a \
+pub(crate) const DISPATCH: &str = "\ndispatch: you run the work by delegating it, not by doing a \
      member's task yourself. Hand a task over with `task_create` or `task_assign` and stop \
      there: the member works it and reports back, and you check the report. Whenever you are \
      woken to look at progress, leave one line in your reply saying what you decided and what \
      comes next.";
 
-pub fn previous_rounds(rounds: &[Run]) -> String {
+pub(crate) fn previous_rounds(rounds: &[Run]) -> String {
     let mut out = String::new();
     if !rounds.is_empty() {
         out.push_str("\nPrevious rounds in this work group:");
@@ -61,21 +61,21 @@ pub fn previous_rounds(rounds: &[Run]) -> String {
 }
 
 /// The team note that holds the constraints every round is under (`note_write`, scope team).
-pub const CONSTRAINTS_NOTE: &str = "constraints";
+pub(crate) const CONSTRAINTS_NOTE: &str = "constraints";
 
 /// What a new round's lead starts from, read from the hub's records (never a model's summary).
-pub struct Carryover {
+pub(crate) struct Carryover {
     /// The round that asked for this one.
-    pub previous: Run,
+    pub(crate) previous: Run,
     /// The team note [`CONSTRAINTS_NOTE`], verbatim.
-    pub constraints: Option<String>,
+    pub(crate) constraints: Option<String>,
     /// What the previous round left waiting for the person.
-    pub waiting: Vec<String>,
+    pub(crate) waiting: Vec<String>,
 }
 
 /// The handoff that ends a new round's kickoff: the four parts the lead needs to carry on
 /// without the old conversation. `request` is this round's request, as the person wrote it.
-pub fn handoff(request: &str, carry: &Carryover) -> String {
+pub(crate) fn handoff(request: &str, carry: &Carryover) -> String {
     let prev = &carry.previous;
     let mut out = String::from(
         "\n\nHandoff from the previous round (the hub wrote it from its records, not a summary):",
@@ -132,8 +132,17 @@ pub fn handoff(request: &str, carry: &Carryover) -> String {
     out
 }
 
+pub(crate) struct KickoffContext<'a> {
+    pub(crate) team: &'a [Agent],
+    pub(crate) default_worker: AgentId,
+    pub(crate) checks: &'a Result<RunChecks, String>,
+    pub(crate) env: Option<&'a RunEnv>,
+    pub(crate) sessions: &'a str,
+    pub(crate) busy: &'a Busy,
+}
+
 /// The run's request as the person wrote it, then the facts the lead needs.
-pub fn kickoff(
+pub(crate) fn kickoff(
     run: &Run,
     team: &[Agent],
     default_worker: AgentId,
@@ -144,29 +153,33 @@ pub fn kickoff(
 ) -> String {
     kickoff_with(
         run,
-        team,
-        default_worker,
-        checks,
-        env,
-        sessions,
-        busy,
+        KickoffContext {
+            team,
+            default_worker,
+            checks,
+            env,
+            sessions,
+            busy,
+        },
         &crate::machine::current(),
     )
 }
 
 /// [`kickoff`] with the machine its toolchain line describes: a test
 /// gives a fake one, and the hub gives what it probed.
-#[allow(clippy::too_many_arguments)]
-pub fn kickoff_with(
+pub(crate) fn kickoff_with(
     run: &Run,
-    team: &[Agent],
-    default_worker: AgentId,
-    checks: &Result<RunChecks, String>,
-    env: Option<&RunEnv>,
-    sessions: &str,
-    busy: &Busy,
+    ctx: KickoffContext<'_>,
     machine: &crate::machine::Machine,
 ) -> String {
+    let KickoffContext {
+        team,
+        default_worker,
+        checks,
+        env,
+        sessions,
+        busy,
+    } = ctx;
     let mut out = run.request.trim().to_owned();
     out.push_str(KICKOFF_SEPARATOR);
     if run.leads_in_place() {
@@ -325,7 +338,7 @@ fn environment(env: &RunEnv) -> String {
 }
 
 /// How far the project's checks verified `run`, for the lead's landing and finishing.
-pub fn verification(run: &Run) -> Option<String> {
+pub(crate) fn verification(run: &Run) -> Option<String> {
     Some(match run.checks_state? {
         ChecksState::NotConfigured => {
             format!("not configured in {}: nothing was verified", project::FILE)
@@ -339,10 +352,10 @@ pub fn verification(run: &Run) -> Option<String> {
 }
 
 /// Task keys each teammate holds now (as worker or reviewer), across active runs.
-pub type Busy = std::collections::HashMap<AgentId, Vec<String>>;
+pub(crate) type Busy = std::collections::HashMap<AgentId, Vec<String>>;
 
 /// The team, for picking assignees: name · model (reasoning effort) · idle or what it is on.
-pub fn roster(team: &[Agent], default_worker: AgentId, busy: &Busy) -> String {
+pub(crate) fn roster(team: &[Agent], default_worker: AgentId, busy: &Busy) -> String {
     let line = |a: &Agent| {
         let model = a.model.as_deref().unwrap_or(&a.plugin);
         let mut s = format!("- {} — {model}", a.name);
@@ -385,7 +398,7 @@ fn list(out: &mut String, title: &str, items: &[String]) {
 }
 
 /// A task as its issuer specified it. The `task_id:` line is what task tools take.
-pub fn task(task: &Task) -> String {
+pub(crate) fn task(task: &Task) -> String {
     let spec = &task.spec;
     let mut out = format!(
         "Task #{} — {}\ntask_id: {}\n\n{}\n\n",
@@ -436,13 +449,13 @@ pub fn task(task: &Task) -> String {
 /// A task as its worker gets it: the spec, and how the work ends. Said here too because a
 /// worker that learned it only from its session instructions may forget it after a long
 /// turn.
-pub fn assignment(task: &Task) -> String {
+pub(crate) fn assignment(task: &Task) -> String {
     assignment_with(task, &crate::machine::current())
 }
 
 /// [`assignment`] with the machine its toolchain line describes: a
 /// test gives a fake one, and the hub gives what it probed.
-pub fn assignment_with(task: &Task, machine: &crate::machine::Machine) -> String {
+pub(crate) fn assignment_with(task: &Task, machine: &crate::machine::Machine) -> String {
     let mut out = format!(
         "{}\n\nWhen done, report with `task_complete` (this task_id and a summary); a turn that \
          ends without a report leaves the task stalled.",
@@ -458,12 +471,12 @@ pub fn assignment_with(task: &Task, machine: &crate::machine::Machine) -> String
 /// A task as the worker it was handed to gets it: the assignment, then the handoff card —
 /// who had it, why it moved, what they changed and left open. A first assignment is the
 /// assignment alone.
-pub fn handover(task: &Task, card: &Handoff) -> String {
+pub(crate) fn handover(task: &Task, card: &Handoff) -> String {
     handover_with(task, card, &crate::machine::current())
 }
 
 /// [`handover`] with the machine its toolchain line describes.
-pub fn handover_with(task: &Task, card: &Handoff, machine: &crate::machine::Machine) -> String {
+pub(crate) fn handover_with(task: &Task, card: &Handoff, machine: &crate::machine::Machine) -> String {
     let mut out = assignment_with(task, machine);
     if card.kind == HandoffKind::Assign && card.reason.is_none() {
         return out;
@@ -540,14 +553,14 @@ fn work_so_far(out: &mut String, task: &Task, facts: WorkSoFar<'_>) {
 /// What the hub knows about a worker's work so far, for a new session of that same worker
 /// ([`rework_opening`]): the same facts a handoff card carries.
 #[derive(Debug, Clone, Default)]
-pub struct ReworkFacts {
+pub(crate) struct ReworkFacts {
     /// The files changed in the working directory, committed or not.
-    pub files: Vec<String>,
+    pub(crate) files: Vec<String>,
     /// What the worker said when it last reported the task done.
-    pub summary: Option<String>,
+    pub(crate) summary: Option<String>,
     /// The spec's interfaces, then the issuer's earlier rework notes.
-    pub decisions: Vec<String>,
-    pub open_questions: Vec<String>,
+    pub(crate) decisions: Vec<String>,
+    pub(crate) open_questions: Vec<String>,
 }
 
 /// The first message of a new model session of the same worker, when its work came back and
@@ -555,12 +568,12 @@ pub struct ReworkFacts {
 /// assignment, the work so far as the hub's records have it (not a summary a model wrote),
 /// then `returned` — what the worker would have been sent in its old session: the failed
 /// checks or the review's findings, and the rework footer.
-pub fn rework_opening(task: &Task, facts: &ReworkFacts, context: u64, returned: &str) -> String {
+pub(crate) fn rework_opening(task: &Task, facts: &ReworkFacts, context: u64, returned: &str) -> String {
     rework_opening_with(task, facts, context, returned, &crate::machine::current())
 }
 
 /// [`rework_opening`] with the machine its toolchain line describes.
-pub fn rework_opening_with(
+pub(crate) fn rework_opening_with(
     task: &Task,
     facts: &ReworkFacts,
     context: u64,
@@ -593,12 +606,12 @@ pub fn rework_opening_with(
 }
 
 /// `#key (task id …)`, how task messages to an issuer name the task.
-pub fn task_ref(task: &Task) -> String {
+pub(crate) fn task_ref(task: &Task) -> String {
     format!("#{} ({})", task.key, task.id)
 }
 
 /// What the hub knows about a finished attempt, after the worker's own words.
-pub fn facts(task: &Task) -> String {
+pub(crate) fn facts(task: &Task) -> String {
     let mut out = format!("---\ntask {}", task_ref(task));
     if let Some(branch) = &task.branch {
         let _ = write!(out, " · branch {branch}");
@@ -619,7 +632,7 @@ pub fn facts(task: &Task) -> String {
 }
 
 /// "2/2 passed", or the first failure with its output.
-pub fn checks(checks: &[CheckResult]) -> String {
+pub(crate) fn checks(checks: &[CheckResult]) -> String {
     let passed = checks.iter().filter(|c| c.passed).count();
     match checks.iter().find(|c| !c.passed) {
         None => format!("{passed}/{} passed", checks.len()),

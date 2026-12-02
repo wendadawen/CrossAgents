@@ -307,7 +307,7 @@ async fn unknown_plugin_is_rejected_and_plugins_are_listed() {
     let resp = t
         .post(
             "/v1/agents",
-            json!({ "name": "x", "plugin": "nope", "role": "worker", "cwd": t.home.path().display().to_string() }),
+            json!({ "name": "x", "plugin": "nope", "cwd": t.home.path().display().to_string() }),
         )
         .await;
     assert_eq!(resp.status(), 400);
@@ -339,7 +339,7 @@ async fn failing_launch_reports_error() {
         .post(
             "/v1/agents",
             json!({
-                "name": "eve", "plugin": "mock", "role": "worker",
+                "name": "eve", "plugin": "mock",
                 "cwd": t.home.path().display().to_string(),
                 "config": { "command": ["definitely-not-a-real-program-xyz"] }
             }),
@@ -418,7 +418,7 @@ async fn transcript_groups_the_conversation_by_turn() {
 async fn hub_works_out_each_turns_diff() {
     let t = TestHub::start().await;
     let repo = common::git_repo();
-    let fay = t.add_agent_in("fay", None, "worker", repo.path()).await;
+    let fay = t.add_agent_in("fay", None, repo.path()).await;
     let fay_id = fay.id;
     let mut w = t.watch().await;
 

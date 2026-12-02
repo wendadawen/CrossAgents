@@ -14,6 +14,14 @@ use crate::brief;
 use crate::engine::Orchestrator;
 use crate::host::{Route, RouteMode};
 
+pub(crate) struct RouteSeat {
+    pub(crate) template: AgentId,
+    pub(crate) role: ClaimRole,
+    pub(crate) session: SegmentSession,
+    pub(crate) restore: bool,
+    pub(crate) limited: Option<AgentId>,
+}
+
 impl Orchestrator {
     /// Seats the teammate that works on `task` (as `role`): `template`, the teammate the task
     /// is for, on an account with quota left; else another teammate of the team (`Teammate`);
@@ -22,17 +30,19 @@ impl Orchestrator {
     /// its own conversation (which lives on its own account, so only that one will do).
     /// Returns the teammate seated, the one the task was for, and why it did not go as
     /// planned (said in `task.progress`).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn routed_worker(
         &self,
         run: &Run,
         task: &mut Task,
-        template: AgentId,
-        role: ClaimRole,
-        session: SegmentSession,
-        restore: bool,
-        limited: Option<AgentId>,
+        seat_spec: RouteSeat,
     ) -> Result<(Agent, AgentId, Option<String>), CoreError> {
+        let RouteSeat {
+            template,
+            role,
+            session,
+            restore,
+            limited,
+        } = seat_spec;
         let mut team: Vec<AgentId> = run.config.team.clone();
         if !team.contains(&run.config.worker) {
             team.push(run.config.worker);
@@ -140,8 +150,12 @@ impl Orchestrator {
         if task.assignee != Some(agent) || run.status != RunStatus::Running {
             return Ok(());
         }
-        let _guard = self.lock(run.id).await;
-        let mut task = self.store.get_task(task.id).await?;
+        let guard = self.lock(run.id).await;
+        let run = self.store.get_run(run.id).await?;
+        if run.status != RunStatus::Running {
+            return Ok(());
+        }
+        let task = self.store.get_task(task.id).await?;
         if task.assignee != Some(agent)
             || !matches!(task.status, TaskStatus::Running | TaskStatus::Stalled)
         {
@@ -168,9 +182,22 @@ impl Orchestrator {
             return Ok(());
         }
         let _ = self.host.interrupt(agent).await;
+        drop(guard);
         // The teammate itself goes on, in a new session on the account with quota (or
         // another teammate takes over): its turn has to be over before it moves.
         self.wait_idle(agent).await;
+        let _guard = self.lock(run.id).await;
+        let run = self.store.get_run(run.id).await?;
+        if run.status != RunStatus::Running {
+            return Ok(());
+        }
+        let mut task = self.store.get_task(task.id).await?;
+        if task.assignee != Some(agent)
+            || !matches!(task.status, TaskStatus::Running | TaskStatus::Stalled)
+        {
+            return Ok(());
+        }
+        let template = task.worker_template.unwrap_or(run.config.worker);
         let left = self.left_by_worker(&run, &task, Some(agent)).await;
         crossagents_core::Handoff::end(
             &mut task.handoffs,
@@ -184,11 +211,13 @@ impl Orchestrator {
             .routed_worker(
                 &run,
                 &mut task,
-                template,
-                ClaimRole::Worker,
-                SegmentSession::New,
-                false,
-                Some(agent),
+                RouteSeat {
+                    template,
+                    role: ClaimRole::Worker,
+                    session: SegmentSession::New,
+                    restore: false,
+                    limited: Some(agent),
+                },
             )
             .await
         {
@@ -226,11 +255,13 @@ impl Orchestrator {
             .hand_off(
                 &run,
                 &mut task,
-                HandoffKind::Reroute,
-                left,
-                &worker,
-                template_name,
-                Some(reason),
+                crate::handoff::HandoffSpec {
+                    kind: HandoffKind::Reroute,
+                    left,
+                    worker: &worker,
+                    template: template_name,
+                    reason: Some(reason),
+                },
             )
             .await?;
         let issuer = task.issuer_or(run.planner);
@@ -259,5 +290,317 @@ fn route_mode(task: &Task) -> RouteMode {
         RouteMode::Rework
     } else {
         RouteMode::Fresh
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use chrono::Utc;
+    use crossagents_core::{
+        Agent, AgentId, AgentStatus, CoreError, Envelope, EventBus, LandMode, MessageId,
+        MessageSource, Run, RunConfig, RunId, RunMode, RunPolicy, RunStatus, Store, Task, TaskId,
+        TaskReport, TaskSpec, TaskStatus,
+    };
+    use crossagents_store_sqlite::SqliteStore;
+    use serde_json::{Value, json};
+    use tokio::sync::Notify;
+
+    use crate::engine::{Orchestrator, OrchestratorConfig};
+    use crate::host::{AgentHost, Route, RouteDecision, RouteMode};
+    use crate::verify::Verifier;
+    use crate::workspace::{Synced, WorkspaceProvider};
+
+    struct SlowInterruptHost {
+        busy: AtomicBool,
+        interrupted: Notify,
+        backup: AgentId,
+    }
+
+    #[async_trait]
+    impl AgentHost for SlowInterruptHost {
+        async fn send(&self, _: AgentId, _: MessageSource, _: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn send_envelope(&self, _: AgentId, _: Envelope, _: bool) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn interrupt(&self, _: AgentId) -> Result<(), CoreError> {
+            self.interrupted.notify_one();
+            Ok(())
+        }
+        async fn withdraw(&self, _: AgentId, _: MessageId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn notify(
+            &self,
+            _: AgentId,
+            _: &str,
+            _: &str,
+            _: crossagents_core::NoticeClass,
+        ) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn route(
+            &self,
+            _: AgentId,
+            _: &[AgentId],
+            _: Option<AgentId>,
+            _: RouteMode,
+        ) -> RouteDecision {
+            RouteDecision {
+                route: Route::Teammate {
+                    agent: self.backup,
+                    reason: "quota".into(),
+                },
+                ..RouteDecision::default()
+            }
+        }
+        async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("spawn".into()))
+        }
+        async fn available_models(&self, _: &str) -> Result<Vec<String>, CoreError> {
+            Ok(Vec::new())
+        }
+        fn denied_name_words(&self) -> Vec<String> {
+            Vec::new()
+        }
+        async fn set_model(&self, _: AgentId, _: Option<String>) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("model".into()))
+        }
+        async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
+            Ok(json!({}))
+        }
+        async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn stop_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn place(&self, _: AgentId, _: &Path, _: bool) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn send_home(&self, _: AgentId) -> Result<bool, CoreError> {
+            Ok(true)
+        }
+        async fn is_busy(&self, _: AgentId) -> bool {
+            self.busy.load(Ordering::SeqCst)
+        }
+        async fn can_move(&self, _: &Agent) -> bool {
+            true
+        }
+    }
+
+    struct StubWs;
+    #[async_trait]
+    impl WorkspaceProvider for StubWs {
+        async fn versioned(&self, _: &Path) -> bool {
+            true
+        }
+        async fn current_branch(&self, _: &Path) -> Result<String, CoreError> {
+            Ok("main".into())
+        }
+        async fn create(&self, _: &Path, _: &str, _: &str, _: &Path) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn commit_all(&self, _: &Path, _: &str) -> Result<bool, CoreError> {
+            Ok(false)
+        }
+        async fn diff_stat(&self, _: &Path, _: &str) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn diff(&self, _: &Path, _: &str, _: &[String]) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn branch_diff(&self, _: &Path, _: &str, _: &str) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn merge(&self, _: &Path, _: &str, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn land(
+            &self,
+            _: &Path,
+            _: &str,
+            _: &str,
+            _: LandMode,
+            _: &str,
+        ) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn checkout(&self, _: &Path, _: &str, _: &Path) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn sync_base(&self, _: &Path, _: &str) -> Result<Synced, CoreError> {
+            Ok(Synced::UpToDate)
+        }
+        async fn remove(&self, _: &Path, _: &Path, _: Option<&str>) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn delete_branch(&self, _: &Path, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn uncommitted(&self, _: &Path) -> Result<Vec<String>, CoreError> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct StubChecks;
+    #[async_trait]
+    impl Verifier for StubChecks {
+        async fn check(&self, _: &Path, _: &[String]) -> Vec<crossagents_core::CheckResult> {
+            Vec::new()
+        }
+    }
+
+    fn make_agent(name: &str, repo: &Path) -> Agent {
+        Agent {
+            id: AgentId::new(),
+            name: name.into(),
+            name_source: Default::default(),
+            plugin: "mock".into(),
+            driver: None,
+            model: None,
+            home: repo.to_path_buf(),
+            cwd: repo.to_path_buf(),
+            config: json!({}),
+            status: AgentStatus::Idle,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            topic: None,
+            archived_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_rate_limited_and_cancel_do_not_deadlock_or_revive_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
+        let lead = make_agent("Ada", &repo);
+        let worker = make_agent("Rex", &repo);
+        let backup = make_agent("Max", &repo);
+        for a in [&lead, &worker, &backup] {
+            store.insert_agent(a).await.unwrap();
+        }
+        let host = Arc::new(SlowInterruptHost {
+            busy: AtomicBool::new(true),
+            interrupted: Notify::new(),
+            backup: backup.id,
+        });
+        let orchestrator = Orchestrator::new(
+            store.clone(),
+            Arc::new(EventBus::new(store.clone())),
+            host.clone(),
+            Arc::new(StubWs),
+            Arc::new(StubChecks),
+            OrchestratorConfig {
+                worktrees: dir.path().join("worktrees"),
+                locks: dir.path().join("locks"),
+                shims: None,
+                tool_dirs: Vec::new(),
+                build_cache_limit: u64::MAX,
+            },
+        );
+        let now = Utc::now();
+        let run = Run {
+            origin_chat_id: None,
+            work_id: None,
+            continuation: None,
+            id: RunId::new(),
+            title: "quota race".into(),
+            request: "build".into(),
+            planner: lead.id,
+            status: RunStatus::Running,
+            config: RunConfig {
+                worker: worker.id,
+                reviewer: None,
+                auto_approve: true,
+                max_attempts: 2,
+                team: vec![worker.id, backup.id],
+                policy: RunPolicy::default(),
+            },
+            repo: repo.clone(),
+            base_branch: "main".into(),
+            branch: "crossagents/quota".into(),
+            in_place: false,
+            mode: RunMode::worktree(),
+            note: None,
+            plan: Vec::new(),
+            lead_note: None,
+            landed: None,
+            summary: None,
+            checks: Vec::new(),
+            checks_state: None,
+            checks_snapshot: None,
+            checks_commit: None,
+            nothing_to_land: false,
+            created_at: now,
+            updated_at: now,
+        };
+        store.insert_run(&run).await.unwrap();
+        let task = Task {
+            id: TaskId::new(),
+            run_id: run.id,
+            key: "a".into(),
+            title: "a".into(),
+            spec: TaskSpec::default(),
+            depends_on: Vec::new(),
+            issuer: Some(lead.id),
+            assignee: Some(worker.id),
+            reviewer: None,
+            worker_template: Some(worker.id),
+            reviewer_template: None,
+            worker_fresh: true,
+            worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
+            reviewer_fresh: true,
+            status: TaskStatus::Running,
+            attempts: 1,
+            runs: Vec::new(),
+            nudges: 0,
+            branch: Some("crossagents/task-a".into()),
+            worktree: Some(dir.path().join("worktrees").join("wt")),
+            report: TaskReport::default(),
+            parent: None,
+            progress: None,
+            handoffs: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        store.insert_task(&task).await.unwrap();
+
+        let orch = orchestrator.clone();
+        let worker_id = worker.id;
+        let rl = tokio::spawn(async move { orch.rate_limited(worker_id, "429").await });
+
+        tokio::time::timeout(Duration::from_secs(2), host.interrupted.notified())
+            .await
+            .expect("rate_limited should interrupt worker");
+        // Wait briefly so rate_limited releases the run lock and enters wait_idle.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let cancelled = tokio::time::timeout(Duration::from_secs(2), orchestrator.cancel(run.id))
+            .await
+            .expect("cancel must not block while rate_limited waits for idle")
+            .unwrap();
+        assert_eq!(cancelled.status, RunStatus::Cancelled);
+
+        host.busy.store(false, Ordering::SeqCst);
+        rl.await.unwrap().unwrap();
+
+        assert_eq!(store.get_run(run.id).await.unwrap().status, RunStatus::Cancelled);
+        let stored_task = store.get_task(task.id).await.unwrap();
+        assert_eq!(stored_task.status, TaskStatus::Cancelled);
+        assert!(stored_task.assignee.is_none());
     }
 }

@@ -87,9 +87,7 @@ async fn agent(t: &TestHub, id: &str) -> Value {
 async fn starting_a_proposed_work_runs_it_on_its_own_branch() {
     let repo = git_repo();
     let t = TestHub::start().await;
-    let lyra = t
-        .add_agent_in("lyra", Some("opus"), "worker", repo.path())
-        .await;
+    let lyra = t.add_agent_in("lyra", Some("opus"), repo.path()).await;
 
     let item = propose(&t, lyra.id).await;
     assert_eq!(item["detail"], "Add notes.txt with the agreed wording.");
@@ -126,9 +124,7 @@ async fn starting_a_proposed_work_runs_it_on_its_own_branch() {
 async fn declining_starts_nothing() {
     let repo = git_repo();
     let t = TestHub::start().await;
-    let lyra = t
-        .add_agent_in("lyra", Some("opus"), "worker", repo.path())
-        .await;
+    let lyra = t.add_agent_in("lyra", Some("opus"), repo.path()).await;
 
     let item = propose(&t, lyra.id).await;
     let resp = t
@@ -147,9 +143,7 @@ async fn declining_starts_nothing() {
 async fn the_first_run_created_event_names_the_source_chat() {
     let repo = git_repo();
     let t = TestHub::start().await;
-    let lyra = t
-        .add_agent_in("lyra", Some("opus"), "worker", repo.path())
-        .await;
+    let lyra = t.add_agent_in("lyra", Some("opus"), repo.path()).await;
 
     let item = propose(&t, lyra.id).await;
     let mut w = t.watch().await;
@@ -170,9 +164,7 @@ async fn the_first_run_created_event_names_the_source_chat() {
 async fn deleting_a_child_run_keeps_its_source_chat() {
     let repo = git_repo();
     let t = TestHub::start().await;
-    let lyra = t
-        .add_agent_in("lyra", Some("opus"), "worker", repo.path())
-        .await;
+    let lyra = t.add_agent_in("lyra", Some("opus"), repo.path()).await;
     let run = start(&t, &propose(&t, lyra.id).await).await;
     let id = run["id"].as_str().unwrap();
 

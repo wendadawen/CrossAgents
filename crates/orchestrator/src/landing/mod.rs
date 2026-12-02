@@ -302,7 +302,7 @@ impl Orchestrator {
             .await?;
         let tasks = self.store.list_tasks(id).await?;
         let changed = self.has_changes(&run, &tasks).await?;
-        if !changed && !run.in_place {
+        if !changed && run.works_in_checkout() {
             run.nothing_to_land = true;
         }
         // Closing is the person's usual way out, and it does not run the checks itself: a
@@ -411,8 +411,8 @@ impl Orchestrator {
     /// only the ones whose checkout is gone go, and a task still being verified keeps its own,
     /// so a run that other work still uses is not torn down from here.
     pub async fn lead_left(&self, lead: &Agent) -> Result<(), CoreError> {
-        for run in self.runs_lived_in(lead).await? {
-            let _guard = self.lock(run.id).await;
+        'runs: for run in self.runs_lived_in(lead).await? {
+            let mut guard = Some(self.lock(run.id).await);
             let dir = self.integration_path(&run);
             if !dir.exists() {
                 continue;
@@ -439,7 +439,21 @@ impl Orchestrator {
             let mut failure = None;
             for attempt in 0..3 {
                 if attempt > 0 {
+                    guard.take();
                     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    guard = Some(self.lock(run.id).await);
+                    if !dir.exists() || self.store.get_run(run.id).await.is_err() {
+                        continue 'runs;
+                    }
+                    if self.store.claim_of(lead.id).await?.is_some()
+                        || self.store.list_agents().await?.iter().any(|a| {
+                            a.id != lead.id
+                                && (a.home().starts_with(&dir)
+                                    || (a.cwd.starts_with(&dir) && a.archived_at.is_none()))
+                        })
+                    {
+                        continue 'runs;
+                    }
                 }
                 match self.ws_for(&run).remove(&run.repo, &dir, None).await {
                     Ok(()) => {
@@ -449,6 +463,7 @@ impl Orchestrator {
                     Err(err) => failure = Some(err),
                 }
             }
+            let _guard = guard;
             if let Some(err) = failure {
                 return Err(err);
             }

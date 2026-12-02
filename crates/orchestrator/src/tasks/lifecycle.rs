@@ -421,11 +421,13 @@ impl Orchestrator {
             .hand_off(
                 &run,
                 &mut task,
-                kind,
-                left,
-                &worker,
-                None,
-                reason,
+                crate::handoff::HandoffSpec {
+                    kind,
+                    left,
+                    worker: &worker,
+                    template: None,
+                    reason,
+                },
             )
             .await?;
         self.notify_dispatched(caller.id, &task, &card).await;

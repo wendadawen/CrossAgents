@@ -12,6 +12,14 @@ use super::{
     route_names, route_problems,
 };
 
+pub(crate) struct HandoffSpec<'a> {
+    pub(crate) kind: HandoffKind,
+    pub(crate) left: Left,
+    pub(crate) worker: &'a Agent,
+    pub(crate) template: Option<String>,
+    pub(crate) reason: Option<String>,
+}
+
 impl Orchestrator {
     /// A first assignment: from the issuer, with the files the spec allows.
     pub(crate) async fn left_by_issuer(&self, run: &Run, task: &Task) -> Left {
@@ -82,17 +90,19 @@ impl Orchestrator {
     /// Records the card on `task` and announces it. Called once `worker` has the task and
     /// before its first message is sent. `template` is the teammate the task was for, `None`
     /// when `worker` is who it was for.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn hand_off(
         &self,
         run: &Run,
         task: &mut Task,
-        kind: HandoffKind,
-        left: Left,
-        worker: &Agent,
-        template: Option<String>,
-        reason: Option<String>,
+        spec: HandoffSpec<'_>,
     ) -> Result<Handoff, CoreError> {
+        let HandoffSpec {
+            kind,
+            left,
+            worker,
+            template,
+            reason,
+        } = spec;
         let decisions = task
             .spec
             .interfaces
@@ -179,10 +189,7 @@ impl Orchestrator {
     /// it stops there, with the lead told why.
     async fn bounce_stopped(&self, run: &Run, task: &Task, target: &Target) -> bool {
         let key = (task.id, target.name().to_owned());
-        let count = self
-            .bounces
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        let count = crate::engine::lock_unpoisoned(&self.bounces)
             .get(&key)
             .copied()
             .unwrap_or(0);
@@ -205,10 +212,7 @@ impl Orchestrator {
 
     fn record_bounce(&self, task: &Task, target: &Target) {
         let key = (task.id, target.name().to_owned());
-        *self
-            .bounces
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        *crate::engine::lock_unpoisoned(&self.bounces)
             .entry(key)
             .or_default() += 1;
     }
@@ -255,10 +259,7 @@ impl Orchestrator {
             Route::None | Route::Own(_) => Ok(ReviewReturn::Own),
             Route::Elsewhere(_, target) => {
                 let key = (task.id, target.name().to_owned());
-                let count = self
-                    .bounces
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                let count = crate::engine::lock_unpoisoned(&self.bounces)
                     .get(&key)
                     .copied()
                     .unwrap_or(0);
@@ -513,11 +514,13 @@ impl Orchestrator {
             .hand_off(
                 run,
                 task,
-                HandoffKind::Reassign,
-                left,
-                &worker,
-                Some(template.name.clone()),
-                Some(reason),
+                HandoffSpec {
+                    kind: HandoffKind::Reassign,
+                    left,
+                    worker: &worker,
+                    template: Some(template.name.clone()),
+                    reason: Some(reason),
+                },
             )
             .await?;
         self.notify_dispatched(issuer, task, &card).await;

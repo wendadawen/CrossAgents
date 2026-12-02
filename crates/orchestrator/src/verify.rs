@@ -433,7 +433,7 @@ fn without_lock(request: &exec::Request, error: exec::ExecError) -> CheckResult 
 /// One command in `dir` with its own time limit (`workspace_run`), building in the run's
 /// shared target when `dir` is under `worktrees` and holding its resources.
 /// Never fails: problems are in the result.
-pub async fn run_command(dir: &Path, command: &str, verifier: &ShellVerifier) -> CheckResult {
+pub(crate) async fn run_command(dir: &Path, command: &str, verifier: &ShellVerifier) -> CheckResult {
     let mut results = verifier.check(dir, &[command.to_owned()]).await;
     results.pop().unwrap_or(CheckResult {
         command: command.to_owned(),
@@ -443,7 +443,7 @@ pub async fn run_command(dir: &Path, command: &str, verifier: &ShellVerifier) ->
     })
 }
 
-pub fn all_passed(results: &[CheckResult]) -> bool {
+pub(crate) fn all_passed(results: &[CheckResult]) -> bool {
     !results.is_empty() && results.iter().all(|r| r.passed)
 }
 

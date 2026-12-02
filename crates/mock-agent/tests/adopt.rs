@@ -104,7 +104,7 @@ async fn add(t: &TestHub, name: &str, plugin: &str, model: &str) -> crossagents_
     let resp = t
         .post(
             "/v1/agents",
-            json!({ "name": name, "plugin": plugin, "model": model, "role": "worker",
+            json!({ "name": name, "plugin": plugin, "model": model,
                     "cwd": t.home.path().display().to_string() }),
         )
         .await;

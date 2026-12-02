@@ -14,7 +14,7 @@ use crossagents_core::{AgentId, Event, EventKind, OutputStream, ToolStatus};
 
 /// Activity for current turns only. Kept in memory; after a restart nothing is known.
 #[derive(Debug, Default)]
-pub struct AgentActivity {
+pub(crate) struct AgentActivity {
     by_agent: HashMap<AgentId, TurnActivity>,
 }
 
@@ -45,7 +45,7 @@ impl TurnActivity {
 }
 
 impl AgentActivity {
-    pub fn push(&mut self, event: &Event) {
+    pub(crate) fn push(&mut self, event: &Event) {
         match &event.kind {
             EventKind::AgentTurnCompleted { id, .. } | EventKind::AgentExited { id, .. } => {
                 self.by_agent.remove(id);
@@ -122,7 +122,7 @@ impl AgentActivity {
         }
     }
 
-    pub fn of(&self, agent: AgentId, now: DateTime<Utc>) -> Option<serde_json::Value> {
+    pub(crate) fn of(&self, agent: AgentId, now: DateTime<Utc>) -> Option<serde_json::Value> {
         self.by_agent
             .get(&agent)
             .filter(|turn| now - turn.last < Duration::hours(ACTIVITY_STALE_AFTER_HOURS))
@@ -139,17 +139,17 @@ impl AgentActivity {
 
 /// A command still going.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Running {
-    pub tool_call_id: String,
-    pub command: String,
-    pub since: DateTime<Utc>,
+pub(crate) struct Running {
+    pub(crate) tool_call_id: String,
+    pub(crate) command: String,
+    pub(crate) since: DateTime<Utc>,
 }
 
 /// Running commands by agent.
 #[derive(Debug, Default)]
-pub struct RunningCommands {
+pub(crate) struct RunningCommands {
     by_agent: HashMap<AgentId, Vec<Running>>,
-    pub activity: AgentActivity,
+    pub(crate) activity: AgentActivity,
 }
 
 /// Past it a command whose end was never reported is taken as gone: a command put in the
@@ -157,7 +157,7 @@ pub struct RunningCommands {
 const STALE_AFTER_HOURS: i64 = 2;
 
 impl RunningCommands {
-    pub fn push(&mut self, event: &Event) {
+    pub(crate) fn push(&mut self, event: &Event) {
         self.activity.push(event);
         match &event.kind {
             EventKind::AgentToolCall {
@@ -225,7 +225,7 @@ impl RunningCommands {
     }
 
     /// What `agent` is running now, for display.
-    pub fn of(&self, agent: AgentId, now: DateTime<Utc>) -> Vec<Running> {
+    pub(crate) fn of(&self, agent: AgentId, now: DateTime<Utc>) -> Vec<Running> {
         self.by_agent
             .get(&agent)
             .map(|cs| {
@@ -241,7 +241,7 @@ impl RunningCommands {
 /// Whether a failed check's output has the system saying a file was in use by another
 /// process, rather than the code being wrong: what a build running at the same time causes.
 /// Only what the operating system says, in any language's tools.
-pub fn in_use_failure(output: &str) -> bool {
+pub(crate) fn in_use_failure(output: &str) -> bool {
     const SIGNS: [&str; 8] = [
         // Windows: ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
         "os error 32",
@@ -259,7 +259,7 @@ pub fn in_use_failure(output: &str) -> bool {
 
 /// The hints of `presets` that a failed check's output has: signs it may come from another
 /// build at the same time, which never decide it.
-pub fn hints<'a>(output: &str, presets: &[&'a crate::presets::Preset]) -> Vec<&'a str> {
+pub(crate) fn hints<'a>(output: &str, presets: &[&'a crate::presets::Preset]) -> Vec<&'a str> {
     presets
         .iter()
         .flat_map(|p| p.hints.iter().copied())

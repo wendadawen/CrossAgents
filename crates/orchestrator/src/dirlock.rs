@@ -17,13 +17,13 @@ use crossagents_core::{Run, RunId};
 use crate::engine::Orchestrator;
 
 /// The word for "this run waits for a directory another run is working in".
-pub const WAITING: &str = "waiting_local_directory";
+pub(crate) const WAITING: &str = "waiting_local_directory";
 
 /// A path as one key: normalized, so the same directory spelled two ways (a trailing
 /// separator, a `.` inside it, another case) is one directory. Case is folded where the file
 /// system does it too — Windows, and macOS, whose APFS and HFS+ volumes are case-insensitive
 /// by default — while a case-sensitive volume keeps `Work` and `work` apart, as it should.
-pub fn key(dir: &Path) -> String {
+pub(crate) fn key(dir: &Path) -> String {
     let path = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let mut key = path.to_string_lossy().replace('\\', "/");
     while key.len() > 1 && key.ends_with('/') {
@@ -37,7 +37,7 @@ pub fn key(dir: &Path) -> String {
 
 /// The checkout `dir` is in, as one key: the top of its repository, since every directory of
 /// one working copy is the same checkout to write in; else `dir` itself.
-pub async fn checkout_key(dir: &Path) -> String {
+pub(crate) async fn checkout_key(dir: &Path) -> String {
     let out = tokio::process::Command::new(crossagents_core::process::git_program())
         .no_window()
         .args(["rev-parse", "--show-toplevel"])
@@ -54,7 +54,7 @@ pub async fn checkout_key(dir: &Path) -> String {
 
 /// Why a run waits for `dir`, in words that start with [`WAITING`] so a client can show the
 /// state by that word alone.
-pub fn busy(holder: &Run, dir: &Path) -> String {
+pub(crate) fn busy(holder: &Run, dir: &Path) -> String {
     format!(
         "{WAITING}: run \"{}\" ({}) is working in {}; a checkout takes one run whose lead works \
          in it at a time. Finish that run first, or start this one in a checkout of its own",

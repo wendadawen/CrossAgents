@@ -118,7 +118,7 @@ async fn start_fresh(t: &TestHub, planner: crossagents_core::AgentId, request: S
 
 async fn setup(repo: &Path) -> (TestHub, crossagents_core::AgentId) {
     let t = TestHub::start().await;
-    let boss = t.add_agent_in("boss", Some("opus"), "planner", repo).await;
+    let boss = t.add_agent_in("boss", Some("opus"), repo).await;
     (t, boss.id)
 }
 

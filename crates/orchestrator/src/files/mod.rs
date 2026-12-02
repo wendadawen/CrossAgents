@@ -16,20 +16,20 @@ use crossagents_core::process::NoWindow;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-pub use repo::{changes, list_dir_at, read_file_at, search};
+pub(crate) use repo::{changes, list_dir_at, read_file_at, search};
 pub use scope::FilesScope;
 
 /// Bytes of a file handed out at once; more is cut and flagged.
-pub const CONTENT_LIMIT: usize = 1024 * 1024;
+pub(crate) const CONTENT_LIMIT: usize = 1024 * 1024;
 
 /// Most paths one `files/search` answers with.
-pub const SEARCH_LIMIT: usize = 200;
+pub(crate) const SEARCH_LIMIT: usize = 200;
 
 /// Bytes looked at to tell text from binary.
 const SNIFF: usize = 8 * 1024;
 
 /// Most paths one `files/resolve` may carry.
-pub const RESOLVE_LIMIT: usize = 200;
+pub(crate) const RESOLVE_LIMIT: usize = 200;
 
 /// Why a file request was refused. The API answers 403, 404, 400 and 500 for these.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,7 +268,7 @@ pub fn resolve_in_root(root: &Path, input: &str) -> Result<(PathBuf, String), Fi
 
 /// The path inside a tree that `input` names for a read at a git ref: relative, with `/`,
 /// without `..` (a ref holds one tree; there is nothing above it to read).
-pub fn check_rel_for_ref(input: &str) -> Result<String, FileError> {
+pub(crate) fn check_rel_for_ref(input: &str) -> Result<String, FileError> {
     let path = input.replace('\\', "/");
     if path.contains('\0') {
         return Err(FileError::BadRequest(
@@ -295,7 +295,7 @@ pub fn check_rel_for_ref(input: &str) -> Result<String, FileError> {
 
 /// Checked before git sees it: a branch, tag or sha, never an option, a range or a path
 /// (`--output=x`, `a..b`, `HEAD:file`).
-pub fn check_ref(git_ref: &str) -> Result<(), FileError> {
+pub(crate) fn check_ref(git_ref: &str) -> Result<(), FileError> {
     let name = git_ref.trim();
     let bad = |why: &str| FileError::BadRequest(format!("{git_ref:?} is not a ref to read: {why}"));
     if name.is_empty() {
@@ -326,7 +326,7 @@ pub fn check_ref(git_ref: &str) -> Result<(), FileError> {
 
 /// One directory of a working copy: `.git` never, what `.gitignore` hides only with `all`
 /// (marked `ignored`). A directory outside a git repository filters nothing.
-pub async fn list_dir(dir: &Path, rel: &str, all: bool) -> Result<Vec<Entry>, FileError> {
+pub(crate) async fn list_dir(dir: &Path, rel: &str, all: bool) -> Result<Vec<Entry>, FileError> {
     if !dir.is_dir() {
         return Err(FileError::BadRequest(format!("{rel} is not a directory")));
     }
@@ -429,7 +429,7 @@ async fn ignored_in(dir: &Path, entries: &[Entry]) -> Option<std::collections::H
 }
 
 /// A file of a working copy, its size from the file system.
-pub fn read_file(abs: &Path, rel: &str) -> Result<Contents, FileError> {
+pub(crate) fn read_file(abs: &Path, rel: &str) -> Result<Contents, FileError> {
     let meta = std::fs::metadata(abs).map_err(|_| FileError::NotFound(rel.to_owned()))?;
     if !meta.is_file() {
         return Err(FileError::BadRequest(format!(

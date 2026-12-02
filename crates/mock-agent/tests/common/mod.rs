@@ -333,21 +333,20 @@ impl TestHub {
 
     pub async fn add_agent(&self, name: &str, model: Option<&str>) -> Agent {
         let cwd = self.home.path().to_path_buf();
-        self.add_agent_in(name, model, "worker", &cwd).await
+        self.add_agent_in(name, model, &cwd).await
     }
 
     pub async fn add_agent_in(
         &self,
         name: &str,
         model: Option<&str>,
-        role: &str,
         cwd: &std::path::Path,
     ) -> Agent {
         let resp = self
             .post(
                 "/v1/agents",
                 json!({
-                    "name": name, "plugin": "mock", "model": model, "role": role,
+                    "name": name, "plugin": "mock", "model": model,
                     "cwd": cwd.display().to_string(),
                 }),
             )
@@ -357,12 +356,12 @@ impl TestHub {
     }
 
     /// A `native` agent (see [`native_plugin_with`]) living in `cwd`.
-    pub async fn add_native(&self, name: &str, role: &str, cwd: &std::path::Path) -> Agent {
+    pub async fn add_native(&self, name: &str, cwd: &std::path::Path) -> Agent {
         let resp = self
             .post(
                 "/v1/agents",
                 json!({
-                    "name": name, "plugin": "native", "model": "mock-native", "role": role,
+                    "name": name, "plugin": "native", "model": "mock-native",
                     "cwd": cwd.display().to_string(),
                 }),
             )

@@ -15,13 +15,13 @@ use crate::brief;
 use crate::engine::Orchestrator;
 
 /// How many times the hub retries a run that failed on the platform's side.
-pub const MAX_INFRA_RETRIES: u32 = 2;
+pub(crate) const MAX_INFRA_RETRIES: u32 = 2;
 /// A network fault is worth one more try than the rest: it says the least about the task.
-pub const MAX_NETWORK_RETRIES: u32 = 3;
+pub(crate) const MAX_NETWORK_RETRIES: u32 = 3;
 
 /// Why a run failed, as far as retrying is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fault {
+pub(crate) enum Fault {
     /// Offline, a timeout, a directory that could not be prepared: worth another try.
     Infrastructure,
     /// The network went away: worth another try, with a little more patience.
@@ -36,7 +36,7 @@ pub enum Fault {
 
 impl Fault {
     /// How the run is recorded.
-    pub fn outcome(self) -> TaskRunOutcome {
+    pub(crate) fn outcome(self) -> TaskRunOutcome {
         match self {
             Self::Infrastructure | Self::Network => TaskRunOutcome::Infrastructure,
             Self::SessionLost => TaskRunOutcome::SessionLost,
@@ -45,7 +45,7 @@ impl Fault {
     }
 
     /// A word for the notice.
-    pub fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Infrastructure => "a platform fault",
             Self::Network => "a network fault",
@@ -67,7 +67,7 @@ impl Fault {
 
 /// What to do when a run ends in `fault`, given how many retries it already had.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
+pub(crate) enum Action {
     /// Stop: the task stalls and its issuer decides.
     Stop,
     /// Deliver the task to the same session again, with what went wrong.
@@ -78,7 +78,7 @@ pub enum Action {
 
 /// Whether `error` reads like a fault the platform can fix (`retryable`) or not
 ///. Words, not codes: a driver says what went wrong in its own words.
-pub fn classify(error: &str) -> Fault {
+pub(crate) fn classify(error: &str) -> Fault {
     let text = error.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
     // First: the session itself is unfit, whatever the vendor calls it.
@@ -151,7 +151,7 @@ pub fn classify(error: &str) -> Fault {
 }
 
 /// [`classify`], for a run that failed while it was being started (its directory, say).
-pub fn start_is_retryable(error: &str) -> bool {
+pub(crate) fn start_is_retryable(error: &str) -> bool {
     matches!(
         classify(error),
         Fault::Infrastructure | Fault::Network | Fault::SessionLost
@@ -159,7 +159,7 @@ pub fn start_is_retryable(error: &str) -> bool {
 }
 
 /// What to do about `fault` after `retries` retries already.
-pub fn action_for(fault: Fault, retries: u32) -> Action {
+pub(crate) fn action_for(fault: Fault, retries: u32) -> Action {
     match fault.allowance() {
         Some(cap) if retries < cap => match fault {
             Fault::SessionLost => Action::RetryNewSession,
@@ -170,7 +170,7 @@ pub fn action_for(fault: Fault, retries: u32) -> Action {
 }
 
 /// How many retries the runs before the last one were: the ones this failure adds to.
-pub fn retries_so_far(task: &Task) -> u32 {
+pub(crate) fn retries_so_far(task: &Task) -> u32 {
     task.runs
         .iter()
         .rev()
@@ -181,12 +181,12 @@ pub fn retries_so_far(task: &Task) -> u32 {
 
 /// The note on a run whose turn was cut short while a message waited for the agent (an
 /// `agent_send` with `now: true`): the next turn carries on in a new run.
-pub const SUPERSEDED: &str =
+pub(crate) const SUPERSEDED: &str =
     "its turn ended while a message waited for the worker; the next turn carries on";
 
 /// The note on an open run whose worker was already reminded to report: its next turn that
 /// ends without a report stalls the task.
-pub const REMINDED: &str = "the worker was reminded to report once";
+pub(crate) const REMINDED: &str = "the worker was reminded to report once";
 
 /// Whether the open run's worker was already reminded to report.
 fn reminded(task: &Task) -> bool {
@@ -221,7 +221,7 @@ fn open_run(task: &Task, agent: AgentId, turn: Option<&MessageId>) -> bool {
 
 /// Starts a run for `agent`: the task's next entry. One left open (a hand-over whose end was
 /// never seen) is closed first, so at most one run is ever open.
-pub fn begin(task: &mut Task, agent: Option<AgentId>, message: Option<MessageId>) -> &mut TaskRun {
+pub(crate) fn begin(task: &mut Task, agent: Option<AgentId>, message: Option<MessageId>) -> &mut TaskRun {
     if let Some(open) = task.runs.last_mut()
         && open.outcome == TaskRunOutcome::Running
     {
@@ -245,7 +245,7 @@ pub fn begin(task: &mut Task, agent: Option<AgentId>, message: Option<MessageId>
 
 /// Closes the open run: how it ended, why, and whether a retry follows. `false` when there
 /// is no open run (a duplicate event).
-pub fn close(
+pub(crate) fn close(
     task: &mut Task,
     outcome: TaskRunOutcome,
     note: Option<String>,
@@ -276,6 +276,14 @@ fn clip(text: &str) -> String {
         out.push('…');
     }
     out
+}
+
+struct RetryContext<'a> {
+    issuer: AgentId,
+    fault: Fault,
+    error: &'a str,
+    run_no: u32,
+    retry: u32,
 }
 
 impl Orchestrator {
@@ -357,12 +365,33 @@ impl Orchestrator {
                 self.stall(run, task, &name, Some(error), Some(why)).await;
             }
             Action::RetrySame => {
-                self.retry_same(run, task, agent, issuer, fault, &error, run_no, retries + 1)
-                    .await;
+                self.retry_same(
+                    run,
+                    task,
+                    agent,
+                    RetryContext {
+                        issuer,
+                        fault,
+                        error: &error,
+                        run_no,
+                        retry: retries + 1,
+                    },
+                )
+                .await;
             }
             Action::RetryNewSession => {
-                self.retry_new_session(run, task, issuer, fault, &error, run_no, retries + 1)
-                    .await;
+                self.retry_new_session(
+                    run,
+                    task,
+                    RetryContext {
+                        issuer,
+                        fault,
+                        error: &error,
+                        run_no,
+                        retry: retries + 1,
+                    },
+                )
+                .await;
             }
         }
     }
@@ -444,19 +473,20 @@ impl Orchestrator {
 
     /// The fault is one the platform can fix: the same session gets the task again, with what
     /// went wrong. The run after this one is the retry.
-    // Retry context is already assembled by the caller and shared with this operation.
-    #[allow(clippy::too_many_arguments)]
     async fn retry_same(
         &self,
         run: &Run,
         task: &mut Task,
         agent: AgentId,
-        issuer: AgentId,
-        fault: Fault,
-        error: &str,
-        run_no: u32,
-        retry: u32,
+        ctx: RetryContext<'_>,
     ) {
+        let RetryContext {
+            issuer,
+            fault,
+            error,
+            run_no,
+            retry,
+        } = ctx;
         let cap = fault.allowance().unwrap_or(MAX_INFRA_RETRIES);
         let text = format!(
             "Your last turn on {} failed before it reported: {}\n\nThe hub is retrying it ({retry}/{cap}): {}. The task is still yours and your worktree is as you left it. Carry on and call task_complete when it is done, or task_ask if you are stuck.",
@@ -498,18 +528,14 @@ impl Orchestrator {
 
     /// The session is unfit to carry on (context overflow): a new one takes the task in the
     /// same directory, and the worktree is kept as it is.
-    // Retry context is already assembled by the caller and shared with this operation.
-    #[allow(clippy::too_many_arguments)]
-    async fn retry_new_session(
-        &self,
-        run: &Run,
-        task: &mut Task,
-        issuer: AgentId,
-        fault: Fault,
-        error: &str,
-        run_no: u32,
-        retry: u32,
-    ) {
+    async fn retry_new_session(&self, run: &Run, task: &mut Task, ctx: RetryContext<'_>) {
+        let RetryContext {
+            issuer,
+            fault,
+            error,
+            run_no,
+            retry,
+        } = ctx;
         let cap = fault.allowance().unwrap_or(MAX_INFRA_RETRIES);
         let old = task.assignee.take();
         crossagents_core::Handoff::end(&mut task.handoffs, old, HandoffOutcome::Failed);
@@ -583,7 +609,7 @@ impl Orchestrator {
 
 /// A run that could not start at all (its directory, say): recorded as one that failed, so
 /// the count and the reason show in the task's history.
-pub fn record_start_failure(task: &mut Task, error: &str, retried: bool) {
+pub(crate) fn record_start_failure(task: &mut Task, error: &str, retried: bool) {
     let fault = classify(error);
     if let Some(open) = task.runs.last_mut()
         && open.outcome == TaskRunOutcome::Running
@@ -607,7 +633,7 @@ pub fn record_start_failure(task: &mut Task, error: &str, retried: bool) {
 
 /// The task is ending under its open run (cancelled, dropped, its run cancelled): close it
 /// so the history says so rather than leaving it running forever.
-pub fn close_open(task: &mut Task, outcome: TaskRunOutcome, note: Option<String>) {
+pub(crate) fn close_open(task: &mut Task, outcome: TaskRunOutcome, note: Option<String>) {
     let _ = close(task, outcome, note, false);
 }
 

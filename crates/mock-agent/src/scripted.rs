@@ -124,9 +124,19 @@ impl Scripted {
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("cannot start MCP server: {e}"))?;
-        let stdin = child.stdin.take().expect("piped");
-        let stdout = child.stdout.take().expect("piped");
-        let (captured, stderr_reader) = capture_stderr(child.stderr.take().expect("piped"));
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "MCP server stdin was not piped".to_owned())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "MCP server stdout was not piped".to_owned())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "MCP server stderr was not piped".to_owned())?;
+        let (captured, stderr_reader) = capture_stderr(stderr);
         let (peer, _) = RpcPeer::spawn(stdout, stdin, Arc::new(Quiet));
         let mut process = McpProcess {
             peer: peer.clone(),

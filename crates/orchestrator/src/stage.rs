@@ -15,7 +15,7 @@ use crate::engine::Orchestrator;
 const LINE_MAX: usize = 160;
 
 /// The stage of `task`, if it is in one.
-pub fn of(task: &Task) -> Option<u32> {
+pub(crate) fn of(task: &Task) -> Option<u32> {
     task.spec.stage
 }
 
@@ -23,7 +23,7 @@ pub fn of(task: &Task) -> Option<u32> {
 ///
 /// A task outside any stage is never held back, and tasks of the same stage do not wait for
 /// each other (their dependencies and scopes still apply).
-pub fn released(tasks: &[Task], stage: Option<u32>) -> bool {
+pub(crate) fn released(tasks: &[Task], stage: Option<u32>) -> bool {
     let Some(stage) = stage else {
         return true;
     };
@@ -123,7 +123,7 @@ impl Orchestrator {
             let ended = ended(tasks);
             let mut fresh = Vec::new();
             if !ended.is_empty() {
-                let mut seen = self.stage_wakeups.lock().unwrap_or_else(|e| e.into_inner());
+                let mut seen = crate::engine::lock_unpoisoned(&self.stage_wakeups);
                 let seen = seen.entry(run.id).or_default();
                 fresh.extend(ended.into_iter().filter(|stage| seen.insert(*stage)));
             }

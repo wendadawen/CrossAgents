@@ -2,19 +2,19 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// `<home>/worktrees/<run>/<name>`.
-pub fn worktree_path(root: &Path, run: &str, name: &str) -> PathBuf {
+pub(crate) fn worktree_path(root: &Path, run: &str, name: &str) -> PathBuf {
     root.join(run).join(name)
 }
 
 /// The directory a run's build directories live in, under its worktrees: `<root>/<run>/targets`.
-pub const SHARED_TARGETS: &str = "targets";
+pub(crate) const SHARED_TARGETS: &str = "targets";
 
 /// `<root>/<run>/targets/<tree>`: one build directory per worktree - the run's checkout is
 /// `integration`, a task's is its key. The worker and the hub's checks in the same worktree
 /// share it; another worktree never does, because workspace members have the same package
 /// names and versions there, so their artefacts overwrite each other (fake "unresolved
 /// import" errors).
-pub fn target_dir(root: &Path, run: &str, tree: &str) -> PathBuf {
+pub(crate) fn target_dir(root: &Path, run: &str, tree: &str) -> PathBuf {
     worktree_path(root, run, SHARED_TARGETS).join(tree)
 }
 
@@ -83,7 +83,7 @@ pub(super) fn path_with_in(shim_dir: Option<&Path>, current: Option<&OsStr>, too
 }
 
 /// [`worktree_env`] with where each variable comes from, and what was left unset.
-pub fn worktree_run_env(root: &Path, cwd: &Path) -> Option<crate::project::RunEnv> {
+pub(crate) fn worktree_run_env(root: &Path, cwd: &Path) -> Option<crate::project::RunEnv> {
     let (checkout, build) = worktree_dirs(root, cwd)?;
     let mut env = crate::project::run_env(&checkout).unwrap_or_else(|err| {
         tracing::warn!(checkout = %checkout.display(), error = %err, "using the presets alone");
@@ -107,7 +107,7 @@ pub fn worktree_run_env(root: &Path, cwd: &Path) -> Option<crate::project::RunEn
 /// absolute: a relative one would follow every `cd`. `None` for a directory that is nobody's
 /// checkout: the build directories themselves, the run's own directory,
 /// and everything outside.
-pub fn worktree_dirs(root: &Path, cwd: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(crate) fn worktree_dirs(root: &Path, cwd: &Path) -> Option<(PathBuf, PathBuf)> {
     let canon = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let (root, cwd) = (canon(root), canon(cwd));
     let mut parts = cwd.strip_prefix(&root).ok()?.components();
@@ -136,7 +136,7 @@ fn common_dir(worktree: &Path) -> Option<PathBuf> {
 
 /// The main checkout `worktree` is a working copy of (its git directory's parent; a bare
 /// repository is its own).
-pub fn common_repo(worktree: &Path) -> Option<PathBuf> {
+pub(crate) fn common_repo(worktree: &Path) -> Option<PathBuf> {
     let common = common_dir(worktree)?;
     if common.file_name()? == ".git" {
         common.parent().map(Path::to_path_buf)
@@ -176,7 +176,7 @@ fn remove_build_dir(dir: &Path, size: u64) -> Option<(PathBuf, u64)> {
 /// worktree they belong to is gone and `keep` (a task still being verified, say) does not name
 /// them. Leftovers of a delete that could not finish (`.trash-*`) go too. Once none are left,
 /// the `targets` directory itself goes. Blocking: sizes what it removes.
-pub fn prune_run_targets(
+pub(crate) fn prune_run_targets(
     root: &Path,
     run: &str,
     keep: &std::collections::HashSet<String>,
@@ -217,7 +217,7 @@ pub fn prune_run_targets(
 
 /// [`prune_run_targets`] for every run under `root`, each with the build directories `keep`
 /// says to leave alone (run's short id → its trees).
-pub fn prune_all_targets(
+pub(crate) fn prune_all_targets(
     root: &Path,
     keep: &std::collections::HashMap<String, std::collections::HashSet<String>>,
 ) -> Vec<(PathBuf, u64)> {
@@ -247,7 +247,7 @@ pub fn prune_all_targets(
 /// directory and the run's directory when nothing is left in them. Never recursive over
 /// `targets`: other trees may still be building there. Its checkout is gone, which is what
 /// makes this safe (the caller removes the checkout first). Blocking: sizes what it removes.
-pub fn remove_target(root: &Path, run: &str, tree: &str) -> Vec<(PathBuf, u64)> {
+pub(crate) fn remove_target(root: &Path, run: &str, tree: &str) -> Vec<(PathBuf, u64)> {
     let mut removed = Vec::new();
     let dir = target_dir(root, run, tree);
     if dir.is_dir() {
@@ -264,7 +264,7 @@ pub fn remove_target(root: &Path, run: &str, tree: &str) -> Vec<(PathBuf, u64)> 
 /// The whole build area of a run that is going away: every `<run>/targets/*` (not only the
 /// ones whose checkout is gone) and the old `<run>/target`. What could not be removed is
 /// returned as words; the run's directory stays when something is still in it.
-pub fn remove_run_build_dirs(root: &Path, run: &str) -> Vec<(PathBuf, u64)> {
+pub(crate) fn remove_run_build_dirs(root: &Path, run: &str) -> Vec<(PathBuf, u64)> {
     let mut removed = Vec::new();
     let targets = worktree_path(root, run, SHARED_TARGETS);
     if let Ok(entries) = std::fs::read_dir(&targets) {
@@ -294,7 +294,7 @@ pub fn remove_run_build_dirs(root: &Path, run: &str) -> Vec<(PathBuf, u64)> {
 /// `targets` itself once it is empty. The checkouts and the run's directory stay. What could
 /// not be removed is logged ([`remove_build_dir`]) and retried at the next startup. Blocking:
 /// sizes what it removes.
-pub fn remove_run_targets_except(
+pub(crate) fn remove_run_targets_except(
     root: &Path,
     run: &str,
     keep: &std::collections::HashSet<String>,
@@ -330,7 +330,7 @@ pub fn remove_run_targets_except(
 }
 
 /// Bytes of build output under `root`: each run's `<run>/targets/*`. Blocking: walks them.
-pub fn build_cache_size(root: &Path) -> u64 {
+pub(crate) fn build_cache_size(root: &Path) -> u64 {
     let mut total = 0;
     let Ok(entries) = std::fs::read_dir(root) else {
         return total;

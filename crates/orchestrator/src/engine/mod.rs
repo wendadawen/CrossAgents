@@ -226,7 +226,7 @@ pub struct Orchestrator {
 }
 
 /// What a run says about a lead copied for it.
-pub const COPIED_LEAD_NOTE: &str = "主导是复制出来的，没带上原会话的上下文";
+pub(crate) const COPIED_LEAD_NOTE: &str = "主导是复制出来的，没带上原会话的上下文";
 
 pub(crate) fn short(id: impl ToString) -> String {
     let s = id.to_string().replace('-', "");

@@ -43,7 +43,7 @@ use git::{
 /// What applying one integration result did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum Outcome {
+pub(crate) enum Outcome {
     /// Written: `files` were added, changed or deleted in the directory. `own_changes` are
     /// the applied files the person had changed themselves since the base (the merge was not
     /// a plain fast-forward there), so checks run on the integration result did not see the
@@ -69,9 +69,9 @@ pub enum Outcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Rerun {
-    pub results: Vec<crossagents_core::CheckResult>,
-    pub error: Option<String>,
+pub(crate) struct Rerun {
+    pub(crate) results: Vec<crossagents_core::CheckResult>,
+    pub(crate) error: Option<String>,
 }
 
 async fn rerun(dir: &Path, files: &[String], verifier: &dyn Verifier) -> Option<Rerun> {
@@ -94,7 +94,7 @@ async fn rerun(dir: &Path, files: &[String], verifier: &dyn Verifier) -> Option<
     }
 }
 impl Outcome {
-    pub fn applied(&self) -> bool {
+    pub(crate) fn applied(&self) -> bool {
         matches!(self, Outcome::Applied { .. } | Outcome::UpToDate { .. })
     }
 }
@@ -102,37 +102,37 @@ impl Outcome {
 /// The journal: on disk next to the run's worktrees, so a hub that restarts still knows what
 /// was applied and what was half-written.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct State {
+pub(crate) struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub applied: Option<Applied>,
+    pub(crate) applied: Option<Applied>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending: Option<Pending>,
+    pub(crate) pending: Option<Pending>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Applied {
-    pub result: String,
-    pub tree: String,
-    pub at: DateTime<Utc>,
+pub(crate) struct Applied {
+    pub(crate) result: String,
+    pub(crate) tree: String,
+    pub(crate) at: DateTime<Utc>,
     #[serde(default)]
-    pub files: Vec<String>,
+    pub(crate) files: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Pending {
-    pub result: String,
-    pub base: String,
-    pub current: String,
-    pub merged: String,
-    pub at: DateTime<Utc>,
-    pub files: Vec<String>,
+pub(crate) struct Pending {
+    pub(crate) result: String,
+    pub(crate) base: String,
+    pub(crate) current: String,
+    pub(crate) merged: String,
+    pub(crate) at: DateTime<Utc>,
+    pub(crate) files: Vec<String>,
     /// The applied files the person had changed themselves; kept for the resumed outcome.
     #[serde(default)]
-    pub own_changes: Vec<String>,
+    pub(crate) own_changes: Vec<String>,
 }
 
 impl State {
-    pub fn read(path: &Path) -> Result<Self, CoreError> {
+    pub(crate) fn read(path: &Path) -> Result<Self, CoreError> {
         match std::fs::read_to_string(path) {
             Ok(text) => serde_json::from_str(&text).map_err(|err| {
                 CoreError::Conflict(format!(
@@ -188,7 +188,7 @@ pub(super) struct Op {
 
 /// Applies `result` (an integration commit) to `dir`, whose changes are the ones made on top
 /// of `base` (the last applied result, or the dispatch snapshot). `state_path` is the journal.
-pub async fn apply(
+pub(crate) async fn apply(
     dir: &Path,
     base: &str,
     result: &str,
@@ -198,7 +198,7 @@ pub async fn apply(
 }
 
 /// [`apply`] using a caller-supplied [`Verifier`] for post-apply check reruns.
-pub async fn apply_with(
+pub(crate) async fn apply_with(
     dir: &Path,
     base: &str,
     result: &str,
