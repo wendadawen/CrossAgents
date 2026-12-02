@@ -524,7 +524,8 @@ impl Orchestrator {
             )
             .await?;
         self.notify_dispatched(issuer, task, &card).await;
-        let opening = brief::handover(task, &card);
+        let machine = crate::machine::current_async().await;
+        let opening = brief::handover_with(task, &card, &machine);
         let envelope = self.relay_envelope(issuer, opening);
         crate::attempts::begin(task, Some(worker.id), Some(envelope.id));
         task.updated_at = Utc::now();

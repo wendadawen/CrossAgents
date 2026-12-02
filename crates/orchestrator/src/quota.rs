@@ -143,7 +143,7 @@ impl Orchestrator {
 
     /// `agent` hit its account's limit. If it works on a task, the task goes to a worker on
     /// an account (or a teammate) with quota left, in the same worktree.
-    pub async fn rate_limited(&self, agent: AgentId, why: &str) -> Result<(), CoreError> {
+    pub(crate) async fn rate_limited(&self, agent: AgentId, why: &str) -> Result<(), CoreError> {
         let Some((run, task)) = self.task_for_agent(agent).await else {
             return Ok(());
         };
@@ -266,7 +266,8 @@ impl Orchestrator {
             .await?;
         let issuer = task.issuer_or(run.planner);
         self.notify_dispatched(issuer, &task, &card).await;
-        let opening = brief::handover(&task, &card);
+        let machine = crate::machine::current_async().await;
+        let opening = brief::handover_with(&task, &card, &machine);
         self.relay(worker.id, issuer, opening, None);
         Ok(())
     }
@@ -494,7 +495,7 @@ mod tests {
             interrupted: Notify::new(),
             backup: backup.id,
         });
-        let orchestrator = Orchestrator::new(
+        let orchestrator = Orchestrator::new_with_providers(
             store.clone(),
             Arc::new(EventBus::new(store.clone())),
             host.clone(),
@@ -529,7 +530,6 @@ mod tests {
             repo: repo.clone(),
             base_branch: "main".into(),
             branch: "crossagents/quota".into(),
-            in_place: false,
             mode: RunMode::worktree(),
             note: None,
             plan: Vec::new(),

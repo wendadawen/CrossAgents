@@ -64,11 +64,21 @@ impl Orchestrator {
         } else {
             None
         };
+        // One read for the whole creation: the work's lock keeps its rounds still.
+        let work_runs: Vec<Run> = if work_id.is_some() {
+            self.store
+                .list_runs()
+                .await?
+                .into_iter()
+                .filter(|r| r.work_id == work_id)
+                .collect()
+        } else {
+            Vec::new()
+        };
         if let Some(id) = work_id {
             let work = self.store.get_work(id).await?;
             if let Some((source_id, lead)) = source {
-                let runs = self.store.list_runs().await?;
-                let latest = runs.iter().find(|run| run.work_id == Some(id));
+                let latest = work_runs.first();
                 if work.lead != lead
                     || new.planner != lead
                     || !latest.is_some_and(|run| {
@@ -93,25 +103,14 @@ impl Orchestrator {
                     ));
                 }
             }
-            if let Some(open) = self
-                .store
-                .list_runs()
-                .await?
-                .into_iter()
-                .find(|r| r.work_id == Some(id) && !r.status.is_terminal())
-            {
+            if let Some(open) = work_runs.iter().find(|r| !r.status.is_terminal()) {
                 return Err(CoreError::Conflict(format!(
                     "work {id} already has open run {} ({})",
                     open.id, open.title
                 )));
             }
         }
-        let previous = self
-            .store
-            .list_runs()
-            .await?
-            .into_iter()
-            .find(|r| work_id.is_some() && r.work_id == work_id);
+        let previous = work_runs.first().cloned();
         let planner = self.store.get_agent(new.planner).await?;
         self.store.get_agent(new.config.worker).await?;
         if let Some(reviewer) = new.config.reviewer {
@@ -129,8 +128,7 @@ impl Orchestrator {
         let team = self.gather_team(new.planner, &new.config).await?;
         new.config.team = team.iter().map(|a| a.id).collect();
         // A directory outside version control has its lead and its work in it; a repository
-        // follows the person's choice. `in_place` marks a directory with no branch of the
-        // hub's at all.
+        // follows the person's choice.
         let versioned = self.workspaces.versioned(&repo).await;
         let mode = if versioned {
             match new.lead_place {
@@ -140,7 +138,6 @@ impl Orchestrator {
         } else {
             RunMode::in_place(WorkspaceVcs::None)
         };
-        let in_place = mode.vcs == WorkspaceVcs::None;
         let base_branch = if let Some(old) = previous.as_ref().filter(|r| r.works_in_checkout()) {
             let tasks = self.store.list_tasks(old.id).await?;
             if !from_base
@@ -189,7 +186,6 @@ impl Orchestrator {
             } else {
                 format!("crossagents/{}", short(id))
             },
-            in_place,
             mode,
             note: None,
             plan: Vec::new(),
@@ -316,12 +312,9 @@ impl Orchestrator {
         }
         // The request is the person's; the roster and ids are facts the lead needs.
         let mut sessions = self.sessions_section(&run.repo, run.planner).await;
-        let rounds: Vec<_> = self
-            .store
-            .list_runs()
-            .await?
+        let rounds: Vec<_> = work_runs
             .into_iter()
-            .filter(|r| work_id.is_some() && r.work_id == work_id && r.id != run.id)
+            .filter(|r| r.id != run.id)
             .take(5)
             .collect();
         sessions.push_str(&brief::previous_rounds(&rounds));
@@ -339,14 +332,22 @@ impl Orchestrator {
         };
         // Who is on a task now, so the lead sees who is idle.
         let busy = self.current_tasks().await.unwrap_or_default();
-        let mut kickoff_text = brief::kickoff(
+        let checks_dir = checkout.clone();
+        let checks = tokio::task::spawn_blocking(move || crate::project::run_checks(&checks_dir))
+            .await
+            .unwrap_or_else(|e| Err(format!("cannot read project checks: {e}")));
+        let machine = crate::machine::current_async().await;
+        let mut kickoff_text = brief::kickoff_with(
             &run,
-            &team,
-            run.config.worker,
-            &crate::project::run_checks(&checkout),
-            env.as_ref(),
-            &sessions,
-            &busy,
+            brief::KickoffContext {
+                team: &team,
+                default_worker: run.config.worker,
+                checks: &checks,
+                env: env.as_ref(),
+                sessions: &sessions,
+                busy: &busy,
+            },
+            &machine,
         );
         // A round the lead asked for starts from its previous round's handoff: the facts a new
         // session starts from, read from the hub's records (brief::handoff).

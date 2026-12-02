@@ -5,7 +5,7 @@
 mod apply;
 pub mod approval;
 mod attempts;
-pub mod breaker;
+mod breaker;
 mod brief;
 pub mod browser;
 mod claims;
@@ -23,12 +23,12 @@ mod human;
 mod inplace;
 mod landing;
 mod machine;
-pub mod messaging;
+mod messaging;
 mod notes;
 mod plan;
 mod presets;
 mod project;
-pub mod protocol;
+mod protocol;
 mod quota;
 pub mod relations;
 mod review;
@@ -59,10 +59,9 @@ pub use files::{FileError, FilesScope};
 pub use gitview::GitError;
 pub use graph::{Graph, RefEntry, RefKind};
 pub use host::{AgentHost, ExpiringQuota, Route, RouteDecision, RouteMode};
-pub use landing::LandOutcome;
+pub use inplace::{ApplyInPlaceResult, ApplyRerun, InplaceChanges};
+pub use protocol::agent_guide;
 pub use review::Changes;
-pub use verify::{ShellVerifier, Verifier};
-pub use workspace::{GitWorkspaces, WorkspaceProvider};
 
 #[cfg(test)]
 mod tests_scheduling;

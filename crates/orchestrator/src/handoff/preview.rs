@@ -61,6 +61,7 @@ impl Orchestrator {
 
     async fn next_preview(&self, run: &Run, task: &Task, target: &Target, tasks: &[Task]) -> Value {
         let when = "when this task is accepted";
+        let machine = crate::machine::current_async().await;
         match target {
             Target::Step(key) => match tasks.iter().find(|t| t.key == *key) {
                 Some(step) => json!({
@@ -69,7 +70,7 @@ impl Orchestrator {
                     "when": when,
                     "state": step.status,
                     // What the step's own worker is started with.
-                    "brief": brief::assignment(step),
+                    "brief": brief::assignment_with(step, &machine),
                 }),
                 None => json!({
                     "goes_to": format!("#{key}"),
@@ -86,7 +87,7 @@ impl Orchestrator {
                         "who": agent.name,
                         "when": format!("{when}: the hub opens the step"),
                         "opened": true,
-                        "brief": brief::assignment(&step),
+                        "brief": brief::assignment_with(&step, &machine),
                     })
                 }
                 None => json!({

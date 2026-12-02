@@ -261,10 +261,6 @@ async fn a_lead_in_place_keeps_the_directory_branch_and_index_as_they_are() {
     assert_eq!(run["mode"]["vcs"], "git", "{run}");
     assert_eq!(run["mode"]["owner"], "person", "{run}");
     assert_eq!(run["mode"]["retain"], "keep", "{run}");
-    assert_eq!(
-        run["in_place"], false,
-        "a git workspace is not `in_place`: {run}"
-    );
     assert_eq!(run["branch"], "", "no branch of the hub's: {run}");
     assert_eq!(run["base_branch"], "main", "{run}");
     assert_eq!(run["planner"], boss, "the lead is the agent itself: {run}");

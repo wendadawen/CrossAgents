@@ -10,7 +10,7 @@ use super::{Synced, WorkspaceProvider};
 /// Bytes of conflict hunks a failed merge reports.
 const CONFLICT_DETAIL: usize = 4_000;
 
-pub struct GitWorkspaces;
+pub(crate) struct GitWorkspaces;
 
 /// Untracked files the hub never adds: caches and build output an agent's commands leave
 /// behind, which a repository without a .gitignore would otherwise take into its history.

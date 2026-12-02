@@ -18,9 +18,10 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use crossagents_core::{CoreError, Run, RunId};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::state::{self, Integration, Snapshot};
+use super::{ApplyInPlaceResult, InplaceChanges};
 use crate::apply;
 use crate::engine::{Orchestrator, short};
 use crate::workspace::worktree_path;
@@ -66,11 +67,11 @@ impl Orchestrator {
         &self,
         run: &Run,
     ) -> Result<Option<(String, PathBuf)>, CoreError> {
-        let state = state::read(&self.inplace_state_path(run))?;
+        let state = state::read(self.inplace_state_path(run)).await?;
         let Some(integration) = state.integration else {
             return Ok(None);
         };
-        if !integration.path.exists()
+        if !tokio::fs::try_exists(&integration.path).await.unwrap_or(false)
             || !self
                 .ws_for(run)
                 .has_branch(&run.repo, &integration.branch)
@@ -104,7 +105,7 @@ impl Orchestrator {
             return Ok(base);
         }
         let path = self.inplace_state_path(run);
-        let mut state = state::read(&path)?;
+        let mut state = state::read(path.clone()).await?;
         state.run = Some(run.id);
         // The snapshot is taken once: later workers start from the newest accepted result,
         // not from a new photograph of the person's directory (§5).
@@ -122,7 +123,7 @@ impl Orchestrator {
                 state.snapshot = Some(snapshot.clone());
                 // Written before the worktree is made: a hub that stops next finds the same
                 // snapshot again instead of taking another photograph (§5).
-                state::write(&path, &state)?;
+                state::write(path.clone(), state.clone()).await?;
                 if !captured.secrets.is_empty() {
                     self.tell_about(
                         run,
@@ -152,7 +153,7 @@ impl Orchestrator {
         let mut ready = false;
         let mut made = false;
         if self.ws_for(run).has_branch(&run.repo, &branch).await {
-            if dir.exists() {
+            if tokio::fs::try_exists(&dir).await.unwrap_or(false) {
                 // Made by a hub that stopped before recording it: a branch and a worktree of
                 // the hub's own, at the snapshot, so it is adopted as it is.
                 tracing::info!(run = %run.id, dir = %dir.display(), "adopting an integration worktree the last hub made");
@@ -169,11 +170,12 @@ impl Orchestrator {
         }
         if !ready {
             // A directory left on no branch is the hub's own (never the person's); it goes.
-            if dir.exists()
+            if tokio::fs::try_exists(&dir).await.unwrap_or(false)
                 && let Err(err) = self.ws_for(run).remove(&run.repo, &dir, None).await
             {
                 tracing::warn!(run = %run.id, error = %err, "cannot remove a half-made integration worktree");
-                let _ = std::fs::remove_dir_all(&dir);
+                let rm = dir.clone();
+                let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&rm)).await;
             }
             if self.ws_for(run).has_branch(&run.repo, &branch).await {
                 self.ws_for(run).delete_branch(&run.repo, &branch).await?;
@@ -209,27 +211,26 @@ impl Orchestrator {
             path: dir.clone(),
             at: Utc::now(),
         });
-        state::write(&path, &state)?;
+        state::write(path, state).await?;
         Ok((branch, dir))
     }
 
     /// The workers' result as a diff against the dispatch snapshot, and whether it has been
     /// applied to the person's directory: the lead cannot read it in
     /// the person's directory before an apply, so the hub shows it here.
-    pub async fn inplace_changes(&self, id: RunId) -> Result<Value, CoreError> {
+    pub async fn inplace_changes(&self, id: RunId) -> Result<InplaceChanges, CoreError> {
         let run = self.store.get_run(id).await?;
         if !(run.leads_in_place() && run.versioned()) {
-            return Ok(json!({ "outcome": "not_applicable" }));
+            return Ok(InplaceChanges::NotApplicable);
         }
-        let state = state::read(&self.inplace_state_path(&run))?;
+        let state = state::read(self.inplace_state_path(&run)).await?;
         let (Some(integration), Some(snapshot)) = (state.integration, state.snapshot) else {
-            return Ok(json!({ "outcome": "nothing" }));
+            return Ok(InplaceChanges::Nothing);
         };
-        if !integration.path.exists() {
-            return Ok(json!({
-                "outcome": "gone",
-                "directory": integration.path.display().to_string(),
-            }));
+        if !tokio::fs::try_exists(&integration.path).await.unwrap_or(false) {
+            return Ok(InplaceChanges::Gone {
+                directory: integration.path.display().to_string(),
+            });
         }
         let head = self
             .ws_for(&run)
@@ -241,48 +242,46 @@ impl Orchestrator {
         // be.
         let diff = crate::inplace::diff(&integration.path, &snapshot.commit).await?;
         let stat = crate::inplace::diff_stat(&integration.path, &snapshot.commit).await?;
-        let applied = apply::State::read(&self.inplace_apply_path(&run))
+        let applied = apply::State::read_async(self.inplace_apply_path(&run))
+            .await
             .ok()
             .and_then(|state| state.applied)
             .map(|applied| applied.result);
-        Ok(json!({
-            "outcome": "ok",
-            "snapshot": snapshot.commit,
-            "directory": integration.path.display().to_string(),
-            "integration": head,
-            "applied": applied,
-            "stat": stat,
-            "diff": diff,
-        }))
+        Ok(InplaceChanges::Ok {
+            snapshot: snapshot.commit,
+            directory: integration.path.display().to_string(),
+            integration: head,
+            applied,
+            stat,
+            diff,
+        })
     }
 
     /// Applies the workers' accepted results to the person's directory, three-way and
     /// idempotently (`crate::apply`). The explicit entry and the end of a run both use it.
-    pub async fn apply_in_place(&self, id: RunId) -> Result<Value, CoreError> {
+    pub async fn apply_in_place(&self, id: RunId) -> Result<ApplyInPlaceResult, CoreError> {
         let run = self.store.get_run(id).await?;
         let _guard = self.lock(id).await;
         self.apply_in_place_locked(&run).await
     }
 
-    async fn apply_in_place_locked(&self, run: &Run) -> Result<Value, CoreError> {
+    async fn apply_in_place_locked(&self, run: &Run) -> Result<ApplyInPlaceResult, CoreError> {
         if !(run.leads_in_place() && run.versioned()) {
-            return Ok(json!({
-                "outcome": "not_applicable",
-                "reason": "this run's workers do not work in your directory",
-            }));
+            return Ok(ApplyInPlaceResult::NotApplicable {
+                reason: "this run's workers do not work in your directory".into(),
+            });
         }
-        let state = state::read(&self.inplace_state_path(run))?;
+        let state = state::read(self.inplace_state_path(run)).await?;
         let (Some(integration), Some(snapshot)) = (state.integration, state.snapshot) else {
-            return Ok(json!({
-                "outcome": "nothing",
-                "reason": "no worker results: the hub keeps no integration workspace for this run",
-            }));
+            return Ok(ApplyInPlaceResult::Nothing {
+                reason: "no worker results: the hub keeps no integration workspace for this run"
+                    .into(),
+            });
         };
-        if !integration.path.exists() {
-            return Ok(json!({
-                "outcome": "nothing",
-                "reason": format!("the integration workspace {} is gone", integration.path.display()),
-            }));
+        if !tokio::fs::try_exists(&integration.path).await.unwrap_or(false) {
+            return Ok(ApplyInPlaceResult::Nothing {
+                reason: format!("the integration workspace {} is gone", integration.path.display()),
+            });
         }
         let head = self
             .ws_for(run)
@@ -291,10 +290,9 @@ impl Orchestrator {
             .trim()
             .to_owned();
         if head.is_empty() {
-            return Ok(json!({
-                "outcome": "nothing",
-                "reason": "the integration workspace has no commit to apply",
-            }));
+            return Ok(ApplyInPlaceResult::Nothing {
+                reason: "the integration workspace has no commit to apply".into(),
+            });
         }
         // A new run may not take the directory while it is written in; nor may an
         // apply write under a run that took it after this one ended.
@@ -302,10 +300,9 @@ impl Orchestrator {
         if let Some(holder) = self.dir_holder(&run.repo).await?
             && holder.id != run.id
         {
-            return Ok(json!({
-                "outcome": "busy",
-                "reason": crate::dirlock::busy(&holder, &run.repo),
-            }));
+            return Ok(ApplyInPlaceResult::Busy {
+                reason: crate::dirlock::busy(&holder, &run.repo),
+            });
         }
         let outcome = apply::apply_with(
             &run.repo,
@@ -341,15 +338,45 @@ impl Orchestrator {
             }
             apply::Outcome::AlreadyApplied { .. } | apply::Outcome::UpToDate { .. } => {}
         }
-        let mut value = serde_json::to_value(&outcome)
-            .map_err(|err| CoreError::Storage(format!("cannot describe the apply: {err}")))?;
-        if let Some(map) = value.as_object_mut() {
-            map.insert("checks".into(), json!(checks_word(run)));
-            if let Some(note) = apply_note(run, &outcome) {
-                map.insert("note".into(), json!(note));
-            }
-        }
-        Ok(value)
+        let checks = checks_word(run);
+        let note = apply_note(run, &outcome);
+        Ok(match outcome {
+            apply::Outcome::Applied {
+                result,
+                files,
+                own_changes,
+                checked_in_dir,
+                rerun,
+            } => ApplyInPlaceResult::Applied {
+                result,
+                files,
+                own_changes,
+                checked_in_dir,
+                rerun,
+                checks,
+                note,
+            },
+            apply::Outcome::AlreadyApplied { result } => ApplyInPlaceResult::AlreadyApplied {
+                result,
+                checks,
+                note,
+            },
+            apply::Outcome::UpToDate {
+                result,
+                checked_in_dir,
+            } => ApplyInPlaceResult::UpToDate {
+                result,
+                checked_in_dir,
+                checks,
+                note,
+            },
+            apply::Outcome::Conflict { files, detail } => ApplyInPlaceResult::Conflict {
+                files,
+                detail,
+                checks,
+                note,
+            },
+        })
     }
 
     /// After a run ends: write what its workers did into the person's directory, once. Failure is said, never fatal — the run itself ended.
@@ -376,7 +403,7 @@ impl Orchestrator {
 
     /// At hub start: an apply that a hub which stopped was in the middle of, or had not begun
     /// after the run ended, is finished. Idempotent, so one already done writes nothing.
-    pub async fn recover_inplace_applies(&self) {
+    pub(crate) async fn recover_inplace_applies(&self) {
         let runs = match self.store.list_runs().await {
             Ok(runs) => runs,
             Err(err) => {
@@ -388,7 +415,7 @@ impl Orchestrator {
             if !run.status.is_terminal() || !(run.leads_in_place() && run.versioned()) {
                 continue;
             }
-            let state = match state::read(&self.inplace_state_path(&run)) {
+            let state = match state::read(self.inplace_state_path(&run)).await {
                 Ok(state) => state,
                 Err(err) => {
                     tracing::warn!(run = %run.id, error = %err, "cannot read an in-place record");
@@ -401,14 +428,14 @@ impl Orchestrator {
             let Some(_snapshot) = state.snapshot else {
                 continue;
             };
-            if !integration.path.exists() {
+            if !tokio::fs::try_exists(&integration.path).await.unwrap_or(false) {
                 continue;
             }
             let head = match self.ws_for(&run).head(&integration.path).await {
                 Ok(head) => head.trim().to_owned(),
                 Err(_) => continue,
             };
-            let apply_state = match apply::State::read(&self.inplace_apply_path(&run)) {
+            let apply_state = match apply::State::read_async(self.inplace_apply_path(&run)).await {
                 Ok(state) => state,
                 Err(err) => {
                     tracing::warn!(run = %run.id, error = %err, "cannot read an apply record");
@@ -424,8 +451,8 @@ impl Orchestrator {
                 continue;
             }
             match self.apply_in_place(run.id).await {
-                Ok(value) => {
-                    tracing::info!(run = %run.id, outcome = %value["outcome"], "finished an in-place apply at startup")
+                Ok(result) => {
+                    tracing::info!(run = %run.id, outcome = result.outcome_word(), "finished an in-place apply at startup")
                 }
                 Err(err) => {
                     tracing::warn!(run = %run.id, error = %err, "cannot finish an in-place apply at startup")
@@ -436,9 +463,9 @@ impl Orchestrator {
 
     /// Forgets the run's in-place records after its integration workspace went: the run
     /// itself is gone, so nothing will recover from them (the snapshot ref stays).
-    pub(crate) fn forget_inplace_state(&self, run: &Run) {
-        let _ = std::fs::remove_file(self.inplace_state_path(run));
-        let _ = std::fs::remove_file(self.inplace_apply_path(run));
+    pub(crate) async fn forget_inplace_state(&self, run: &Run) {
+        let _ = tokio::fs::remove_file(self.inplace_state_path(run)).await;
+        let _ = tokio::fs::remove_file(self.inplace_apply_path(run)).await;
     }
 
     /// A notice for the person about this run.
@@ -460,7 +487,7 @@ impl Orchestrator {
             return Ok(InplaceCleanup::Nothing);
         }
         let state_path = self.inplace_state_path(run);
-        let mut state = state::read(&state_path)?;
+        let mut state = state::read(state_path.clone()).await?;
         let Some(integration) = state.integration.clone() else {
             // A hub that stopped between making the branch and recording it leaves only the
             // branch; it is the hub's own name, never a user's.
@@ -470,7 +497,7 @@ impl Orchestrator {
             }
             return Ok(InplaceCleanup::Nothing);
         };
-        let apply_state = apply::State::read(&self.inplace_apply_path(run))?;
+        let apply_state = apply::State::read_async(self.inplace_apply_path(run)).await?;
         if let Some(pending) = &apply_state.pending {
             return Ok(InplaceCleanup::Kept(format!(
                 "keeping the integration workspace {}: an apply ({}) is unfinished and is resumed from its record",
@@ -478,7 +505,7 @@ impl Orchestrator {
                 pending.result
             )));
         }
-        if integration.path.exists() {
+        if tokio::fs::try_exists(&integration.path).await.unwrap_or(false) {
             if !self.checkout_unused(run, &integration.path).await? {
                 return Ok(InplaceCleanup::Kept(format!(
                     "keeping the integration workspace {}: it is in use",
@@ -498,7 +525,7 @@ impl Orchestrator {
                 .await?;
         }
         state.integration = None;
-        state::write(&state_path, &state)?;
+        state::write(state_path, state).await?;
         Ok(InplaceCleanup::Removed(integration.path))
     }
 }
@@ -528,7 +555,7 @@ fn checks_word(run: &Run) -> &'static str {
     }
 }
 
-fn rerun_note(files: &[String], rerun: Option<&apply::Rerun>) -> String {
+fn rerun_note(files: &[String], rerun: Option<&apply::ApplyRerun>) -> String {
     let prefix = format!("原目录合并了个人改动：{}。", files.join("、"));
     match rerun {
         None => format!("{prefix}原目录检查未执行。"),
@@ -588,7 +615,9 @@ impl Orchestrator {
         if run.planner != caller.id {
             return Err(CoreError::Conflict("you lead no run".into()));
         }
-        self.apply_in_place(run.id).await
+        let result = self.apply_in_place(run.id).await?;
+        serde_json::to_value(&result)
+            .map_err(|err| CoreError::Storage(format!("cannot describe the apply: {err}")))
     }
 }
 
@@ -600,7 +629,7 @@ mod apply_note_tests {
     fn run_apply_message_reports_rerun_without_old_instruction() {
         let files = vec!["src/a.rs".to_owned()];
         for (passed, expected) in [(true, "通过"), (false, "失败")] {
-            let report = apply::Rerun {
+            let report = apply::ApplyRerun {
                 results: vec![crossagents_core::CheckResult {
                     command: "check".into(),
                     exit_code: Some(if passed { 0 } else { 1 }),
@@ -613,15 +642,77 @@ mod apply_note_tests {
             assert!(note.contains(expected), "{note}");
             assert!(!note.contains("请在原目录再跑一次"));
         }
-        let report = apply::Rerun {
+        let report = apply::ApplyRerun {
             results: vec![],
             error: None,
         };
         assert!(rerun_note(&files, Some(&report)).contains("没有匹配的检查"));
-        let report = apply::Rerun {
+        let report = apply::ApplyRerun {
             results: vec![],
             error: Some("bad config".into()),
         };
         assert!(rerun_note(&files, Some(&report)).contains("bad config"));
+    }
+
+    #[test]
+    fn typed_inplace_wire_shapes_match_legacy_json() {
+        assert_eq!(
+            serde_json::to_value(&InplaceChanges::NotApplicable).unwrap(),
+            serde_json::json!({ "outcome": "not_applicable" })
+        );
+        assert_eq!(
+            serde_json::to_value(&InplaceChanges::Gone {
+                directory: "/tmp/wt".into(),
+            })
+            .unwrap(),
+            serde_json::json!({ "outcome": "gone", "directory": "/tmp/wt" })
+        );
+        assert_eq!(
+            serde_json::to_value(&InplaceChanges::Ok {
+                snapshot: "abc".into(),
+                directory: "/tmp/wt".into(),
+                integration: "def".into(),
+                applied: None,
+                stat: "1 file".into(),
+                diff: "+hi".into(),
+            })
+            .unwrap(),
+            serde_json::json!({
+                "outcome": "ok",
+                "snapshot": "abc",
+                "directory": "/tmp/wt",
+                "integration": "def",
+                "applied": null,
+                "stat": "1 file",
+                "diff": "+hi",
+            })
+        );
+        let applied = ApplyInPlaceResult::Applied {
+            result: "def".into(),
+            files: vec!["a.rs".into()],
+            own_changes: Vec::new(),
+            checked_in_dir: true,
+            rerun: None,
+            checks: "integration_passed",
+            note: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&applied).unwrap(),
+            serde_json::json!({
+                "outcome": "applied",
+                "result": "def",
+                "files": ["a.rs"],
+                "checked_in_dir": true,
+                "rerun": null,
+                "checks": "integration_passed",
+            })
+        );
+        let busy = ApplyInPlaceResult::Busy {
+            reason: "locked".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&busy).unwrap(),
+            serde_json::json!({ "outcome": "busy", "reason": "locked" })
+        );
     }
 }

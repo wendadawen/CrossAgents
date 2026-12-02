@@ -191,7 +191,8 @@ impl Orchestrator {
         let a: A = args(input)?;
         let dir = Self::worktree(&task)?;
         let path = inside(&dir, &a.path)?;
-        let text = std::fs::read_to_string(&path)
+        let text = tokio::fs::read_to_string(&path)
+            .await
             .map_err(|e| CoreError::Conflict(format!("cannot read {}: {e}", a.path)))?;
         let from = a.from_line.unwrap_or(1).max(1);
         let lines: Vec<&str> = text.lines().collect();

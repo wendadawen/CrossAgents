@@ -117,12 +117,6 @@ impl Orchestrator {
         self.ws_for(run).head(&self.integration_path(run)).await
     }
 
-    /// Lands the run branch on its base branch. Every task must have ended and at least one
-    /// merged. Landing twice returns the first landing. What the base gained meanwhile is
-    /// merged into the run branch first; when that conflicts, a task to resolve it goes to
-    /// the run's worker and landing waits for it. `message` is the
-    /// landing commit's, as the lead wrote it to the project's rules; none gets the hub's.
-    /// The project's checks are not run: the person lands from the run page regardless.
     async fn dismiss_landed_notices(&self, landed_ids: &[RunId]) -> Result<(), CoreError> {
         if landed_ids.is_empty() {
             return Ok(());
@@ -138,13 +132,19 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// Lands the run branch on its base branch. Every task must have ended and at least one
+    /// merged. Landing twice returns the first landing. What the base gained meanwhile is
+    /// merged into the run branch first; when that conflicts, a task to resolve it goes to
+    /// the run's worker and landing waits for it. `message` is the
+    /// landing commit's, as the lead wrote it to the project's rules; none gets the hub's.
+    /// The project's checks are not run: the person lands from the run page regardless.
     pub async fn land(
         &self,
         id: RunId,
         mode: LandMode,
         by: &str,
         message: Option<&str>,
-    ) -> Result<LandOutcome, CoreError> {
+    ) -> Result<(), CoreError> {
         let (outcome, landed_ids) = self.land_locked(id, mode, by, message).await?;
         // The closing note asked the person to land; dismiss outside the run/work locks to
         // preserve `card lock -> run lock` order.
@@ -154,7 +154,7 @@ impl Orchestrator {
         if matches!(outcome, LandOutcome::Landed(_)) {
             self.cleanup_after_land(id).await;
         }
-        Ok(outcome)
+        Ok(())
     }
 
     async fn land_locked(

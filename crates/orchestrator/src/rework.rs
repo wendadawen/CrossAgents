@@ -58,8 +58,9 @@ impl Orchestrator {
             .left_by_worker(run, task, Some(worker))
             .await
             .into_rework_facts(decisions);
+        let machine = crate::machine::current_async().await;
         let opening = Envelope {
-            text: brief::rework_opening(task, &facts, context, &envelope.text),
+            text: brief::rework_opening_with(task, &facts, context, &envelope.text, &machine),
             ..envelope.clone()
         };
         let record = EventKind::TaskReworkSession {

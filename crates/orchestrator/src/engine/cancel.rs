@@ -74,8 +74,9 @@ impl Orchestrator {
             )));
         }
         let claims = self.store.list_claims(Some(id)).await.unwrap_or_default();
+        let all_tasks = self.store.list_tasks(id).await?;
         let mut cancelled_tasks = Vec::new();
-        for mut task in self.store.list_tasks(id).await? {
+        for mut task in all_tasks.iter().cloned() {
             if task.status.is_terminal() {
                 continue;
             }
@@ -227,6 +228,8 @@ impl Orchestrator {
                 }
             }
         }
+
+        self.evict_run_maps(&run, &all_tasks, true).await;
 
         Ok(run)
     }
@@ -395,7 +398,7 @@ impl Orchestrator {
     ///   ([`Self::cleanup_after_land`]), which keeps it when it has uncommitted changes.
     ///
     /// It never touches an open run, an agent's directory or home, or a tree being verified.
-    pub async fn sweep_worktrees(&self) {
+    pub(crate) async fn sweep_worktrees(&self) {
         let root = self.config.worktrees.clone();
         let (Ok(runs), Ok(agents)) = (self.store.list_runs().await, self.store.list_agents().await)
         else {
@@ -405,15 +408,27 @@ impl Orchestrator {
             .iter()
             .flat_map(|r| [short(r.id), self.integration_key(r)])
             .collect();
-        let entries = std::fs::read_dir(&root)
-            .map(|d| d.flatten().collect::<Vec<_>>())
+        let scan_root = root.clone();
+        let candidates: Vec<(String, std::path::PathBuf)> =
+            tokio::task::spawn_blocking(move || {
+                std::fs::read_dir(&scan_root)
+                    .map(|d| {
+                        d.flatten()
+                            .filter_map(|entry| {
+                                let path = entry.path();
+                                path.is_dir().then(|| {
+                                    (entry.file_name().to_string_lossy().into_owned(), path)
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .await
             .unwrap_or_default();
         let mut removed_any = false;
-        for entry in entries {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let path = entry.path();
-            if !path.is_dir()
-                || name == "targets"
+        for (name, path) in candidates {
+            if name == "targets"
                 || name.starts_with('.')
                 || known.contains(&name)
                 || agents
@@ -462,7 +477,7 @@ impl Orchestrator {
     /// then says whether what is left is over the soft budget: what is still in use is never
     /// deleted for the budget's sake, so being over it is a warning, not an action.
     /// At startup, and whenever a checkout or a run goes.
-    pub fn prune_build_cache(&self) {
+    pub(crate) fn prune_build_cache(&self) {
         let (root, limit) = (self.config.worktrees.clone(), self.config.build_cache_limit);
         let (store, bus) = (self.store.clone(), self.bus.clone());
         tokio::spawn(async move {

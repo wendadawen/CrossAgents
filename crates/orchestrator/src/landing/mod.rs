@@ -20,7 +20,7 @@ use crate::{brief, project};
 /// What landing did: landed, or waits for a task that resolves conflicts with the base.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum LandOutcome {
+pub(crate) enum LandOutcome {
     Landed(Landing),
     Deferred {
         task: String,
@@ -237,6 +237,8 @@ impl Orchestrator {
         //. Idempotent: a second close writes nothing.
         if run.status.is_terminal() {
             self.apply_in_place_after_finish(&run).await;
+            let tasks = self.store.list_tasks(id).await.unwrap_or_default();
+            self.evict_run_maps(&run, &tasks, true).await;
         }
         Ok(run)
     }
@@ -247,6 +249,9 @@ impl Orchestrator {
         summary: Option<String>,
         cancel_open: bool,
     ) -> Result<(Run, bool), CoreError> {
+        // The count of open tasks, their cancellation and the close itself are one decision:
+        // under the run's lock, no task can be added or finished between them.
+        let _guard = self.lock(id).await;
         let open = self
             .store
             .list_tasks(id)
@@ -268,7 +273,6 @@ impl Orchestrator {
                 if task_row.status.is_terminal() {
                     continue;
                 }
-                let _guard = self.lock(id).await;
                 let latest_run = self.store.get_run(id).await?;
                 if latest_run.status.is_terminal() {
                     return Ok((latest_run, false));
@@ -291,7 +295,6 @@ impl Orchestrator {
                 self.transition(&mut task, TaskStatus::Cancelled).await?;
             }
         }
-        let _guard = self.lock(id).await;
         run = self.store.get_run(id).await?;
         if run.status.is_terminal() {
             return Ok((run, false));

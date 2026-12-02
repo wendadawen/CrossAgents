@@ -275,7 +275,7 @@ impl Fixture {
             pinned: Default::default(),
             route: Default::default(),
         });
-        let orchestrator = Orchestrator::new(
+        let orchestrator = Orchestrator::new_with_providers(
             store.clone(),
             Arc::new(EventBus::new(store.clone())),
             host.clone(),
@@ -316,7 +316,6 @@ impl Fixture {
             repo,
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
-            in_place: false,
             mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),

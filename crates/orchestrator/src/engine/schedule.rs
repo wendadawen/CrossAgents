@@ -285,7 +285,8 @@ impl Orchestrator {
         // The task as its issuer wrote it, from the issuer.
         let issuer = task.issuer_or(run.planner);
         self.notify_dispatched(issuer, task, &card).await;
-        let mut opening = brief::handover(task, &card);
+        let machine = crate::machine::current_async().await;
+        let mut opening = brief::handover_with(task, &card, &machine);
         if let Some(note) = setup_note {
             opening = format!("{opening}\n\n{note}");
         }

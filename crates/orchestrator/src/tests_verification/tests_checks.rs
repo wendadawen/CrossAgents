@@ -1,6 +1,8 @@
 use std::sync::atomic::Ordering;
 
-use crossagents_core::{AgentClaim, ClaimRole, RunPolicy, RunStatus, TaskId, TaskStatus};
+use crossagents_core::{
+    AgentClaim, ClaimRole, CoreError, RunPolicy, RunStatus, TaskId, TaskStatus,
+};
 use serde_json::json;
 
 use super::tests_helpers::{Fixture, agent, short};
@@ -619,6 +621,32 @@ async fn concurrent_finish_is_idempotent_and_emits_one_notice() {
         })
         .collect();
     assert_eq!(notices.len(), 1, "expected exactly one closing notice: {notices:?}");
+}
+
+#[tokio::test]
+async fn finish_counts_open_tasks_under_the_run_lock() {
+    let f = Fixture::new(&[]).await;
+    let mut task = f.task().await;
+    task.status = TaskStatus::Merged;
+    f.store.update_task(&task).await.unwrap();
+
+    // `finish` queues at the run's lock while the task is still closed; the task reopens
+    // before it gets the lock. Counting open tasks before locking would close the run over it.
+    let guard = f.orchestrator.lock_run(f.run.id).await;
+    let o = f.orchestrator.clone();
+    let id = f.run.id;
+    let finishing = tokio::spawn(async move { o.finish(id, None, false).await });
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+    task.status = TaskStatus::Running;
+    f.store.update_task(&task).await.unwrap();
+    drop(guard);
+
+    let err = finishing.await.unwrap().unwrap_err();
+    assert!(matches!(err, CoreError::Conflict(_)), "{err:?}");
+    let run = f.store.get_run(id).await.unwrap();
+    assert!(!run.status.is_terminal(), "{run:?}");
 }
 
 #[tokio::test]

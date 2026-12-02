@@ -14,7 +14,7 @@ use crate::host::{Route, RouteMode};
 impl Orchestrator {
     /// Drops claims left by runs and tasks that ended (or went) while no hub was there to
     /// let go of them. Run at hub start. Returns how many were dropped.
-    pub async fn settle_claims(&self) -> Result<usize, CoreError> {
+    pub(crate) async fn settle_claims(&self) -> Result<usize, CoreError> {
         let mut dropped = 0;
         for claim in self.store.list_claims(None).await? {
             let run_open = match self.store.get_run(claim.run_id).await {

@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use crossagents_core::{
     AgentId, AgentStatus, CoreError, EventKind, MessageId, NoticeClass, Run, RunStatus,
-    StopReason, Task, TaskRunOutcome, TaskStatus,
+    StopReason, Task, TaskId, TaskRunOutcome, TaskStatus,
 };
 
 use crate::brief;
 
-use super::Orchestrator;
+use super::{Orchestrator, lock_unpoisoned};
 
 impl Orchestrator {
     /// Completed when every task merged, or when some did not but the run branch changes
@@ -48,6 +48,7 @@ impl Orchestrator {
             self.store.release_agent(claim.agent_id, run.id).await?;
         }
         self.set_run_status(run, status, note).await?;
+        self.evict_run_maps(run, tasks, false).await;
         Ok(())
     }
 
@@ -143,7 +144,92 @@ impl Orchestrator {
         event.kind
     }
 
-    pub fn watch(self: &Arc<Self>) {
+    /// Starts the orchestrator's event-bus watcher, prunes unused build caches, triggers
+    /// background worktree/in-place recovery, drops stale claims, and resumes open runs.
+    pub async fn start(self: &Arc<Self>) -> Result<(), CoreError> {
+        self.watch();
+        self.prune_build_cache();
+        {
+            let orchestrator = self.clone();
+            tokio::spawn(async move {
+                orchestrator.sweep_worktrees().await;
+                orchestrator.recover_inplace_applies().await;
+            });
+        }
+        if let Err(err) = self.settle_claims().await {
+            tracing::warn!(error = %err, "cannot drop stale claims");
+        }
+        self.resume().await
+    }
+
+    /// Expires waiting watch rules and timed-out open questions on the hub clock tick.
+    pub async fn expire_due(&self) {
+        if let Err(err) = self.expire_watches().await {
+            tracing::warn!(error = %err, "cannot expire watches");
+        }
+        if let Err(err) = self.expire_questions().await {
+            tracing::warn!(error = %err, "cannot time out questions");
+        }
+    }
+
+    /// Drops per-run (and unshared agent) in-memory state once a run has ended or been deleted.
+    pub(crate) async fn evict_run_maps(
+        &self,
+        run: &Run,
+        tasks: &[Task],
+        include_locks_and_contexts: bool,
+    ) {
+        let task_ids: std::collections::HashSet<TaskId> = tasks.iter().map(|t| t.id).collect();
+        lock_unpoisoned(&self.stage_wakeups).remove(&run.id);
+        if !task_ids.is_empty() {
+            lock_unpoisoned(&self.bounces).retain(|(task_id, _), _| !task_ids.contains(task_id));
+            lock_unpoisoned(&self.review_reminders)
+                .retain(|(task_id, _, _)| !task_ids.contains(task_id));
+        }
+        if !include_locks_and_contexts {
+            return;
+        }
+        lock_unpoisoned(&self.scheduled_rounds).retain(|(_, run_id)| *run_id != run.id);
+        lock_unpoisoned(&self.land_cleanup).retain(|_, run_id| *run_id != run.id);
+
+        let mut agent_ids: std::collections::HashSet<AgentId> = std::iter::once(run.planner)
+            .chain(std::iter::once(run.config.worker))
+            .chain(run.config.reviewer)
+            .chain(run.config.team.iter().copied())
+            .collect();
+        for task in tasks {
+            agent_ids.extend(task.issuer);
+            agent_ids.extend(task.assignee);
+            agent_ids.extend(task.reviewer);
+        }
+        if !agent_ids.is_empty() {
+            let active_claims: std::collections::HashSet<AgentId> = self
+                .store
+                .list_claims(None)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|c| c.run_id != run.id)
+                .map(|c| c.agent_id)
+                .collect();
+            let mut contexts = lock_unpoisoned(&self.contexts);
+            for agent_id in agent_ids {
+                if !active_claims.contains(&agent_id) {
+                    contexts.remove(&agent_id);
+                }
+            }
+        }
+
+        let mut locks = self.locks.lock().await;
+        if locks
+            .get(&run.id)
+            .is_some_and(|lock| Arc::strong_count(lock) == 1)
+        {
+            locks.remove(&run.id);
+        }
+    }
+
+    pub(crate) fn watch(self: &Arc<Self>) {
         let this = self.clone();
         let mut events = self.bus.subscribe();
         tokio::spawn(async move {
@@ -173,6 +259,7 @@ impl Orchestrator {
                         // A session that starts a turn on a task stalled while it held it
                         // (hub restart, a turn that ended unreported) is working again.
                         EventKind::AgentTurnStarted { id, .. } => {
+                            crate::engine::lock_unpoisoned(&this.turn_errors).remove(&id);
                             let cloned = this.clone();
                             spawn_for_agent(&mut agent_queues, id, async move {
                                 cloned.resume_stalled(id).await;
@@ -180,6 +267,10 @@ impl Orchestrator {
                         }
                         EventKind::AgentUpdated { agent } => {
                             let id = agent.id;
+                            if agent.archived_at.is_some() {
+                                crate::engine::lock_unpoisoned(&this.contexts).remove(&id);
+                                crate::engine::lock_unpoisoned(&this.turn_errors).remove(&id);
+                            }
                             let cloned = this.clone();
                             spawn_for_agent(&mut agent_queues, id, async move {
                                 let left = agent.archived_at.is_some()
@@ -237,6 +328,9 @@ impl Orchestrator {
                             spawn_for_agent(&mut agent_queues, id, async move {
                                 cloned.on_idle(id, None, error, false).await;
                             });
+                        }
+                        EventKind::AgentExited { id, .. } => {
+                            crate::engine::lock_unpoisoned(&this.turn_errors).remove(&id);
                         }
                         _ => {}
                     },
@@ -341,7 +435,7 @@ impl Orchestrator {
     /// failure: accepting it takes `force`) rather than re-checked, since checks may have side
     /// effects the person did not ask for twice. Its issuer can verify it again (`task_verify`),
     /// rework it or drop it.
-    pub async fn resume(self: &Arc<Self>) -> Result<(), CoreError> {
+    pub(crate) async fn resume(self: &Arc<Self>) -> Result<(), CoreError> {
         for run in self.store.list_runs().await? {
             if run.status != RunStatus::Running {
                 continue;
@@ -559,7 +653,6 @@ mod tests {
             repo: repo.to_path_buf(),
             base_branch: "main".into(),
             branch: format!("crossagents/{key}"),
-            in_place: true,
             mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
@@ -647,7 +740,7 @@ mod tests {
             started: Notify::new(),
             release: Notify::new(),
         });
-        let orchestrator = Orchestrator::new(
+        let orchestrator = Orchestrator::new_with_providers(
             store.clone(),
             bus.clone(),
             host.clone(),

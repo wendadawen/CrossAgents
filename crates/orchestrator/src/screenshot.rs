@@ -88,20 +88,28 @@ impl Orchestrator {
         let a: Args = serde_json::from_value(input)
             .map_err(|e| CoreError::Conflict(format!("invalid arguments: {e}")))?;
         let gui = caller.cwd.join("apps").join("gui");
-        if !caller.cwd.join(SCRIPT).exists() {
+        if !tokio::fs::try_exists(caller.cwd.join(SCRIPT))
+            .await
+            .unwrap_or(false)
+        {
             return Err(CoreError::Conflict(format!(
                 "gui_screenshot works in a CrossAgents checkout; {} has no {SCRIPT}",
                 caller.cwd.display()
             )));
         }
-        if !gui.join("node_modules").exists() {
+        if !tokio::fs::try_exists(gui.join("node_modules"))
+            .await
+            .unwrap_or(false)
+        {
             return Err(CoreError::Conflict(format!(
                 "the GUI's dependencies are not installed; run `npm --prefix apps/gui ci` in {} first",
                 caller.cwd.display()
             )));
         }
         let dir = std::env::temp_dir().join("crossagents-shots");
-        std::fs::create_dir_all(&dir).map_err(|e| CoreError::Storage(e.to_string()))?;
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
         let out = dir.join(format!(
             "{}-{}.png",
             caller.id,
@@ -125,7 +133,9 @@ impl Orchestrator {
             why.truncate(4000);
             return Err(CoreError::Agent(format!("the screenshot failed: {why}")));
         }
-        let bytes = std::fs::read(&out).map_err(|e| CoreError::Storage(e.to_string()))?;
+        let bytes = tokio::fs::read(&out)
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
         Ok(json!({
             "path": out,
             "scenario": a.scenario,

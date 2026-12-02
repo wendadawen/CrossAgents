@@ -210,7 +210,7 @@ impl Fixture {
         std::fs::create_dir_all(&repo).unwrap();
         let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
         let host = Arc::new(MovingHost::default());
-        let orchestrator = Orchestrator::new(
+        let orchestrator = Orchestrator::new_with_providers(
             store.clone(),
             Arc::new(EventBus::new(store.clone())),
             host.clone(),
@@ -250,7 +250,6 @@ impl Fixture {
             repo,
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
-            in_place: false,
             mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),

@@ -6,8 +6,9 @@ use crate::engine::Orchestrator;
 
 use super::repo::rel_at;
 use super::{
-    ChangeEntry, FileError, FileView, Kind, RESOLVE_LIMIT, Resolved, Search, Tree, canonical_dir,
-    changes, list_dir, list_dir_at, read_file, read_file_at, resolve_in_root, search,
+    ChangeEntry, FileError, FileView, Kind, RESOLVE_LIMIT, Resolved, Search, Tree,
+    canonical_dir_async, changes, list_dir, list_dir_at, read_file_async, read_file_at,
+    resolve_in_root, resolve_in_root_async, search,
 };
 
 /// What `abs` is now; `None` when it is gone.
@@ -28,12 +29,14 @@ fn present_or(dir: PathBuf, fallback: &Path) -> PathBuf {
 
 /// What an agent's files are: where it works now, or its home once that is gone (the worktree
 /// of a task that ended and was removed, before the agent moved back).
+#[cfg(test)]
 pub(super) fn agent_files_dir(agent: &Agent) -> PathBuf {
     present_or(agent.cwd.clone(), &agent.home)
 }
 
 /// What a run's files are: its integration checkout, or the repository once that is gone (a
 /// round that landed: the hub removed the checkout, and what it merged is in the repository).
+#[cfg(test)]
 pub(super) fn run_files_dir(integration: PathBuf, repo: &Path) -> PathBuf {
     present_or(integration, repo)
 }
@@ -55,26 +58,39 @@ impl Orchestrator {
     /// integration checkout is gone (it landed) offers its repository, an agent whose
     /// workspace is gone its home.
     pub async fn files_root(&self, scope: FilesScope<'_>) -> Result<PathBuf, FileError> {
-        let dir = match scope {
-            FilesScope::Agent(agent) => agent_files_dir(agent),
+        enum Candidate {
+            Direct(PathBuf),
+            Pair(PathBuf, PathBuf),
+        }
+        let candidate = match scope {
+            FilesScope::Agent(agent) => Candidate::Pair(agent.cwd.clone(), agent.home.clone()),
             FilesScope::Run(run) => {
                 let run = self.store.get_run(run).await?;
-                run_files_dir(self.integration_path(&run), &run.repo)
+                Candidate::Pair(self.integration_path(&run), run.repo)
             }
             FilesScope::Task { run, task } => {
                 let task = self.store.get_task(task).await?;
                 if task.run_id != run {
                     return Err(FileError::NotFound(format!("no task {}", task.key)));
                 }
-                task.worktree.clone().ok_or_else(|| {
+                Candidate::Direct(task.worktree.clone().ok_or_else(|| {
                     FileError::NotFound(format!(
                         "#{} has no worktree (not started, or ended)",
                         task.key
                     ))
-                })?
+                })?)
             }
         };
-        canonical_dir(&dir)
+        match candidate {
+            Candidate::Direct(dir) => canonical_dir_async(dir).await,
+            Candidate::Pair(primary, fallback) => {
+                tokio::task::spawn_blocking(move || {
+                    super::canonical_dir(&present_or(primary, &fallback))
+                })
+                .await
+                .map_err(|e| FileError::Failed(format!("cannot resolve workspace: {e}")))?
+            }
+        }
     }
 
     /// One directory of `scope`, from the working copy or from `git_ref`.
@@ -88,7 +104,7 @@ impl Orchestrator {
         let root = self.files_root(scope).await?;
         match git_ref {
             None => {
-                let (dir, rel) = resolve_in_root(&root, path)?;
+                let (dir, rel) = resolve_in_root_async(root.clone(), path.to_owned()).await?;
                 let entries = list_dir(&dir, &rel, all).await?;
                 Ok(Tree {
                     root,
@@ -118,8 +134,8 @@ impl Orchestrator {
         let root = self.files_root(scope).await?;
         match git_ref {
             None => {
-                let (abs_path, path) = resolve_in_root(&root, path)?;
-                let contents = read_file(&abs_path, &path)?;
+                let (abs_path, path) = resolve_in_root_async(root.clone(), path.to_owned()).await?;
+                let contents = read_file_async(abs_path.clone(), path.clone()).await?;
                 Ok(FileView {
                     root,
                     path,
@@ -180,16 +196,21 @@ impl Orchestrator {
             )));
         }
         let root = self.files_root(scope).await?;
-        Ok(inputs
-            .iter()
-            .map(|input| match resolve_in_root(&root, input) {
-                Ok((abs_path, path)) => kind_of(&abs_path).map(|kind| Resolved {
-                    path,
-                    abs_path,
-                    kind,
-                }),
-                Err(_) => None,
-            })
-            .collect())
+        let inputs: Vec<String> = inputs.to_vec();
+        tokio::task::spawn_blocking(move || {
+            inputs
+                .iter()
+                .map(|input| match resolve_in_root(&root, input) {
+                    Ok((abs_path, path)) => kind_of(&abs_path).map(|kind| Resolved {
+                        path,
+                        abs_path,
+                        kind,
+                    }),
+                    Err(_) => None,
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| FileError::Failed(format!("cannot resolve paths: {e}")))
     }
 }

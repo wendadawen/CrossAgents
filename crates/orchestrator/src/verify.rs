@@ -16,7 +16,7 @@ use crate::workspace::worktree_env;
 
 /// Decides whether a task's result is acceptable.
 #[async_trait]
-pub trait Verifier: Send + Sync {
+pub(crate) trait Verifier: Send + Sync {
     async fn check(&self, dir: &Path, commands: &[String]) -> Vec<CheckResult>;
 
     /// How long one command of [`Self::check`] may take.
@@ -53,7 +53,7 @@ pub trait Verifier: Send + Sync {
 /// In a run's worktree the whole group holds the checkout's resources first: a `cargo test` an agent started there and the hub's checks take
 /// turns, by waiting for the lock rather than by failing.
 #[derive(Debug, Clone)]
-pub struct ShellVerifier {
+pub(crate) struct ShellVerifier {
     pub timeout: Duration,
     pub max_output: usize,
     /// Where runs' worktrees live: checks in one get the environment the run's agents there

@@ -14,11 +14,93 @@ use std::path::Path;
 
 use crossagents_core::CoreError;
 use crossagents_core::process::NoWindow;
+use serde::Serialize;
 
 mod state;
 mod worker;
 
+pub use crate::apply::ApplyRerun;
 pub(crate) use worker::InplaceCleanup;
+
+/// Preview of worker changes gathered in the integration workspace for an in-place run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum InplaceChanges {
+    NotApplicable,
+    Nothing,
+    Gone {
+        directory: String,
+    },
+    Ok {
+        snapshot: String,
+        directory: String,
+        integration: String,
+        applied: Option<String>,
+        stat: String,
+        diff: String,
+    },
+}
+
+/// Result of [`crate::Orchestrator::apply_in_place`]: either why nothing ran, or the
+/// three-way apply outcome enriched with check status and a guidance note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum ApplyInPlaceResult {
+    NotApplicable {
+        reason: String,
+    },
+    Nothing {
+        reason: String,
+    },
+    Busy {
+        reason: String,
+    },
+    Applied {
+        result: String,
+        files: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        own_changes: Vec<String>,
+        checked_in_dir: bool,
+        rerun: Option<ApplyRerun>,
+        checks: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    AlreadyApplied {
+        result: String,
+        checks: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    UpToDate {
+        result: String,
+        checked_in_dir: bool,
+        checks: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    Conflict {
+        files: Vec<String>,
+        detail: String,
+        checks: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+}
+
+impl ApplyInPlaceResult {
+    pub(crate) fn outcome_word(&self) -> &'static str {
+        match self {
+            Self::NotApplicable { .. } => "not_applicable",
+            Self::Nothing { .. } => "nothing",
+            Self::Busy { .. } => "busy",
+            Self::Applied { .. } => "applied",
+            Self::AlreadyApplied { .. } => "already_applied",
+            Self::UpToDate { .. } => "up_to_date",
+            Self::Conflict { .. } => "conflict",
+        }
+    }
+}
 
 /// The empty side of a new file's diff: what git compares it with on this platform.
 const NOTHING: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };

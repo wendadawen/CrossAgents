@@ -24,7 +24,7 @@ const KEEP: Duration = Duration::from_secs(3600);
 /// Permission groups. Until tasks name their issuers (H1-3) they
 /// follow the role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Group {
+pub(crate) enum Group {
     Everyone,
     Lead,
     Assignee,
@@ -52,7 +52,7 @@ impl Group {
 /// The agent's groups; `held` is the role a run holds it in now, if any. Run tools come
 /// strictly from the active claim; conversations outside a run carry `Group::Conversation`.
 /// `Orchestrator::groups` also grants a finished lead the separate continuation permission.
-pub fn groups_of(agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
+pub(crate) fn groups_of(agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
     let mut groups = vec![Group::Everyone];
     let conversation = agent.config.get("spawned_by_run").is_none();
     let role = match held {
@@ -70,7 +70,7 @@ pub fn groups_of(agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
 
 impl Orchestrator {
     /// [`groups_of`], with the role a run holds the agent in now.
-    pub async fn groups(&self, agent: &Agent) -> Vec<Group> {
+    pub(crate) async fn groups(&self, agent: &Agent) -> Vec<Group> {
         let held = match self.store.claim_of(agent.id).await {
             Ok(claim) => claim.map(|c| c.role),
             Err(err) => {

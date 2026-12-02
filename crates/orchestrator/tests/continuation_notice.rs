@@ -11,9 +11,7 @@ use crossagents_core::{
     Agent, AgentId, AgentStatus, ContinuationPolicy, CoreError, Envelope, EventBus, HumanItemKind,
     MessageId, MessageSource, Run, RunConfig, RunId, RunPolicy, RunStatus, Store,
 };
-use crossagents_orchestrator::{
-    AgentHost, GitWorkspaces, Orchestrator, OrchestratorConfig, ShellVerifier,
-};
+use crossagents_orchestrator::{AgentHost, Orchestrator, OrchestratorConfig};
 use crossagents_store_sqlite::SqliteStore;
 use serde_json::{Value, json};
 
@@ -137,8 +135,6 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
         store.clone(),
         Arc::new(EventBus::new(store.clone())),
         host.clone(),
-        Arc::new(GitWorkspaces),
-        Arc::new(ShellVerifier::default()),
         OrchestratorConfig {
             worktrees: home.path().join("worktrees"),
             locks: home.path().join("locks"),
@@ -190,7 +186,6 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
         repo: home.path().into(),
         base_branch: "main".into(),
         branch: "test".into(),
-        in_place: false,
         mode: crossagents_core::RunMode::worktree(),
         note: None,
         plan: vec![],

@@ -39,7 +39,13 @@ pub(crate) struct Integration {
     pub at: DateTime<Utc>,
 }
 
-pub(crate) fn read(path: &Path) -> Result<State, CoreError> {
+pub(crate) async fn read(path: PathBuf) -> Result<State, CoreError> {
+    tokio::task::spawn_blocking(move || read_sync(&path))
+        .await
+        .map_err(|err| CoreError::Storage(format!("cannot join in-place state read: {err}")))?
+}
+
+fn read_sync(path: &Path) -> Result<State, CoreError> {
     match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).map_err(|err| {
             CoreError::Conflict(format!(
@@ -55,7 +61,13 @@ pub(crate) fn read(path: &Path) -> Result<State, CoreError> {
     }
 }
 
-pub(crate) fn write(path: &Path, state: &State) -> Result<(), CoreError> {
+pub(crate) async fn write(path: PathBuf, state: State) -> Result<(), CoreError> {
+    tokio::task::spawn_blocking(move || write_sync(&path, &state))
+        .await
+        .map_err(|err| CoreError::Storage(format!("cannot join in-place state write: {err}")))?
+}
+
+fn write_sync(path: &Path, state: &State) -> Result<(), CoreError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| CoreError::Storage(err.to_string()))?;
     }

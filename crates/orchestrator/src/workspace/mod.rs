@@ -12,7 +12,7 @@ use std::path::Path;
 use async_trait::async_trait;
 use crossagents_core::{CoreError, LandMode};
 
-pub use git::GitWorkspaces;
+pub(crate) use git::GitWorkspaces;
 pub(crate) use git::{NEVER_ADDED, author_args};
 #[cfg(test)]
 pub(crate) use git::without_ai_attribution;
@@ -27,7 +27,7 @@ pub(crate) use targets::{target_dir, worktree_dirs};
 
 /// Isolated working copies for a run and its tasks.
 #[async_trait]
-pub trait WorkspaceProvider: Send + Sync {
+pub(crate) trait WorkspaceProvider: Send + Sync {
     /// Whether `dir` is in a git repository with at least one commit. Runs elsewhere
     /// work in place.
     async fn versioned(&self, dir: &Path) -> bool;
@@ -135,7 +135,7 @@ pub trait WorkspaceProvider: Send + Sync {
 
 /// What bringing the base branch into a run branch did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Synced {
+pub(crate) enum Synced {
     /// The base gained nothing the branch lacks.
     UpToDate,
     /// Merged in cleanly (a merge commit on the branch).
