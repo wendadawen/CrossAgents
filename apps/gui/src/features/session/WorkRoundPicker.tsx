@@ -1,8 +1,9 @@
 import type { Run } from "@bindings/Run";
-import { full as time } from "../lib/time";
-import { ChipMenu, type MenuItem } from "../menu";
-import { navigate } from "../router";
-import { runWord, stClass } from "../features/session";
+import { full as time } from "../../lib/time";
+import { stClass } from "../../lib/taskWord";
+import { ChipMenu, type MenuItem } from "../../menu";
+import { navigate } from "../../router";
+import { runWord } from "./runModel";
 
 /**
  * 第 N 轮 ⌄ at the top of the side: every round one item (its state word and its title), the

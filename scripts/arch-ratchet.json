@@ -30,7 +30,7 @@
       "apps/gui/src/features/home/HomePage.tsx": 31,
       "apps/gui/src/parts.tsx": 13,
       "apps/gui/src/views/SessionComposer.tsx": 26,
-      "apps/gui/src/views/Work.tsx": 17
+      "apps/gui/src/views/Work.tsx": 15
     },
     "tsMaxFeatureFanIn": 2,
     "tsFeatureFanInOver2": {

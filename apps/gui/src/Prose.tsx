@@ -1,5 +1,5 @@
 import { loadAgentImage } from "./agentImage";
-import { openFile } from "./features/files";
+import { openFile } from "./lib/fileViewer";
 import { useResolved } from "./fileResolve";
 import { MediaCard } from "./MediaCard";
 import { Prose as BaseProse, type ProseProps, type ProseRuntime } from "./ui/Prose";

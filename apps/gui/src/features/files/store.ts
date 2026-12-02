@@ -1,13 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { browserAvailable, isHtmlPath, openBrowserFile } from "../browser";
-import type { FileScope, OpenFile } from "./model";
+import { closeFile, openFile, registerFileOpener, useCurrentFile, type CurrentOpenFile } from "../../lib/fileViewer";
+import type { FileScope } from "./model";
 
-export type CurrentOpenFile = OpenFile & { nonce: number };
-
-let current: CurrentOpenFile | null = null;
-let nonce = 0;
-const listeners = new Set<() => void>();
-const changed = () => listeners.forEach((l) => l());
+export type { CurrentOpenFile };
+export { closeFile, openFile, useCurrentFile };
 
 /** Open `.html` files in a browser tab when available, otherwise run `fallback`. */
 export function openHtmlOrFallback(scope: FileScope, path: string, fallback: () => void) {
@@ -18,39 +15,9 @@ export function openHtmlOrFallback(scope: FileScope, path: string, fallback: () 
   fallback();
 }
 
-/**
- * Opens `path` (relative to the scope's workspace, or absolute inside it). An `.html` file opens
- * as a page in a browser tab when this window has one; where it cannot (no file, no browser),
- * the viewer shows it instead.
- */
-export function openFile(target: OpenFile) {
-  openHtmlOrFallback(target.scope, target.path, () => showFile(target));
-}
-
-function showFile(target: OpenFile) {
-  current = { ...target, nonce: ++nonce };
-  changed();
-}
-
-export function closeFile() {
-  current = null;
-  changed();
-}
-
-function subscribeCurrentFile(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function getCurrentFileSnapshot(): CurrentOpenFile | null {
-  return current;
-}
-
-export function useCurrentFile(): CurrentOpenFile | null {
-  return useSyncExternalStore(subscribeCurrentFile, getCurrentFileSnapshot);
-}
+registerFileOpener((target, show) => {
+  openHtmlOrFallback(target.scope, target.path, show);
+});
 
 /** Show the copy notice briefly without interrupting the viewer. */
 export function useCopyNotice() {

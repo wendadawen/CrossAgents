@@ -109,14 +109,14 @@ test("Layer 2: Readiness rejects unlogged-in, at_risk, egress_block, missing/old
   assert.equal(isAccountUsable(blocked), false);
   assert.equal(isAccountUsable(ok), true);
 
-  assert.equal(isPluginRunnable(claude, [unlogged, risky, blocked], false, true), false);
-  assert.equal(isPluginRunnable(claude, [unlogged, ok], false, true), true);
+  assert.equal(isPluginRunnable(claude, [unlogged, risky, blocked], true), false);
+  assert.equal(isPluginRunnable(claude, [unlogged, ok], true), true);
 
   const missingCli = makePlugin("codex", ["gpt-5"], { installed: false });
-  assert.equal(isPluginRunnable(missingCli, [makeAccount("codex", "c1")], false, true), false);
+  assert.equal(isPluginRunnable(missingCli, [makeAccount("codex", "c1")], true), false);
 
   const oldCli = makePlugin("codex", ["gpt-5"], { installed: true, belowMinimum: true });
-  assert.equal(isPluginRunnable(oldCli, [makeAccount("codex", "c1")], false, true), false);
+  assert.equal(isPluginRunnable(oldCli, [makeAccount("codex", "c1")], true), false);
 });
 
 test("Layer 4: Projection never selects unlogged-in vendors or unhealthy accounts", () => {
