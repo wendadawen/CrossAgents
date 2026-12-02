@@ -173,7 +173,7 @@ pub struct ProcessHandle {
     hosted: Option<u64>,
     exit: watch::Receiver<Option<ExitInfo>>,
     killer: Arc<dyn Killer>,
-    detach_feed: Option<std::sync::Mutex<tokio::sync::oneshot::Receiver<tokio::io::DuplexStream>>>,
+    _detach_feed: Option<std::sync::Mutex<tokio::sync::oneshot::Receiver<tokio::io::DuplexStream>>>,
 }
 
 impl ProcessHandle {
@@ -188,7 +188,7 @@ impl ProcessHandle {
             hosted,
             exit,
             killer,
-            detach_feed: None,
+            _detach_feed: None,
         }
     }
 
@@ -196,7 +196,7 @@ impl ProcessHandle {
         mut self,
         rx: tokio::sync::oneshot::Receiver<tokio::io::DuplexStream>,
     ) -> Self {
-        self.detach_feed = Some(std::sync::Mutex::new(rx));
+        self._detach_feed = Some(std::sync::Mutex::new(rx));
         self
     }
 
