@@ -188,7 +188,7 @@ export function rustProdCode(src) {
   let out = "";
   let i = 0;
   const n = src.length;
-  const cfgTestRe = /^#\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
+  const cfgTestRe = /^#\[\s*cfg\s*\(\s*(?:test|all\s*\([^)]*\btest\b[^)]*\))\s*\)\s*\]/;
 
   while (i < n) {
     const sk = skipRustNonCode(src, i);
@@ -197,8 +197,8 @@ export function rustProdCode(src) {
       i = sk;
       continue;
     }
-    if (src[i] === "#" && src[i + 1] === "[" && cfgTestRe.test(src.slice(i, i + 32))) {
-      const m = src.slice(i, i + 32).match(cfgTestRe);
+    if (src[i] === "#" && src[i + 1] === "[" && cfgTestRe.test(src.slice(i, i + 80))) {
+      const m = src.slice(i, i + 80).match(cfgTestRe);
       const itemStart = skipAttrAndWs(src, i + m[0].length);
       const end = findCfgTestItemEnd(src, itemStart);
       if (src[end] === "\n" && (out.length === 0 || out.endsWith("\n"))) {

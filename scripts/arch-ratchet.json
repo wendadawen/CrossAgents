@@ -18,7 +18,7 @@
       "runtime": 0,
       "accounts": 0,
       "transport": 43,
-      "workspace": 44,
+      "workspace": 41,
       "plugins": 57,
       "network": 6
     },
@@ -65,23 +65,31 @@
       "any": 0,
       "tsIgnore": 0,
       "tsExpectError": 0,
-      "asUnknownAs": 4
+      "asUnknownAs": 0
     },
     "tsOrphanFiles": 0
   },
   "axis4": {
     "nakedReqwestClientNew": {
-      "crates/hub/src": 1,
+      "crates/hub/src": 0,
       "crates/drivers/src": 0
     },
     "rustProdUnwraps": {
-      "crates/hub/src": 134,
-      "crates/orchestrator/src": 21,
-      "crates/drivers/src": 0
+      "crates/core/src": 0,
+      "crates/api-types/src": 0,
+      "crates/store-sqlite/src": 0,
+      "crates/link/src": 0,
+      "crates/plugins/src": 0,
+      "crates/hub/src": 103,
+      "crates/orchestrator/src": 0,
+      "crates/drivers/src": 0,
+      "apps/gui/src-tauri/src": 0,
+      "apps/android/src-tauri/src": 0,
+      "apps/android/wasm/src": 0
     },
     "guiEventCallbackReset": 1,
     "guiEventCallbackResetAll": 0,
-    "floatingWindowInnerHeight": 1
+    "floatingWindowInnerHeight": 0
   },
   "axis5": {
     "migrationsSha256": {

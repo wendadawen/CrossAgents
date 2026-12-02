@@ -383,7 +383,7 @@ test("checkRustProdUnwraps supports optional extra crates/* and apps/* paths", (
 });
 
 test("checkAxis8 passes on real repo and catches stale mobile-pwa cache key or missing ts-rs clean", () => {
-  const real = checkAxis8(process.cwd());
+  const real = checkAxis8();
   assert.equal(real.failures.length, 0, `unexpected axis8 failures:\n${real.failures.join("\n")}`);
 
   const root = makeTempRepo({

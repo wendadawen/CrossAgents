@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import {
+  DEFAULT_ROOT,
   checkScalarRatchet,
   isRustTestFile,
   rustProdCode,
@@ -190,7 +191,7 @@ export function checkAxis7(root, ratchet) {
   };
 }
 
-export function checkAxis8(root) {
+export function checkAxis8(root = DEFAULT_ROOT) {
   const failures = [];
 
   // 8a. Critical contract test files must exist

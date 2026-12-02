@@ -360,6 +360,8 @@ export function checkAxis3(root, ratchet, guiGraph) {
   // 3a. API Route Parity & Deleted Artifact / Endpoint Resurrection Guards
   const deletedArtifacts = [
     "crates/hub/src/transport/webrtc.rs",
+    "crates/hub/src/workspace/prices.rs",
+    "apps/gui/src/lib/inputMode.ts",
     "apps/gui/src/remote/webrtc.ts",
     "apps/gui/src/remote/transport/hybridTransport.ts",
     "apps/gui/shared/hub-routes.json",
