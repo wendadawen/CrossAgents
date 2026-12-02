@@ -308,3 +308,51 @@ test("Settings uses 连接与Hub naming, flush-left natural drag nav (no collaps
   assert.equal(prefsTsx.includes("字体大小"), true);
   assert.equal(prefsTsx.includes("FONT_SIZES"), true);
 });
+
+test("project folders offer direct Cursor-style + new chat button without nested buttons", () => {
+  const headerTsx = readGui("features/conversation-list/GroupHeader.tsx");
+  const listTsx = readGui("features/conversation-list/ConversationList.tsx");
+  const pageTsx = readGui("features/conversation-list/ConversationListPage.tsx");
+
+  assert.equal(headerTsx.includes("data-no-drag"), true);
+  assert.equal(headerTsx.includes("Plus"), true);
+  assert.equal(listTsx.includes("onNewInGroup"), true);
+  assert.equal(pageTsx.includes("openNewInProject"), true);
+});
+
+test("1-on-1 chat replies omit redundant per-turn avatar and speaker name header", () => {
+  const turnRowTsx = readGui("features/session/TurnRow.tsx");
+  const sessionCss = readGui("features/session/Session.module.css");
+  const stylesCss = readGui("styles.css");
+
+  assert.equal(turnRowTsx.includes("ca-chat-by"), false);
+  assert.equal(turnRowTsx.includes("<Avatar"), false);
+  assert.equal(turnRowTsx.includes("useSpeakerName"), false);
+  assert.equal(sessionCss.includes(".chatBy"), false);
+  assert.equal(/^\.author\s*\{/m.test(stylesCss), false);
+});
+
+test("session prose supports KaTeX math blocks/inline and smooth streaming without layout-thrash scrolling", () => {
+  const proseTsx = readGui("ui/Prose.tsx");
+  const streamTsx = readGui("features/session/ConversationStream.tsx");
+  const liveStatusTsx = readGui("features/session/LiveStatus.tsx");
+  const hubStreamRs = readFileSync(join(repoRoot, "crates/hub/src/runtime/stream.rs"), "utf8");
+
+  assert.equal(proseTsx.includes("MathFormula"), true);
+  assert.equal(proseTsx.includes("splitStableMarkdown"), true);
+  assert.equal(streamTsx.includes("ResizeObserver"), true);
+  assert.equal(liveStatusTsx.includes("useLayoutEffect"), false);
+
+  const flushMatch = /const FLUSH_INTERVAL:\s*Duration\s*=\s*Duration::from_millis\((\d+)\)/.exec(hubStreamRs);
+  assert.ok(flushMatch, "expected FLUSH_INTERVAL in crates/hub/src/runtime/stream.rs");
+  assert.ok(Number(flushMatch[1]) <= 50, `FLUSH_INTERVAL should be <= 50ms for smooth streaming, got ${flushMatch[1]}ms`);
+});
+
+test("user message bubble and assistant code blocks use distinct surface tokens", () => {
+  const stylesCss = readGui("styles.css");
+  const tokensCss = readGui("styles/tokens.css");
+  assert.equal(tokensCss.includes("--color-user-bubble:"), true);
+  assert.equal(tokensCss.includes("--color-code-bg:"), true);
+  assert.equal(/\.bubble\s*\{[^}]*background:\s*var\(--color-user-bubble\)/.test(stylesCss), true);
+  assert.equal(/\.prose pre\s*\{[^}]*background:\s*var\(--color-code-bg\)/.test(stylesCss), true);
+});

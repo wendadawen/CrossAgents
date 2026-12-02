@@ -412,10 +412,6 @@
   .chatTitles :global(.ca-work-strip.inline .ca-work-mini) {
     display: none;
   }
-
-  .chatBy :global(.avatar) {
-    display: none;
-  }
 }
 
 .moreAnchor {
@@ -604,18 +600,6 @@
 .chatChanges {
   align-self: flex-start;
   font-size: var(--text-sm);
-}
-
-.chatBy {
-  gap: var(--space-2);
-  margin-top: 1px;
-  font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
-}
-
-.chatBy :global(.who) {
-  color: var(--color-text);
-  font-weight: var(--weight-strong);
 }
 
 .dock :global(.dock-asks .ask) {

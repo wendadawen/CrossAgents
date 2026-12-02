@@ -68,7 +68,7 @@ export function HomePage() {
 
   const everyone = (agents.data ?? []).filter((a) => !a.archived_at);
   const list = buildWorkspaceList({ all, agents: everyone });
-  const pathState = useHomePath({ list, wsKey, selectWorkspace });
+  const pathState = useHomePath({ scope, list, wsKey, selectWorkspace });
   const { folder, setFolder, pathEntry, setPathEntry, dirPickerOpen, setDirPickerOpen, manualPath, setManualPath, useManualPath, pickRemoteDir } = pathState;
   const { current, fallbackScopePath, cwd, wsLabel } = resolveWorkspaceContext({ list, scope, folder });
 

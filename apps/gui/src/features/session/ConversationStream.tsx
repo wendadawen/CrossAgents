@@ -22,7 +22,7 @@ import {
 } from "./ConversationNotes";
 import { TurnRow } from "./TurnRow";
 import { HISTORY_PAGE, byTime } from "./model";
-import { CwdContext, Follow } from "./sessionContext";
+import { CwdContext } from "./sessionContext";
 
 const findEntry = (element: HTMLElement, id: string) =>
   element.querySelector<HTMLElement>(`[data-entry="${CSS.escape(id)}"]`) ??
@@ -70,7 +70,9 @@ export function ConversationStream({
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const scrollRaf = useRef<number | null>(null);
   const entries = useMemo(
     () => rawEntries.filter((entry) => entry.kind !== "turn" || inConversation(entry)),
     [rawEntries],
@@ -80,7 +82,6 @@ export function ConversationStream({
   const remembered = firstId ? entries.findIndex((entry) => entryKey(entry) === firstId) : -1;
   const first = remembered >= 0 ? remembered : Math.max(0, entries.length - HISTORY_PAGE);
   const visible = first ? entries.slice(first) : entries;
-  const follow = useMemo(() => ({ el: ref, stick }), []);
   const outerScope = useFileScope();
   const fileScope = useMemo(() => outerScope ?? { kind: "agent" as const, agent: agent.id }, [outerScope, agent.id]);
   const turns = useMemo(() => entries.filter((e) => e.kind === "turn"), [entries]);
@@ -195,26 +196,50 @@ export function ConversationStream({
     if (index >= 0 && index < first) setFirstId(entryKey(entries[Math.max(0, index - 1)]));
   }, [focusSegment, segments, entries, first]);
 
+  // Keep pinned to the bottom via ResizeObserver + single rAF so streaming text and live
+  // status updates follow smoothly without synchronous layout-reflow thrashing.
+  useEffect(() => {
+    const inner = innerRef.current;
+    if (!inner) return;
+    const scheduleBottom = () => {
+      if (!stick.current || pendingScroll.current || scrollRaf.current !== null) return;
+      scrollRaf.current = requestAnimationFrame(() => {
+        scrollRaf.current = null;
+        const el = ref.current;
+        if (el && stick.current && !pendingScroll.current && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) {
+          el.scrollTop = el.scrollHeight;
+        }
+      });
+    };
+    scheduleBottom();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(scheduleBottom);
+    observer.observe(inner);
+    return () => {
+      observer.disconnect();
+      if (scrollRaf.current !== null) {
+        cancelAnimationFrame(scrollRaf.current);
+        scrollRaf.current = null;
+      }
+    };
+  }, [agent.id]);
+
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
     const pending = pendingScroll.current;
-    if (pending) {
-      pendingScroll.current = null;
-      const target = findEntry(el, pending.id);
-      if (!target) return;
-      if (pending.offset === undefined) {
-        target.scrollIntoView({ block: "start" });
-        target.classList.remove("turn-flash");
-        void target.offsetWidth;
-        target.classList.add("turn-flash");
-      } else {
-        el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - pending.offset;
-      }
-    } else if (stick.current && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) {
-      el.scrollTop = el.scrollHeight;
+    if (!el || !pending) return;
+    pendingScroll.current = null;
+    const target = findEntry(el, pending.id);
+    if (!target) return;
+    if (pending.offset === undefined) {
+      target.scrollIntoView({ block: "start" });
+      target.classList.remove("turn-flash");
+      void target.offsetWidth;
+      target.classList.add("turn-flash");
+    } else {
+      el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - pending.offset;
     }
-  });
+  }, [visible, first, focusMessageId, focusSegment]);
 
   // Never pile pre-page annotations above `visible[0]` when server pagination (`hasMore`) is active.
   const floorAt = (first > 0 || hasMore) && visible[0] ? entryAt(visible[0]) : undefined;
@@ -231,7 +256,7 @@ export function ConversationStream({
           if (!stick.current && el.scrollTop < 24) loadEarlier();
         }}
       >
-        <div className="convo-inner">
+        <div className="convo-inner" ref={innerRef}>
           {top}
           {(first > 0 || hasMore) && (
             <button
@@ -251,44 +276,42 @@ export function ConversationStream({
           <FileScopeProvider value={fileScope}>
             <AgentImageContext.Provider value={agent.id}>
               <CwdContext.Provider value={agent.cwd}>
-                <Follow.Provider value={follow}>
-                  {byTime(visible, shownNotes).map((x) => {
-                    if ("kind" in x) {
-                      if (x.kind === "turn") {
-                        return (
-                          <TurnRow
-                            key={x.message_id}
-                            turn={x}
-                            agent={agent}
-                            agents={agents}
-                            tree={tree}
-                            onSendNow={onSendNow}
-                            onWithdraw={onWithdraw}
-                          />
-                        );
-                      }
-                      if (x.kind === "notice") {
-                        return (
-                          <div key={x.id} data-entry={x.id}>
-                            <TimelineNoticeRow notice={x} />
-                          </div>
-                        );
-                      }
-                      if (x.kind === "model_switch") {
-                        return (
-                          <div key={x.id} data-entry={x.id}>
-                            <SwitchNote change={x} />
-                          </div>
-                        );
-                      }
+                {byTime(visible, shownNotes).map((x) => {
+                  if ("kind" in x) {
+                    if (x.kind === "turn") {
+                      return (
+                        <TurnRow
+                          key={x.message_id}
+                          turn={x}
+                          agent={agent}
+                          agents={agents}
+                          tree={tree}
+                          onSendNow={onSendNow}
+                          onWithdraw={onWithdraw}
+                        />
+                      );
                     }
-                    if ("round_id" in x) return <RoundDivider key={x.round_id} round={x} />;
-                    if ("segment_id" in x) return <SegmentDivider key={x.segment_id} segment={x} />;
-                    if ("task_key" in x) return <HandoffLine key={x.id} handoff={x} agents={agents} />;
-                    if ("run_id" in x) return <WorkNote key={x.id} work={x} runs={tree} />;
-                    return null;
-                  })}
-                </Follow.Provider>
+                    if (x.kind === "notice") {
+                      return (
+                        <div key={x.id} data-entry={x.id}>
+                          <TimelineNoticeRow notice={x} />
+                        </div>
+                      );
+                    }
+                    if (x.kind === "model_switch") {
+                      return (
+                        <div key={x.id} data-entry={x.id}>
+                          <SwitchNote change={x} />
+                        </div>
+                      );
+                    }
+                  }
+                  if ("round_id" in x) return <RoundDivider key={x.round_id} round={x} />;
+                  if ("segment_id" in x) return <SegmentDivider key={x.segment_id} segment={x} />;
+                  if ("task_key" in x) return <HandoffLine key={x.id} handoff={x} agents={agents} />;
+                  if ("run_id" in x) return <WorkNote key={x.id} work={x} runs={tree} />;
+                  return null;
+                })}
               </CwdContext.Provider>
             </AgentImageContext.Provider>
           </FileScopeProvider>

@@ -16,7 +16,8 @@ use super::inbox::Inbox;
 use super::notices::NoticeState;
 use super::{Control, LiveMap, announce_inbox, publish, set_status};
 
-const FLUSH_INTERVAL: Duration = Duration::from_millis(150);
+const FLUSH_INTERVAL: Duration = Duration::from_millis(32);
+const IMMEDIATE_FLUSH_BYTES: usize = 256;
 
 /// Live output of one tool call kept in the event log; the rest is dropped (the call's
 /// detail still carries the tail of it).
@@ -244,6 +245,7 @@ pub(super) async fn forward_events(
 ) {
     let mut out = Coalescer::default();
     let mut tick = tokio::time::interval(FLUSH_INTERVAL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut events_open = true;
     let mut running = adopted;
     let mut turn_agent = bus.store().get_agent(&AgentKey::Id(id)).await.ok();
@@ -676,23 +678,23 @@ enum Stream {
     Tool(String),
 }
 
-/// Joins streamed text into fewer events.
+/// Joins streamed text into fewer events while flushing leading tokens promptly.
 #[derive(Default)]
 struct Coalescer {
     buffer: Option<(Stream, String)>,
+    last_flush: Option<tokio::time::Instant>,
     /// Bytes of live output published per tool call.
     tool_bytes: HashMap<String, usize>,
 }
 
 impl Coalescer {
     async fn push(&mut self, bus: &EventBus, id: AgentId, stream: Stream, text: String) {
+        let is_output = matches!(stream, Stream::Output(_));
         let text = match &stream {
             Stream::Tool(call) => {
                 let used = self.tool_bytes.entry(call.clone()).or_default();
                 let room = TOOL_OUTPUT_LIMIT.saturating_sub(*used);
-                if room == 0 {
-                    return;
-                }
+                if room == 0 { return; }
                 let text = head(text, room);
                 *used += text.len();
                 text
@@ -706,22 +708,20 @@ impl Coalescer {
                 self.buffer = Some((stream, text));
             }
         }
+        let should_flush = is_output
+            && self.buffer.as_ref().is_some_and(|(_, b)| {
+                b.len() >= IMMEDIATE_FLUSH_BYTES
+                    || self.last_flush.is_none_or(|t| t.elapsed() >= FLUSH_INTERVAL)
+            });
+        if should_flush { self.flush(bus, id).await; }
     }
-
     async fn flush(&mut self, bus: &EventBus, id: AgentId) {
-        let Some((stream, text)) = self.buffer.take() else {
-            return;
-        };
-        if text.is_empty() {
-            return;
-        }
+        let Some((stream, text)) = self.buffer.take() else { return; };
+        if text.is_empty() { return; }
+        self.last_flush = Some(tokio::time::Instant::now());
         let kind = match stream {
             Stream::Output(stream) => EventKind::AgentOutput { id, stream, text },
-            Stream::Tool(tool_call_id) => EventKind::AgentToolOutput {
-                id,
-                tool_call_id,
-                text,
-            },
+            Stream::Tool(tool_call_id) => EventKind::AgentToolOutput { id, tool_call_id, text },
         };
         publish(bus, kind).await;
     }

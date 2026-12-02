@@ -234,7 +234,7 @@ fn parse_timeout(text: &str) -> Result<Duration, String> {
     let (number, scale) = if let Some(number) = text.strip_suffix("ms") {
         (number, 0.001)
     } else {
-        match text.chars().last() {
+        match text.chars().next_back() {
             Some('s') => (&text[..text.len() - 1], 1.0),
             Some('m') => (&text[..text.len() - 1], 60.0),
             Some('h') => (&text[..text.len() - 1], 3600.0),

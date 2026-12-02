@@ -10,6 +10,7 @@ import { typedByPerson } from "../lib/conversation";
 import { writeClipboard } from "../lib/clipboard";
 import { useIsTouch } from "../lib/useInputMode";
 import { useLongPress } from "../lib/useLongPress";
+import { useSmoothText } from "../lib/useSmoothText";
 import { AdaptiveSheet } from "../shell/AdaptiveSheet";
 import { getVisualViewportBox } from "../ui/floating";
 import type { TranscriptTurn } from "../session";
@@ -114,10 +115,11 @@ export function Bubble({ turn, tree }: { turn: TranscriptTurn; tree: RunDetail[]
 }
 
 /** One stretch of the agent's reply, finished or still streaming (`text` is the whole of it so far). */
-export function AgentText({ text }: { text: string }) {
+export function AgentText({ text, streaming = false }: { text: string; streaming?: boolean }) {
   const cite = useContext(CiteContext);
   const boxRef = useRef<HTMLDivElement>(null);
   const [pop, setPop] = useState<{ x: number; y: number; text: string } | null>(null);
+  const displayText = useSmoothText(text, streaming);
 
   useEffect(() => {
     if (!pop) return;
@@ -160,7 +162,7 @@ export function AgentText({ text }: { text: string }) {
   return (
     <div className="agent-text" ref={boxRef} onMouseUp={onMouseUp} {...press}>
       {sheet}
-      <Prose text={text} />
+      <Prose text={displayText} />
       <div className="copy-row">
         {cite && (
           <button

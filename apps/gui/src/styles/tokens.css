@@ -82,7 +82,10 @@
   --color-canvas: #fbfbfd;          /* 对话主区 */
   --color-sidebar: #f3f4f7;         /* 对话列表、设置导航 */
   --color-raised: #ffffff;          /* 卡片、输入框、浮层 */
-  --color-sunken: #eef0f4;          /* 你的消息、代码、输入控件底 */
+  --color-sunken: #eef0f4;          /* 输入控件底、次级面板底 */
+  --color-code-bg: #f5f6f8;         /* 代码块底：克制浅灰配细边 */
+  --color-user-bubble: #eaf3ff;     /* 用户消息气泡：轻盈苹果蓝，与代码块明确区分 */
+  --color-user-bubble-line: rgba(0, 113, 227, 0.16);
   --color-hover: rgba(23, 26, 31, 0.05);
   --color-selected: rgba(23, 26, 31, 0.08);
   --color-line: #e4e7eb;
@@ -137,6 +140,9 @@
     --color-sidebar: #0e0f12;
     --color-raised: #1c1e24;
     --color-sunken: #23262e;
+    --color-code-bg: #17191f;
+    --color-user-bubble: rgba(59, 130, 246, 0.14);
+    --color-user-bubble-line: rgba(96, 165, 250, 0.24);
     --color-hover: rgba(232, 236, 241, 0.06);
     --color-selected: rgba(232, 236, 241, 0.10);
     --color-line: #272a32;
@@ -178,6 +184,9 @@
   --color-sidebar: #0e0f12;
   --color-raised: #1c1e24;
   --color-sunken: #23262e;
+  --color-code-bg: #17191f;
+  --color-user-bubble: rgba(59, 130, 246, 0.14);
+  --color-user-bubble-line: rgba(96, 165, 250, 0.24);
   --color-hover: rgba(232, 236, 241, 0.06);
   --color-selected: rgba(232, 236, 241, 0.10);
   --color-line: #272a32;

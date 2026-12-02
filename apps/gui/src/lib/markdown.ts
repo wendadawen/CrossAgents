@@ -12,6 +12,7 @@ export type InlineMediaKind = "audio" | "video" | "pdf" | "text" | "file";
 export type Inline =
   | { t: "text"; text: string }
   | { t: "code"; text: string }
+  | { t: "math"; text: string; display: boolean }
   | { t: "strong" | "em" | "del"; children: Inline[] }
   | { t: "link"; href: string; children: Inline[] }
   /** A link to a local file (relative to the reply's scope, or absolute); opens the viewer. */
@@ -28,6 +29,7 @@ export type Block =
   | { t: "p"; text: string }
   | { t: "h"; level: number; text: string }
   | { t: "code"; lang: string; text: string }
+  | { t: "math"; text: string }
   | { t: "list"; ordered: boolean; start: number; items: ListItem[] }
   | { t: "quote"; blocks: Block[] }
   | { t: "hr" }
@@ -46,6 +48,10 @@ const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const MATH_DOLLAR_OPEN = /^[ \t]*\$\$(.*)$/;
+const MATH_BRACKET_OPEN = /^[ \t]*\\\[(.*)$/;
+const MATH_DOLLAR_CLOSE = /^(.*?)\$\$[ \t]*$/;
+const MATH_BRACKET_CLOSE = /^(.*?)\\\][ \t]*$/;
 
 const indentOf = (s: string) => s.replace(/\t/g, "    ").length;
 const cells = (line: string) =>
@@ -81,6 +87,56 @@ export function parseBlocks(text: string): Block[] {
       while (i < lines.length && !closesFence(lines[i], marker)) body.push(lines[i++].replace(strip, ""));
       i++;
       blocks.push({ t: "code", lang: info.split(/\s+/)[0], text: body.join("\n") });
+      continue;
+    }
+    const mathDollar = line.match(MATH_DOLLAR_OPEN);
+    if (mathDollar) {
+      flush();
+      const rest = mathDollar[1];
+      const sameLine = rest.match(MATH_DOLLAR_CLOSE);
+      if (sameLine && rest.trim()) {
+        blocks.push({ t: "math", text: sameLine[1].trim() });
+        i++;
+        continue;
+      }
+      const body: string[] = [];
+      if (rest.trim()) body.push(rest);
+      i++;
+      while (i < lines.length) {
+        const end = lines[i].match(MATH_DOLLAR_CLOSE);
+        if (end) {
+          if (end[1].trim()) body.push(end[1]);
+          i++;
+          break;
+        }
+        body.push(lines[i++]);
+      }
+      blocks.push({ t: "math", text: body.join("\n").trim() });
+      continue;
+    }
+    const mathBracket = line.match(MATH_BRACKET_OPEN);
+    if (mathBracket) {
+      flush();
+      const rest = mathBracket[1];
+      const sameLine = rest.match(MATH_BRACKET_CLOSE);
+      if (sameLine && rest.trim()) {
+        blocks.push({ t: "math", text: sameLine[1].trim() });
+        i++;
+        continue;
+      }
+      const body: string[] = [];
+      if (rest.trim()) body.push(rest);
+      i++;
+      while (i < lines.length) {
+        const end = lines[i].match(MATH_BRACKET_CLOSE);
+        if (end) {
+          if (end[1].trim()) body.push(end[1]);
+          i++;
+          break;
+        }
+        body.push(lines[i++]);
+      }
+      blocks.push({ t: "math", text: body.join("\n").trim() });
       continue;
     }
     if (!line.trim()) {
@@ -169,6 +225,80 @@ function parseList(lines: string[], start: number): [Block, number] {
   return [{ t: "list", ordered, start: ordered ? parseInt(first[2], 10) : 1, items }, i];
 }
 
+/**
+ * Splits Markdown into independent top-level block chunks so streaming replies can memoize
+ * completed paragraphs, code fences, math blocks, tables, and lists without re-parsing them.
+ */
+export function splitStableMarkdown(text: string): string[] {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const chunks: string[] = [];
+  let buf: string[] = [];
+  let fenceMarker: string | null = null;
+  let mathMarker: "$$" | "\\[" | null = null;
+
+  const flush = () => {
+    if (buf.length) chunks.push(buf.join("\n"));
+    buf = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (fenceMarker) {
+      buf.push(line);
+      if (closesFence(line, fenceMarker)) fenceMarker = null;
+      continue;
+    }
+    if (mathMarker) {
+      buf.push(line);
+      if (mathMarker === "$$" ? MATH_DOLLAR_CLOSE.test(line) : MATH_BRACKET_CLOSE.test(line)) {
+        mathMarker = null;
+      }
+      continue;
+    }
+
+    const fence = line.match(FENCE);
+    if (fence) {
+      fenceMarker = fence[2] ?? fence[5];
+      buf.push(line);
+      continue;
+    }
+    const mathDollar = line.match(MATH_DOLLAR_OPEN);
+    if (mathDollar) {
+      if (!(mathDollar[1].trim() && MATH_DOLLAR_CLOSE.test(mathDollar[1]))) mathMarker = "$$";
+      buf.push(line);
+      continue;
+    }
+    const mathBracket = line.match(MATH_BRACKET_OPEN);
+    if (mathBracket) {
+      if (!(mathBracket[1].trim() && MATH_BRACKET_CLOSE.test(mathBracket[1]))) mathMarker = "\\[";
+      buf.push(line);
+      continue;
+    }
+
+    if (!line.trim()) {
+      let nextIdx = i + 1;
+      while (nextIdx < lines.length && !lines[nextIdx].trim()) nextIdx++;
+      if (nextIdx >= lines.length) {
+        buf.push(line);
+        continue;
+      }
+      const next = lines[nextIdx];
+      // Indented lines after a blank line can belong to a preceding list item; keep together.
+      if (indentOf(next.match(/^\s*/)![0]) > 0) {
+        buf.push(line);
+        continue;
+      }
+      flush();
+      i = nextIdx - 1;
+      continue;
+    }
+
+    buf.push(line);
+  }
+  flush();
+  return chunks.length ? chunks : [""];
+}
+
 const CJK = /[　-鿿＀-￯]/;
 
 /**
@@ -185,7 +315,8 @@ export function softBreaks(text: string): string {
   });
 }
 
-const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|\*([^\s*](?:[\s\S]*?[^\s*])?)\*|(?<![\w])_([^\s_](?:[\s\S]*?[^\s_])?)_(?![\w])|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\n/;
+const INLINE =
+  /(`+)([\s\S]*?[^`])\1(?!`)|\\(\$)|\$\$(?!\$)([\s\S]+?)\$\$(?!\$)|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?!\$|\s)((?:\\.|[^$\n])+?)(?<!\s|\\)\$(?!\d|\$)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|\*([^\s*](?:[\s\S]*?[^\s*])?)\*|(?<![\w])_([^\s_](?:[\s\S]*?[^\s_])?)_(?![\w])|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\n/;
 
 /** An embedded media or image reference; web addresses stay links since the page loads no remote media. */
 function imageNode(alt: string, target: string, all: string): Inline {
@@ -209,9 +340,32 @@ export function parseInline(text: string): Inline[] {
       break;
     }
     if (m.index > 0) out.push({ t: "text", text: rest.slice(0, m.index) });
-    const [all, , code, strong, strong2, del, em, em2, imageAlt, imageTarget, label, href] = m;
+    const [
+      all,
+      ,
+      code,
+      escapedDollar,
+      displayMathDollar,
+      displayMathBracket,
+      inlineMathParen,
+      inlineMathDollar,
+      strong,
+      strong2,
+      del,
+      em,
+      em2,
+      imageAlt,
+      imageTarget,
+      label,
+      href,
+    ] = m;
     if (imageTarget !== undefined) out.push(imageNode(imageAlt, imageTarget, all));
     else if (code !== undefined) out.push({ t: "code", text: code.trim() });
+    else if (escapedDollar !== undefined) out.push({ t: "text", text: escapedDollar });
+    else if (displayMathDollar !== undefined) out.push({ t: "math", text: displayMathDollar.trim(), display: true });
+    else if (displayMathBracket !== undefined) out.push({ t: "math", text: displayMathBracket.trim(), display: true });
+    else if (inlineMathParen !== undefined) out.push({ t: "math", text: inlineMathParen.trim(), display: false });
+    else if (inlineMathDollar !== undefined) out.push({ t: "math", text: inlineMathDollar.trim(), display: false });
     else if (strong !== undefined || strong2 !== undefined) out.push({ t: "strong", children: parseInline(strong ?? strong2) });
     else if (del !== undefined) out.push({ t: "del", children: parseInline(del) });
     else if (em !== undefined || em2 !== undefined) out.push({ t: "em", children: parseInline(em ?? em2) });

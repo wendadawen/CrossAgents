@@ -3,7 +3,6 @@ import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { TurnFiles } from "../../attach";
-import { Avatar, useSpeakerName } from "../../components";
 import { answerOf, type AnsweredQuestion } from "../../lib/conversation";
 import { full as time } from "../../lib/time";
 import { workGroups } from "../../lib/workGroups";
@@ -42,7 +41,6 @@ export const TurnRow = memo(function TurnRow({
   onWithdraw: (messageId: string) => Promise<unknown>;
 }) {
   const running = !!turn.started_at && !turn.completed_at;
-  const speaker = useSpeakerName(agent);
   const [shownLive, setShownLive] = useState<string | null>(null);
   const blocks = workGroups(turn.items);
   const answered = answerOf(turn.from);
@@ -66,12 +64,6 @@ export const TurnRow = memo(function TurnRow({
       ) : (
         <PeerMessage turn={turn} agents={agents} tree={tree} />
       )}
-      {turn.items.length > 0 && (
-        <div className={`author ca-chat-by ${styles.chatBy}`} title={time(turn.started_at ?? turn.sent_at)}>
-          <Avatar agent={agent} size={22} />
-          <span className="who">{speaker}</span>
-        </div>
-      )}
       <TurnEnded.Provider value={!!turn.completed_at}>
         <ShownLive.Provider value={{ id: shownLive, set: setShownLive }}>
           {blocks.map((block, i) =>
@@ -83,7 +75,7 @@ export const TurnRow = memo(function TurnRow({
                 live={running && i === blocks.length - 1 ? setShownLive : undefined}
               />
             ) : (
-              <TurnItem key={i} item={block.item} />
+              <TurnItem key={i} item={block.item} streaming={running && i === blocks.length - 1} />
             ),
           )}
           {running && (

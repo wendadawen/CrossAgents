@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { loadAgentImage } from "./agentImage";
 import { openFile } from "./lib/fileViewer";
 import { useResolved } from "./fileResolve";
@@ -16,6 +17,6 @@ const DEFAULT_PROSE_RUNTIME: ProseRuntime = {
   ),
 };
 
-export function Prose(props: ProseProps) {
+export const Prose = memo(function Prose(props: ProseProps) {
   return <BaseProse {...props} runtime={props.runtime ?? DEFAULT_PROSE_RUNTIME} />;
-}
+});

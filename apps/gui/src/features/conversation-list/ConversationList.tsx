@@ -38,6 +38,8 @@ export type ConversationListProps = {
   onMoveToProject: (key: string, group: ConversationGroup) => void;
   /** Opens a new conversation (shown as a thumb-friendly floating pill on narrow screens). */
   onNew?: () => void;
+  /** Opens a new conversation directly scoped to a project folder group. */
+  onNewInGroup?: (group: ConversationGroup) => void;
 };
 
 function Snippet({ text, terms }: { text: string; terms: string[] }) {
@@ -170,6 +172,11 @@ export function ConversationList(p: ConversationListProps) {
                   name={g.name}
                   icon={g.kind === "pinned" ? "pin" : g.kind === "project" ? "folder" : "none"}
                   fold={collapsible ? { open: !closed.has(g.key), onToggle: () => folded.toggle(g.key), onPointerDown: (e) => startHeadDrag(e, g) } : undefined}
+                  action={
+                    g.kind === "project" && p.onNewInGroup
+                      ? { label: `在 ${g.name} 中新建会话`, onClick: () => p.onNewInGroup!(g) }
+                      : undefined
+                  }
                 />
                 {!isFolded && (
                   <div className={styles.rows}>

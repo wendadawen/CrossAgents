@@ -318,6 +318,10 @@ export function ConversationListPage() {
     selectWorkspace("");
     navigate("new");
   };
+  const openNewInProject = (group: ConversationGroup) => {
+    selectWorkspace(group.projectPath || group.projectKey);
+    navigate("new");
+  };
 
   return (
     <div className={styles.page}>
@@ -352,6 +356,7 @@ export function ConversationListPage() {
           onReorderGroup={reorderGroup}
           onMoveToProject={dropOnProject}
           onNew={openNew}
+          onNewInGroup={openNewInProject}
           />
       </div>
       {toast && <ListToast text={toast.text} onUndo={toast.undo} />}

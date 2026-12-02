@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { WorkspaceOption } from "./model";
 
 export function useHomePath(input: {
+  scope: string;
   list: readonly WorkspaceOption[];
   wsKey: (path: string) => string;
   selectWorkspace: (key: string) => void;
@@ -10,6 +11,10 @@ export function useHomePath(input: {
   const [pathEntry, setPathEntry] = useState(false);
   const [dirPickerOpen, setDirPickerOpen] = useState(false);
   const [manualPath, setManualPath] = useState("");
+
+  useEffect(() => {
+    setFolder(undefined);
+  }, [input.scope]);
 
   const applySelectedDir = (dir: string) => {
     const known = input.list.find((w) => w.key === input.wsKey(dir));

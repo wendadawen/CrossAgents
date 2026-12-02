@@ -1,3 +1,31 @@
 .alignLeft { text-align: left; }
 .alignCenter { text-align: center; }
 .alignRight { text-align: right; }
+
+.mathBlock {
+  margin: var(--space-3) 0;
+  padding: var(--space-1) 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  text-align: center;
+}
+
+.mathBlock :global(.katex-display) {
+  margin: 0;
+}
+
+.mathInline {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+}
+
+.mathFallback {
+  margin: var(--space-3) 0;
+}
+
+.mathFallbackInline {
+  font-family: var(--font-mono);
+}

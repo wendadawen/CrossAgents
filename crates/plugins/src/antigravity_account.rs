@@ -448,7 +448,7 @@ fn last_login_in_tail(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
     file.take(LOG_TAIL).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    text.lines().filter_map(login_email_of_line).last()
+    text.lines().filter_map(login_email_of_line).next_back()
 }
 
 /// The address on a `OAuth: authenticated successfully as <email>` or

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseBlocks, parseInline, softBreaks } from "./markdown.ts";
+import { parseBlocks, parseInline, softBreaks, splitStableMarkdown } from "./markdown.ts";
 
 test("a document's hard-wrapped lines join into one paragraph", () => {
   assert.equal(softBreaks("one line"), "one line");
@@ -125,4 +125,68 @@ test("inline: audio, video, pdf and text embeds become media nodes", () => {
   assert.deepEqual(parseInline("![报告](docs/report.pdf)"), [{ t: "media", kind: "pdf", alt: "报告", path: "docs/report.pdf" }]);
   assert.deepEqual(parseInline("![摘要](summary.txt)"), [{ t: "media", kind: "text", alt: "摘要", path: "summary.txt" }]);
   assert.deepEqual(parseInline("![打包](dist/out.zip)"), [{ t: "media", kind: "file", alt: "打包", path: "dist/out.zip" }]);
+});
+
+test("blocks: display math with $$ ... $$ and \\[ ... \\]", () => {
+  const sample = "计算如下：\n$$\n\\frac{128\\ \\text{GiB}}{2\\ \\text{MiB}}=65536\n$$\n单行：$$E = mc^2$$\n以及：\n\\[\n\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}\n\\]";
+  assert.deepEqual(parseBlocks(sample), [
+    { t: "p", text: "计算如下：" },
+    { t: "math", text: "\\frac{128\\ \\text{GiB}}{2\\ \\text{MiB}}=65536" },
+    { t: "p", text: "单行：$$E = mc^2$$\n以及：" },
+    { t: "math", text: "\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}" },
+  ]);
+  assert.deepEqual(parseBlocks("$$E = mc^2$$"), [{ t: "math", text: "E = mc^2" }]);
+  assert.deepEqual(parseBlocks("\\[a^2 + b^2 = c^2\\]"), [{ t: "math", text: "a^2 + b^2 = c^2" }]);
+});
+
+test("inline: $...$ and \\(...\\) math, while preserving currency and code", () => {
+  assert.deepEqual(parseInline("面积 $S = \\pi r^2$ 和 \\(x_1 + x_2\\)"), [
+    { t: "text", text: "面积 " },
+    { t: "math", text: "S = \\pi r^2", display: false },
+    { t: "text", text: " 和 " },
+    { t: "math", text: "x_1 + x_2", display: false },
+  ]);
+  assert.deepEqual(parseInline("行内块公式 $$a/b$$ 结束"), [
+    { t: "text", text: "行内块公式 " },
+    { t: "math", text: "a/b", display: true },
+    { t: "text", text: " 结束" },
+  ]);
+  assert.deepEqual(parseInline("价格 $100，范围 $5 到 $10，环境变量 $HOME"), [
+    { t: "text", text: "价格 $100，范围 $5 到 $10，环境变量 $HOME" },
+  ]);
+  assert.deepEqual(parseInline("转义 \\$x+1\\$ 与代码 `$y+2$`"), [
+    { t: "text", text: "转义 $x+1$ 与代码 " },
+    { t: "code", text: "$y+2$" },
+  ]);
+});
+
+test("splitStableMarkdown preserves block AST across fences, math, tables, and lists", () => {
+  const md = [
+    "# 标题",
+    "",
+    "第一段说明。",
+    "",
+    "```ts",
+    "const a = 1;",
+    "",
+    "const b = 2;",
+    "```",
+    "",
+    "$$",
+    "\\frac{128\\ \\text{GiB}}{2\\ \\text{MiB}}=65536",
+    "$$",
+    "",
+    "- 列表项 1",
+    "",
+    "  - 子项",
+    "",
+    "正在输出的新段落",
+  ].join("\n");
+  const chunks = splitStableMarkdown(md);
+  assert.ok(chunks.length >= 4, `expected multiple chunks, got ${chunks.length}`);
+  const merged = chunks.flatMap((c) => parseBlocks(c));
+  assert.deepEqual(merged, parseBlocks(md));
+  // Streaming more text into the last paragraph keeps all earlier chunks identical.
+  const grown = splitStableMarkdown(md + "，继续补充更多字");
+  assert.deepEqual(grown.slice(0, -1), chunks.slice(0, -1));
 });

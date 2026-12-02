@@ -34,3 +34,14 @@ export function subscribeInputMode(fn: () => void): () => void {
 export function useInputMode(): InputMode {
   return useSyncExternalStore(subscribeInputMode, getInputMode, () => "pointer");
 }
+
+/** Whether the OS requests reduced motion (`prefers-reduced-motion: reduce`). */
+export function prefersReducedMotion(matchMedia?: Matcher): boolean {
+  const query = matchMedia ?? (typeof window !== "undefined" ? window.matchMedia?.bind(window) : undefined);
+  if (!query) return false;
+  try {
+    return Boolean(query("(prefers-reduced-motion: reduce)")?.matches);
+  } catch {
+    return false;
+  }
+}

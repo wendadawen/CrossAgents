@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
@@ -146,7 +146,7 @@ export function LiveLine({
   lastOutputAt?: string;
   items: TranscriptItem[];
 }) {
-  const { cwd, follow, info, shown } = useLiveLineContexts();
+  const { cwd, info, shown } = useLiveLineContexts();
   const [now, setNow] = useState(Date.now());
   const pulse = usePulse(agentId);
   const seenAt = quietBaseline({ lastOutputAt, since, pulseAt: pulse?.at });
@@ -154,12 +154,6 @@ export function LiveLine({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  useLayoutEffect(() => {
-    const el = follow?.el.current;
-    if (el && follow?.stick.current && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) {
-      el.scrollTop = el.scrollHeight;
-    }
-  });
   const last = items[items.length - 1];
   const onScreen = last?.type === "tool_call" && shown.id === last.tool_call_id;
   const current = onScreen ? undefined : liveNow(items, cwd);

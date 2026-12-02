@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { codeFileTarget, docLinkPath } from "../lib/filelinks";
-import { parseBlocks, parseInline, softBreaks, type Block, type Inline, type InlineMediaKind } from "../lib/markdown";
+import { parseBlocks, parseInline, softBreaks, splitStableMarkdown, type Block, type Inline, type InlineMediaKind } from "../lib/markdown";
 import { MermaidBlock } from "../mermaid";
+import { MathFormula } from "./MathFormula";
 import styles from "./Prose.module.css";
 
 /** Structural mirror of the hub's file scope, keeping `ui/` decoupled from the data layer. */
@@ -47,16 +48,28 @@ export const DocLinksProvider = DocLinksContext.Provider;
 /** The agent whose conversation is on screen: local images are asked of the hub on its behalf. */
 export const AgentImageContext = createContext<string | undefined>(undefined);
 
+const ProseChunk = memo(function ProseChunk({ source, doc }: { source: string; doc: boolean }) {
+  const blocks = useMemo(() => parseBlocks(source), [source]);
+  return <>{renderBlocks(blocks, doc)}</>;
+});
+
 /**
  * Agent prose: fenced code blocks become `<pre>`, inline backticks `<code>`, blank lines
- * split paragraphs. Deliberately small; no HTML is ever interpreted. `doc`: a Markdown file
- * rather than a reply, so it keeps its heading levels and its lines wrap freely.
+ * split paragraphs, and LaTeX math renders via KaTeX. Deliberately small; no HTML is ever
+ * interpreted. `doc`: a Markdown file rather than a reply, so it keeps its heading levels and
+ * its lines wrap freely.
  */
-export function Prose({ text, doc = false, headingIds, runtime }: ProseProps) {
-  const headings = { n: 0 };
-  const body = <div className={doc ? "prose prose-doc" : "prose"}>{renderBlocks(parseBlocks(text), doc, headingIds, headings)}</div>;
+export const Prose = memo(function Prose({ text, doc = false, headingIds, runtime }: ProseProps) {
+  const docBlocks = useMemo(() => (headingIds ? parseBlocks(text) : null), [text, headingIds]);
+  const chunks = useMemo(() => (headingIds ? null : splitStableMarkdown(text)), [text, headingIds]);
+
+  const content = docBlocks
+    ? renderBlocks(docBlocks, doc, headingIds, { n: 0 })
+    : chunks!.map((chunk, i) => <ProseChunk key={i} source={chunk} doc={doc} />);
+
+  const body = <div className={doc ? "prose prose-doc" : "prose"}>{content}</div>;
   return runtime ? <ProseRuntimeContext.Provider value={runtime}>{body}</ProseRuntimeContext.Provider> : body;
-}
+});
 
 /** A thumbnail that opens full size. */
 export function ImageThumb({ src, alt, title }: { src: string; alt: string; title?: string }) {
@@ -195,6 +208,8 @@ function renderBlocks(blocks: Block[], doc = false, headingIds?: string[], headi
       }
       case "code":
         return b.lang.toLowerCase() === "mermaid" ? <MermaidBlock key={i} text={b.text} /> : <pre key={i}>{b.text}</pre>;
+      case "math":
+        return <MathFormula key={i} text={b.text} display />;
       case "list": {
         const items = b.items.map((item, j) => (
           <li key={j}>
@@ -252,6 +267,8 @@ function renderInline(spans: Inline[]): ReactNode[] {
         return s.text;
       case "code":
         return <InlineCode key={i} text={s.text} />;
+      case "math":
+        return <MathFormula key={i} text={s.text} display={s.display} />;
       case "file":
         return (
           <FileLink key={i} path={s.path} line={s.line}>

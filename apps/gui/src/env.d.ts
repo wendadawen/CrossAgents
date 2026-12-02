@@ -18,3 +18,6 @@ declare module "*.module.css" {
   const classes: Record<string, string>;
   export default classes;
 }
+
+/** Side-effect CSS imports (e.g. lazy-loaded KaTeX stylesheet). */
+declare module "*.css";

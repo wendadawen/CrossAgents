@@ -920,6 +920,24 @@ async function runTest3RealChromeDom(hub, initialInfo, agent) {
           return [...document.querySelectorAll('.ca-only-narrow')].some((el) => getComputedStyle(el).display !== 'none');
         })()`);
         assert.equal(leakedNarrowBack, false, `[wide ${hash}] Mobile-only back arrow (.ca-only-narrow) must stay hidden on wide desktop`);
+        const redundantAuthor = await page.evaluate(`document.querySelectorAll('.ca-chat-by').length`);
+        assert.equal(redundantAuthor, 0, `[wide ${hash}] Redundant per-reply avatar/name header (.ca-chat-by) must not appear`);
+
+        // Verify Cursor-style folder '+' quick new-chat button opens #/new scoped to agent-ws.
+        const folderNewBtn = await page.evaluate(`(() => {
+          const btn = document.querySelector('button[aria-label="在 agent-ws 中新建会话"]');
+          if (!btn) return false;
+          btn.click();
+          return true;
+        })()`);
+        assert.equal(folderNewBtn, true, "Expected Cursor-style '+' button on agent-ws project folder");
+        await waitUntil(
+          page,
+          'location.hash === "#/new" && !!document.querySelector(".home-composer") && document.body.innerText.includes("agent-ws")',
+          "Clicking folder '+' opened #/new pre-selected to agent-ws",
+          10_000,
+          consoleErrors,
+        );
       }
       if (hash === "#/settings/preferences") {
         const fontCheck = await page.evaluate(`(() => {

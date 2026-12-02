@@ -9,7 +9,7 @@ use crate::error::CoreError;
 use crate::event::{Event, EventKind, EventSink};
 use crate::store::Store;
 
-const CHANNEL_CAPACITY: usize = 1024;
+const CHANNEL_CAPACITY: usize = 4096;
 
 /// How many live event streams are open. The hub's own sinks are not streams, so this is the
 /// GUI (and a `crossagents events` tail): the browser tools answer at once that a window is

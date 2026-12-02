@@ -52,8 +52,27 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
   const pending = useRef<HubEvent[]>([]);
   const reconcileTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const gapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flushRaf = useRef<number | null>(null);
   const status = useConnectionStatus();
   const prevStatus = useRef(status);
+
+  const cancelScheduledFlush = () => {
+    if (flushRaf.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(flushRaf.current);
+      flushRaf.current = null;
+    }
+  };
+  const scheduleOutputFlush = () => {
+    if (typeof requestAnimationFrame !== "function") {
+      setTranscript(current.current);
+      return;
+    }
+    if (flushRaf.current !== null) return;
+    flushRaf.current = requestAnimationFrame(() => {
+      flushRaf.current = null;
+      if (current.current) setTranscript(current.current);
+    });
+  };
 
   const earlier = useRef<Promise<TimelineEntry[]> | undefined>(undefined);
 
@@ -85,6 +104,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
           pending.current = pending.current.filter((e) => e.seq > reconciled.last_seq);
         }
         applied.current = mine;
+        cancelScheduledFlush();
         current.current = reconciled;
         errorRef.current = undefined;
         setTranscript(reconciled);
@@ -115,6 +135,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     earlier.current = undefined;
     clearTimeout(reconcileTimer.current);
     clearTimeout(gapTimer.current);
+    cancelScheduledFlush();
     setTranscript(undefined);
     setError(undefined);
     reload();
@@ -150,12 +171,18 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
       }
       if (next !== t) {
         current.current = next;
-        setTranscript(next);
+        if (event.type === "agent.output" || event.type === "agent.tool_output") {
+          scheduleOutputFlush();
+        } else {
+          cancelScheduledFlush();
+          setTranscript(next);
+        }
       }
     });
     const offReset = onHubReset(() => {
       clearTimeout(reconcileTimer.current);
       clearTimeout(gapTimer.current);
+      cancelScheduledFlush();
       pending.current = [];
       current.current = undefined;
       errorRef.current = undefined;
@@ -176,6 +203,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     return () => {
       clearTimeout(reconcileTimer.current);
       clearTimeout(gapTimer.current);
+      cancelScheduledFlush();
       offEvent();
       offReset();
       offDelivered();

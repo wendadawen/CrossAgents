@@ -7,12 +7,12 @@ import { AgentText } from "../../views/SessionMessage";
 import { SteerItem } from "../../views/SessionSteer";
 import { ActionCard } from "./ActionCard";
 
-export function TurnItem({ item }: { item: TranscriptItem }) {
+export function TurnItem({ item, streaming = false }: { item: TranscriptItem; streaming?: boolean }) {
   const action = actionOf(item);
   if (action && item.type === "tool_call") return <ActionCard action={action} call={item} />;
   switch (item.type) {
     case "output":
-      return <AgentText text={item.text} />;
+      return <AgentText text={item.text} streaming={streaming} />;
     case "error":
       if (isModerationError(item.message)) {
         return (

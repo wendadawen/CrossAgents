@@ -1,4 +1,4 @@
-import { createContext, useContext, type RefObject } from "react";
+import { createContext, useContext } from "react";
 import type { LiveTurn } from "../../liveTurn";
 import type { ToolDetailHook } from "./types";
 
@@ -32,7 +32,6 @@ export const ToolDetailContext = createContext<ToolDetailHook>(noopToolDetail);
 export const useLazyToolDetail = () => useContext(ToolDetailContext);
 
 export const LiveInfo = createContext<LiveTurn | undefined>(undefined);
-export const Follow = createContext<{ el: RefObject<HTMLDivElement | null>; stick: RefObject<boolean> } | null>(null);
 export const CwdContext = createContext<string | undefined>(undefined);
 export const ShownLive = createContext<{ id: string | null; set: (id: string | null) => void }>({
   id: null,
@@ -42,7 +41,6 @@ export const ShownLive = createContext<{ id: string | null; set: (id: string | n
 export function useLiveLineContexts() {
   return {
     cwd: useContext(CwdContext),
-    follow: useContext(Follow),
     info: useContext(LiveInfo),
     shown: useContext(ShownLive),
   };
