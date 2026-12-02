@@ -62,7 +62,7 @@ impl TestHub {
         ))
     }
 
-    async fn create_agent(&self, name: &str, cwd: &Path) {
+    async fn create_agent(&self, name: &str, cwd: &Path) -> crossagents_api_types::Agent {
         let created = self
             .post("/v1/agents")
             .json(&json!({
@@ -78,6 +78,7 @@ impl TestHub {
             "{}",
             created.text().await.unwrap()
         );
+        created.json().await.unwrap()
     }
 }
 
@@ -605,8 +606,7 @@ async fn a_runs_repository_is_a_project() {
     })
     .await;
     let (repo, root) = repository();
-    let planner: crossagents_api_types::Agent =
-        t.create_agent("planner", repo.path()).await.json().await.unwrap();
+    let planner = t.create_agent("planner", repo.path()).await;
 
     let created = t
         .post("/v1/runs")

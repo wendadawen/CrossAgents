@@ -126,7 +126,8 @@ async fn starting_a_proposed_work_runs_it_on_its_own_branch() {
 async fn declining_starts_nothing() {
     let repo = git_repo();
     let t = TestHub::start().await;
-    t.add_agent_in("lyra", Some("opus"), "worker", repo.path())
+    let lyra = t
+        .add_agent_in("lyra", Some("opus"), "worker", repo.path())
         .await;
 
     let item = propose(&t, lyra.id).await;
