@@ -175,9 +175,13 @@ export function measure(src = DEFAULT_SRC) {
     0,
   );
 
+  const styleFiles = [...legacyCss, ...css.filter((f) => f.area === "styles")];
   const owners = new Map();
-  for (const f of legacyCss) for (const sel of selectorsOf(stripCssComments(f.text))) owners.set(sel, (owners.get(sel) || 0) + 1);
+  for (const f of styleFiles) for (const sel of selectorsOf(stripCssComments(f.text))) owners.set(sel, (owners.get(sel) || 0) + 1);
   const duplicateSelectors = [...owners.values()].filter((n) => n >= 2).length;
+  const globalStylesSelectors = styleFiles.reduce((n, f) => n + selectorsOf(stripCssComments(f.text)).size, 0);
+  const moduleGlobalSelectors = css.filter(isModule).reduce((n, f) => n + count(stripCssComments(f.text), /:global\(/g), 0);
+  const globalCssSelectors = globalStylesSelectors + moduleGlobalSelectors;
 
   const total = {
     legacyCssLines: legacy.legacyCssLines,
@@ -210,7 +214,7 @@ export function measure(src = DEFAULT_SRC) {
       inlineStyles: c.inlineStyles,
     };
   }
-  return { total, newDirs };
+  return { total, newDirs, globalCssSelectors };
 }
 
 /** Problems with the 720 / 1180 breakpoint rules. Missing tokens.css / frame.css are skipped. */
@@ -276,6 +280,7 @@ function main() {
     return;
   }
   for (const [key, label] of Object.entries(LABELS)) console.log(`${label.padEnd(30)} ${result.total[key]}`);
+  console.log(`${"全局 CSS 选择器（报告）".padEnd(30)} ${result.globalCssSelectors}`);
   console.log("\n新目录（必须全是 0）");
   for (const [dir, c] of Object.entries(result.newDirs)) {
     const nonzero = Object.entries(c).filter(([, v]) => v);

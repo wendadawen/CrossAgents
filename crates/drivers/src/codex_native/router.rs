@@ -48,10 +48,7 @@ impl Router {
     /// Adds the thread's session and hands it what arrived for it before.
     pub(super) fn insert(&self, thread_id: &str, sink: Arc<ThreadSink>) {
         self.lock().insert(thread_id.to_owned(), sink.clone());
-        let waiting = self
-            .orphans
-            .lock()
-            .expect("orphans lock")
+        let waiting = crate::lock_unpoisoned(&self.orphans)
             .remove(thread_id)
             .unwrap_or_default();
         for (method, params) in waiting {
@@ -65,7 +62,7 @@ impl Router {
         if !self.adopted {
             return false;
         }
-        let mut orphans = self.orphans.lock().expect("orphans lock");
+        let mut orphans = crate::lock_unpoisoned(&self.orphans);
         let kept = orphans.entry(thread_id.to_owned()).or_default();
         if kept.len() < ORPHANS_KEPT {
             kept.push((method.to_owned(), params.clone()));
@@ -107,7 +104,7 @@ impl Router {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<ThreadSink>>> {
-        self.threads.lock().expect("router lock")
+        crate::lock_unpoisoned(&self.threads)
     }
 }
 
@@ -206,14 +203,11 @@ impl ThreadSink {
             // baseline is zero.
             let total = wire::token_counts(usage.get("total").unwrap_or(&Value::Null));
             let last = wire::token_counts(usage.get("last").unwrap_or(&Value::Null));
-            let base = self
-                .usage_base
-                .lock()
-                .expect("usage base lock")
+            let base = crate::lock_unpoisoned(&self.usage_base)
                 .get_or_insert_with(|| since(&total, &last))
                 .clone();
             *tokens = since(&total, &base);
-            let mut requests = self.requests.lock().expect("requests lock");
+            let mut requests = crate::lock_unpoisoned(&self.requests);
             if let Some(count) = requests.as_mut() {
                 *count += 1;
             }
@@ -227,7 +221,7 @@ impl ThreadSink {
     }
 
     pub(super) fn turn(&self) -> std::sync::MutexGuard<'_, TurnState> {
-        self.turn.lock().expect("turn lock")
+        crate::lock_unpoisoned(&self.turn)
     }
 
     /// Forgets a steer whose write failed. Codex refusing it means it is not in; no answer

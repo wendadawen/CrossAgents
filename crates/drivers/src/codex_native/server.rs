@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crossagents_core::{CoreError, EgressPolicy, RELAY_BASE_URL_ENV, RELAY_KEY_ENV, SessionEventKind};
+use crossagents_core::{CoreError, RELAY_BASE_URL_ENV, RELAY_KEY_ENV, SessionEventKind};
 use serde_json::Value;
 
 use super::router::{Router, ServerHandler};
@@ -11,7 +11,7 @@ use super::wire::{self, method};
 use super::{INIT_TIMEOUT, ProcessKey, REQUEST_TIMEOUT};
 use crate::jsonrpc::RpcPeer;
 use crate::launch::{self, LaunchSpec, Launched, ProcessHandle};
-use crate::process::{check_proxy, system_proxy_env_for};
+use crate::process::{check_proxy, resolve_egress, system_proxy_env_for};
 
 /// One running `codex app-server`.
 pub(super) struct AppServer {
@@ -122,13 +122,7 @@ impl AppServer {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| CoreError::Agent("empty codex launch command".into()))?;
-        let egress = EgressPolicy::from_env(&key.env).unwrap_or_else(|| {
-            if crate::process::effective_proxy_url(&key.env).is_some() {
-                EgressPolicy::default_for_provider("codex")
-            } else {
-                EgressPolicy::AllowDirect
-            }
-        });
+        let egress = resolve_egress(&key.env, None, "codex");
         let reach_host = codex_api_host(&key.env);
         let extra = check_proxy(&key.env, Some(&reach_host), egress).await?;
         let mut launch_env = system_proxy_env_for(&key.env);

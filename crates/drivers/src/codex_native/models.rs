@@ -1,30 +1,5 @@
 use std::path::Path;
 
-/// The models Codex offers in its picker, from the `models_cache.json` it keeps in `home`,
-/// in its priority order.
-pub fn cached_models(home: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(home.join("models_cache.json")) else {
-        return Vec::new();
-    };
-    let Ok(cache) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Vec::new();
-    };
-    let mut models: Vec<(i64, String)> = cache["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|m| m["visibility"].as_str() == Some("list"))
-        .filter_map(|m| {
-            Some((
-                m["priority"].as_i64().unwrap_or(i64::MAX),
-                m["slug"].as_str()?.to_owned(),
-            ))
-        })
-        .collect();
-    models.sort();
-    models.into_iter().map(|(_, slug)| slug).collect()
-}
-
 /// Reasoning effort levels from one `models_cache.json` entry's `supported_reasoning_levels`.
 /// `None` when the cache entry omits the field (older caches), so the plugin's default applies.
 pub fn parse_model_efforts(entry: &serde_json::Value) -> Option<Vec<String>> {

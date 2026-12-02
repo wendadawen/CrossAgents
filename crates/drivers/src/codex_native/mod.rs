@@ -12,7 +12,7 @@ mod server;
 mod session;
 pub mod wire;
 
-pub use models::{cached_model_efforts, cached_models, parse_model_efforts, parse_model_speeds};
+pub use models::{cached_model_efforts, parse_model_efforts, parse_model_speeds};
 pub use server::relay_overrides;
 pub use session::CodexSession;
 
@@ -180,7 +180,8 @@ impl CodexNativeDriver {
 
     /// Who may take the process over: this Profile, for the same command and environment.
     fn owner_of(&self, key: &ProcessKey) -> String {
-        let text = serde_json::to_string(&(&key.command, &key.env)).expect("key serializes");
+        let text = serde_json::to_string(&(&key.command, &key.env))
+            .unwrap_or_else(|_| format!("{:?}:{:?}", key.command, key.env));
         format!("codex-native:{}:{:016x}", self.name, fnv1a(text.as_bytes()))
     }
 
@@ -341,7 +342,7 @@ impl Driver for CodexNativeDriver {
             .unwrap_or(session_id)
             .to_owned();
         let session = CodexSession::attach(server, thread_id, &spec, settings, &response);
-        *session.sink.requests.lock().expect("requests lock") = None;
+        *crate::lock_unpoisoned(&session.sink.requests) = None;
         Ok(Box::new(session))
     }
 

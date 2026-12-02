@@ -56,12 +56,25 @@ export function SessionDock({
   hasSide: boolean;
   narrow: boolean;
   onPlanDone: () => void;
-  onUnarchive: () => void;
+  onUnarchive: () => Promise<unknown> | void;
   onFocusComposer: () => void;
 }) {
   const touch = usePlatform().input === "touch";
   const questions = useQuestions();
   const questionArea = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+  const [unarchiving, setUnarchiving] = useState(false);
+  const [unarchiveError, setUnarchiveError] = useState<string>();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    setUnarchiving(false);
+    setUnarchiveError(undefined);
+  }, [agent.id, agent.archived_at]);
   const questionLookup = lookupQuestion({
     id: questionId,
     items: questions.data?.items,
@@ -129,11 +142,34 @@ export function SessionDock({
         <SessionModeration agent={agent} turn={poisoned} onCarryOn={onFocusComposer} />
       )}
       {agent.archived_at ? (
-        <div className="archived-bar">
-          <Icon name="archive" size={14} />
-          <span>这个对话已归档，它的团队也一起停下了。恢复后可以继续。</span>
-          <button onClick={onUnarchive}>恢复对话</button>
-        </div>
+        <>
+          <div className="archived-bar">
+            <Icon name="archive" size={14} />
+            <span>这个对话已归档，它的团队也一起停下了。恢复后可以继续。</span>
+            <button
+              disabled={unarchiving}
+              onClick={async () => {
+                if (unarchiving) return;
+                setUnarchiving(true);
+                setUnarchiveError(undefined);
+                try {
+                  await onUnarchive();
+                } catch (err) {
+                  if (mountedRef.current) setUnarchiveError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  if (mountedRef.current) setUnarchiving(false);
+                }
+              }}
+            >
+              {unarchiving ? "恢复中…" : "恢复对话"}
+            </button>
+          </div>
+          {unarchiveError && (
+            <div className="error-bar" role="alert">
+              <span>{unarchiveError}</span>
+            </div>
+          )}
+        </>
       ) : (
         <Composer
           agent={agent}

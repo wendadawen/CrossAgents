@@ -134,16 +134,17 @@ impl Runtime {
             if !agent.config.is_object() {
                 agent.config = serde_json::json!({});
             }
-            let config = agent.config.as_object_mut().expect("config is an object");
-            for (key, value) in [("effort", &effort), ("speed", &speed)] {
-                match value {
-                    Some(v) if v.is_empty() => {
-                        config.remove(key);
+            if let Some(config) = agent.config.as_object_mut() {
+                for (key, value) in [("effort", &effort), ("speed", &speed)] {
+                    match value {
+                        Some(v) if v.is_empty() => {
+                            config.remove(key);
+                        }
+                        Some(v) => {
+                            config.insert(key.into(), v.clone().into());
+                        }
+                        None => {}
                     }
-                    Some(v) => {
-                        config.insert(key.into(), v.clone().into());
-                    }
-                    None => {}
                 }
             }
             self.store()

@@ -57,9 +57,11 @@ export function checkAxis5(root, ratchet) {
  * Axis 6d: Detects banned legacy subordinate-node/hub copy (`中心`, `远端执行节点`) in
  * comment-stripped production TS/TSX or Rust source.
  */
-export function checkLegacyTerminology(src, file = "<input>", { isRust = false } = {}) {
+export function checkLegacyTerminology(src, file = "<input>", { isRust = false, isKt = false, isMarkdown = false } = {}) {
   const prod = isRust ? rustProdCode(src) : src;
-  const clean = stripComments(prod, { backticks: !isRust, rust: isRust });
+  const clean = isMarkdown
+    ? prod.replace(/<!--[\s\S]*?-->/g, "")
+    : stripComments(prod, { backticks: !isRust && !isKt, rust: isRust });
   const violations = [];
   const bannedRe = /中心|远端执行节点/g;
   let m;
@@ -70,8 +72,13 @@ export function checkLegacyTerminology(src, file = "<input>", { isRust = false }
   return violations;
 }
 
-export function checkAxis6(root, guiGraph) {
+export function checkAxis6(root, guiGraph, ratchet) {
   const failures = [];
+  const cfg =
+    ratchet ??
+    (existsSync(resolve(root, "scripts/arch-ratchet.json"))
+      ? JSON.parse(readFileSync(resolve(root, "scripts/arch-ratchet.json"), "utf8"))
+      : {});
 
   // 6a. Forbidden legacy mobile CSS files
   for (const legacy of ["apps/gui/src/phone.css", "apps/gui/src/mobile.css"]) {
@@ -129,6 +136,23 @@ export function checkAxis6(root, guiGraph) {
     const hits = checkLegacyTerminology(src, f, { isRust: true });
     legacyTermHits += hits.length;
     failures.push(...hits);
+  }
+
+  if (cfg.axis6?.scanKtAndDocs === true) {
+    for (const f of walkFiles(root, "apps/android/android-src", (p) => p.endsWith(".kt"))) {
+      const src = readFileSync(resolve(root, f), "utf8");
+      if (!/中心|远端执行节点/.test(src)) continue;
+      const hits = checkLegacyTerminology(src, f, { isKt: true });
+      legacyTermHits += hits.length;
+      failures.push(...hits);
+    }
+    for (const f of walkFiles(root, "docs", (p) => p.endsWith(".md"))) {
+      const src = readFileSync(resolve(root, f), "utf8");
+      if (!/中心|远端执行节点/.test(src)) continue;
+      const hits = checkLegacyTerminology(src, f, { isMarkdown: true });
+      legacyTermHits += hits.length;
+      failures.push(...hits);
+    }
   }
 
   return {

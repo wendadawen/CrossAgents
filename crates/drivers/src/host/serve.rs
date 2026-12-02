@@ -35,10 +35,8 @@ const INPUT_WIRE_LIMIT: usize = 2 * INPUT_BUDGET + 1024;
 fn write_record(dir: &Path, record: &HostRecord) -> std::io::Result<()> {
     let path = record_path(dir, &record.id);
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(
-        &tmp,
-        serde_json::to_vec_pretty(record).expect("record serializes"),
-    )?;
+    let bytes = serde_json::to_vec_pretty(record).map_err(std::io::Error::other)?;
+    std::fs::write(&tmp, bytes)?;
     std::fs::rename(tmp, path)
 }
 
@@ -313,9 +311,12 @@ fn spawn_child(spec: &HostSpec) -> std::io::Result<ChildStdio> {
     #[cfg(unix)]
     command.process_group(0);
     let mut child = command.spawn()?;
-    let stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
-    let stderr = child.stderr.take().expect("piped stderr");
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.start_kill();
+        return Err(std::io::Error::other("child stdio was not piped"));
+    };
     Ok((
         Box::new(stdin),
         Box::new(stdout),

@@ -13,7 +13,7 @@ use crossagents_link_wasm::protocol::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{State, ipc::Channel};
+use tauri::{State, Webview, WebviewUrl, WebviewWindowBuilder, ipc::Channel, webview::NewWindowResponse};
 use tokio::io::BufReader;
 
 use crate::dial::{NativeSession, REQUEST_TIMEOUT, dial_hub, is_direct, json_err, parse_addrs};
@@ -70,8 +70,38 @@ enum NativeSseFrame {
     },
 }
 
+fn ensure_main_webview(webview: &Webview) -> Result<(), String> {
+    if webview.label() == "main" {
+        Ok(())
+    } else {
+        Err("This browser page cannot access CrossAgents".into())
+    }
+}
+
+fn is_allowed_navigation(url: &tauri::Url) -> bool {
+    #[cfg(debug_assertions)]
+    if url.scheme() == "http"
+        && url.host_str() == Some("localhost")
+        && url.port() == Some(1420)
+        && url.username().is_empty()
+        && url.password().is_none()
+    {
+        return true;
+    }
+    url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(
+            (url.scheme(), url.host_str()),
+            ("http" | "https", Some("tauri.localhost")) | ("tauri", Some("localhost"))
+        )
+}
+
 #[tauri::command]
-fn link_decode_invite(code: String) -> Value {
+fn link_decode_invite(webview: Webview, code: String) -> Value {
+    if ensure_main_webview(&webview).is_err() {
+        return json!({ "ok": false, "error": "This browser page cannot access CrossAgents" });
+    }
     match decode_invite(&code) {
         Ok(inv) => json!({
             "ok": true,
@@ -88,10 +118,12 @@ fn link_decode_invite(code: String) -> Value {
 
 #[tauri::command]
 async fn link_redeem_invite(
+    webview: Webview,
     code: String,
     device_name: String,
     os: String,
 ) -> Result<Value, String> {
+    ensure_main_webview(&webview)?;
     let invite = match decode_invite(&code) {
         Ok(inv) => inv,
         Err(error) => return Ok(json!({ "ok": false, "error": error, "code": "bad_config" })),
@@ -167,10 +199,12 @@ async fn link_redeem_invite(
 
 #[tauri::command]
 async fn link_connect(
+    webview: Webview,
     state: State<'_, LinkPool>,
     config: NativeConnectConfig,
     events: Channel<NativeLinkEvent>,
 ) -> Result<ConnectReply, String> {
+    ensure_main_webview(&webview)?;
     let (endpoint_id, preferred_relay, custom_relay) =
         parse_target(&config.endpoint, config.relay.as_deref(), config.custom_relay)
             .map_err(|e| json_err("bad_config", &e))?;
@@ -269,12 +303,14 @@ async fn link_connect(
 
 #[tauri::command]
 async fn link_request(
+    webview: Webview,
     state: State<'_, LinkPool>,
     session_id: Option<u64>,
     method: String,
     path: String,
     body: Option<String>,
 ) -> Result<HttpReply, String> {
+    ensure_main_webview(&webview)?;
     let session = state.resolve_session(session_id).await?;
     let req_bytes = build_http1_request(
         &method,
@@ -283,7 +319,8 @@ async fn link_request(
         session.client_os(),
         body.as_deref(),
         None,
-    );
+    )
+    .map_err(|e| json_err("bad_config", &e))?;
     let exec = async {
         let (mut send, mut recv) = session.open_pipelined_tunnel(&req_bytes).await?;
         let response = read_http1_response(&mut recv)
@@ -318,11 +355,13 @@ async fn link_request(
 
 #[tauri::command]
 async fn link_subscribe_events(
+    webview: Webview,
     state: State<'_, LinkPool>,
     session_id: Option<u64>,
     since: Option<u64>,
     frames: Channel<NativeSseFrame>,
 ) -> Result<u64, String> {
+    ensure_main_webview(&webview)?;
     let session = state.resolve_session(session_id).await?;
     let path = match since {
         Some(seq) if seq > 0 => format!("/v1/events?since={seq}"),
@@ -335,7 +374,8 @@ async fn link_subscribe_events(
         session.client_os(),
         None,
         Some("text/event-stream"),
-    );
+    )
+    .map_err(|e| json_err("bad_config", &e))?;
     let (send, recv) = match tokio::time::timeout(
         REQUEST_TIMEOUT,
         session.open_pipelined_tunnel(&req_bytes),
@@ -382,15 +422,20 @@ async fn link_subscribe_events(
 }
 
 #[tauri::command]
-fn link_unsubscribe_events(state: State<'_, LinkPool>, id: u64) {
+fn link_unsubscribe_events(webview: Webview, state: State<'_, LinkPool>, id: u64) {
+    if ensure_main_webview(&webview).is_err() {
+        return;
+    }
     state.unsubscribe_sse(id);
 }
 
 #[tauri::command]
 async fn link_is_closed(
+    webview: Webview,
     state: State<'_, LinkPool>,
     session_id: Option<u64>,
 ) -> Result<bool, String> {
+    ensure_main_webview(&webview)?;
     match state.resolve_session(session_id).await {
         Ok(session) => Ok(session.is_closed()),
         Err(_) => Ok(true),
@@ -399,9 +444,11 @@ async fn link_is_closed(
 
 #[tauri::command]
 async fn link_disconnect(
+    webview: Webview,
     state: State<'_, LinkPool>,
     session_id: Option<u64>,
 ) -> Result<(), String> {
+    ensure_main_webview(&webview)?;
     match session_id {
         Some(id) => {
             if let Some(session) = state.remove_session(id).await {
@@ -417,18 +464,67 @@ async fn link_disconnect(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        link_decode_invite,
+        link_redeem_invite,
+        link_connect,
+        link_request,
+        link_subscribe_events,
+        link_unsubscribe_events,
+        link_is_closed,
+        link_disconnect,
+    ];
+    let builder = tauri::Builder::default()
         .manage(LinkPool::<NativeSession>::default())
-        .invoke_handler(tauri::generate_handler![
-            link_decode_invite,
-            link_redeem_invite,
-            link_connect,
-            link_request,
-            link_subscribe_events,
-            link_unsubscribe_events,
-            link_is_closed,
-            link_disconnect,
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running CrossAgents Android");
+        .invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+            if invoke.message.webview_ref().label() == "main" {
+                commands(invoke)
+            } else {
+                invoke
+                    .resolver
+                    .reject("This browser page cannot access CrossAgents");
+                true
+            }
+        })
+        .setup(|app| {
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("CrossAgents")
+                .inner_size(412.0, 915.0)
+                .on_navigation(is_allowed_navigation)
+                .on_new_window(|_url, _| NewWindowResponse::Deny)
+                .build()?;
+            Ok(())
+        });
+    if let Err(err) = builder.run(tauri::generate_context!()) {
+        eprintln!("error while running CrossAgents Android: {err}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_navigation;
+
+    #[test]
+    fn navigation_allows_only_tauri_local_origins() {
+        for allowed in [
+            "http://tauri.localhost/",
+            "https://tauri.localhost/index.html",
+            "tauri://localhost/index.html",
+        ] {
+            let url = tauri::Url::parse(allowed).unwrap();
+            assert!(is_allowed_navigation(&url), "expected allowed: {allowed}");
+        }
+        for blocked in [
+            "https://evil.example/",
+            "http://tauri.localhost:8080/",
+            "http://user@tauri.localhost/",
+            "http://user:pass@tauri.localhost/",
+            "javascript:alert(1)",
+            "data:text/html,<h1>hi</h1>",
+        ] {
+            let url = tauri::Url::parse(blocked).unwrap();
+            assert!(!is_allowed_navigation(&url), "expected blocked: {blocked}");
+        }
+    }
 }

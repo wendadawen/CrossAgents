@@ -306,7 +306,7 @@ pub async fn connection_reconnect_host(
     let host = remote.resolve_reconnect_target(&host_id)?;
     remote.spawn_host_supervisor(&app, &host.id, host.pairing);
     let is_active = {
-        let state = remote.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&remote.state);
         resolved_active_host_id(&state.saved) == host.id
     };
     if is_active {

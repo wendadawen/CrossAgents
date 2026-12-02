@@ -307,13 +307,16 @@ pub(super) async fn create_agent(
         let wt_clone = wt_dir.clone();
         let branch_clone = branch.clone();
         let repo_root = tokio::task::spawn_blocking(move || -> Result<String, String> {
-            let rev = std::process::Command::new("git")
-                .args([
-                    "-C",
-                    &base_clone.to_string_lossy(),
-                    "rev-parse",
-                    "--show-toplevel",
-                ])
+            use crossagents_core::process::{NoWindow, git_program};
+            let mut rev_cmd = std::process::Command::new(git_program());
+            rev_cmd.args([
+                "-C",
+                &base_clone.to_string_lossy(),
+                "rev-parse",
+                "--show-toplevel",
+            ]);
+            rev_cmd.no_window();
+            let rev = rev_cmd
                 .output()
                 .map_err(|e| format!("running git: {e}"))?;
             if !rev.status.success() {
@@ -324,17 +327,19 @@ pub(super) async fn create_agent(
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("creating worktree dir: {e}"))?;
             }
-            let add = std::process::Command::new("git")
-                .args([
-                    "-C",
-                    &top,
-                    "worktree",
-                    "add",
-                    "-b",
-                    &branch_clone,
-                    &wt_clone.to_string_lossy(),
-                    "HEAD",
-                ])
+            let mut add_cmd = std::process::Command::new(git_program());
+            add_cmd.args([
+                "-C",
+                &top,
+                "worktree",
+                "add",
+                "-b",
+                &branch_clone,
+                &wt_clone.to_string_lossy(),
+                "HEAD",
+            ]);
+            add_cmd.no_window();
+            let add = add_cmd
                 .output()
                 .map_err(|e| format!("running git worktree add: {e}"))?;
             if !add.status.success() {

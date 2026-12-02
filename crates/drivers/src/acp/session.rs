@@ -189,11 +189,17 @@ impl AcpSession {
         let (init, session) = match tokio::time::timeout(INIT_TIMEOUT, handshake).await {
             Ok(Ok(result)) => result,
             Ok(Err(err)) => {
+                shutting_down.store(true, Ordering::SeqCst);
+                process.start_kill();
                 return Err(CoreError::Agent(
                     tail.describe(&format!("ACP handshake failed: {err}")).await,
                 ));
             }
-            Err(_) => return Err(CoreError::Agent("ACP handshake timed out".into())),
+            Err(_) => {
+                shutting_down.store(true, Ordering::SeqCst);
+                process.start_kill();
+                return Err(CoreError::Agent("ACP handshake timed out".into()));
+            }
         };
         if init.protocol_version != PROTOCOL_VERSION {
             tracing::warn!(

@@ -168,6 +168,111 @@
   --shadow-raised: 0 1px 3px rgba(15, 23, 42, 0.06), 0 2px 8px rgba(15, 23, 42, 0.04);
   --shadow-overlay: 0 12px 36px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
 
+  /* Semantic & component surface aliases (formerly in styles.css) */
+  --ink: var(--color-text);
+  --ink-2: var(--color-text-secondary);
+  --ink-3: var(--color-text-tertiary);
+  --faint: var(--color-text-tertiary);
+  --surface: var(--color-raised);
+  --line: var(--color-line);
+  --line-strong: var(--color-line-strong);
+  --hover: var(--color-hover);
+  --hover-soft: var(--color-hover);
+  --act: var(--color-accent);
+  --act-h: var(--color-accent-hover);
+  --on-act: var(--color-on-accent);
+  --you: var(--color-wait);
+  --you-soft: var(--color-wait-soft);
+  --you-line: var(--color-wait-line);
+  --ok: var(--color-ok);
+  --back: var(--color-danger);
+  --wait: var(--color-line-strong);
+  --scrim: var(--color-scrim);
+  --shadow-float: var(--shadow-overlay);
+
+  --fs-2xs: var(--text-xs);
+  --fs-sm: var(--text-xs);
+  --fs-meta: var(--text-sm);
+  --fs-ui: var(--text-sm);
+  --fs-row: var(--text-md);
+  --fs-body: var(--text-md);
+  --fs-title: var(--text-lg);
+  --fs-ph-title: var(--text-lg);
+  --fw-medium: var(--weight-medium);
+  --fw-strong: var(--weight-strong);
+
+  --sp-1: var(--space-1);
+  --sp-2: var(--space-2);
+  --sp-3: var(--space-3);
+  --sp-4: var(--space-4);
+  --sp-5: var(--space-5);
+  --rail-w: 56px;
+  --hdr-h: var(--header-height);
+  --ctl-h: var(--hit);
+  --ctl-h-sm: 28px;
+
+  --radius-xs: var(--radius-sm);
+  --radius: var(--radius-md);
+  --radius-sheet: var(--radius-lg);
+  --radius-pill: var(--radius-full);
+
+  --page: var(--color-canvas);
+  --canvas: var(--color-canvas);
+  --sidebar: var(--color-sidebar);
+  --surface-sunk: var(--color-sunken);
+  --selected: var(--color-selected);
+  --border: var(--color-line);
+  --border-strong: var(--color-line-strong);
+  --text: var(--color-text);
+  --text-2: var(--color-text-secondary);
+  --muted: var(--color-text-tertiary);
+  --accent: var(--color-accent);
+  --accent-hover: var(--color-accent-hover);
+  --accent-bg: var(--color-accent-soft);
+  --accent-text: var(--color-accent);
+  --on-accent: var(--color-on-accent);
+  --link: var(--color-accent);
+  --focus: var(--color-accent);
+
+  --ok-bg: var(--color-ok-soft);
+  --ok-text: var(--color-ok);
+  --warn: var(--color-wait);
+  --warn-bg: var(--color-wait-soft);
+  --warn-text: var(--color-wait);
+  --danger: var(--color-danger);
+  --danger-bg: var(--color-danger-soft);
+  --danger-text: var(--color-danger);
+  --add: var(--color-ok);
+  --del: var(--color-danger);
+  --peer: var(--color-sunken);
+
+  --claude: #b8643f;
+  --codex: #0f8f6f;
+  --codebuddy: #4f63e0;
+  --panel-gap: 0px;
+  --font-sans: var(--font-ui);
+
+  --hue-indigo: #1d5c8a;
+  --hue-violet: #6b5b8a;
+  --hue-rose: #95474f;
+  --hue-amber: #8a5a2b;
+  --hue-emerald: #2c6e49;
+  --hue-teal: #2f6b66;
+  --hue-sky: #3f6e8c;
+  --hue-slate: #5f666b;
+
+  --color-select-hover-border: color-mix(in srgb, var(--color-line-strong) 55%, var(--color-text) 30%);
+  --color-ghost-bg: color-mix(in srgb, var(--color-text) 5%, transparent);
+  --color-ghost-hover: color-mix(in srgb, var(--color-text) 10%, transparent);
+  --color-ghost-on-border: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  --color-ghost-danger-border: color-mix(in srgb, var(--color-danger) 40%, transparent);
+  --color-table-head-bg: color-mix(in srgb, var(--color-text) 4%, transparent);
+  --color-dialog-backdrop: rgba(0, 0, 0, 0.35);
+  --color-sheet-backdrop: rgba(0, 0, 0, 0.48);
+  --color-scroll-thumb: color-mix(in srgb, var(--color-text) 14%, transparent);
+  --color-scroll-thumb-hover: color-mix(in srgb, var(--color-text) 26%, transparent);
+  --color-scroll-thumb-active: color-mix(in srgb, var(--color-text) 40%, transparent);
+
   color-scheme: light;
 }
 

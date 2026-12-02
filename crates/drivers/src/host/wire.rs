@@ -91,7 +91,10 @@ pub struct HostRecord {
 }
 
 pub fn encode<T: Serialize>(frame: &T) -> String {
-    let mut line = serde_json::to_string(frame).expect("frames serialize");
+    let mut line = serde_json::to_string(frame).unwrap_or_else(|err| {
+        serde_json::json!({ "t": "refused", "reason": format!("frame serialize failed: {err}") })
+            .to_string()
+    });
     line.push('\n');
     line
 }

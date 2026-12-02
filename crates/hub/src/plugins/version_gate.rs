@@ -15,7 +15,7 @@ use crossagents_plugins::{PluginConfig, PluginRegistry};
 
 /// The error that stops `agent`'s session: its CLI is older than the description's floor.
 /// `Ok(())` when the session may open.
-pub async fn check(agent: &Agent, plugins: &PluginRegistry) -> Result<(), CoreError> {
+pub(crate) async fn check(agent: &Agent, plugins: &PluginRegistry) -> Result<(), CoreError> {
     let Some(config) = plugins.config(&agent.plugin) else {
         return Ok(());
     };
@@ -36,7 +36,7 @@ pub async fn check(agent: &Agent, plugins: &PluginRegistry) -> Result<(), CoreEr
 
 /// What to say when the CLI that reported `version` is below the description's floor;
 /// `None` when it may run.
-pub fn refusal(plugin: &str, config: &PluginConfig, version: Option<&str>) -> Option<String> {
+pub(crate) fn refusal(plugin: &str, config: &PluginConfig, version: Option<&str>) -> Option<String> {
     config
         .too_old(version)
         .then(|| message(plugin, version, config.min_version.as_deref()))

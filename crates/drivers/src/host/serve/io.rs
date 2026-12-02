@@ -115,7 +115,7 @@ pub(super) struct State {
 impl State {
     pub(super) fn input_fault(&self, line: String) {
         self.internal_fault.store(true, Ordering::SeqCst);
-        let mut diagnostic = self.diagnostic.lock().expect("diagnostic lock");
+        let mut diagnostic = crate::lock_unpoisoned(&self.diagnostic);
         if diagnostic.is_none() {
             *diagnostic = Some(line.clone());
         }
@@ -124,13 +124,13 @@ impl State {
     }
 
     pub(super) fn repeat_diagnostic(&self) {
-        if let Some(line) = self.diagnostic.lock().expect("diagnostic lock").clone() {
+        if let Some(line) = crate::lock_unpoisoned(&self.diagnostic).clone() {
             self.push(|seq| FromHost::Err { seq, line });
         }
     }
 
     pub(super) fn push(&self, frame: impl FnOnce(u64) -> FromHost) -> u64 {
-        let mut f = self.frames.lock().expect("frames lock");
+        let mut f = crate::lock_unpoisoned(&self.frames);
         f.next += 1;
         let seq = f.next;
         let frame = frame(seq);
@@ -154,7 +154,7 @@ impl State {
     }
 
     pub(super) fn ack(&self, seq: u64) {
-        let mut f = self.frames.lock().expect("frames lock");
+        let mut f = crate::lock_unpoisoned(&self.frames);
         f.acked = f.acked.max(seq);
         while f.kept.front().is_some_and(|(s, _)| *s <= seq) {
             f.kept.pop_front();
@@ -165,7 +165,7 @@ impl State {
 
     /// Makes `conn` the connected hub, after sending it everything not acknowledged.
     pub(super) fn attach(&self, id: u64, conn: mpsc::UnboundedSender<String>) {
-        let mut f = self.frames.lock().expect("frames lock");
+        let mut f = crate::lock_unpoisoned(&self.frames);
         for (_, line) in &f.kept {
             let _ = conn.send(line.clone());
         }
@@ -175,7 +175,7 @@ impl State {
     }
 
     pub(super) fn detach(&self, id: u64) {
-        let mut f = self.frames.lock().expect("frames lock");
+        let mut f = crate::lock_unpoisoned(&self.frames);
         if f.conn.as_ref().is_some_and(|(c, _)| *c == id) {
             f.conn = None;
         }
@@ -185,12 +185,12 @@ impl State {
 
     /// The agent ended and a hub read it.
     pub(super) fn delivered(&self) -> bool {
-        let f = self.frames.lock().expect("frames lock");
+        let f = crate::lock_unpoisoned(&self.frames);
         f.exit.is_some_and(|exit| f.acked >= exit)
     }
 
     pub(super) fn connected(&self) -> bool {
-        self.frames.lock().expect("frames lock").conn.is_some()
+        crate::lock_unpoisoned(&self.frames).conn.is_some()
     }
 }
 

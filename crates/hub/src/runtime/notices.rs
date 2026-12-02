@@ -289,7 +289,7 @@ impl Runtime {
             return Ok(false);
         };
         let updated = {
-            let _turn = self.inner.notice_state.turn.lock().unwrap();
+            let _turn = crate::lock_unpoisoned(&self.inner.notice_state.turn);
             if !live.inbox.is_waiting(message) {
                 false
             } else {
@@ -370,7 +370,7 @@ impl Runtime {
     ) -> Option<MessageId> {
         let message = self.inner.notice_state.digest_message(id)?;
         if let Some(inbox) = inbox {
-            let _turn = self.inner.notice_state.turn.lock().unwrap();
+            let _turn = crate::lock_unpoisoned(&self.inner.notice_state.turn);
             if inbox.is_waiting(message) && inbox.withdraw(message) {
                 self.inner.notice_state.clear_digest_if(id, message);
                 return Some(message);
@@ -462,13 +462,13 @@ impl NoticeState {
     }
 
     pub(super) fn digest_message(&self, agent: AgentId) -> Option<MessageId> {
-        self.digests.lock().unwrap().get(&agent).map(|d| d.message)
+        crate::lock_unpoisoned(&self.digests)
+            .get(&agent)
+            .map(|d| d.message)
     }
 
     fn digest_versions(&self, agent: AgentId) -> Vec<(String, DateTime<Utc>)> {
-        self.digests
-            .lock()
-            .unwrap()
+        crate::lock_unpoisoned(&self.digests)
             .get(&agent)
             .map(|d| d.versions.clone())
             .unwrap_or_default()
@@ -480,23 +480,18 @@ impl NoticeState {
         message: MessageId,
         versions: Vec<(String, DateTime<Utc>)>,
     ) {
-        self.digests
-            .lock()
-            .unwrap()
-            .insert(agent, Digest { message, versions });
+        crate::lock_unpoisoned(&self.digests).insert(agent, Digest { message, versions });
     }
 
     pub(super) fn clear_digest_if(&self, agent: AgentId, message: MessageId) {
-        let mut digests = self.digests.lock().unwrap();
+        let mut digests = crate::lock_unpoisoned(&self.digests);
         if digests.get(&agent).is_some_and(|d| d.message == message) {
             digests.remove(&agent);
         }
     }
 
     fn inflight_versions(&self, agent: AgentId) -> Vec<(String, DateTime<Utc>)> {
-        self.inflight
-            .lock()
-            .unwrap()
+        crate::lock_unpoisoned(&self.inflight)
             .values()
             .filter(|(id, _)| *id == agent)
             .flat_map(|(_, versions)| versions.clone())
@@ -504,24 +499,18 @@ impl NoticeState {
     }
 
     fn is_inflight(&self, message: MessageId) -> bool {
-        self.inflight.lock().unwrap().contains_key(&message)
+        crate::lock_unpoisoned(&self.inflight).contains_key(&message)
     }
 
     /// The wake `message` has started. Its versions are excluded from the next wake until
     /// [`Self::settle`] drops or releases them.
     pub(super) fn mark_inflight(&self, message: MessageId) {
-        let found = self
-            .digests
-            .lock()
-            .unwrap()
+        let found = crate::lock_unpoisoned(&self.digests)
             .iter()
             .find(|(_, digest)| digest.message == message)
             .map(|(agent, digest)| (*agent, digest.versions.clone()));
         if let Some((agent, versions)) = found {
-            self.inflight
-                .lock()
-                .unwrap()
-                .insert(message, (agent, versions));
+            crate::lock_unpoisoned(&self.inflight).insert(message, (agent, versions));
         }
     }
 
@@ -530,14 +519,11 @@ impl NoticeState {
     /// wake is counted.
     pub(super) async fn settle(&self, store: &dyn Store, message: MessageId, success: bool) {
         let _gate = self.gate.lock().await;
-        let removed = self.inflight.lock().unwrap().remove(&message);
+        let removed = crate::lock_unpoisoned(&self.inflight).remove(&message);
         if let Some((agent, _)) = removed {
             self.clear_digest_if(agent, message);
         } else {
-            let agent = self
-                .digests
-                .lock()
-                .unwrap()
+            let agent = crate::lock_unpoisoned(&self.digests)
                 .iter()
                 .find(|(_, digest)| digest.message == message)
                 .map(|(agent, _)| *agent);

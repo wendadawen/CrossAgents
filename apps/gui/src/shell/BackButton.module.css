@@ -1,0 +1,18 @@
+/* Narrow-screen back button inside topbars. */
+
+:global(.ca-back-btn:active) {
+  transform: scale(0.94);
+}
+
+@container app (max-width: 719px) {
+  :global(.topbar > .ca-back-btn),
+  :global(.topbar .ca-back-btn) {
+    flex: none;
+    width: var(--hit);
+    min-width: var(--hit);
+    height: var(--hit);
+    padding: 0;
+    display: inline-grid;
+    place-items: center;
+  }
+}

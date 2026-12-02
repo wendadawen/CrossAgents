@@ -141,13 +141,7 @@ pub(super) fn bypass_env(overrides: &[(String, String)], host: &str) -> Vec<(Str
         .rev()
         .find(|(key, value)| key.eq_ignore_ascii_case("NO_PROXY") && !value.is_empty())
         .map(|(_, value)| value.clone());
-    let base = own.unwrap_or_else(|| {
-        no_proxy_env()
-            .into_iter()
-            .next()
-            .expect("no_proxy_env names one variable")
-            .1
-    });
+    let base = own.unwrap_or_else(|| no_proxy_env().1);
     let updated = if base.split(',').any(|entry| entry.trim() == domain) {
         base
     } else {

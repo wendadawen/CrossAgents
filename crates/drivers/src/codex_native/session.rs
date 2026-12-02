@@ -67,9 +67,9 @@ impl CodexSession {
         let (tx, rx) = oneshot::channel();
         let waiter = turn_running.then_some(tx);
         let session = Self::new(server, thread_id, spec, settings, waiter);
-        *session.sink.requests.lock().expect("requests lock") = None;
+        *crate::lock_unpoisoned(&session.sink.requests) = None;
         if turn_running {
-            *session.adopted.lock().expect("adopted lock") = Some(rx);
+            *crate::lock_unpoisoned(&session.adopted) = Some(rx);
         }
         session
     }
@@ -194,7 +194,7 @@ impl DriverSession for CodexSession {
             };
         }
         let params = {
-            let next = self.next.lock().expect("next lock");
+            let next = crate::lock_unpoisoned(&self.next);
             wire::turn_start(
                 &self.thread_id,
                 prompt,
@@ -331,7 +331,7 @@ impl DriverSession for CodexSession {
             .to_owned();
         let session =
             CodexSession::attach(self.server.clone(), thread_id, &spec, settings, &response);
-        *session.sink.requests.lock().expect("requests lock") = None;
+        *crate::lock_unpoisoned(&session.sink.requests) = None;
         Ok(Box::new(session))
     }
 
@@ -357,7 +357,7 @@ impl DriverSession for CodexSession {
     }
 
     async fn set_model(&self, model: Option<&str>, effort: Option<&str>) -> Result<(), CoreError> {
-        let mut next = self.next.lock().expect("next lock");
+        let mut next = crate::lock_unpoisoned(&self.next);
         if let Some(model) = model {
             next.model = Some(model.to_owned()).filter(|m| !m.is_empty());
         }
@@ -368,7 +368,7 @@ impl DriverSession for CodexSession {
     }
 
     async fn set_speed(&self, speed: Option<&str>) -> Result<(), CoreError> {
-        let mut next = self.next.lock().expect("next lock");
+        let mut next = crate::lock_unpoisoned(&self.next);
         let speed = speed.map(str::trim).filter(|s| !s.is_empty());
         next.speed = match (speed, &next.speed) {
             (Some(tier), _) => Some(Some(tier.to_owned())),
@@ -400,7 +400,7 @@ impl DriverSession for CodexSession {
     }
 
     async fn adopted_turn(&self) -> Option<Result<TurnOutcome, CoreError>> {
-        let rx = self.adopted.lock().expect("adopted lock").take()?;
+        let rx = crate::lock_unpoisoned(&self.adopted).take()?;
         self.adopted_waiting.store(true, Ordering::SeqCst);
         let result = match rx.await {
             Ok(end) => {

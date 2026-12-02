@@ -70,7 +70,7 @@ async fn create_agent_cursor_permission() {
         let response = t
             .post("/v1/agents")
             .json(&json!({
-                "name": name, "plugin": plugin, "role": "worker", "cwd": cwd,
+                "name": name, "plugin": plugin, "cwd": cwd,
                 "config": { "permission": permission }
             }))
             .send()
@@ -150,7 +150,7 @@ async fn names_are_for_people() {
     // No name: the hub makes one up, and says so.
     let made: Value = t
         .post("/v1/agents")
-        .json(&json!({ "plugin": "claude", "role": "worker", "cwd": "" }))
+        .json(&json!({ "plugin": "claude", "cwd": "" }))
         .send()
         .await
         .unwrap()
@@ -169,7 +169,7 @@ async fn bad_cwd_is_rejected() {
     let t = TestHub::start().await;
     let resp = t
         .post("/v1/agents")
-        .json(&json!({ "name": "a", "plugin": "claude", "role": "worker", "cwd": "/definitely/not/here" }))
+        .json(&json!({ "name": "a", "plugin": "claude", "cwd": "/definitely/not/here" }))
         .send()
         .await
         .unwrap();
@@ -181,7 +181,7 @@ async fn an_agent_without_cwd_gets_a_chat_directory() {
     let t = TestHub::start().await;
     let resp = t
         .post("/v1/agents")
-        .json(&json!({ "name": "Kai", "topic": "写个冒泡排序", "plugin": "claude", "role": "worker", "cwd": "" }))
+        .json(&json!({ "name": "Kai", "topic": "写个冒泡排序", "plugin": "claude", "cwd": "" }))
         .send()
         .await
         .unwrap();

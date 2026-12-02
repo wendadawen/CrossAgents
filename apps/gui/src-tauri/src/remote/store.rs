@@ -5,10 +5,10 @@ use reqwest::{RequestBuilder, Url};
 
 use super::types::{Route, Saved};
 
-static TOKEN_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9_.-]{8,256}\z").expect("token regex"));
-static PAIR_CODE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\Aca1-[A-Za-z0-9_-]{1,4096}\z").expect("pair code regex"));
+static TOKEN_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9_.-]{8,256}\z").ok());
+static PAIR_CODE_RE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\Aca1-[A-Za-z0-9_-]{1,4096}\z").ok());
 
 pub(super) fn normalize_hub_id(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
@@ -101,7 +101,7 @@ pub(super) fn validate_device_id(id: &str) -> Result<(), String> {
 }
 
 pub(super) fn validate_token(token: &str) -> Result<(), String> {
-    if TOKEN_RE.is_match(token) {
+    if TOKEN_RE.as_ref().is_some_and(|re| re.is_match(token)) {
         Ok(())
     } else {
         Err("主机没有提供有效的设备凭据".into())
@@ -109,7 +109,7 @@ pub(super) fn validate_token(token: &str) -> Result<(), String> {
 }
 
 pub(super) fn validate_pair_code(code: &str) -> Result<(), String> {
-    if PAIR_CODE_RE.is_match(code) {
+    if PAIR_CODE_RE.as_ref().is_some_and(|re| re.is_match(code)) {
         Ok(())
     } else {
         Err("这不是有效的 CrossAgents 配对码".into())
@@ -258,8 +258,8 @@ pub(super) fn delete_credential_bg(device_id: String) {
     }
 }
 
-pub(super) fn loopback(port: u16) -> Url {
-    Url::parse(&format!("http://127.0.0.1:{port}")).expect("valid loopback port")
+pub(super) fn loopback(port: u16) -> Result<Url, String> {
+    Url::parse(&format!("http://127.0.0.1:{port}")).map_err(|err| err.to_string())
 }
 
 pub(crate) fn client_os() -> &'static str {

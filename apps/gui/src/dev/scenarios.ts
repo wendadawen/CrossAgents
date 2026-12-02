@@ -1,4 +1,4 @@
-// Compact core scenarios for `npm run preview:mock`, `scripts/screenshot.mjs`, and `scripts/browser-regression.mjs`.
+// Compact core scenarios for `npm run preview:mock` and `scripts/screenshot.mjs`.
 import type { Work } from "@bindings/Work";
 import { agent, ago, clone, devices, emptyHub, fileDiff, NOTES_REPO, planned, REPO, run, say, task, team, think, tool, transcript, turn, uid } from "./fixtures";
 import { MockBridge, type Step } from "./MockBridge";

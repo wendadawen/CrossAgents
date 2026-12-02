@@ -344,6 +344,57 @@ async fn http_client_for_proxy_async_bridges_socks5_and_redacts_errors() {
     assert!(err.contains("bob:***@127.0.0.1:31080"), "{err}");
 }
 
+#[tokio::test]
+async fn http_client_for_egress_async_fails_closed_for_proxy_only() {
+    let direct_err = http_client_for_egress_async(
+        Some("direct"),
+        EgressPolicy::ProxyOnly,
+        std::time::Duration::from_secs(5),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(direct_err.contains("proxy_only"), "{direct_err}");
+
+    let no_sys_err = resolve_proxy_for_egress_with_system(None, None, EgressPolicy::ProxyOnly)
+        .await
+        .unwrap_err();
+    assert!(no_sys_err.contains("proxy_only"), "{no_sys_err}");
+
+    if crossagents_drivers::process::effective_proxy_url(&[]).is_none() {
+        let none_err = http_client_for_egress_async(
+            None,
+            EgressPolicy::ProxyOnly,
+            std::time::Duration::from_secs(5),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(none_err.contains("proxy_only"), "{none_err}");
+    }
+
+    assert!(
+        http_client_for_egress_async(
+            Some("direct"),
+            EgressPolicy::AllowDirect,
+            std::time::Duration::from_secs(5),
+            None,
+        )
+        .await
+        .is_ok()
+    );
+    assert!(
+        http_client_for_egress_async(
+            Some("http://127.0.0.1:7890"),
+            EgressPolicy::ProxyOnly,
+            std::time::Duration::from_secs(5),
+            None,
+        )
+        .await
+        .is_ok()
+    );
+}
+
 #[test]
 fn proxy_env_with_base_marks_explicit_proxy_as_proxy_only() {
     let env = proxy_env_with_base(vec![], Some("http://127.0.0.1:7890"), None);

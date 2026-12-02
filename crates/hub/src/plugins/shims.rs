@@ -27,7 +27,7 @@ use crate::Paths;
 
 /// The programs a preset shims today: the names a shim file is made for, and the only names
 /// `argv[0]` can use to enter shim mode.
-pub const NAMES: &[&str] = &["cargo"];
+pub(crate) const NAMES: &[&str] = &["cargo"];
 
 /// `<home>/shims/<version>`: where this executable's shims are.
 pub fn dir(paths: &Paths) -> PathBuf {
@@ -47,7 +47,7 @@ pub fn file(dir: &Path, name: &str) -> PathBuf {
 ///
 /// Called once when the hub starts; a failure is the hub's to report and to run without
 /// shims, which only means `cargo` in a run worktree does not hold `build` by itself.
-pub fn ensure(paths: &Paths) -> Result<PathBuf> {
+pub(crate) fn ensure(paths: &Paths) -> Result<PathBuf> {
     let dir = dir(paths);
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let exe = std::env::current_exe().context("cannot locate the crossagents executable")?;
@@ -195,7 +195,7 @@ pub fn real(name: &str, skip: &Path) -> Option<PathBuf> {
 
 /// [`real`] against a `PATH` value, for tests and callers that carry their own. A Rust tool
 /// `PATH` does not name is looked for in [`rust_fallback_dirs`] next, still skipping `skip`.
-pub fn real_in(name: &str, path: &OsStr, skip: &Path) -> Option<PathBuf> {
+pub(crate) fn real_in(name: &str, path: &OsStr, skip: &Path) -> Option<PathBuf> {
     real_in_with(name, path, skip, rust_fallback_dirs)
 }
 

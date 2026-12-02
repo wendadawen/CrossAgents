@@ -35,7 +35,7 @@ struct SavedProxiesFile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedProxy {
+pub(crate) struct SavedProxy {
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -45,7 +45,7 @@ fn proxies_file(home: &Path) -> PathBuf {
     home.join("egress-proxies.json")
 }
 
-pub fn load_saved(home: &Path) -> Vec<SavedProxy> {
+pub(crate) fn load_saved(home: &Path) -> Vec<SavedProxy> {
     std::fs::read(proxies_file(home))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<SavedProxiesFile>(&bytes).ok())
@@ -53,7 +53,7 @@ pub fn load_saved(home: &Path) -> Vec<SavedProxy> {
         .unwrap_or_default()
 }
 
-pub fn save_proxy(home: &Path, req: SaveEgressProxyRequest) -> Result<Vec<SavedProxy>, CoreError> {
+pub(crate) fn save_proxy(home: &Path, req: SaveEgressProxyRequest) -> Result<Vec<SavedProxy>, CoreError> {
     let url = normalize_proxy_url(&req.url).ok_or_else(|| {
         CoreError::InvalidName(format!(
             "proxy address {:?} (expected e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080)",
@@ -93,7 +93,7 @@ pub fn save_proxy(home: &Path, req: SaveEgressProxyRequest) -> Result<Vec<SavedP
 }
 
 /// Discovers and probes all candidate network exits in parallel.
-pub async fn discover_candidates(
+pub(crate) async fn discover_candidates(
     home: &Path,
     echo_url: Option<&str>,
     configured_urls: &[String],
@@ -233,7 +233,7 @@ pub async fn discover_candidates(
 
 /// Probes a single exit (`None` or `Some("direct")` for direct connection, or `Some(proxy_url)`)
 /// and returns `(ip, asn, country)`.
-pub async fn probe_exit(
+pub(crate) async fn probe_exit(
     echo_url: Option<&str>,
     proxy_url: Option<&str>,
 ) -> (Option<String>, Option<String>, Option<String>) {
@@ -258,7 +258,7 @@ pub async fn probe_exit(
 
 /// Parses an echo response in JSON (`{"ip","country","asn"}` or `{"query","countryCode","as"}`),
 /// Cloudflare trace (`ip=...\nloc=...`), or plain-text IP format.
-pub fn parse_echo_body(body: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
+pub(crate) fn parse_echo_body(body: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
     if body.len() > 16384 {
         return None;
     }

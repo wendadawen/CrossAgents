@@ -197,7 +197,7 @@ pub(super) async fn probe_link(
     port: u16,
     token: &str,
 ) -> Result<HubInfoPayload, Failure> {
-    let base = loopback(port);
+    let base = loopback(port).map_err(Failure::Offline)?;
     for _ in 0..20 {
         if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
             return Err(if status.code() == Some(3) {

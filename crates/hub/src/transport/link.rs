@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use crate::api::AppState;
 
 /// How long a pairing code works.
-pub const INVITE_TTL_MINUTES: i64 = 30;
+pub(crate) const INVITE_TTL_MINUTES: i64 = 30;
 /// Codes waiting at once; making another drops the oldest.
 const MAX_INVITES: usize = 16;
 
@@ -34,7 +34,7 @@ struct Config {
     relay: Option<String>,
 }
 
-pub struct LinkService {
+pub(crate) struct LinkService {
     home: PathBuf,
     network: Arc<crate::network::NetworkService>,
     op_lock: Mutex<()>,
@@ -58,11 +58,11 @@ struct Running {
 }
 
 impl LinkService {
-    pub fn new(home: &Path) -> Self {
+    pub(crate) fn new(home: &Path) -> Self {
         Self::with_network(home, Arc::new(crate::network::NetworkService::in_memory()))
     }
 
-    pub fn with_network(home: &Path, network: Arc<crate::network::NetworkService>) -> Self {
+    pub(crate) fn with_network(home: &Path, network: Arc<crate::network::NetworkService>) -> Self {
         Self {
             home: home.to_path_buf(),
             network,
@@ -97,7 +97,7 @@ impl LinkService {
     }
 
     /// At hub start: brings the entrance up when the person left it on.
-    pub async fn resume(&self, state: &Arc<AppState>, hub: SocketAddr) {
+    pub(crate) async fn resume(&self, state: &Arc<AppState>, hub: SocketAddr) {
         let _op = self.op_lock.lock().await;
         let config = self.config();
         if config.enabled {
@@ -106,7 +106,7 @@ impl LinkService {
     }
 
     /// Turns the entrance on or off and keeps the choice.
-    pub async fn set(
+    pub(crate) async fn set(
         &self,
         state: &Arc<AppState>,
         hub: SocketAddr,
@@ -225,7 +225,7 @@ impl LinkService {
 
     /// Re-binds the P2P entrance when Hub's `default_proxy` changes so `iroh` picks up the
     /// updated HTTP/SOCKS5/`direct` route immediately.
-    pub async fn reload_for_network(&self, state: &Arc<AppState>, hub: SocketAddr) {
+    pub(crate) async fn reload_for_network(&self, state: &Arc<AppState>, hub: SocketAddr) {
         let _op = self.op_lock.lock().await;
         let config = self.config();
         if !config.enabled {
@@ -236,7 +236,7 @@ impl LinkService {
     }
 
     /// Closes the entrance (hub stopping, or turned off).
-    pub async fn stop(&self) {
+    pub(crate) async fn stop(&self) {
         let running = {
             let mut inner = self.inner.lock().await;
             inner.generation += 1;
@@ -249,7 +249,7 @@ impl LinkService {
         }
     }
 
-    pub async fn status(&self) -> LinkStatus {
+    pub(crate) async fn status(&self) -> LinkStatus {
         let config = self.config();
         let pending = {
             let mut invites = self.invites.lock().await;
@@ -290,7 +290,7 @@ impl LinkService {
     }
 
     /// A new one-time pairing code. Refused while the entrance is not running.
-    pub async fn invite(&self, host: String, level: DeviceLevel) -> anyhow::Result<LinkInvite> {
+    pub(crate) async fn invite(&self, host: String, level: DeviceLevel) -> anyhow::Result<LinkInvite> {
         let endpoint = {
             let inner = self.inner.lock().await;
             let Some(running) = &inner.running else {

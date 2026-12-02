@@ -25,6 +25,10 @@ mod remote;
 mod terminal;
 mod updates;
 
+pub(crate) fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[derive(Clone)]
 pub(crate) struct Hub {
     pub base: Url,
@@ -131,7 +135,7 @@ async fn hub_events(
     frames: Channel<StreamFrame>,
 ) -> Result<(), String> {
     let (abort, registration) = AbortHandle::new_pair();
-    if let Some(previous) = relay.abort.lock().expect("Hub relay").replace(abort) {
+    if let Some(previous) = lock_unpoisoned(&relay.abort).replace(abort) {
         previous.abort();
     }
     let mut switch_rx = remote.subscribe_active_switch();
@@ -246,12 +250,18 @@ async fn stream_hub_events(
 
 fn main() {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = Client::builder()
+    let client = match Client::builder()
         .no_proxy()
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(3))
         .build()
-        .expect("build Hub client");
+    {
+        Ok(client) => client,
+        Err(err) => {
+            eprintln!("failed to build Hub client: {err}");
+            std::process::exit(1);
+        }
+    };
     let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         hub_request,
         hub_events,
@@ -303,7 +313,7 @@ fn main() {
         updates::updates_activity,
         updates::updates_snooze,
     ];
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             desktop::show_window(app)
         }))
@@ -429,10 +439,15 @@ fn main() {
                 api.prevent_close();
                 let _ = window.hide();
             }
-        })
-        .build(tauri::generate_context!())
-        .expect("build CrossAgents Tauri")
-        .run(|app, event| {
+        });
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("failed to build CrossAgents Tauri: {err}");
+            std::process::exit(1);
+        }
+    };
+    app.run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<remote::Remote>().stop();
                 updates::install_on_exit(app);

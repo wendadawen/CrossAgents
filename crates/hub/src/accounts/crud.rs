@@ -92,12 +92,12 @@ impl Accounts {
 
     /// Drops what the hub cached about an account.
     pub(super) fn forget_account_state(&self, id: &str) {
-        self.statuses.lock().unwrap().remove(id);
+        crate::lock_unpoisoned(&self.statuses).remove(id);
         self.clear_model_reads(id);
-        self.observed.lock().unwrap().remove(id);
-        self.refresh_attempts.lock().unwrap().remove(id);
-        self.default_models.lock().unwrap().remove(id);
-        self.egress_blocks.lock().unwrap().remove(id);
+        crate::lock_unpoisoned(&self.observed).remove(id);
+        crate::lock_unpoisoned(&self.refresh_attempts).remove(id);
+        crate::lock_unpoisoned(&self.default_models).remove(id);
+        crate::lock_unpoisoned(&self.egress_blocks).remove(id);
     }
 
     /// The account an agent runs on: the one it names, else its provider's preferred one
@@ -136,10 +136,7 @@ impl Accounts {
             .collect();
         let mut logged_in = Vec::new();
         for account in &matching {
-            let cached = self
-                .statuses
-                .lock()
-                .unwrap()
+            let cached = crate::lock_unpoisoned(&self.statuses)
                 .get(&account.id)
                 .map(|(_, status)| status.logged_in);
             let signed = match cached {
@@ -176,7 +173,7 @@ impl Accounts {
         // A vendor that only has the machine's login has that one account: a second one is
         // refused, and the first is the machine login itself, not a home of its own.
         let machine_login = !provider.multi_account();
-        if machine_login {
+        let home = if machine_login {
             let vendor = capitalize(&req.provider);
             let taken = self
                 .store()
@@ -184,17 +181,22 @@ impl Accounts {
                 .await?
                 .iter()
                 .any(|a| a.provider == req.provider);
-            let default_home = provider.default_home();
-            if taken || req.home.is_some() || req.api.is_some() || default_home.is_none() {
+            let Some(default_home) = provider.default_home() else {
+                return Err(CoreError::Conflict(
+                    crossagents_core::machine_login_only_message(&vendor),
+                ));
+            };
+            if taken || req.home.is_some() || req.api.is_some() {
                 return Err(CoreError::Conflict(
                     crossagents_core::machine_login_only_message(&vendor),
                 ));
             }
-        }
-        let home = match (req.home, machine_login) {
-            (_, true) => provider.default_home().expect("checked above"),
-            (Some(home), false) => PathBuf::from(home),
-            (None, false) => self.root.join(&req.id),
+            default_home
+        } else {
+            match req.home {
+                Some(home) => PathBuf::from(home),
+                None => self.root.join(&req.id),
+            }
         };
         // Every Claude, Codex and Qoder account has a home of CrossAgents' own: the CLI's
         // directory in the person's profile is never one's, whether it is named here or
@@ -373,18 +375,22 @@ impl Accounts {
             return Err(err);
         }
 
-        migrate_map_key(&mut self.observed.lock().unwrap(), id, &new_id);
-        migrate_map_key(&mut self.fingerprint_proxy.lock().unwrap(), id, &new_id);
-        migrate_map_key(&mut self.risk.lock().unwrap(), id, &new_id);
-        migrate_map_key(&mut self.egress_blocks.lock().unwrap(), id, &new_id);
+        migrate_map_key(&mut crate::lock_unpoisoned(&self.observed), id, &new_id);
+        migrate_map_key(
+            &mut crate::lock_unpoisoned(&self.fingerprint_proxy),
+            id,
+            &new_id,
+        );
+        migrate_map_key(&mut crate::lock_unpoisoned(&self.risk), id, &new_id);
+        migrate_map_key(&mut crate::lock_unpoisoned(&self.egress_blocks), id, &new_id);
         self.clear_model_reads(id);
         self.clear_model_reads(&new_id);
-        self.statuses.lock().unwrap().remove(id);
-        self.statuses.lock().unwrap().remove(&new_id);
-        self.refresh_attempts.lock().unwrap().remove(id);
-        self.refresh_attempts.lock().unwrap().remove(&new_id);
-        self.default_models.lock().unwrap().remove(id);
-        self.default_models.lock().unwrap().remove(&new_id);
+        crate::lock_unpoisoned(&self.statuses).remove(id);
+        crate::lock_unpoisoned(&self.statuses).remove(&new_id);
+        crate::lock_unpoisoned(&self.refresh_attempts).remove(id);
+        crate::lock_unpoisoned(&self.refresh_attempts).remove(&new_id);
+        crate::lock_unpoisoned(&self.default_models).remove(id);
+        crate::lock_unpoisoned(&self.default_models).remove(&new_id);
 
         self.bus
             .publish(EventKind::AccountRemoved { id: id.to_owned() })

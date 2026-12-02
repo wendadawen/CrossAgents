@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,7 @@ impl Accounts {
             return None;
         }
         let changed = {
-            let mut observed = self.observed.lock().unwrap();
+            let mut observed = crate::lock_unpoisoned(&self.observed);
             // A per-call update names only the limit in use: merge it into what a full read
             // reported, by limit id; reset credits stay until a read brings new ones.
             let merged = match observed.get(&id) {
@@ -88,7 +89,7 @@ impl Accounts {
     }
 
     fn apply_observed(&self, id: &str, status: &mut AccountStatus) {
-        let observed = self.observed.lock().unwrap().get(id).cloned();
+        let observed = crate::lock_unpoisoned(&self.observed).get(id).cloned();
         if let Some(observation) = observed
             && status.as_of.is_none_or(|as_of| observation.at > as_of)
         {
@@ -112,10 +113,7 @@ impl Accounts {
 
     fn paused_cached_status(&self, id: &str) -> Option<AccountStatus> {
         let reason = self.risk_reason(id)?;
-        let cached = self
-            .statuses
-            .lock()
-            .unwrap()
+        let cached = crate::lock_unpoisoned(&self.statuses)
             .get(id)
             .map(|(_, status)| status.clone());
         Some(cached.unwrap_or_else(|| paused_status(reason)))
@@ -134,7 +132,7 @@ impl Accounts {
         }
         let provider = self.provider(&account.provider)?.clone();
         let relay = account.api.is_some();
-        let cached = self.statuses.lock().unwrap().get(id).cloned();
+        let cached = crate::lock_unpoisoned(&self.statuses).get(id).cloned();
         let mut status = match cached {
             Some((read_at, status)) => {
                 if read_at.elapsed() >= STATUS_TTL {
@@ -146,7 +144,9 @@ impl Accounts {
                 self.refresh_status(account, provider);
                 let deadline = Instant::now() + OVERVIEW_PROBE_WAIT;
                 loop {
-                    if let Some((_, status)) = self.statuses.lock().unwrap().get(id).cloned() {
+                    if let Some((_, status)) =
+                        crate::lock_unpoisoned(&self.statuses).get(id).cloned()
+                    {
                         break status;
                     }
                     if Instant::now() >= deadline {
@@ -209,7 +209,7 @@ impl Accounts {
         let account = self.store().get_account(id).await?;
         let provider = self.provider(&account.provider)?.clone();
         let relay = account.api.is_some();
-        let cached = self.statuses.lock().unwrap().get(id).cloned();
+        let cached = crate::lock_unpoisoned(&self.statuses).get(id).cloned();
         let mut status = match cached {
             Some((read_at, status)) => {
                 if read_at.elapsed() >= STATUS_TTL {
@@ -255,8 +255,8 @@ impl Accounts {
         let Ok(account) = self.store().get_account(id).await else {
             return Fit::unknown();
         };
-        let cached = self.statuses.lock().unwrap().get(id).cloned();
-        let observed = self.observed.lock().unwrap().get(id).cloned();
+        let cached = crate::lock_unpoisoned(&self.statuses).get(id).cloned();
+        let observed = crate::lock_unpoisoned(&self.observed).get(id).cloned();
         if cached
             .as_ref()
             .is_none_or(|(read_at, _)| read_at.elapsed() >= STATUS_TTL)
@@ -302,7 +302,9 @@ impl Accounts {
         if account.provider == "cursor" && refusal.take().is_some() {
             reached = None;
         }
-        let default_model = self.default_models.lock().unwrap().get(id).cloned();
+        let default_model = crate::lock_unpoisoned(&self.default_models)
+            .get(id)
+            .cloned();
         let model = model
             .filter(|m| !matches!(*m, "" | "default" | "auto"))
             .or(default_model.as_deref());
@@ -351,8 +353,8 @@ impl Accounts {
             };
         }
         let unknown = {
-            let statuses = self.statuses.lock().unwrap();
-            let observed = self.observed.lock().unwrap();
+            let statuses = crate::lock_unpoisoned(&self.statuses);
+            let observed = crate::lock_unpoisoned(&self.observed);
             !statuses.contains_key(id) && !observed.contains_key(id)
         };
         if unknown {
@@ -363,7 +365,7 @@ impl Accounts {
     }
 
     fn refresh_status_throttled(&self, account: Account, provider: Arc<dyn AccountProvider>) {
-        let mut attempts = self.refresh_attempts.lock().unwrap();
+        let mut attempts = crate::lock_unpoisoned(&self.refresh_attempts);
         if attempts
             .get(&account.id)
             .is_some_and(|at| at.elapsed() < STATUS_TTL)
@@ -380,18 +382,22 @@ impl Accounts {
         if self.ensure_usable_proxy(&account, None).is_err() {
             return;
         }
-        if !self.refreshing.lock().unwrap().insert(account.id.clone()) {
+        if !crate::lock_unpoisoned(&self.refreshing).insert(account.id.clone()) {
             return;
         }
+        let guard = RefreshGuard {
+            refreshing: self.refreshing.clone(),
+            id: account.id.clone(),
+        };
         let account = self.with_effective_proxy(&account);
         let statuses = self.statuses.clone();
-        let refreshing = self.refreshing.clone();
         let bus = self.bus.clone();
         let defaults = self.default_models.clone();
         let model_reads = self.model_reads.clone();
         let risk = self.risk.clone();
         let stopper = self.stopper.clone();
         tokio::spawn(async move {
+            let guard = guard;
             let fresh = provider.status(&account).await;
             let (recorded, changed, signal) = record_status(&statuses, &account.id, fresh);
             clear_if_logged_out(&model_reads, &account.id, &recorded);
@@ -399,7 +405,7 @@ impl Accounts {
                 // A login that fell away is a risk signal: pause and stop, never retry.
                 record_risk_signal(&bus, &risk, &stopper, &account.id, signal).await;
             }
-            refreshing.lock().unwrap().remove(&account.id);
+            drop(guard);
             if changed {
                 let _ = bus.publish(EventKind::AccountQuotaUpdated { id: account.id.clone() }).await;
             }
@@ -451,7 +457,7 @@ pub(super) fn record_status(
     bool,
     Option<crossagents_orchestrator::risk::Signal>,
 ) {
-    let mut statuses = statuses.lock().unwrap();
+    let mut statuses = crate::lock_unpoisoned(statuses);
     let previous = statuses.get(id).map(|(_, status)| status.clone());
     // Only a read that could tell is a logout: one that timed out or could not run the CLI
     // says nothing about the login, and taking it for a logout paused healthy accounts.
@@ -514,5 +520,64 @@ fn keep_last_quota(previous: Option<&AccountStatus>, fresh: AccountStatus) -> Ac
             ..fresh
         },
         _ => fresh,
+    }
+}
+
+struct RefreshGuard {
+    refreshing: Arc<std::sync::Mutex<HashSet<String>>>,
+    id: String,
+}
+
+impl Drop for RefreshGuard {
+    fn drop(&mut self) {
+        crate::lock_unpoisoned(&self.refreshing).remove(&self.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_guard_removes_key_on_drop_and_panic() {
+        let refreshing = Arc::new(std::sync::Mutex::new(HashSet::new()));
+        refreshing.lock().unwrap().insert("acc-1".into());
+        {
+            let _guard = RefreshGuard {
+                refreshing: refreshing.clone(),
+                id: "acc-1".into(),
+            };
+            assert!(refreshing.lock().unwrap().contains("acc-1"));
+        }
+        assert!(!refreshing.lock().unwrap().contains("acc-1"));
+
+        refreshing.lock().unwrap().insert("acc-2".into());
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = RefreshGuard {
+                refreshing: refreshing.clone(),
+                id: "acc-2".into(),
+            };
+            panic!("simulated probe panic");
+        }));
+        assert!(res.is_err());
+        assert!(!refreshing.lock().unwrap().contains("acc-2"));
+    }
+
+    #[tokio::test]
+    async fn refresh_guard_removes_key_on_task_abort() {
+        let refreshing = Arc::new(std::sync::Mutex::new(HashSet::new()));
+        refreshing.lock().unwrap().insert("acc-3".into());
+        let guard = RefreshGuard {
+            refreshing: refreshing.clone(),
+            id: "acc-3".into(),
+        };
+        let handle = tokio::spawn(async move {
+            let _guard = guard;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        tokio::task::yield_now().await;
+        handle.abort();
+        let _ = handle.await;
+        assert!(!refreshing.lock().unwrap().contains("acc-3"));
     }
 }

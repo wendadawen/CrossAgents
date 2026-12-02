@@ -20,8 +20,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossagents_core::{
     AttachmentSupport, Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession,
-    EgressPolicy, PermissionPolicy, Prompt, SessionEvent, SessionEventKind, SessionSpec,
-    StopReason, TokenUsage, TurnOutcome,
+    PermissionPolicy, Prompt, SessionEvent, SessionEventKind, SessionSpec, StopReason, TokenUsage,
+    TurnOutcome,
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -31,8 +31,8 @@ use tokio::sync::mpsc;
 use crate::launch::{LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
 use crate::process::{
-    apply_cli_path_with_env, apply_env_with_proxy_overrides, check_proxy, system_proxy_env_for,
-    without_internal_env,
+    apply_cli_path_with_env, apply_env_with_proxy_overrides, check_proxy, resolve_egress,
+    system_proxy_env_for, without_internal_env,
 };
 use crate::stream_turn::{TurnTermination, read_turn_lines};
 use files::{ResultUsage, SessionFiles, fetch_windows};
@@ -130,8 +130,7 @@ impl Driver for CursorNativeDriver {
         let command = self.command(&spec)?;
         let (program, args) = crate::argv::launch_command(&command, vec!["create-chat".into()])
             .ok_or_else(|| CoreError::Agent("empty Cursor launch command".into()))?;
-        let egress = EgressPolicy::from_env(&spec.env)
-            .unwrap_or_else(|| EgressPolicy::default_for_provider("cursor"));
+        let egress = resolve_egress(&spec.env, None, "cursor");
         let extra = check_proxy(&spec.env, Some("api2.cursor.sh"), egress).await?;
         let mut process_env = system_proxy_env_for(&spec.env);
         process_env.extend(without_internal_env(&spec.env));
@@ -294,7 +293,7 @@ impl CursorSession {
     }
 
     fn prompt_text(&self, prompt: &Prompt) -> Result<String, CoreError> {
-        let mut text = match self.instructions.lock().expect("instructions").take() {
+        let mut text = match crate::lock_unpoisoned(&self.instructions).take() {
             Some(instructions) => format!("{instructions}\n\n{}", prompt.text),
             None => prompt.text.clone(),
         };
@@ -325,7 +324,7 @@ impl CursorSession {
         // subset of `input`, `reasoning_output` a subset of `output`, and `total`
         // is `input + output` — reasoning is not added to `total` again.
         let tokens = {
-            let mut totals = self.tokens.lock().expect("tokens");
+            let mut totals = crate::lock_unpoisoned(&self.tokens);
             totals.input += input;
             totals.cached_input += parsed.cache_read_tokens;
             totals.cache_write_input += parsed.cache_write_tokens;
@@ -336,7 +335,7 @@ impl CursorSession {
         };
         // The result event never says the window: the one the CLI's model list names for this
         // model, else 0 for `auto` and a model nobody states.
-        let model = self.model.lock().expect("model").clone();
+        let model = crate::lock_unpoisoned(&self.model).clone();
         let size = model
             .as_deref()
             .and_then(|m| self.windows.get().and_then(|w| w.get(m).copied()))
@@ -377,7 +376,7 @@ impl CursorSession {
         }
         self.cancelled.store(false, Ordering::SeqCst);
         let text = self.prompt_text(prompt)?;
-        let model = self.model.lock().expect("model").clone();
+        let model = crate::lock_unpoisoned(&self.model).clone();
         let args = wire::chat_args(&ChatArgs {
             session_id: &self.id,
             cwd: &self.cwd,
@@ -388,8 +387,7 @@ impl CursorSession {
         });
         let (program, all_args) = crate::argv::launch_command(&self.command, args)
             .ok_or_else(|| CoreError::Agent("empty Cursor launch command".into()))?;
-        let egress = EgressPolicy::from_env(&self.env)
-            .unwrap_or_else(|| EgressPolicy::default_for_provider("cursor"));
+        let egress = resolve_egress(&self.env, None, "cursor");
         let extra = check_proxy(&self.env, Some("api2.cursor.sh"), egress).await?;
         let mut env = system_proxy_env_for(&self.env);
         env.extend(self.env.iter().cloned());
@@ -425,7 +423,7 @@ impl CursorSession {
         };
         drop(stdin);
         let process = Arc::new(process);
-        *self.running.lock().expect("running") = Some(process.clone());
+        *crate::lock_unpoisoned(&self.running) = Some(process.clone());
         // An interrupt may have arrived while launch was awaiting process creation.
         if self.cancelled.load(Ordering::SeqCst) || self.closed.load(Ordering::SeqCst) {
             process.start_kill();
@@ -468,7 +466,7 @@ impl CursorSession {
         if exit.is_none() {
             process.start_kill();
         }
-        *self.running.lock().expect("running") = None;
+        *crate::lock_unpoisoned(&self.running) = None;
         let stop_reason = if self.cancelled.load(Ordering::SeqCst) {
             StopReason::Cancelled
         } else if let Some(reason) = turn.stop_reason {
@@ -506,7 +504,7 @@ impl CursorSession {
 
     fn stop(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        if let Some(process) = self.running.lock().expect("running").as_ref() {
+        if let Some(process) = crate::lock_unpoisoned(&self.running).as_ref() {
             process.start_kill();
         }
     }
@@ -535,7 +533,7 @@ impl DriverSession for CursorSession {
     }
     async fn set_model(&self, model: Option<&str>, _effort: Option<&str>) -> Result<(), CoreError> {
         if let Some(model) = model {
-            *self.model.lock().expect("model") =
+            *crate::lock_unpoisoned(&self.model) =
                 Some(model.into()).filter(|m: &String| !m.is_empty());
         }
         Ok(())

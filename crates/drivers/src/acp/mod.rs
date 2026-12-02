@@ -10,12 +10,12 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use crossagents_core::{
-    Capabilities, CoreError, Driver, DriverKind, DriverSession, EgressPolicy, McpServerSpec,
-    PermissionPolicy, SessionEvent, SessionSpec,
+    Capabilities, CoreError, Driver, DriverKind, DriverSession, McpServerSpec, PermissionPolicy,
+    SessionEvent, SessionSpec,
 };
 use tokio::sync::mpsc;
 
-use crate::process::{check_proxy, system_proxy_env_for};
+use crate::process::{check_proxy, resolve_egress, system_proxy_env_for};
 pub use session::AcpSession;
 
 /// A Profile whose agent speaks ACP.
@@ -76,7 +76,7 @@ impl Driver for AcpDriver {
     }
 
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn DriverSession>, CoreError> {
-        let egress = EgressPolicy::from_env(&spec.env).unwrap_or(EgressPolicy::AllowDirect);
+        let egress = resolve_egress(&spec.env, None, &spec.agent.plugin);
         check_proxy(&spec.env, None, egress).await?;
         let command = spec.command.clone().unwrap_or_else(|| self.command.clone());
         let mut launch = AcpLaunch::from_command(&command, spec.agent.cwd.clone())?;

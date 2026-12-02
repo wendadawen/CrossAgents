@@ -25,10 +25,10 @@ pub mod claude_account;
 pub mod codebuddy_account;
 pub mod codex_account;
 pub mod cursor_account;
-pub mod manifest;
+pub(crate) mod manifest;
 pub mod qoder_account;
 pub(crate) mod status_cache;
-pub mod version;
+pub(crate) mod version;
 
 pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -39,10 +39,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crossagents_core::{
-    Account, AccountStatus, CoreError, DataSource, Driver, DriverKind, EGRESS_ENV, EgressPolicy,
-    ModelInfo,
-};
+use crossagents_core::{CoreError, Driver, DriverKind, EGRESS_ENV, EgressPolicy};
 use crossagents_drivers::acp::AcpDriver;
 use crossagents_drivers::antigravity_native::AntigravityDriver;
 use crossagents_drivers::claude_native::ClaudeNativeDriver;
@@ -96,7 +93,9 @@ pub(crate) fn proxy_env_with_base(
             && !key.eq_ignore_ascii_case("NO_PROXY")
     });
     env.extend(pairs);
-    if crossagents_drivers::process::is_explicit_proxy_url(proxy) {
+    if crossagents_drivers::process::is_explicit_proxy_url(proxy)
+        || egress == Some(EgressPolicy::ProxyOnly)
+    {
         env.retain(|(key, _)| !key.eq_ignore_ascii_case(EGRESS_ENV));
         env.push((
             EGRESS_ENV.to_owned(),
@@ -140,42 +139,73 @@ pub(crate) fn split_login_env(
     (env, env_remove)
 }
 
-/// What a relay / API account reads as. `None` for an account with a login of its own.
-///
-/// "Logged in" only means a key is stored; a relay has no plan and no quota to read, and the
-/// note says so. Nothing here asks the vendor, so nothing leaves the machine.
-pub(crate) fn api_status(account: &Account) -> Option<AccountStatus> {
-    let api = account.api.as_ref()?;
-    let key_set = crossagents_core::read_api_key(&account.home).is_some();
-    let place = api.host().unwrap_or_else(|| "（地址无法识别）".to_owned());
-    let note = if key_set {
-        format!("中转账号（{place}）：没有套餐和额度信息，「已登录」只表示已设置密钥")
-    } else {
-        format!("中转账号（{place}）：还没有设置密钥")
-    };
-    Some(AccountStatus {
-        logged_in: key_set,
-        auth_mode: Some("api_key".to_owned()),
-        email: None,
-        plan: None,
-        subscription_until: None,
-        rate_limits: Vec::new(),
-        limit_reached: false,
-        credits: None,
-        limits: Vec::new(),
-        reset_credits: Vec::new(),
-        source: Some(DataSource::Snapshot),
-        as_of: Some(chrono::Utc::now()),
-        note: Some(note),
-        login_unknown: false,
-    })
+pub(crate) use api_discovery::{account_api_models as api_models, api_status};
+
+fn http_client_builder(
+    timeout: std::time::Duration,
+    user_agent: Option<&str>,
+) -> reqwest::ClientBuilder {
+    let mut builder = reqwest::Client::builder().no_proxy().timeout(timeout);
+    if let Some(ua) = user_agent {
+        builder = builder.user_agent(ua);
+    }
+    builder
 }
 
-/// The models a relay account offers: auto-discovered from the relay's `/v1/models` (or
-/// `/models`) endpoint merged with any manually listed `api.models` overrides. Returns `None`
-/// for an account with a login of its own.
-pub(crate) async fn api_models(account: &Account) -> Option<Vec<ModelInfo>> {
-    api_discovery::account_api_models(account).await
+/// Builds a direct (no-proxy) `reqwest::Client`, used for loopback endpoints and `AllowDirect`.
+pub(crate) fn http_client_direct(
+    timeout: std::time::Duration,
+    user_agent: Option<&str>,
+) -> Result<reqwest::Client, String> {
+    http_client_builder(timeout, user_agent)
+        .build()
+        .map_err(|e| format!("无法创建 HTTP 客户端：{e}"))
+}
+
+async fn resolve_proxy_for_egress_with_system(
+    proxy: Option<&str>,
+    system_proxy: Option<String>,
+    egress: EgressPolicy,
+) -> Result<Option<String>, String> {
+    let raw = proxy.map(str::trim).filter(|s| !s.is_empty());
+    match raw {
+        Some(r) if r.eq_ignore_ascii_case("direct") => {
+            if egress == EgressPolicy::ProxyOnly {
+                return Err(
+                    "为保护账号，egress=proxy_only 时禁止直连（direct）".to_owned(),
+                );
+            }
+            Ok(Some("direct".to_owned()))
+        }
+        Some(r) => crossagents_drivers::socks5_bridge::resolve_cli_proxy(r)
+            .await
+            .map(Some)
+            .map_err(|e| e.to_string()),
+        None => match system_proxy {
+            Some(sys) => crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys)
+                .await
+                .map(Some)
+                .map_err(|e| e.to_string()),
+            None if egress == EgressPolicy::ProxyOnly => Err(
+                "为保护账号，egress=proxy_only 且未配置有效代理时拒绝直连".to_owned(),
+            ),
+            None => Ok(None),
+        },
+    }
+}
+
+/// Resolves the effective proxy URL (bridging SOCKS5 / authenticated HTTP) while failing closed
+/// when `egress == EgressPolicy::ProxyOnly` and no proxy is configured (or `proxy == Some("direct")`).
+pub(crate) async fn resolve_proxy_for_egress(
+    proxy: Option<&str>,
+    egress: EgressPolicy,
+) -> Result<Option<String>, String> {
+    resolve_proxy_for_egress_with_system(
+        proxy,
+        crossagents_drivers::process::effective_proxy_url(&[]),
+        egress,
+    )
+    .await
 }
 
 /// Builds a `reqwest::Client` configured for `proxy` (`"direct"`, `http(s)://...`, or `None`).
@@ -186,50 +216,56 @@ pub fn http_client_for_proxy(
     timeout: std::time::Duration,
     user_agent: Option<&str>,
 ) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder().timeout(timeout);
-    if let Some(ua) = user_agent {
-        builder = builder.user_agent(ua);
-    }
+    let mut builder = http_client_builder(timeout, user_agent);
     let raw = proxy.map(str::trim).filter(|s| !s.is_empty());
-    match raw {
-        Some(r) if r.eq_ignore_ascii_case("direct") => {
-            builder = builder.no_proxy();
-        }
+    let resolved = match raw {
+        Some(r) if r.eq_ignore_ascii_case("direct") => None,
         Some(r) => {
             let redacted_raw = crossagents_drivers::process::redact_proxy_url(r);
             let url = crossagents_drivers::process::normalize_proxy_url(r)
                 .ok_or_else(|| format!("代理地址无效：{redacted_raw:?}，为防直连泄露已拒绝请求"))?;
-            let redacted = crossagents_drivers::process::redact_proxy_url(&url);
-            if url.starts_with("http://") || url.starts_with("https://") {
-                let p = reqwest::Proxy::all(&url)
-                    .map_err(|e| format!("无法应用代理 {redacted:?}：{e}"))?;
-                builder = builder.no_proxy().proxy(p);
+            Some((url, false))
+        }
+        None => crossagents_drivers::process::effective_proxy_url(&[]).map(|sys| (sys, true)),
+    };
+    if let Some((url, from_sys)) = resolved {
+        let redacted = crossagents_drivers::process::redact_proxy_url(&url);
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            let msg = if from_sys {
+                format!(
+                    "检测到系统/环境 SOCKS 代理（{redacted}），内置用量接口暂不支持 SOCKS，为防直连泄露已拒绝直连"
+                )
             } else {
-                return Err(format!(
+                format!(
                     "内置用量接口暂不支持 SOCKS 代理（{redacted}），为防直连泄露已拒绝绕过代理；请改用 http:// 代理端口"
-                ));
-            }
+                )
+            };
+            return Err(msg);
         }
-        None => {
-            if let Some(sys) = crossagents_drivers::process::effective_proxy_url(&[]) {
-                let redacted = crossagents_drivers::process::redact_proxy_url(&sys);
-                if sys.starts_with("http://") || sys.starts_with("https://") {
-                    let p = reqwest::Proxy::all(&sys)
-                        .map_err(|e| format!("无法应用系统代理 {redacted:?}：{e}"))?;
-                    builder = builder.no_proxy().proxy(p);
-                } else {
-                    return Err(format!(
-                        "检测到系统/环境 SOCKS 代理（{redacted}），内置用量接口暂不支持 SOCKS，为防直连泄露已拒绝直连"
-                    ));
-                }
-            } else {
-                builder = builder.no_proxy();
-            }
-        }
+        let label = if from_sys { "系统代理" } else { "代理" };
+        let p = reqwest::Proxy::all(&url)
+            .map_err(|e| format!("无法应用{label} {redacted:?}：{e}"))?;
+        builder = builder.proxy(p);
     }
     builder
         .build()
         .map_err(|e| format!("无法创建 HTTP 客户端：{e}"))
+}
+
+/// Async `reqwest::Client` builder enforcing `egress` (failing closed when `ProxyOnly` has no
+/// usable proxy or `proxy` is `"direct"`) and bridging SOCKS5 / authenticated HTTP proxies.
+pub(crate) async fn http_client_for_egress_async(
+    proxy: Option<&str>,
+    egress: EgressPolicy,
+    timeout: std::time::Duration,
+    user_agent: Option<&str>,
+) -> Result<reqwest::Client, String> {
+    match resolve_proxy_for_egress(proxy, egress).await? {
+        Some(p) if !p.eq_ignore_ascii_case("direct") => {
+            http_client_for_proxy(Some(&p), timeout, user_agent)
+        }
+        Some(_) | None => http_client_direct(timeout, user_agent),
+    }
 }
 
 /// Async counterpart of [`http_client_for_proxy`] that bridges `socks5://` / `socks5h://` / `socks://`
@@ -239,23 +275,7 @@ pub async fn http_client_for_proxy_async(
     timeout: std::time::Duration,
     user_agent: Option<&str>,
 ) -> Result<reqwest::Client, String> {
-    let bridged = match proxy.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(r) if r.eq_ignore_ascii_case("direct") => Some(r.to_owned()),
-        Some(r) => Some(
-            crossagents_drivers::socks5_bridge::resolve_cli_proxy(r)
-                .await
-                .map_err(|e| e.to_string())?,
-        ),
-        None => match crossagents_drivers::process::effective_proxy_url(&[]) {
-            Some(sys) if crossagents_drivers::process::is_socks_proxy_url(&sys) => Some(
-                crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys)
-                    .await
-                    .map_err(|e| e.to_string())?,
-            ),
-            _ => None,
-        },
-    };
-    http_client_for_proxy(bridged.as_deref(), timeout, user_agent)
+    http_client_for_egress_async(proxy, EgressPolicy::AllowDirect, timeout, user_agent).await
 }
 
 /// What `CliInfo.described_by` says for one of the built-in descriptions, and for an entry

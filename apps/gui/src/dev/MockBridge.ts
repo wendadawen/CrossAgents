@@ -286,9 +286,9 @@ export class MockBridge implements CrossAgentsBridge {
       if ((m = p.match(/^\/v1\/(runs|agents)\/([^/]+)\/graph$/))) {
         const id = m[1] === "runs" ? s.runs.find((x) => x.run.id === m![2])?.run.id : this.agent(m[2])?.id;
         if (!id) return notFound(m[1]);
-        return json(200, s.graphs?.get(id) ?? { base: "main", head: "HEAD", commits: [], truncated: false });
+        return json(200, { base: "main", head: "HEAD", commits: [], truncated: false });
       }
-      if ((m = p.match(/^\/v1\/(runs|agents)\/([^/]+)\/commits\/([^/]+)\/diff$/))) return json(200, { base: "", head: m[3], diff: s.commitDiffs?.get(decodeURIComponent(m[3])) ?? "", truncated: false });
+      if ((m = p.match(/^\/v1\/(runs|agents)\/([^/]+)\/commits\/([^/]+)\/diff$/))) return json(200, { base: "", head: m[3], diff: "", truncated: false });
       if ((m = p.match(FILES_ROUTE)) && m[1] !== "resolve") {
         if (m[1] === "status") return json(200, mockStatus());
         if (m[1] === "search") return json(200, mockSearch(url.searchParams.get("q") ?? "", url.searchParams.get("all") === "true"));

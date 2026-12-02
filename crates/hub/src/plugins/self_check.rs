@@ -51,13 +51,13 @@ impl Drop for CheckGuard {
 }
 
 #[derive(Default)]
-pub struct SelfCheck {
+pub(crate) struct SelfCheck {
     running: std::sync::Mutex<RunningChecks>,
     account_results: std::sync::Mutex<HashMap<String, SelfCheckRecord>>,
 }
 
 impl SelfCheck {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -88,12 +88,12 @@ impl SelfCheck {
     }
 
     /// Whether a check of `plugin` is running now.
-    pub async fn running(&self, plugin: &str) -> bool {
+    pub(crate) async fn running(&self, plugin: &str) -> bool {
         lock_unpoisoned(&self.running).plugins.contains(plugin)
     }
 
     /// Current or latest explicit self-check state for `account_id`.
-    pub fn account_state(&self, account_id: &str) -> Option<AccountSelfCheck> {
+    pub(crate) fn account_state(&self, account_id: &str) -> Option<AccountSelfCheck> {
         let checking = lock_unpoisoned(&self.running).accounts.contains(account_id);
         let record = lock_unpoisoned(&self.account_results)
             .get(account_id)
@@ -111,7 +111,7 @@ impl SelfCheck {
     }
 
     /// Moves any stored self-check result when an account id is renamed.
-    pub fn rename_account(&self, old_id: &str, new_id: &str) {
+    pub(crate) fn rename_account(&self, old_id: &str, new_id: &str) {
         let mut results = lock_unpoisoned(&self.account_results);
         if let Some(record) = results.remove(old_id) {
             results.insert(new_id.to_owned(), record);
@@ -119,7 +119,7 @@ impl SelfCheck {
     }
 
     /// Drops a stored `auth_required` per-account self-check result once that account logs in.
-    pub fn clear_account_auth_required(&self, account_id: &str) -> bool {
+    pub(crate) fn clear_account_auth_required(&self, account_id: &str) -> bool {
         let mut results = lock_unpoisoned(&self.account_results);
         if results
             .get(account_id)
@@ -133,7 +133,7 @@ impl SelfCheck {
 
     /// Clears stale `auth_required` self-check banners for the account and its plugin whenever a
     /// sign-in finishes with `ok == true`.
-    pub fn watch(
+    pub(crate) fn watch(
         self: &Arc<Self>,
         bus: Arc<EventBus>,
         cli_runs: Arc<CliRuns>,
@@ -171,7 +171,7 @@ impl SelfCheck {
     /// Starts an end-to-end check of `driver`'s CLI in the background; false when one is
     /// already running for it (or for its preferred account) or the CLI reports no version to
     /// record against.
-    pub async fn start(
+    pub(crate) async fn start(
         self: &Arc<Self>,
         bus: Arc<EventBus>,
         runs: Arc<CliRuns>,
@@ -232,7 +232,7 @@ impl SelfCheck {
     }
 
     /// Starts an end-to-end check targeting a specific `account_id` in the background.
-    pub async fn start_for_account(
+    pub(crate) async fn start_for_account(
         self: &Arc<Self>,
         bus: Arc<EventBus>,
         runs: Arc<CliRuns>,

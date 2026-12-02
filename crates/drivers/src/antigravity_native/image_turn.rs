@@ -2,12 +2,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crossagents_core::{
-    CoreError, DriverSession, EgressPolicy, PermissionPolicy, Prompt, StopReason, TurnOutcome,
+    CoreError, DriverSession, PermissionPolicy, Prompt, StopReason, TurnOutcome,
 };
 
 use super::session::AntigravitySession;
 use crate::acp::{AcpLaunch, AcpOptions, AcpSession, ImageTurnOptions};
-use crate::process::{check_proxy, system_proxy_env_for};
+use crate::process::{check_proxy, resolve_egress, system_proxy_env_for};
 
 impl AntigravitySession {
     pub(super) async fn run_image_turn(&self, prompt: &Prompt) -> Result<TurnOutcome, CoreError> {
@@ -48,8 +48,7 @@ impl AntigravitySession {
         if self.permission == PermissionPolicy::Bypass {
             launch.args.push("--dangerously-skip-permissions".into());
         }
-        let egress = EgressPolicy::from_env(&self.env)
-            .unwrap_or_else(|| EgressPolicy::default_for_provider("antigravity"));
+        let egress = resolve_egress(&self.env, None, "antigravity");
         let extra =
             check_proxy(&self.env, Some("daily-cloudcode-pa.googleapis.com"), egress).await?;
         launch.env = system_proxy_env_for(&self.env);
@@ -70,11 +69,11 @@ impl AntigravitySession {
                 PermissionPolicy::Deny
             },
             model: effective_model,
-            instructions: self.instructions.lock().expect("instructions").clone(),
+            instructions: crate::lock_unpoisoned(&self.instructions).clone(),
             events: self.events.clone(),
         };
         let image = ImageTurnOptions {
-            resume: self.conversation.lock().expect("conversation").clone(),
+            resume: crate::lock_unpoisoned(&self.conversation).clone(),
             effort: effective_effort,
             mode: match self.permission {
                 PermissionPolicy::Bypass => None,
@@ -102,7 +101,7 @@ impl AntigravitySession {
             .as_ref()
             .is_ok_and(|result| result.stop_reason != StopReason::Cancelled)
         {
-            self.instructions.lock().expect("instructions").take();
+            crate::lock_unpoisoned(&self.instructions).take();
         }
         acp.close_image_turn().await;
         outcome

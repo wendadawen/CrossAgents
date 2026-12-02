@@ -1,6 +1,7 @@
 // Reactive pane layout persistence, focus/target tracking, and browser/viewer state.
 
 import { restoreDocks, type Docks } from "../lib/docks.ts";
+import { registerHostScoped, scopedStorageKey } from "../lib/hostScope.ts";
 import { FRESH_TABS, isTab } from "./paneKinds.ts";
 import type { TabId, Target, WebEntry, WebTab } from "./paneTypes.ts";
 
@@ -25,7 +26,8 @@ function readWeb(raw: unknown): Record<string, WebEntry> {
 
 function load(): Panes {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(scopedStorageKey(KEY));
+    const saved = JSON.parse(raw ?? "null");
     if (saved && typeof saved === "object") {
       return { docks: restoreDocks(saved, isTab, FRESH_TABS), web: readWeb(saved.web) };
     }
@@ -62,8 +64,10 @@ function changed() {
 function set(next: Panes) {
   state = next;
   try {
-    const { docks, ...rest } = state;
-    localStorage.setItem(KEY, JSON.stringify({ ...rest, ...docks }));
+    if (typeof localStorage !== "undefined") {
+      const { docks, ...rest } = state;
+      localStorage.setItem(scopedStorageKey(KEY), JSON.stringify({ ...rest, ...docks }));
+    }
   } catch {
     // The layout then lasts for this page only.
   }
@@ -107,6 +111,28 @@ export const viewerNow = () => viewer;
 
 /** The docks as they stand, for code outside React (a new browser tab's home dock). */
 export const docksNow = (): Docks<TabId> => state.docks;
+
+registerHostScoped({
+  onSwitch: () => {
+    state = load();
+    focus = null;
+    target = null;
+    floatTab = null;
+    peek = false;
+    viewer = null;
+    sessionTargets.clear();
+    changed();
+  },
+  onRemoved: (hostId) => {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.removeItem(scopedStorageKey(KEY, hostId));
+      }
+    } catch {
+      // Ignore storage cleanup errors.
+    }
+  },
+});
 
 /** Internal store controller shared with `paneTabs.ts` and `panes.ts`. */
 export const paneStore = {

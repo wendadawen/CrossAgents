@@ -42,6 +42,7 @@ struct CliInner {
     /// How long a version probe gets: [`VERSION_TIMEOUT`], shorter in tests.
     version_timeout: Duration,
     cache: std::sync::Mutex<Cache>,
+    probe_done: tokio::sync::watch::Sender<u64>,
 }
 
 #[derive(Default)]
@@ -86,15 +87,26 @@ impl Cli {
                 described_by: None,
                 version_timeout: VERSION_TIMEOUT,
                 cache: std::sync::Mutex::default(),
+                probe_done: tokio::sync::watch::channel(0).0,
             }),
         }
     }
 
     /// Where the description that says all this came from (`built-in`, a manifest's path).
     pub fn with_description(mut self, described_by: Option<String>) -> Self {
-        std::sync::Arc::get_mut(&mut self.inner)
-            .expect("a fresh Cli has no other owner")
-            .described_by = described_by;
+        if let Some(inner) = std::sync::Arc::get_mut(&mut self.inner) {
+            inner.described_by = described_by;
+        } else {
+            self.inner = std::sync::Arc::new(CliInner {
+                configured: self.inner.configured.clone(),
+                locator: self.inner.locator.clone(),
+                install: self.inner.install.clone(),
+                described_by,
+                version_timeout: self.inner.version_timeout,
+                cache: std::sync::Mutex::default(),
+                probe_done: tokio::sync::watch::channel(0).0,
+            });
+        }
         self
     }
 
@@ -126,7 +138,7 @@ impl Cli {
     }
 
     pub(super) fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
-        self.inner.cache.lock().expect("cli cache")
+        crate::lock_unpoisoned(&self.inner.cache)
     }
 
     /// The CLI as it is now.
@@ -159,10 +171,13 @@ impl Cli {
     /// status read asks the file as it is now, and that older answer must not clear the flag
     /// of the newer probe.
     pub fn forget(&self) {
-        let mut cache = self.cache();
-        cache.found = None;
-        cache.version = None;
-        cache.probing = None;
+        {
+            let mut cache = self.cache();
+            cache.found = None;
+            cache.version = None;
+            cache.probing = None;
+        }
+        self.inner.probe_done.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     /// Looks again, cache aside (after an install or an upgrade).
@@ -287,14 +302,21 @@ impl Cli {
     /// [`Self::version`], on `machine` rather than this process's environment (tests).
     pub async fn version_in(&self, machine: &Machine) -> Option<String> {
         let found = self.found_in(machine)?;
-        if let Some(value) = self.known_version(&found) {
-            return value;
+        let mut rx = self.inner.probe_done.subscribe();
+        loop {
+            let _ = rx.borrow_and_update();
+            if let Some(value) = self.known_version(&found) {
+                return value;
+            }
+            // Asked here and waited for, but a status read meanwhile must say a probe is out.
+            // When one is already out for this file, wait for it instead of spawning a duplicate.
+            if let Some(probe) = self.mark_probing(&found) {
+                return self.ask(probe, found).await;
+            }
+            if rx.changed().await.is_err() {
+                return None;
+            }
         }
-        // Asked here and waited for, but a status read meanwhile must say a probe is out.
-        // When one is already out for this file it is not repeated: this answer is the one it
-        // will give, and only the probe that owns the flag clears it.
-        let probe = self.mark_probing(&found);
-        self.ask(probe, found).await
     }
 
     /// The version last asked for this very file: `None` when it has not been asked for this
@@ -325,12 +347,13 @@ impl Cli {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             // No runtime to ask from (a lookup-only test): nothing to wait for.
             self.release(probe);
+            self.inner.probe_done.send_modify(|n| *n = n.wrapping_add(1));
             return;
         };
         let cli = self.clone();
         let found = found.clone();
         runtime.spawn(async move {
-            cli.ask(Some(probe), found).await;
+            cli.ask(probe, found).await;
         });
     }
 
@@ -375,20 +398,21 @@ impl Cli {
     /// Whatever the answer -- a version, nothing, a timeout -- the flag this probe set is
     /// cleared here, so a status read never reports a probe that is over. An answer is kept
     /// even when a refresh forgot this probe meanwhile: it is about the same (path, time).
-    async fn ask(&self, probe: Option<u64>, found: Located) -> Option<String> {
+    async fn ask(&self, probe: u64, found: Located) -> Option<String> {
         let value = self.read_version(&found).await;
-        if let Some(id) = probe {
-            self.release(id);
+        self.release(probe);
+        {
+            let mut cache = self.cache();
+            // The modification time now, not before: what the answer is about.
+            let modified = modified(&found.path);
+            cache.version = Some(VersionEntry {
+                path: found.path,
+                modified,
+                failed_at: value.is_none().then(Instant::now),
+                value: value.clone(),
+            });
         }
-        let mut cache = self.cache();
-        // The modification time now, not before: what the answer is about.
-        let modified = modified(&found.path);
-        cache.version = Some(VersionEntry {
-            path: found.path,
-            modified,
-            failed_at: value.is_none().then(Instant::now),
-            value: value.clone(),
-        });
+        self.inner.probe_done.send_modify(|n| *n = n.wrapping_add(1));
         value
     }
 
@@ -401,55 +425,17 @@ impl Cli {
             .args(args)
             .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
             .env("DISABLE_AUTOUPDATER", "1")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
+            .stdin(std::process::Stdio::null());
         crate::process::apply_cli_path(&mut command, Path::new(program));
         hide_console(&mut command);
-        let child = command.spawn().ok()?;
-        let pid = child.id();
-        let output = match tokio::time::timeout(
-            self.inner.version_timeout,
-            child.wait_with_output(),
-        )
-        .await
-        {
-            Ok(output) => output.ok()?,
-            Err(_) => {
-                // A `.cmd` is started through `cmd.exe`, which starts the real program: killing
-                // the wrapper alone would leave that program running with the pipes it was
-                // given, so the whole tree goes. Waiting for none of it: this must return.
-                kill_tree(pid);
-                return None;
-            }
-        };
+        let output = crate::process::output_with_timeout(&mut command, self.inner.version_timeout)
+            .await
+            .ok()?;
         let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
         text.push('\n');
         text.push_str(&String::from_utf8_lossy(&output.stderr));
         parse_version(&text)
     }
-}
-
-/// Kills `pid` and the programs it started, without waiting for any of them.
-fn kill_tree(pid: Option<u32>) {
-    #[cfg(windows)]
-    if let Some(pid) = pid {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        // `std::process`, not tokio's: this is started and left alone, and a dropped tokio
-        // child with `kill_on_drop` would kill the killer.
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-    }
-    // Elsewhere the child is the program itself, and `kill_on_drop` is enough.
-    #[cfg(not(windows))]
-    let _ = pid;
 }
 
 /// When `path` was last changed: the other half of the version cache's key.

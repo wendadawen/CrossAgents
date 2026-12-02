@@ -66,7 +66,7 @@ impl TestHub {
         let created = self
             .post("/v1/agents")
             .json(&json!({
-                "name": name, "plugin": "claude", "role": "worker",
+                "name": name, "plugin": "claude",
                 "cwd": cwd.display().to_string(),
             }))
             .send()

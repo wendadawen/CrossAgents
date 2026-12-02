@@ -680,3 +680,28 @@ fn a_forgotten_probe_does_not_clear_the_newer_flag() {
     cli.release(new);
     assert!(!cli.probing(&found));
 }
+
+#[tokio::test]
+async fn concurrent_version_reads_run_a_single_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("runs.txt");
+    let program = dir
+        .path()
+        .join(if cfg!(windows) { "agent.cmd" } else { "agent" });
+    counting_script(&program, &log, "1.2.3");
+    let locator: Locator = toml::from_str(
+        r#"
+        commands = ["agent"]
+        version = ["--version"]
+        "#,
+    )
+    .unwrap();
+    let cli = Cli::new(Vec::new(), locator, Install::default());
+    let machine = machine(dir.path());
+
+    assert!(cli.status_in(&machine).await.probing);
+    let (a, b) = tokio::join!(cli.version_in(&machine), cli.version_in(&machine));
+    assert_eq!(a.as_deref(), Some("1.2.3"));
+    assert_eq!(b.as_deref(), Some("1.2.3"));
+    assert_eq!(run_count(&log), 1, "must not spawn duplicate --version probes");
+}

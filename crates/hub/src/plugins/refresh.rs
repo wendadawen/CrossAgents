@@ -15,19 +15,19 @@ use tokio::sync::Mutex;
 /// The plugins being looked for right now: a second request for the same one joins the
 /// probe already out instead of starting another subprocess.
 #[derive(Default)]
-pub struct Refresher {
+pub(crate) struct Refresher {
     probing: Mutex<HashSet<String>>,
 }
 
 impl Refresher {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Forgets what the lookup and the version cache remembered for `driver`, then probes in
     /// the background; returns once the probe is started (never waits for it). A plugin
     /// already being probed is left alone.
-    pub async fn start(self: &Arc<Self>, bus: Arc<EventBus>, driver: Arc<dyn Driver>) {
+    pub(crate) async fn start(self: &Arc<Self>, bus: Arc<EventBus>, driver: Arc<dyn Driver>) {
         let plugin = driver.name().to_owned();
         if !self.claim(&plugin).await {
             return;

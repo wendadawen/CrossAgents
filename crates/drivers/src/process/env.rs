@@ -337,7 +337,7 @@ pub(super) const LOCAL_BYPASS: &str = "localhost,127.0.0.1,::1";
 /// `NO_PROXY` for a child: [`LOCAL_BYPASS`], kept alongside whatever the hub was given.
 /// The key keeps the case the hub's environment used, so a client that reads only one of
 /// `NO_PROXY` / `no_proxy` still sees the merged value.
-pub(super) fn no_proxy_env() -> Vec<(String, String)> {
+pub(super) fn no_proxy_env() -> (&'static str, String) {
     let inherited = ["NO_PROXY", "no_proxy"].iter().find_map(|key| {
         std::env::var(key)
             .ok()
@@ -345,8 +345,8 @@ pub(super) fn no_proxy_env() -> Vec<(String, String)> {
             .map(|value| (*key, value))
     });
     match inherited {
-        Some((key, value)) => vec![(key.to_owned(), no_proxy_value(Some(&value)))],
-        None => vec![("NO_PROXY".to_owned(), no_proxy_value(None))],
+        Some((key, value)) => (key, no_proxy_value(Some(&value))),
+        None => ("NO_PROXY", no_proxy_value(None)),
     }
 }
 
@@ -456,5 +456,23 @@ pub(super) fn effective_proxy(overrides: &[(String, String)]) -> Option<ProxyUrl
 /// The same proxy selected for the vendor preflight, for an optional egress lookup.
 pub fn effective_proxy_url(overrides: &[(String, String)]) -> Option<String> {
     effective_proxy(overrides).map(|proxy| proxy.url)
+}
+
+/// Resolves the effective [`EgressPolicy`] for a driver session or probe from its
+/// environment (`CROSSAGENTS_EGRESS_POLICY`), an optional account override, and whether
+/// a proxy is configured for `env`.
+pub(crate) fn resolve_egress(
+    env: &[(String, String)],
+    account_egress: Option<EgressPolicy>,
+    provider: &str,
+) -> EgressPolicy {
+    if let Some(policy) = EgressPolicy::from_env(env).or(account_egress) {
+        return policy;
+    }
+    if effective_proxy_url(env).is_some() {
+        EgressPolicy::default_for_provider(provider)
+    } else {
+        EgressPolicy::AllowDirect
+    }
 }
 // `ProxyUrl`, system proxy readers, and redaction helpers live in `proxy_url.rs`.

@@ -16,7 +16,7 @@ use crossagents_core::{ExitCause, SessionEvent, SessionEventKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SelfCheckRecord {
+pub(crate) struct SelfCheckRecord {
     /// `ok`, `auth_required`, `quota_error`, `network_error`, `protocol_failed`, or `failed`.
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -27,7 +27,7 @@ pub struct SelfCheckRecord {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Record {
+pub(crate) struct Record {
     pub plugin: String,
     pub path: String,
     pub version: String,
@@ -43,7 +43,7 @@ pub struct Record {
 
 impl Record {
     /// Whether the latest word on this version is a protocol failure.
-    pub fn failing(&self) -> bool {
+    pub(crate) fn failing(&self) -> bool {
         match (self.last_ok_at, self.last_protocol_fail_at) {
             (_, None) => false,
             (None, Some(_)) => true,
@@ -51,14 +51,14 @@ impl Record {
         }
     }
 
-    pub fn working(&self) -> bool {
+    pub(crate) fn working(&self) -> bool {
         self.last_ok_at.is_some() && !self.failing()
     }
 }
 
 /// How a CLI version stands, for the GUI.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct VersionStanding {
+pub(crate) struct VersionStanding {
     /// `verified`, `known_good`, `untried` or `protocol_failed`.
     pub status: &'static str,
     pub last_ok_at: Option<DateTime<Utc>>,
@@ -70,7 +70,7 @@ pub struct VersionStanding {
     pub self_check: Option<SelfCheckRecord>,
 }
 
-pub struct CliRuns {
+pub(crate) struct CliRuns {
     path: Option<PathBuf>,
     records: RwLock<BTreeMap<String, Record>>,
 }
@@ -81,7 +81,7 @@ fn key(plugin: &str, path: &str, version: &str) -> String {
 
 impl CliRuns {
     /// Reads `path`; a missing or unreadable file starts with no evidence.
-    pub fn load(path: PathBuf) -> Self {
+    pub(crate) fn load(path: PathBuf) -> Self {
         let records = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|err| {
                 tracing::warn!("ignoring {}: {err}", path.display());
@@ -96,28 +96,26 @@ impl CliRuns {
     }
 
     /// Evidence kept in memory only, for tests and hubs without a home.
-    pub fn in_memory() -> Self {
+    pub(crate) fn in_memory() -> Self {
         Self {
             path: None,
             records: RwLock::new(BTreeMap::new()),
         }
     }
 
-    pub fn get(&self, plugin: &str, path: &str, version: &str) -> Option<Record> {
-        self.records
-            .read()
-            .unwrap()
+    pub(crate) fn get(&self, plugin: &str, path: &str, version: &str) -> Option<Record> {
+        crate::read_unpoisoned(&self.records)
             .get(&key(plugin, path, version))
             .cloned()
     }
 
-    pub fn record_ok(&self, plugin: &str, path: &str, version: &str) {
+    pub(crate) fn record_ok(&self, plugin: &str, path: &str, version: &str) {
         self.update(plugin, path, version, |record| {
             record.last_ok_at = Some(Utc::now());
         });
     }
 
-    pub fn record_protocol_fail(&self, plugin: &str, path: &str, version: &str, message: &str) {
+    pub(crate) fn record_protocol_fail(&self, plugin: &str, path: &str, version: &str, message: &str) {
         let message: String = message.chars().take(500).collect();
         self.update(plugin, path, version, |record| {
             record.last_protocol_fail_at = Some(Utc::now());
@@ -125,7 +123,7 @@ impl CliRuns {
         });
     }
 
-    pub fn record_self_check(
+    pub(crate) fn record_self_check(
         &self,
         plugin: &str,
         path: &str,
@@ -157,8 +155,8 @@ impl CliRuns {
 
     /// Clears stored `auth_required` self-check outcomes for `plugin` once any account finishes
     /// logging in, so stale auth banners disappear without forcing a manual re-check.
-    pub fn clear_auth_required(&self, plugin: &str) -> bool {
-        let mut records = self.records.write().unwrap();
+    pub(crate) fn clear_auth_required(&self, plugin: &str) -> bool {
+        let mut records = crate::write_unpoisoned(&self.records);
         let mut changed = false;
         for record in records.values_mut() {
             if record.plugin == plugin
@@ -178,7 +176,7 @@ impl CliRuns {
     }
 
     fn update(&self, plugin: &str, path: &str, version: &str, change: impl FnOnce(&mut Record)) {
-        let mut records = self.records.write().unwrap();
+        let mut records = crate::write_unpoisoned(&self.records);
         let record = records
             .entry(key(plugin, path, version))
             .or_insert_with(|| Record {
@@ -205,7 +203,7 @@ impl CliRuns {
 
     /// How `version` of `plugin` at `path` stands. `verified` says the driver was verified
     /// on this version's series: it counts as working until a run says otherwise.
-    pub fn standing(
+    pub(crate) fn standing(
         &self,
         plugin: &str,
         path: &str,
@@ -237,9 +235,7 @@ impl CliRuns {
 
     /// The other version of `plugin` that worked most recently.
     fn last_good(&self, plugin: &str, except: &str) -> Option<String> {
-        self.records
-            .read()
-            .unwrap()
+        crate::read_unpoisoned(&self.records)
             .values()
             .filter(|r| r.plugin == plugin && r.version != except && r.working())
             .max_by_key(|r| r.last_ok_at)
@@ -250,7 +246,7 @@ impl CliRuns {
 /// Whether a session's error or exit message says the CLI could not be talked to, rather
 /// than that the vendor refused the work (quota, rate limit, network, model). Only judged
 /// for sessions in which the driver never parsed an event of the CLI's own.
-pub fn protocol_failure(message: &str) -> bool {
+pub(crate) fn protocol_failure(message: &str) -> bool {
     let lower = message.to_lowercase();
     const NOT_THE_VERSION: &[&str] = &[
         "429",
@@ -313,7 +309,7 @@ pub fn protocol_failure(message: &str) -> bool {
 /// Watches one session's events for the evidence: the first event the driver parsed from
 /// the CLI's own output (the handshake) records the version as working; a protocol failure
 /// before any such event records it as broken. Each at most once per session.
-pub struct Witness {
+pub(crate) struct Witness {
     runs: Arc<CliRuns>,
     plugin: String,
     path: String,
@@ -322,7 +318,7 @@ pub struct Witness {
 }
 
 impl Witness {
-    pub fn new(runs: Arc<CliRuns>, plugin: String, path: String, version: String) -> Self {
+    pub(crate) fn new(runs: Arc<CliRuns>, plugin: String, path: String, version: String) -> Self {
         Self {
             runs,
             plugin,
@@ -333,7 +329,7 @@ impl Witness {
     }
 
     /// Looks at one event; returns what it recorded, if anything.
-    pub fn observe(&mut self, event: &SessionEvent) -> Option<bool> {
+    pub(crate) fn observe(&mut self, event: &SessionEvent) -> Option<bool> {
         if self.done {
             return None;
         }
@@ -372,7 +368,7 @@ impl Witness {
     /// Called with what ended a session that never got going (an open or a turn that
     /// failed): records a protocol failure when nothing was recorded yet and the message
     /// says the CLI could not be talked to. Returns whether it recorded one.
-    pub fn conclude(&mut self, message: &str) -> bool {
+    pub(crate) fn conclude(&mut self, message: &str) -> bool {
         if self.done || !protocol_failure(message) {
             return false;
         }
@@ -381,7 +377,7 @@ impl Witness {
     }
 
     /// Whether this session already recorded its evidence.
-    pub fn recorded(&self) -> bool {
+    pub(crate) fn recorded(&self) -> bool {
         self.done
     }
 

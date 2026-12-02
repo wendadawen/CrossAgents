@@ -401,19 +401,13 @@ fn first_failure(task: &TaskTrace) -> Option<String> {
                 format!("`{}` exited {}", c.command, exit(c.exit_code)),
             )
         });
-    let turns = task.lane.turns.iter().filter_map(|t| {
-        let failed = matches!(
-            t.stop_reason,
-            Some(StopReason::Error | StopReason::Interrupted)
-        );
-        match (&t.error, failed) {
-            (Some(error), _) => Some((t.started_at, format!("a turn failed: {error}"))),
-            (None, true) => Some((
-                t.started_at,
-                format!("a turn ended {:?}", t.stop_reason.unwrap()).to_lowercase(),
-            )),
-            _ => None,
-        }
+    let turns = task.lane.turns.iter().filter_map(|t| match (&t.error, t.stop_reason) {
+        (Some(error), _) => Some((t.started_at, format!("a turn failed: {error}"))),
+        (None, Some(reason @ (StopReason::Error | StopReason::Interrupted))) => Some((
+            t.started_at,
+            format!("a turn ended {reason:?}").to_lowercase(),
+        )),
+        _ => None,
     });
     checks
         .chain(commands)

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 /// Providers with anti-China-direct IP protection enabled by default.
-pub const DEFAULT_CN_GUARD_PROVIDERS: &[&str] = &["claude", "codex", "antigravity"];
+pub(crate) const DEFAULT_CN_GUARD_PROVIDERS: &[&str] = &["claude", "codex", "antigravity"];
 
 /// How long a successful exit-IP probe stays cached per resolved route.
 const PROBE_CACHE_TTL: Duration = Duration::from_secs(180);
@@ -34,7 +34,7 @@ fn default_cn_guard_vec() -> Vec<String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NetworkConfig {
+pub(crate) struct NetworkConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_proxy: Option<String>,
     #[serde(default = "default_cn_guard_vec")]
@@ -56,7 +56,7 @@ struct CachedExitProbe {
     observed_at: Instant,
 }
 
-pub struct NetworkService {
+pub(crate) struct NetworkService {
     path: Option<PathBuf>,
     enforce_guard: bool,
     config: RwLock<NetworkConfig>,
@@ -65,7 +65,7 @@ pub struct NetworkService {
 
 impl NetworkService {
     /// Reads `<home>/network.json` if present; falls back to defaults.
-    pub fn load(path: PathBuf, enforce_guard: bool) -> Self {
+    pub(crate) fn load(path: PathBuf, enforce_guard: bool) -> Self {
         let config = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str::<NetworkConfig>(&text).unwrap_or_else(|err| {
                 tracing::warn!(path = %path.display(), error = %err, "ignoring malformed network.json");
@@ -82,7 +82,7 @@ impl NetworkService {
     }
 
     /// In-memory configuration with enforcement off, for isolated unit/integration tests.
-    pub fn in_memory() -> Self {
+    pub(crate) fn in_memory() -> Self {
         Self {
             path: None,
             enforce_guard: false,
@@ -91,14 +91,14 @@ impl NetworkService {
         }
     }
 
-    pub fn config(&self) -> NetworkConfig {
+    pub(crate) fn config(&self) -> NetworkConfig {
         self.config
             .read()
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
 
-    pub fn default_proxy(&self) -> Option<String> {
+    pub(crate) fn default_proxy(&self) -> Option<String> {
         self.config
             .read()
             .unwrap_or_else(|p| p.into_inner())
@@ -106,7 +106,7 @@ impl NetworkService {
             .clone()
     }
 
-    pub fn cn_guard_enabled(&self, provider: &str) -> bool {
+    pub(crate) fn cn_guard_enabled(&self, provider: &str) -> bool {
         let needle = provider.trim().to_ascii_lowercase();
         self.config
             .read()
@@ -117,7 +117,7 @@ impl NetworkService {
     }
 
     /// Updates `default_proxy` and/or `cn_guard_providers` and persists `<home>/network.json`.
-    pub async fn update(
+    pub(crate) async fn update(
         &self,
         default_proxy: Option<Option<String>>,
         cn_guard_providers: Option<Vec<String>>,
@@ -171,7 +171,7 @@ impl NetworkService {
 
     /// Resolves the explicit proxy setting (`"direct"`, proxy URL, or `None` for auto/system)
     /// for an account or session: explicit account setting beats the Hub default.
-    pub fn effective_proxy_choice(&self, account_proxy: Option<&str>) -> Option<String> {
+    pub(crate) fn effective_proxy_choice(&self, account_proxy: Option<&str>) -> Option<String> {
         if let Some(raw) = account_proxy.map(str::trim).filter(|s| !s.is_empty()) {
             return normalize_proxy_url(raw).or_else(|| Some(raw.to_owned()));
         }
@@ -180,7 +180,7 @@ impl NetworkService {
 
     /// Resolves the concrete route (`"direct"`, proxy URL, or `None` when auto and no system/env
     /// proxy exists) to probe.
-    pub fn resolve_probe_target(&self, choice: Option<&str>) -> Option<String> {
+    pub(crate) fn resolve_probe_target(&self, choice: Option<&str>) -> Option<String> {
         match choice.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) if raw.eq_ignore_ascii_case("direct") => Some("direct".to_owned()),
             Some(url) => normalize_proxy_url(url).or_else(|| Some(url.to_owned())),
@@ -189,7 +189,7 @@ impl NetworkService {
     }
 
     /// Returns a recent cached exit probe for `choice` without initiating network I/O.
-    pub async fn cached_exit_probe(&self, choice: Option<&str>) -> Option<ExitProbeInfo> {
+    pub(crate) async fn cached_exit_probe(&self, choice: Option<&str>) -> Option<ExitProbeInfo> {
         let target = self.resolve_probe_target(choice);
         let key = target.as_deref().unwrap_or("<auto>");
         let cache = self.probe_cache.lock().await;
@@ -201,7 +201,7 @@ impl NetworkService {
 
     /// Probes the live public exit IP for `choice`, caching successful responses for 3 minutes
     /// unless `force` is `true`.
-    pub async fn probe_exit_cached(
+    pub(crate) async fn probe_exit_cached(
         &self,
         echo_url: Option<&str>,
         choice: Option<&str>,
@@ -251,7 +251,7 @@ impl NetworkService {
     /// providers (`claude`, `codex`, `antigravity`, or user-selected providers).
     /// Blocks whenever real exit country resolves to mainland China (`CN`), and fails closed
     /// when an explicit proxy cannot be verified (e.g. bad credentials, unreachable port, or dead node).
-    pub async fn enforce_cn_guard(
+    pub(crate) async fn enforce_cn_guard(
         &self,
         provider: &str,
         account_label: &str,

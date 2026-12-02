@@ -25,6 +25,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class AndroidUpdateManifest(
@@ -76,8 +77,12 @@ class ApkUpdater(
     private data class MirrorConfig(val mode: String, val customUrl: String)
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val executorLock = Any()
     private val checking = AtomicBoolean(false)
     private val downloading = AtomicBoolean(false)
+
+    @Volatile
+    private var destroyed = false
 
     @Volatile
     private var pendingManifest: AndroidUpdateManifest? = null
@@ -104,11 +109,19 @@ class ApkUpdater(
         .toString()
 
     init {
-        executor.execute {
-            try {
-                cleanupStaleApks(currentVersionName())
-            } catch (_: Exception) {
-                // ignore best-effort cache sweep on startup
+        synchronized(executorLock) {
+            if (!destroyed && !executor.isShutdown) {
+                try {
+                    executor.execute {
+                        try {
+                            cleanupStaleApks(currentVersionName())
+                        } catch (_: Exception) {
+                            // ignore best-effort cache sweep on startup
+                        }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    // ignore if torn down immediately after construction
+                }
             }
         }
     }
@@ -156,8 +169,7 @@ class ApkUpdater(
             )
             return
         }
-        if (executor.isShutdown || downloading.get() || !checking.compareAndSet(false, true)) return
-        executor.execute {
+        submitTask(checking, downloading) {
             try {
                 emitState(
                     JSONObject()
@@ -177,7 +189,7 @@ class ApkUpdater(
                             .put("current", current)
                             .put("checked_at", nowIso()),
                     )
-                    return@execute
+                    return@submitTask
                 }
 
                 pendingManifest = manifest
@@ -194,7 +206,7 @@ class ApkUpdater(
                             .put("version", manifest.version)
                             .put("permission_needed", permNeeded),
                     )
-                    return@execute
+                    return@submitTask
                 }
 
                 val avail = JSONObject()
@@ -232,11 +244,15 @@ class ApkUpdater(
             )
             return
         }
-        if (executor.isShutdown || checking.get() || !downloading.compareAndSet(false, true)) return
-        pendingManifest?.version?.takeIf { it.isNotEmpty() }?.let { ver ->
-            emitProgress(current, ver, 0)
-        }
-        executor.execute {
+        submitTask(
+            downloading,
+            checking,
+            beforeSubmit = {
+                pendingManifest?.version?.takeIf { it.isNotEmpty() }?.let { ver ->
+                    emitProgress(current, ver, 0)
+                }
+            },
+        ) {
             var tempFile: File? = null
             try {
                 val manifest = pendingManifest ?: loadManifest().also { pendingManifest = it }
@@ -247,7 +263,7 @@ class ApkUpdater(
                             .put("current", current)
                             .put("checked_at", nowIso()),
                     )
-                    return@execute
+                    return@submitTask
                 }
 
                 val already = findVerifiedCachedApk(manifest)
@@ -255,7 +271,7 @@ class ApkUpdater(
                     downloadedApk = already
                     downloadedVersion = manifest.version
                     activity.runOnUiThread { launchInstallerOrAskPermission() }
-                    return@execute
+                    return@submitTask
                 }
 
                 val dir = updatesDir()
@@ -415,8 +431,32 @@ class ApkUpdater(
         }
     }
 
+    private fun submitTask(
+        busyFlag: AtomicBoolean,
+        otherFlag: AtomicBoolean,
+        beforeSubmit: () -> Unit = {},
+        task: () -> Unit,
+    ): Boolean {
+        synchronized(executorLock) {
+            if (destroyed || executor.isShutdown || otherFlag.get() || !busyFlag.compareAndSet(false, true)) {
+                return false
+            }
+            beforeSubmit()
+            return try {
+                executor.execute { task() }
+                true
+            } catch (_: RejectedExecutionException) {
+                busyFlag.set(false)
+                false
+            }
+        }
+    }
+
     fun destroy() {
-        executor.shutdownNow()
+        synchronized(executorLock) {
+            destroyed = true
+            executor.shutdownNow()
+        }
     }
 
     private fun launchInstallerOrAskPermission() {
@@ -858,8 +898,10 @@ class ApkUpdater(
     private fun emitState(obj: JSONObject) {
         val json = obj.toString()
         currentStateJson = json
+        if (destroyed) return
         val js = "window.__crossagentsAndroidUpdateState&&window.__crossagentsAndroidUpdateState(${JSONObject.quote(json)})"
         activity.runOnUiThread {
+            if (destroyed || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
             try {
                 webView.evaluateJavascript(js, null)
             } catch (_: Exception) {

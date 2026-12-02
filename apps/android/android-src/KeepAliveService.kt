@@ -109,7 +109,7 @@ class KeepAliveService : Service() {
                 "后台连接保活",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "切到后台时保持与 CrossAgents 中心电脑的连接"
+                description = "切到后台时保持与 CrossAgents 主机的连接"
                 setShowBadge(false)
                 enableVibration(false)
                 setSound(null, null)

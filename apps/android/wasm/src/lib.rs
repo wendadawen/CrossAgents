@@ -484,7 +484,8 @@ mod wasm_api {
                 &self.client_os,
                 body.as_deref(),
                 None,
-            );
+            )
+            .map_err(|e| js_err("bad_config", &e))?;
             let exec = async {
                 let (mut send, mut recv) = self.open_pipelined_tunnel(&req_bytes).await?;
 
@@ -537,7 +538,8 @@ mod wasm_api {
                 &self.client_os,
                 None,
                 Some("text/event-stream"),
-            );
+            )
+            .map_err(|e| js_err("bad_config", &e))?;
             let (send, recv) = self.open_pipelined_tunnel(&req_bytes).await?;
 
             let (cancel_tx, cancel_rx) = oneshot::channel();

@@ -17,8 +17,9 @@ test("restoreDraftHeld is idempotent across React 19 StrictMode double-mount whe
   assert.deepEqual(restored, kept.held);
 });
 
-test("deliverInitialChat propagates send errors and preserves draft instead of swallowing", async () => {
+test("deliverInitialChat propagates send errors, runs onFailure cleanup, and preserves draft", async () => {
   let cleared = false;
+  let rolledBack = 0;
   await assert.rejects(
     () =>
       deliverInitialChat({
@@ -28,8 +29,30 @@ test("deliverInitialChat propagates send errors and preserves draft instead of s
         onSuccess: () => {
           cleared = true;
         },
+        onFailure: async () => {
+          rolledBack++;
+        },
       }),
     /attachment too large/,
+  );
+  assert.equal(cleared, false);
+  assert.equal(rolledBack, 1);
+
+  // Cleanup failure must not mask the original send error
+  await assert.rejects(
+    () =>
+      deliverInitialChat({
+        send: async () => {
+          throw new Error("network down");
+        },
+        onSuccess: () => {
+          cleared = true;
+        },
+        onFailure: async () => {
+          throw new Error("delete failed");
+        },
+      }),
+    /network down/,
   );
   assert.equal(cleared, false);
 
@@ -38,6 +61,10 @@ test("deliverInitialChat propagates send errors and preserves draft instead of s
     onSuccess: () => {
       cleared = true;
     },
+    onFailure: async () => {
+      rolledBack++;
+    },
   });
   assert.equal(cleared, true);
+  assert.equal(rolledBack, 1);
 });

@@ -25,7 +25,7 @@ async fn files_are_read_inside_a_workspace() {
     let created = t
         .post("/v1/agents")
         .json(&json!({
-            "name": "reader", "plugin": "claude", "role": "worker",
+            "name": "reader", "plugin": "claude",
             "cwd": ws.path().display().to_string(),
         }))
         .send()
@@ -203,7 +203,7 @@ async fn commit_graph_and_commit_diff() {
         let created = t
             .post("/v1/agents")
             .json(&json!({
-                "name": name, "plugin": "claude", "role": "worker", "cwd": cwd,
+                "name": name, "plugin": "claude", "cwd": cwd,
             }))
             .send()
             .await
@@ -418,7 +418,7 @@ async fn painter(t: &TestHub, ws: &Path) -> crossagents_core::AgentId {
     let created = t
         .post("/v1/agents")
         .json(&json!({
-            "name": "painter", "plugin": "claude", "role": "worker",
+            "name": "painter", "plugin": "claude",
             "cwd": ws.display().to_string(),
         }))
         .send()

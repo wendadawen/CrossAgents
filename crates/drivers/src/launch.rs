@@ -422,9 +422,17 @@ async fn direct(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
             }
         }
     });
-    let stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
-    let stderr = StderrTail::spawn(child.stderr.take().expect("piped stderr"));
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        return Err(CoreError::Agent(format!(
+            "cannot capture stdio for {}",
+            spec.program.display()
+        )));
+    };
+    let stderr = StderrTail::spawn(stderr);
     let (exit_tx, exit_rx) = watch::channel(None);
     let kill = Arc::new(Notify::new());
     let killed = Arc::new(AtomicBool::new(false));

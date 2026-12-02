@@ -1,6 +1,6 @@
 // Zero-dependency headless Chromium runner over Chrome DevTools Protocol (CDP), using Node's
 // built-in WebSocket and fetch against a locally installed Chrome / Edge / Chromium binary.
-// Shared by `scripts/screenshot.mjs` (`gui_screenshot`) and `scripts/browser-regression.mjs`.
+// Shared by `scripts/screenshot.mjs` (`gui_screenshot`).
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";

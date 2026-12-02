@@ -54,6 +54,19 @@ pub(super) fn normalize_mirror_prefix(raw: &str) -> Option<String> {
     if parsed.scheme() != "https" || parsed.host_str().is_none_or(|h| h.is_empty()) {
         return None;
     }
+    let has_at_in_authority = trimmed
+        .split("://")
+        .nth(1)
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .is_some_and(|authority| authority.contains('@'));
+    if has_at_in_authority
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
     let base = parsed.as_str().trim_end_matches('/');
     Some(format!("{base}/"))
 }

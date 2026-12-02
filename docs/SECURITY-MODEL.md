@@ -26,7 +26,7 @@ The Tauri desktop backend is a pure client that authenticates every Hub (local o
 
 1. `hub_request` enforces that paths start with `/v1/`, preserve the active hub's origin, contain no URL fragment, and exclude streaming endpoints (`/v1/events`, `/v1/terminals/*/output`, which use dedicated audited Tauri streaming commands).
 2. Endpoint authorization is enforced centrally by the Hub (`crates/hub/src/transport/access.rs`) rather than duplicated in a static desktop route allowlist.
-3. Optional local Hub start/stop/connect controls live in an isolated leaf module (`apps/gui/src-tauri/src/local_hub_switch.rs`); connecting issues a standard `Grant::Device` credential stored in the uniform host pool so normal API traffic never reads disk master tokens.
+3. Optional local Hub start/stop/connect controls live in an isolated leaf module (`apps/gui/src-tauri/src/local_hub_switch/mod.rs`); connecting issues a standard `Grant::Device` credential stored in the uniform host pool so normal API traffic never reads disk master tokens.
 
 ## Secret Handling and Egress Guardrails
 

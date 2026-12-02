@@ -1,4 +1,4 @@
-/* Inline file links & rendered document prose shared by replies and file viewers. */
+/* Inline file links, markdown prose, and Mermaid blocks shared by replies and file viewers. */
 
 button.file-link {
   display: inline;
@@ -26,6 +26,77 @@ button.file-link.code {
   border: 1px solid var(--color-link-border);
 }
 button.file-link.code:hover { background: var(--color-link-bg-hover); }
+
+.prose { font-family: var(--font-voice); font-size: var(--text-md); line-height: 1.65; word-break: break-word; }
+.prose p { margin: 0 0 0.6em; white-space: pre-wrap; }
+.prose p:last-child { margin-bottom: 0; }
+.prose pre {
+  font-size: var(--mono-size);
+  line-height: 1.5;
+  margin: 0.4em 0 0.8em;
+  background: var(--color-code-bg);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+}
+.prose code { font-size: 0.85em; }
+.prose ul, .prose ol { margin: 0.2em 0 0.7em; padding-left: 1.5em; }
+.prose li { margin: 0.15em 0; }
+.prose li > ul, .prose li > ol { margin: 0.15em 0 0.2em; }
+.prose li::marker { color: var(--color-text-tertiary); }
+.prose ol > li::marker { font-variant-numeric: tabular-nums; }
+.prose strong { font-weight: var(--weight-strong); color: var(--color-text); }
+.prose del { color: var(--color-text-tertiary); }
+.prose h3, .prose h4, .prose h5, .prose h6 { margin: 0.9em 0 0.35em; line-height: 1.35; font-weight: var(--weight-strong); }
+.prose h3 { font-size: 1.12em; }
+.prose h4 { font-size: 1.02em; }
+.prose h5, .prose h6 { font-size: 0.95em; color: var(--color-text-secondary); }
+.prose > :first-child { margin-top: 0; }
+.prose blockquote {
+  margin: 0.4em 0 0.8em;
+  padding: 0.1em 0 0.1em 0.9em;
+  border-left: 3px solid var(--color-line-strong);
+  color: var(--color-text-secondary);
+}
+.prose hr { border: none; border-top: 1px solid var(--color-line); margin: 1em 0; }
+.prose a { color: var(--color-accent); }
+.prose-table { overflow-x: auto; margin: 0.4em 0 0.8em; }
+.prose-table table { border-collapse: collapse; font-size: var(--text-sm); }
+.prose-table th, .prose-table td { border: 1px solid var(--color-line); padding: var(--space-1) calc(var(--space-2) + var(--space-1) / 2); }
+.prose-table th { background: var(--color-table-head-bg); font-weight: var(--weight-strong); }
+
+.mermaid-block { position: relative; margin: 0.4em 0 0.8em; }
+.mermaid-block > pre { margin: 0; }
+.mermaid-diagram {
+  background: var(--color-sunken);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  overflow: auto;
+  text-align: center;
+  font-family: var(--font-ui);
+  line-height: var(--leading-normal);
+  word-break: normal;
+}
+.mermaid-diagram svg { max-width: 100%; height: auto; }
+.mermaid-diagram p { margin: 0; white-space: normal; line-height: inherit; }
+.mermaid-toggle {
+  position: absolute;
+  top: calc(var(--space-1) * 1.5);
+  right: calc(var(--space-1) * 1.5);
+  z-index: 1;
+  font-size: var(--text-xs);
+  padding: calc(var(--space-1) / 2) var(--space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-line);
+  background: var(--color-raised);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--duration-fast);
+}
+.mermaid-block:hover .mermaid-toggle, .mermaid-toggle:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .mermaid-toggle { opacity: 1; }
+}
 
 .prose-doc h1, .prose-doc h2 { margin: 1.2em 0 0.5em; line-height: var(--leading-tight); font-weight: var(--weight-strong); }
 .prose-doc h1 { font-size: 1.5em; }

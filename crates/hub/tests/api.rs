@@ -64,7 +64,7 @@ impl TestHub {
     pub(crate) async fn create(&self, name: &str) -> reqwest::Response {
         let cwd = self._home.path().display().to_string();
         self.post("/v1/agents")
-            .json(&json!({ "name": name, "plugin": "claude", "model": "haiku", "role": "worker", "cwd": cwd }))
+            .json(&json!({ "name": name, "plugin": "claude", "model": "haiku", "cwd": cwd }))
             .send()
             .await
             .unwrap()

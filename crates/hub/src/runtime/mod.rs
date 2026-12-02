@@ -264,11 +264,14 @@ impl Runtime {
     }
 
     /// Records what each session's CLI version did (`crate::plugins::cli_runs`).
-    pub(crate) fn with_cli_runs(mut self, runs: Arc<crate::plugins::cli_runs::CliRuns>) -> Self {
+    pub(crate) fn with_cli_runs(
+        mut self,
+        runs: Arc<crate::plugins::cli_runs::CliRuns>,
+    ) -> Result<Self, &'static str> {
         Arc::get_mut(&mut self.inner)
-            .expect("with_cli_runs must be called before sharing Runtime")
+            .ok_or("with_cli_runs must be called before sharing Runtime")?
             .cli_runs = Some(runs);
-        self
+        Ok(self)
     }
 
     /// A witness for a session of `agent`, when the runtime records CLI runs and the CLI
@@ -290,11 +293,11 @@ impl Runtime {
         ))
     }
 
-    pub(crate) fn with_setup(mut self, setup: Arc<dyn SessionSetup>) -> Self {
+    pub(crate) fn with_setup(mut self, setup: Arc<dyn SessionSetup>) -> Result<Self, &'static str> {
         Arc::get_mut(&mut self.inner)
-            .expect("with_setup must be called before sharing Runtime")
+            .ok_or("with_setup must be called before sharing Runtime")?
             .setup = Some(setup);
-        self
+        Ok(self)
     }
 
     /// How long a batch of notices waits: `quiet` after the latest, and at most `max` after

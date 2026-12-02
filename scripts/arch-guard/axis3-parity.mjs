@@ -350,6 +350,12 @@ export function checkDuplicateRustImports(root = DEFAULT_ROOT) {
   return { ok: failures.length === 0, failures };
 }
 
+export const TS_ANY_RE = /:\s*any\b|\bas\s+any\b|<any>|Array<any>|\bany\[\]/g;
+
+export function countTsAnyEscapeHatches(cleanSrc) {
+  return (cleanSrc.match(TS_ANY_RE) || []).length;
+}
+
 export function checkAxis3(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
@@ -431,7 +437,7 @@ export function checkAxis3(root, ratchet, guiGraph) {
   const hatches = { any: 0, tsIgnore: 0, tsExpectError: 0, asUnknownAs: 0 };
   for (const f of prodFiles) {
     const clean = stripComments(readFileSync(resolve(root, f), "utf8"), { backticks: true });
-    hatches.any += (clean.match(/:\s*any\b/g) || []).length;
+    hatches.any += countTsAnyEscapeHatches(clean);
     hatches.asUnknownAs += (clean.match(/\bas\s+unknown\s+as\b/g) || []).length;
     // Comments stripped above, so check raw source for @ts-ignore / @ts-expect-error directives.
     const raw = readFileSync(resolve(root, f), "utf8");

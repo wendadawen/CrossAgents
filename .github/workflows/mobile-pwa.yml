@@ -87,7 +87,7 @@ jobs:
         if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
         working-directory: apps/android/wasm
         run: |
-          cargo build --release --target wasm32-unknown-unknown
+          cargo build --release --target wasm32-unknown-unknown --locked
           mkdir -p ../../gui/src/remote/wasm-pkg
           wasm-bindgen \
             target/wasm32-unknown-unknown/release/crossagents_link_wasm.wasm \

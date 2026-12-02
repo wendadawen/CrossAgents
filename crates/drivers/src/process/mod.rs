@@ -18,7 +18,7 @@ pub use env::{
     strip_inherited_account_env, system_proxy_env, system_proxy_env_for, system_proxy_url,
     without_internal_env,
 };
-pub(crate) use env::ProxyUrl;
+pub(crate) use env::{ProxyUrl, resolve_egress};
 pub use net_probe::{candidate_echo, check_proxy, proxy_echo};
 pub(crate) use net_probe::{proxy_auth_header, socks5_connect};
 pub use spawn::{

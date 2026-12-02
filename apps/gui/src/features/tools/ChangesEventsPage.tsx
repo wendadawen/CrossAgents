@@ -6,7 +6,7 @@ import { api, errorText } from "../../api";
 import { useAgents } from "../../state/agents";
 import { ChangeStat, DiffView } from "../../views/widgets/diffview";
 import { useEventLog } from "../../state/eventlog";
-import { parseDiff } from "../../lib/diff";
+import { activeTurnDiffState, parseDiff, turnDiffKey } from "../../lib/diff";
 import { displayName } from "../../lib/text";
 import { clock, full } from "../../lib/time";
 import { turnsOf } from "../../lib/transcriptFold";
@@ -76,8 +76,7 @@ export function ChangesPane({ agent, target }: { agent: string; target: Target |
 /** Fetches a turn's diff; again when its stat changes (the turn is still running). */
 function TurnDiff({ agent, turn, file }: { agent: string; turn: TranscriptTurn; file?: string }) {
   const [state, setState] = useState<{ key: string; data?: TurnDiffResponse; error?: string }>();
-  const stat = turn.diff!;
-  const key = `${turn.message_id}:${stat.files.length}:${stat.added}:${stat.removed}`;
+  const key = turnDiffKey(turn.message_id, turn.diff!);
   useEffect(() => {
     let live = true;
     api.turnDiff(agent, turn.message_id).then(
@@ -88,9 +87,10 @@ function TurnDiff({ agent, turn, file }: { agent: string; turn: TranscriptTurn; 
       live = false;
     };
   }, [agent, key]);
-  const files = useMemo(() => (state?.data ? parseDiff(state.data.diff) : []), [state?.data]);
-  if (state?.error) return <ErrorBox error={state.error} />;
-  if (!state?.data) return <Blank text="加载改动…" />;
+  const current = activeTurnDiffState(state, key);
+  const files = useMemo(() => (current?.data ? parseDiff(current.data.diff) : []), [current?.data]);
+  if (current?.error) return <ErrorBox error={current.error} />;
+  if (!current?.data) return <Blank text="加载改动…" />;
   return <DiffView files={files} focus={file} />;
 }
 

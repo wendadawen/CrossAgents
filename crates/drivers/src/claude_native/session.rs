@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use crossagents_core::{
-    AgentCommand, CoreError, DriverSession, EgressPolicy, MessageId, Prompt, SessionEventKind,
-    SessionSpec, StopReason, TurnOutcome,
+    AgentCommand, CoreError, DriverSession, MessageId, Prompt, SessionEventKind, SessionSpec,
+    StopReason, TurnOutcome,
 };
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -20,7 +20,7 @@ use super::{
 };
 use crate::launch::{self, LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
-use crate::process::{check_proxy, system_proxy_env_for};
+use crate::process::{check_proxy, resolve_egress, system_proxy_env_for};
 
 /// Driver runtime bundle shared by spawned and adopted Claude-compatible sessions.
 pub(super) struct SessionRuntime {
@@ -64,12 +64,7 @@ impl ClaudeSession {
         }
         let request = json!({ "subtype": "get_context_usage" });
         if let Ok(answer) = self.shared.control(request, CLEANUP_TIMEOUT).await {
-            let context_size = self
-                .shared
-                .translator
-                .lock()
-                .expect("translator lock")
-                .context_size();
+            let context_size = crate::lock_unpoisoned(&self.shared.translator).context_size();
             if let Some(parts) = wire::context_parts_for_window(&answer, context_size) {
                 self.shared
                     .emit(SessionEventKind::ContextBreakdown { parts }, Some(&answer));
@@ -82,19 +77,11 @@ impl ClaudeSession {
         if self.flavor != Flavor::Claude {
             return;
         }
-        self.shared
-            .translator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .model_switched(model);
+        crate::lock_unpoisoned(&self.shared.translator).model_switched(model);
     }
 
     fn set_compacting(&self, on: bool) {
-        self.shared
-            .translator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .compacting = on;
+        crate::lock_unpoisoned(&self.shared.translator).compacting = on;
     }
 
     /// The session of a process taken over from a previous hub: past its handshake, with
@@ -122,7 +109,7 @@ impl ClaudeSession {
         let shared = Shared::new(session_id, stdin, &spec, flavor, &process);
         let adopted = turn_running.then(|| {
             let (tx, rx) = oneshot::channel();
-            shared.turn.lock().expect("turn lock").waiter = Some(tx);
+            crate::lock_unpoisoned(&shared.turn).waiter = Some(tx);
             rx
         });
         tokio::spawn(read(shared.clone(), stdout, tail, process.watch()));
@@ -180,8 +167,7 @@ impl ClaudeSession {
         env.extend(spec.env.iter().cloned());
         // The account's egress policy travels in this environment (set by the hub, which
         // knows the account); `launch` drops it before the CLI starts.
-        let egress = EgressPolicy::from_env(&spec.env)
-            .unwrap_or_else(|| EgressPolicy::default_for_provider(flavor.program()));
+        let egress = resolve_egress(&spec.env, None, flavor.program());
         // A CLI pointed at a dead proxy starts fine and then cannot reach its API; the
         // turn would stall instead of saying why. Fail here, where the proxy can be named.
         let api_host = flavor.api_host(&spec.env);
@@ -210,7 +196,7 @@ impl ClaudeSession {
         let shared = Shared::new(session_id.clone(), stdin, &spec, flavor, &process);
         let replayed = (caps.replays_on_resume && matches!(start, Start::Resume(_))).then(|| {
             let (tx, rx) = oneshot::channel();
-            *shared.replay.lock().expect("replay lock") = Some(tx);
+            *crate::lock_unpoisoned(&shared.replay) = Some(tx);
             rx
         });
         tokio::spawn(read(shared.clone(), stdout, tail.clone(), process.watch()));
@@ -243,7 +229,7 @@ impl ClaudeSession {
                 .is_err()
         {
             // Nothing to replay, or no `result` after it: go on without waiting.
-            shared.replay.lock().expect("replay lock").take();
+            crate::lock_unpoisoned(&shared.replay).take();
             tracing::debug!("{session_id}: no history replay seen after initialize");
         }
         shared.emit(SessionEventKind::Started { session_id }, None);
@@ -282,21 +268,16 @@ impl ClaudeSession {
     }
 
     fn turn_running(&self) -> bool {
-        self.shared.turn.lock().expect("turn lock").waiter.is_some()
+        crate::lock_unpoisoned(&self.shared.turn).waiter.is_some()
     }
 
     pub(super) async fn close(&self) {
         {
-            let _gate = self.shared.writer_gate.lock().expect("writer gate");
+            let _gate = crate::lock_unpoisoned(&self.shared.writer_gate);
             self.shared.closing.store(true, Ordering::SeqCst);
         }
         // Let queued frames drain briefly, then drop the pipe even if the CLI is stuck.
-        let task = self
-            .shared
-            .writer_task
-            .lock()
-            .expect("writer task lock")
-            .take();
+        let task = crate::lock_unpoisoned(&self.shared.writer_task).take();
         if let Some(mut task) = task {
             let drained = tokio::time::timeout(WRITER_CLOSE, async {
                 let _ = self.shared.writer.send(WriteCommand::Close).await;
@@ -332,7 +313,7 @@ impl ClaudeSession {
             return;
         }
         {
-            let mut last = self.last_limits.lock().expect("limits lock");
+            let mut last = crate::lock_unpoisoned(&self.last_limits);
             if last.is_some_and(|at| at.elapsed() < LIMITS_EVERY) {
                 return;
             }
@@ -365,7 +346,7 @@ impl DriverSession for ClaudeSession {
     }
 
     fn commands(&self) -> Option<Vec<AgentCommand>> {
-        self.shared.commands.lock().expect("commands lock").clone()
+        crate::lock_unpoisoned(&self.shared.commands).clone()
     }
 
     async fn prompt(&self, text: &str) -> Result<TurnOutcome, CoreError> {
@@ -381,9 +362,9 @@ impl DriverSession for ClaudeSession {
             wire::user_message(&self.shared.session_id, &uuid, wire::user_content(prompt));
         let permit = self.shared.reserve_write().await?;
         let done = {
-            let _gate = self.shared.writer_gate.lock().expect("writer gate");
+            let _gate = crate::lock_unpoisoned(&self.shared.writer_gate);
             self.shared.check_writable()?;
-            let mut turn = self.shared.turn.lock().expect("turn lock");
+            let mut turn = crate::lock_unpoisoned(&self.shared.turn);
             if turn.waiter.is_some() {
                 return Err(CoreError::Conflict("a turn is already running".into()));
             }
@@ -433,9 +414,9 @@ impl DriverSession for ClaudeSession {
         );
         let permit = self.shared.reserve_write().await?;
         let done = {
-            let _gate = self.shared.writer_gate.lock().expect("writer gate");
+            let _gate = crate::lock_unpoisoned(&self.shared.writer_gate);
             self.shared.check_writable()?;
-            let mut turn = self.shared.turn.lock().expect("turn lock");
+            let mut turn = crate::lock_unpoisoned(&self.shared.turn);
             if turn.waiter.is_none() {
                 return Err(CoreError::Conflict("no turn is running".into()));
             }
@@ -452,7 +433,7 @@ impl DriverSession for ClaudeSession {
     async fn interrupt(&self) -> Result<(), CoreError> {
         let id = new_id();
         {
-            let mut turn = self.shared.turn.lock().expect("turn lock");
+            let mut turn = crate::lock_unpoisoned(&self.shared.turn);
             if turn.waiter.is_none() {
                 return Ok(());
             }
@@ -496,10 +477,7 @@ impl DriverSession for ClaudeSession {
         let at = match at_turn {
             None => None,
             Some(turn) => Some(
-                self.shared
-                    .turn_ends
-                    .lock()
-                    .expect("turn_ends lock")
+                crate::lock_unpoisoned(&self.shared.turn_ends)
                     .get(turn)
                     .cloned()
                     // Turns are known only from this process's own output.
@@ -598,7 +576,7 @@ impl DriverSession for ClaudeSession {
     }
 
     async fn adopted_turn(&self) -> Option<Result<TurnOutcome, CoreError>> {
-        let rx = self.adopted.lock().expect("adopted lock").take()?;
+        let rx = crate::lock_unpoisoned(&self.adopted).take()?;
         let result = rx.await.map_err(|_| {
             CoreError::Agent(format!(
                 "the turn ended without a result ({} exited)",

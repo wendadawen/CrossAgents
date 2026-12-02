@@ -50,7 +50,7 @@ npm run build:pwa       # PWA build (dist-pwa) + split-wasm.mjs
 npm run build:android   # Android WebView assets (dist-android)
 npm run tauri:dev       # Desktop Tauri development window
 npm run tauri:build     # Desktop frontend + locked Tauri Rust build
-npm run tauri:bundle    # Full desktop installer bundle (scripts/tauri-bundle.mjs)
+npm run tauri:bundle    # Full desktop installer bundle (apps/gui/scripts/tauri-bundle.mjs)
 ```
 
 ## Regenerating TypeScript Bindings
@@ -103,9 +103,9 @@ npm test
 
 ## Release & Version Tagging Flow
 
-All workspace crates and `apps/gui` share one synchronized version (`[workspace.package].version` in `Cargo.toml`, local `crossagents-*` entries in `Cargo.lock`, `apps/gui/package.json`, and `apps/gui/package-lock.json`).
+All workspace crates and `apps/gui` share one synchronized version (`[workspace.package].version` in `Cargo.toml`, local `crossagents-*` entries in `Cargo.lock` and `apps/android/wasm/Cargo.lock`, `apps/gui/package.json`, and `apps/gui/package-lock.json`).
 
-1. Verify version consistency across all four files:
+1. Verify version consistency across all five files:
 
 ```bash
 node scripts/bump-version.mjs --check

@@ -255,3 +255,17 @@ async fn https_absolute_uri_over_socks5_returns_501_and_schemes_share_listener()
         String::from_utf8_lossy(&resp[..n])
     );
 }
+
+#[test]
+fn parse_host_port_rejects_port_zero() {
+    assert_eq!(parse_host_port("example.com:0", 80), None);
+    assert_eq!(parse_host_port("[::1]:0", 443), None);
+    assert_eq!(
+        parse_http_forward_target("http://example.com:0/path", None),
+        None
+    );
+    assert_eq!(
+        parse_host_port("example.com:443", 80),
+        Some(("example.com".to_owned(), 443))
+    );
+}

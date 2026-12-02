@@ -341,7 +341,9 @@ function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => void; onRe
   const approve = () => choices.ready && act(choices.approve);
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
-    if (rejecting || busy || e.target !== e.currentTarget) return;
+    if (rejecting || busy) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
     if (e.key === "1") approve();
     else if (e.key === "2") setRejecting(true);
     else if (e.key === "3" || e.key === "Escape") onReply();

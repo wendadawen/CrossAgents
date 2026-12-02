@@ -17,20 +17,20 @@ use crossagents_api_types::{MediaContent, MediaKind};
 use crossagents_orchestrator::files::FileError;
 
 /// Maximum media/document size served through this endpoint (50 MiB).
-pub const MAX_MEDIA_BYTES: u64 = 50 * 1024 * 1024;
+pub(crate) const MAX_MEDIA_BYTES: u64 = 50 * 1024 * 1024;
 /// Default max bytes returned in one unchunked request before callers paginate with `offset`.
-pub const DEFAULT_SINGLE_CHUNK_BYTES: u64 = 12 * 1024 * 1024;
+pub(crate) const DEFAULT_SINGLE_CHUNK_BYTES: u64 = 12 * 1024 * 1024;
 /// Hard cap for one chunk response (12 MiB raw ≈ 16 MiB base64).
-pub const MAX_CHUNK_BYTES: u64 = 12 * 1024 * 1024;
+pub(crate) const MAX_CHUNK_BYTES: u64 = 12 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MediaSpec {
+pub(crate) struct MediaSpec {
     pub kind: MediaKind,
     pub mime: &'static str,
 }
 
 /// Normalizes a `file://` URI if an agent wrote `[audio](file:///C:/...)` or `file:///tmp/...`.
-pub fn normalize_input_path(raw: &str) -> String {
+pub(crate) fn normalize_input_path(raw: &str) -> String {
     let trimmed = raw.trim();
     let Some(rest) = trimmed
         .strip_prefix("file://")
@@ -74,7 +74,7 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// Classifies a path by extension into the media/document types clients can preview or download.
-pub fn spec_of_path(path: &Path) -> Option<MediaSpec> {
+pub(crate) fn spec_of_path(path: &Path) -> Option<MediaSpec> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let spec = match ext.as_str() {
         "png" => MediaSpec {
@@ -242,7 +242,7 @@ pub fn spec_of_path(path: &Path) -> Option<MediaSpec> {
 
 /// Locates `input` inside the agent's working directory, system temp directory, or the agent's
 /// attachments directory.
-pub fn locate(root: &Path, attachments_dir: Option<&Path>, input: &str) -> Result<PathBuf, FileError> {
+pub(crate) fn locate(root: &Path, attachments_dir: Option<&Path>, input: &str) -> Result<PathBuf, FileError> {
     let normalized = normalize_input_path(input);
     let temps = crate::paths::temp_roots();
     let mut roots: Vec<&Path> = vec![root];
@@ -307,7 +307,7 @@ fn header_matches(spec: MediaSpec, head: &[u8]) -> bool {
 }
 
 /// Reads one chunk (or the whole file when small) from `abs`.
-pub fn load_chunk(
+pub(crate) fn load_chunk(
     abs: &Path,
     input: &str,
     offset: Option<u64>,

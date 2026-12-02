@@ -70,7 +70,7 @@ impl Remote {
     }
 
     pub fn stop(&self) {
-        let mut state = self.state.lock().expect("remote state");
+        let mut state = crate::lock_unpoisoned(&self.state);
         for rt in state.hosts.values_mut() {
             rt.generation += 1;
             if let Some(worker) = rt.worker.take() {
@@ -82,12 +82,12 @@ impl Remote {
     }
 
     pub fn status(&self) -> Connection {
-        let state = self.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&self.state);
         build_connection(&state)
     }
 
     pub async fn active_hub(&self) -> Result<Hub, String> {
-        let state = self.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&self.state);
         let active_id = resolved_active_host_id(&state.saved);
         if active_id.is_empty() {
             return Err("尚未连接任何主机".into());
@@ -120,7 +120,7 @@ impl Remote {
     }
 
     pub fn is_direct_loopback(&self, host_id: &str) -> bool {
-        let state = self.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&self.state);
         state
             .saved
             .hosts
@@ -129,10 +129,7 @@ impl Remote {
             .is_some_and(|h| match &h.pairing.route {
                 types::Route::Direct { url } => reqwest::Url::parse(url)
                     .ok()
-                    .and_then(|u| u.host_str().map(str::to_owned))
-                    .is_some_and(|host| {
-                        matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]")
-                    }),
+                    .is_some_and(|u| u.host_str().is_some_and(crate::browser::is_loopback_host)),
                 types::Route::Link { .. } => false,
             })
     }
@@ -142,7 +139,7 @@ impl Remote {
     }
 
     pub fn dismiss_revoked_notice(&self) {
-        self.state.lock().expect("remote state").revoked_notice = None;
+        crate::lock_unpoisoned(&self.state).revoked_notice = None;
     }
 
     pub fn subscribe_active_switch(&self) -> tokio::sync::watch::Receiver<u64> {
@@ -155,13 +152,13 @@ impl Remote {
     }
 
     pub fn active_host_id(&self) -> Option<String> {
-        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let state = crate::lock_unpoisoned(&self.state);
         let active_id = resolved_active_host_id(&state.saved);
         (!active_id.is_empty()).then(|| active_id.to_owned())
     }
 
     pub(crate) fn is_host_active(&self, host_id: &str) -> bool {
-        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let state = crate::lock_unpoisoned(&self.state);
         if resolved_active_host_id(&state.saved) != host_id {
             return false;
         }
@@ -172,7 +169,7 @@ impl Remote {
     }
 
     pub(crate) fn internal_hub_ports(&self) -> Vec<u16> {
-        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let state = crate::lock_unpoisoned(&self.state);
         let mut ports = Vec::new();
         for rt in state.hosts.values() {
             if let Some(port) = rt.tunnel.base_url.as_ref().and_then(|u| u.port())
@@ -220,7 +217,7 @@ impl Remote {
             state::HostRuntime {
                 tunnel: Tunnel {
                     status: "connected",
-                    base_url: Some(store::loopback(port)),
+                    base_url: store::loopback(port).ok(),
                     reason: None,
                     stopped: false,
                     path: Some("direct"),
@@ -250,7 +247,7 @@ impl Remote {
     }
 
     pub fn workspace_key(&self) -> Option<String> {
-        let state = self.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&self.state);
         let active_id = resolved_active_host_id(&state.saved);
         if active_id.is_empty() {
             return None;
@@ -264,7 +261,7 @@ impl Remote {
     }
 
     pub fn active_summary(&self) -> Option<(String, bool)> {
-        let state = self.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&self.state);
         let active_id = resolved_active_host_id(&state.saved);
         if active_id.is_empty() {
             return None;

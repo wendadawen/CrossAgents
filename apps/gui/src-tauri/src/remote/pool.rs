@@ -197,8 +197,8 @@ pub(super) async fn post_self_device_name(
 impl Remote {
     pub(super) fn apply_hub_info(&self, host_id: &str, info: &HubInfoPayload) -> bool {
         let (hub_id, os, hostname) = extract_info_fields(info);
-        let (updated, removed_devices) = {
-            let mut state = self.state.lock().expect("remote state");
+        let (updated, active_switched, removed_devices) = {
+            let mut state = crate::lock_unpoisoned(&self.state);
             let mut updated = false;
             if let Some(rt) = state.hosts.get_mut(host_id) {
                 if let Some(id) = hub_id.clone() {
@@ -229,6 +229,7 @@ impl Remote {
                     dirty = true;
                 }
             }
+            let mut active_switched = false;
             let mut removed_devices = Vec::new();
             if let Some(ref discovered_hub_id) = hub_id {
                 let mut dup_ids = Vec::new();
@@ -245,6 +246,7 @@ impl Remote {
                     dirty = true;
                     if state.saved.active_host_id == dup_id {
                         state.saved.active_host_id = host_id.to_owned();
+                        active_switched = true;
                     }
                     if let Some(mut dup_rt) = state.hosts.remove(&dup_id)
                         && let Some(worker) = dup_rt.worker.take()
@@ -257,8 +259,11 @@ impl Remote {
                 let _ = persist_saved(&self.file, &state.saved);
                 updated = true;
             }
-            (updated, removed_devices)
+            (updated, active_switched, removed_devices)
         };
+        if active_switched {
+            self.notify_active_switch();
+        }
         for dev_id in removed_devices {
             delete_credential_bg(dev_id);
         }
@@ -271,7 +276,7 @@ impl Remote {
         generation: u64,
         stats: HostStats,
     ) -> bool {
-        let mut state = self.state.lock().expect("remote state");
+        let mut state = crate::lock_unpoisoned(&self.state);
         let Some(rt) = state.hosts.get_mut(host_id) else {
             return false;
         };
@@ -309,7 +314,7 @@ impl Remote {
 
     pub(super) fn handle_revoked(&self, host_id: &str, generation: u64) -> bool {
         let (was_active, device_id) = {
-            let mut state = self.state.lock().expect("remote state");
+            let mut state = crate::lock_unpoisoned(&self.state);
             let Some(rt) = state.hosts.get(host_id) else {
                 return false;
             };

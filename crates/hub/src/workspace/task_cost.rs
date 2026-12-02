@@ -39,7 +39,7 @@ struct AgentState {
 
 /// Everything one task has spent so far.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct TaskSpend {
+pub(crate) struct TaskSpend {
     pub run: Option<RunId>,
     pub key: String,
     pub status: Option<TaskStatus>,
@@ -85,7 +85,7 @@ struct Hands {
 
 /// The per-task ledger, replayed from events.
 #[derive(Default)]
-pub struct TaskLedger {
+pub(crate) struct TaskLedger {
     prices: Prices,
     agents: HashMap<AgentId, AgentState>,
     tasks: BTreeMap<TaskId, TaskSpend>,
@@ -98,7 +98,7 @@ pub struct TaskLedger {
 
 impl TaskLedger {
     /// An empty ledger that prices tokens with `prices` (the hub's price table).
-    pub fn new(prices: Prices) -> Self {
+    pub(crate) fn new(prices: Prices) -> Self {
         Self {
             prices,
             ..Self::default()
@@ -179,7 +179,7 @@ impl TaskLedger {
         }
     }
 
-    pub fn apply(&mut self, event: &Event) {
+    pub(crate) fn apply(&mut self, event: &Event) {
         let at = event.ts;
         match &event.kind {
             EventKind::AgentCreated { agent } => {
@@ -368,17 +368,17 @@ impl TaskLedger {
         }
     }
 
-    pub fn spend(&self, task: TaskId) -> Option<&TaskSpend> {
+    pub(crate) fn spend(&self, task: TaskId) -> Option<&TaskSpend> {
         self.tasks.get(&task)
     }
 
     /// Every task with any figures, by id.
-    pub fn tasks(&self) -> impl Iterator<Item = (TaskId, &TaskSpend)> {
+    pub(crate) fn tasks(&self) -> impl Iterator<Item = (TaskId, &TaskSpend)> {
         self.tasks.iter().map(|(id, spend)| (*id, spend))
     }
 
     /// Minutes the task has been on, from its first start to its end, or to `now`.
-    pub fn minutes(&self, task: TaskId, now: DateTime<Utc>) -> Option<f64> {
+    pub(crate) fn minutes(&self, task: TaskId, now: DateTime<Utc>) -> Option<f64> {
         let spend = self.tasks.get(&task)?;
         let started = spend.started?;
         let end = spend.ended.unwrap_or(now);
@@ -386,7 +386,7 @@ impl TaskLedger {
     }
 
     /// Minutes since anything moved on a task that is being worked on, or `None` if it is not.
-    pub fn idle_minutes(&self, task: TaskId, now: DateTime<Utc>) -> Option<f64> {
+    pub(crate) fn idle_minutes(&self, task: TaskId, now: DateTime<Utc>) -> Option<f64> {
         let spend = self.tasks.get(&task)?;
         let working = matches!(
             spend.status,
@@ -403,7 +403,7 @@ impl TaskLedger {
     }
 
     /// The whole run's tasks, replayed from the store's event log.
-    pub async fn replay(store: &dyn Store, prices: Prices) -> Result<Self, CoreError> {
+    pub(crate) async fn replay(store: &dyn Store, prices: Prices) -> Result<Self, CoreError> {
         let mut ledger = Self::new(prices);
         let mut after = 0;
         loop {

@@ -56,17 +56,17 @@ pub(crate) async fn write_progress_detailed<W: tokio::io::AsyncWrite + Unpin + ?
     let mut remaining = bytes;
     let mut last_progress = tokio::time::Instant::now();
     while !remaining.is_empty() {
-        let result = tokio::time::timeout(stall, writer.write(remaining)).await;
-        let n = match result {
+        let n = match tokio::time::timeout(stall, writer.write(remaining)).await {
             Ok(Ok(n)) => n,
-            other => {
-                let error = match other {
-                    Err(_) => {
-                        std::io::Error::new(std::io::ErrorKind::TimedOut, "stdin write stalled")
-                    }
-                    Ok(Err(e)) => e,
-                    Ok(Ok(_)) => unreachable!(),
-                };
+            Err(_) => {
+                return Err(WriteFailure {
+                    error: std::io::Error::new(std::io::ErrorKind::TimedOut, "stdin write stalled"),
+                    written: bytes.len() - remaining.len(),
+                    remaining: remaining.len(),
+                    idle: last_progress.elapsed(),
+                });
+            }
+            Ok(Err(error)) => {
                 return Err(WriteFailure {
                     error,
                     written: bytes.len() - remaining.len(),
@@ -86,15 +86,16 @@ pub(crate) async fn write_progress_detailed<W: tokio::io::AsyncWrite + Unpin + ?
         remaining = &remaining[n..];
         last_progress = tokio::time::Instant::now();
     }
-    let result = tokio::time::timeout(stall, writer.flush()).await;
-    match result {
+    match tokio::time::timeout(stall, writer.flush()).await {
         Ok(Ok(())) => Ok(()),
-        other => Err(WriteFailure {
-            error: match other {
-                Err(_) => std::io::Error::new(std::io::ErrorKind::TimedOut, "stdin flush stalled"),
-                Ok(Err(e)) => e,
-                Ok(Ok(())) => unreachable!(),
-            },
+        Err(_) => Err(WriteFailure {
+            error: std::io::Error::new(std::io::ErrorKind::TimedOut, "stdin flush stalled"),
+            written: bytes.len(),
+            remaining: 0,
+            idle: last_progress.elapsed(),
+        }),
+        Ok(Err(error)) => Err(WriteFailure {
+            error,
             written: bytes.len(),
             remaining: 0,
             idle: last_progress.elapsed(),
@@ -119,16 +120,23 @@ static ADOPTABLE: Mutex<Vec<HostRecord>> = Mutex::new(Vec::new());
 
 /// Starts takeover-able agent processes in hosts from now on.
 pub fn enable(settings: Settings) {
-    *SETTINGS.write().expect("settings lock") = Some(settings);
+    *SETTINGS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(settings);
 }
 
 /// Starts every agent process directly again.
 pub fn disable() {
-    *SETTINGS.write().expect("settings lock") = None;
+    *SETTINGS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 pub fn settings() -> Option<Settings> {
-    SETTINGS.read().expect("settings lock").clone()
+    SETTINGS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// The hub is leaving its agents running: from now on, closing a hosted session neither
@@ -205,13 +213,13 @@ pub async fn discover() -> Discovery {
             discovery.stale.push(record);
         }
     }
-    *ADOPTABLE.lock().expect("adoptable lock") = discovery.live.clone();
+    *crate::lock_unpoisoned(&ADOPTABLE) = discovery.live.clone();
     discovery
 }
 
 /// Takes the newest host left for `owner`, if any.
 pub fn claim(owner: &str) -> Option<HostRecord> {
-    let mut adoptable = ADOPTABLE.lock().expect("adoptable lock");
+    let mut adoptable = crate::lock_unpoisoned(&ADOPTABLE);
     let index = adoptable.iter().rposition(|r| r.owner == owner)?;
     Some(adoptable.remove(index))
 }
@@ -219,7 +227,7 @@ pub fn claim(owner: &str) -> Option<HostRecord> {
 /// Stops every host no session claimed (their sessions are gone, or a newer host has the
 /// same owner). Returns how many.
 pub async fn release_unclaimed() -> Vec<HostRecord> {
-    let left: Vec<HostRecord> = std::mem::take(&mut *ADOPTABLE.lock().expect("adoptable lock"));
+    let left: Vec<HostRecord> = std::mem::take(&mut *crate::lock_unpoisoned(&ADOPTABLE));
     for record in &left {
         if let Ok(launched) = connect(record).await {
             launched.process.start_kill();

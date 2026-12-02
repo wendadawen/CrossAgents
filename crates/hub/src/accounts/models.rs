@@ -65,7 +65,14 @@ pub(super) struct ModelRead {
 }
 
 pub(super) fn model_identity(account: &Account) -> String {
-    serde_json::to_string(account).unwrap()
+    serde_json::to_string(account).unwrap_or_else(|_| {
+        format!(
+            "{}:{}:{}",
+            account.id,
+            account.provider,
+            account.home.display()
+        )
+    })
 }
 
 fn manual_api_models(account: &Account) -> Vec<String> {
@@ -113,7 +120,7 @@ pub(super) fn set_claude_default_model(
                 && !crossagents_plugins::api_discovery::is_cross_protocol_mismatch("claude", m)
         })
         .or_else(|| ids.first().map(String::as_str).filter(is_named));
-    let mut defaults = defaults.lock().unwrap();
+    let mut defaults = crate::lock_unpoisoned(defaults);
     match resolved {
         Some(model) => {
             defaults.insert(account_id.to_owned(), model.to_owned());
@@ -129,7 +136,7 @@ pub(super) fn cached_fresh_model_ids(
     account: &Account,
 ) -> Option<Vec<String>> {
     let identity = model_identity(account);
-    let reads = model_reads.lock().unwrap();
+    let reads = crate::lock_unpoisoned(model_reads);
     reads
         .entries
         .get(&account.id)
@@ -142,7 +149,7 @@ pub(super) fn is_model_read_loading(
     account: &Account,
 ) -> bool {
     let identity = model_identity(account);
-    let reads = model_reads.lock().unwrap();
+    let reads = crate::lock_unpoisoned(model_reads);
     reads
         .entries
         .get(&account.id)
@@ -178,7 +185,7 @@ pub(super) fn clear_if_logged_out(
 
 impl Accounts {
     pub(super) fn invalidate_model_reads(&self, id: &str) {
-        self.model_reads.lock().unwrap().invalidate(id);
+        crate::lock_unpoisoned(&self.model_reads).invalidate(id);
     }
 
     pub(super) fn clear_model_reads(&self, id: &str) {
@@ -246,7 +253,7 @@ impl Accounts {
     ) -> Vec<String> {
         let account = self.with_effective_proxy(account);
         let identity = model_identity(&account);
-        let mut reads = self.model_reads.lock().unwrap();
+        let mut reads = crate::lock_unpoisoned(&self.model_reads);
         if reads
             .entries
             .get(&account.id)
@@ -307,7 +314,7 @@ impl Accounts {
                 .get(&account.id)
                 .is_some_and(|(_, status)| !status.logged_in && !status.login_unknown);
             let update = {
-                let mut reads = cache.lock().unwrap();
+                let mut reads = crate::lock_unpoisoned(&cache);
                 let Some(read) = reads
                     .entries
                     .get_mut(&account.id)
@@ -362,11 +369,11 @@ impl Accounts {
         self.ensure_usable_proxy(&account, None)?;
         let effective = self.with_effective_proxy(&account);
         let identity = model_identity(&effective);
-        let read_generation = self.model_reads.lock().unwrap().generation(&effective.id);
+        let read_generation = crate::lock_unpoisoned(&self.model_reads).generation(&effective.id);
         let models = self.provider(&account.provider)?.models(&effective).await;
 
         let update = {
-            let mut reads = self.model_reads.lock().unwrap();
+            let mut reads = crate::lock_unpoisoned(&self.model_reads);
             if reads.generation(&effective.id) == read_generation {
                 let (ids, infos, efforts, speeds) = extract_model_fields(models.clone());
                 let previous = reads.entries.get(&effective.id);

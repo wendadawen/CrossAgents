@@ -20,13 +20,13 @@ use std::path::Path;
 use crate::workspace::task_cost::{TaskLedger, TaskSpend};
 
 #[derive(serde::Deserialize)]
-pub struct Price {
+pub(crate) struct Price {
     pub input: f64,
     pub cached_input: f64,
     pub cache_write_input: f64,
     pub output: f64,
 }
-pub type Prices = HashMap<String, Price>;
+pub(crate) type Prices = HashMap<String, Price>;
 
 /// The price table in the hub home (`prices.toml`), by model id; empty without one.
 pub(crate) fn price_table(home: &Path) -> Prices {
@@ -94,7 +94,7 @@ impl AgentUsage {
     }
 }
 
-pub async fn compute(
+pub(crate) async fn compute(
     store: &dyn Store,
     by: UsageGroup,
     home: &Path,

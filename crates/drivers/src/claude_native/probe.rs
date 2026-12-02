@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Stdio;
 
-use crossagents_core::{CoreError, EgressPolicy};
+use crossagents_core::CoreError;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -10,7 +10,7 @@ use super::CLEANUP_TIMEOUT;
 use super::dialect::INIT_TIMEOUT;
 use super::wire::{self, Flavor};
 use crate::process::{
-    check_proxy, hide_console, system_proxy_env_for, without_internal_env,
+    check_proxy, hide_console, resolve_egress, system_proxy_env_for, without_internal_env,
 };
 
 pub async fn auth_status(program: &Path, env: &[(String, String)]) -> Option<Value> {
@@ -47,13 +47,7 @@ pub async fn probe_account(
     env: &[(String, String)],
 ) -> Result<(Value, Value), CoreError> {
     let api_host = Flavor::Claude.api_host(env);
-    let egress = EgressPolicy::from_env(env).unwrap_or_else(|| {
-        if crate::process::effective_proxy_url(env).is_some() {
-            EgressPolicy::default_for_provider("claude")
-        } else {
-            EgressPolicy::AllowDirect
-        }
-    });
+    let egress = resolve_egress(env, None, "claude");
     let direct = check_proxy(env, Some(&api_host), egress).await?;
     let mut process_env = system_proxy_env_for(env);
     process_env.extend(without_internal_env(env));
@@ -85,8 +79,10 @@ pub async fn probe_account(
     hide_console(&mut command);
     let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut command)
         .map_err(|e| CoreError::Agent(format!("cannot start {}: {e}", program.display())))?;
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        crate::process::kill_and_reap(&mut child, &mut tree).await;
+        return Err(CoreError::Agent("claude stdio was not piped".into()));
+    };
     let ask = async {
         for (id, request) in [
             ("init", json!({ "subtype": "initialize" })),
