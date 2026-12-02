@@ -86,24 +86,30 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
 
 impl Serialize for ListAgentsResponse {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::Error as _;
-        let mut agents = Vec::with_capacity(self.agents.len());
-        for (i, agent) in self.agents.iter().enumerate() {
-            let mut value = serde_json::to_value(agent).map_err(S::Error::custom)?;
-            if let Some(Some(reason)) = self.unusable.get(i) {
-                value["unusable"] = serde_json::Value::String(reason.clone());
-            }
-            value["unguarded"] = self.unguarded.get(i).copied().unwrap_or(false).into();
-            value["now"] = match self.now.get(i) {
-                Some(Some(now)) => serde_json::to_value(now).map_err(S::Error::custom)?,
-                _ => serde_json::Value::Null,
-            };
-            agents.push(value);
+        #[derive(Serialize)]
+        struct Entry<'a> {
+            #[serde(flatten)]
+            agent: &'a Agent,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            unusable: Option<&'a str>,
+            unguarded: bool,
+            now: Option<&'a crossagents_core::AgentNow>,
         }
         #[derive(Serialize)]
-        struct Response {
-            agents: Vec<serde_json::Value>,
+        struct Response<'a> {
+            agents: Vec<Entry<'a>>,
         }
+        let agents = self
+            .agents
+            .iter()
+            .enumerate()
+            .map(|(i, agent)| Entry {
+                agent,
+                unusable: self.unusable.get(i).and_then(Option::as_deref),
+                unguarded: self.unguarded.get(i).copied().unwrap_or(false),
+                now: self.now.get(i).and_then(Option::as_ref),
+            })
+            .collect();
         Response { agents }.serialize(serializer)
     }
 }

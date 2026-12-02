@@ -335,11 +335,14 @@ impl TurnDiffStat {
                 continue;
             }
             if header
-                && let Some(raw_path) = line
+                && let Some(path) = line
                     .strip_prefix("+++ ")
-                    .or_else(|| line.strip_prefix("--- "))
+                    .map(|p| p.strip_prefix("b/").unwrap_or(p))
+                    .or_else(|| {
+                        line.strip_prefix("--- ")
+                            .map(|p| p.strip_prefix("a/").unwrap_or(p))
+                    })
             {
-                let path = raw_path.trim_start_matches("a/").trim_start_matches("b/");
                 let name = (path != "/dev/null").then(|| path.to_owned());
                 if let Some(file) = files.last_mut() {
                     if file.path.is_empty()
@@ -506,5 +509,15 @@ mod tests {
         assert_eq!(bare_plus_only.files.len(), 1);
         assert_eq!(bare_plus_only.files[0].path, "src/lib.rs");
         assert_eq!(bare_plus_only.added, 2);
+    }
+
+    #[test]
+    fn from_diff_strips_exactly_one_side_prefix() {
+        let path = |diff: &str| TurnDiffStat::from_diff(diff, DiffSource::Hub).files[0]
+            .path
+            .clone();
+        assert_eq!(path("--- a/b/foo.rs\n@@ -1 +0,0 @@\n-x\n"), "b/foo.rs");
+        assert_eq!(path("+++ b/a/foo.rs\n@@ -0,0 +1 @@\n+x\n"), "a/foo.rs");
+        assert_eq!(path("+++ a/foo.rs\n@@ -0,0 +1 @@\n+x\n"), "a/foo.rs");
     }
 }

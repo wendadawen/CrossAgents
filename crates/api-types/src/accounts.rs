@@ -378,3 +378,9 @@ pub struct LoginStarted {
     #[ts(optional)]
     pub manual: Option<Vec<String>>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RearmAccountResponse {
+    pub rearmed: bool,
+}

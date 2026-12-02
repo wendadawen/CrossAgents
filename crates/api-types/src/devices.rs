@@ -138,7 +138,7 @@ pub const API_VERSION: &str = "v3";
 
 /// Entry points this hub has: the GUI hides what a hub does not list
 /// (`apps/gui/src/lib/features.ts`). Names are stable ids.
-pub const FEATURES: [&str; 5] = ["git", "work", "apply", "devices", "link"];
+pub const FEATURES: [&str; 4] = ["work", "apply", "devices", "link"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

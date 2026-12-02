@@ -46,6 +46,44 @@ fn agent_roster_preserves_optional_unusable_reason() {
     assert_eq!(restored, response);
 }
 
+#[test]
+fn agent_roster_wire_format_is_the_agent_plus_extras() {
+    let now = chrono::Utc::now();
+    let agent = Agent {
+        id: crossagents_core::AgentId::new(),
+        name: "Cursor".into(),
+        name_source: Default::default(),
+        plugin: "cursor".into(),
+        driver: None,
+        model: None,
+        home: Default::default(),
+        cwd: Default::default(),
+        config: serde_json::json!({}),
+        status: crossagents_core::AgentStatus::Idle,
+        created_at: now,
+        updated_at: now,
+        topic: None,
+        archived_at: None,
+    };
+    let response = ListAgentsResponse {
+        agents: vec![agent.clone(), agent.clone()],
+        unusable: vec![Some("unavailable".into())],
+        unguarded: vec![true],
+        now: Vec::new(),
+    };
+    let mut first = serde_json::to_value(&agent).unwrap();
+    first["unusable"] = "unavailable".into();
+    first["unguarded"] = true.into();
+    first["now"] = serde_json::Value::Null;
+    let mut second = serde_json::to_value(&agent).unwrap();
+    second["unguarded"] = false.into();
+    second["now"] = serde_json::Value::Null;
+    assert_eq!(
+        serde_json::to_value(&response).unwrap(),
+        serde_json::json!({ "agents": [first, second] })
+    );
+}
+
 /// Core types are not `#[ts(export)]` themselves; export them (and everything they
 /// reference) from here so all bindings come from one place.
 #[test]
@@ -95,7 +133,7 @@ fn hub_info_lists_its_entries() {
     );
     assert_eq!(
         json["features"],
-        serde_json::json!(["git", "work", "apply", "devices", "link"])
+        serde_json::json!(["work", "apply", "devices", "link"])
     );
     assert_eq!(
         json["summary"],
@@ -106,7 +144,7 @@ fn hub_info_lists_its_entries() {
 #[test]
 fn create_agent_request_defaults() {
     let req: CreateAgentRequest =
-        serde_json::from_str(r#"{"name":"a","plugin":"claude","role":"worker","cwd":"."}"#)
+        serde_json::from_str(r#"{"name":"a","plugin":"claude","cwd":"."}"#)
             .unwrap();
     assert_eq!(req.driver, None);
     assert!(req.config.is_null());
