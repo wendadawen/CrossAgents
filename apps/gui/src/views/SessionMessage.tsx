@@ -3,18 +3,18 @@ import { createPortal } from "react-dom";
 import { Copy, Quote } from "lucide-react";
 import type { RunDetail } from "@bindings/RunDetail";
 import { CopyButton } from "../ui";
-import { Prose } from "../Prose";
+import { Prose } from "./widgets/Prose";
 import { full as time } from "../lib/time";
 import { FOLD_INPUT, foldText, KICKOFF_SEPARATOR } from "../lib/messageText";
 import { typedByPerson } from "../lib/conversation";
 import { writeClipboard } from "../lib/clipboard";
-import { useIsTouch } from "../lib/useInputMode";
+import { usePlatform } from "../platform";
 import { useLongPress } from "../lib/useLongPress";
 import { useSmoothText } from "../lib/useSmoothText";
 import { AdaptiveSheet } from "../shell/AdaptiveSheet";
 import { getVisualViewportBox } from "../ui/floating";
-import type { TranscriptTurn } from "../session";
-import "./sessionmessage.css";
+import type { TranscriptTurn } from "../state/session";
+import "./SessionMessage.module.css";
 
 /**
  * A person's own words, or a message recorded before senders were: a bubble. Their answer to a
@@ -75,7 +75,7 @@ function MessageSheet({ title, text, onClose }: { title: string; text: string; o
 
 /** A long press on a touch screen opens the message's sheet; nothing changes for a mouse. */
 function useMessageSheet(title: string, text: string) {
-  const touch = useIsTouch();
+  const touch = usePlatform().input === "touch";
   const [open, setOpen] = useState(false);
   const press = useLongPress(() => setOpen(true), touch);
   const sheet = open ? <MessageSheet title={title} text={text} onClose={() => setOpen(false)} /> : null;

@@ -1,8 +1,8 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { Agent } from "@bindings/Agent";
 import { api, errorText } from "../../api";
-import { useAgents } from "../../components";
-import { upsertAgentInCache, useHubInfo, usePlugins } from "../../hub";
+import { useAgents } from "../../state/agents";
+import { upsertAgentInCache, useHubInfo, usePlugins } from "../../state/hub";
 import { t } from "../../lib/i18n";
 import { isImeEvent } from "../../lib/ime";
 import { accountOf, effortOf, speedOf } from "../../lib/models";
@@ -11,21 +11,21 @@ import { PRESETS } from "../../lib/policy";
 import { useQuota } from "../../lib/quotaStore";
 import { reasoningChoices, reasoningText } from "../../lib/reasoning";
 import type { Choice } from "../../lib/team";
-import { mentionsFor, useMention } from "../../mention";
-import { sameChoice, useModelChoices } from "../../modelChoices";
-import { sendMessage } from "../../outbox";
-import { permissionMenuItems } from "../../permissionPicks";
+import { mentionsFor, useMention } from "../../views/widgets/mention";
+import { sameChoice, useModelChoices } from "../../views/widgets/modelChoices";
+import { sendMessage } from "../../state/outbox";
+import { permissionMenuItems } from "../../views/widgets/permissionPicks";
 import { usePlatform } from "../../platform";
-import { reasoningFooter } from "../../reasoningRows";
-import { RemoteDirPicker } from "../../RemoteDirPicker";
-import { replaceNavigate } from "../../router";
-import { createAgentOn } from "../../teamAgents";
+import { reasoningFooter } from "../../views/widgets/reasoningRows";
+import { RemoteDirPicker } from "../../views/widgets/RemoteDirPicker";
+import { replaceNavigate } from "../../state/router";
+import { createAgentOn } from "../../state/teamAgents";
 import { ErrorBox } from "../../ui";
-import "../../usage.css";
 import { useAutoHeight } from "../../views/composer/autoHeight";
 import { HomeWorkOptions } from "../../views/HomeWorkOptions";
-import { selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey } from "../../workspace";
+import { selectWorkspace, useSelectedWorkspace, useWorkspaces } from "../../state/workspace";
 import styles from "./Home.module.css";
+import "../../views/Session.module.css";
 import { HomeComposer } from "./HomeComposer";
 import { HomeHero } from "./HomeHero";
 import { buildPresetMenuItems, buildWorkspaceMenuItems, wsDotClass } from "./homeMenus";
@@ -46,7 +46,7 @@ import {
   type Lead,
 } from "./model";
 import { useHomeDraft } from "./useHomeDraft";
-import { useHomePath } from "./useHomePath";
+import { sameWorkspacePath, useHomePath } from "./useHomePath";
 import { useHomePrefs } from "./useHomePrefs";
 
 /**
@@ -68,14 +68,14 @@ export function HomePage() {
 
   const everyone = (agents.data ?? []).filter((a) => !a.archived_at);
   const list = buildWorkspaceList({ all, agents: everyone });
-  const pathState = useHomePath({ scope, list, wsKey, selectWorkspace });
+  const pathState = useHomePath({ scope, list });
   const { folder, setFolder, pathEntry, setPathEntry, dirPickerOpen, setDirPickerOpen, manualPath, setManualPath, useManualPath, pickRemoteDir } = pathState;
   const { current, fallbackScopePath, cwd, wsLabel } = resolveWorkspaceContext({ list, scope, folder });
 
   const prefs = useHomePrefs();
   const { mode, setMode, chatPick, setChatPick, picked, chooseLead, effortPick, setEffort, speedPick, setSpeed, preset, setPreset, teamPick, setTeam, modelOpenSignal, openModelMenu } = prefs;
 
-  const here = everyone.filter((a) => !cwd || wsKey(a.cwd) === wsKey(cwd));
+  const here = everyone.filter((a) => !cwd || sameWorkspacePath(a.cwd, cwd));
   const [chatPerm, setChatPerm] = useState<PermissionChoice>();
   const [workPerm, setWorkPerm] = useState<PermissionChoice>();
   const [options, setOptions] = useState(false);
@@ -131,7 +131,7 @@ export function HomePage() {
     agentSpeed?: string,
   ): Promise<Agent> {
     const { plugin, model, account } = choice;
-    const found = reuse && everyone.find((a) => a.plugin === plugin && a.model === model && accountOf(a) === account && wsKey(a.cwd) === wsKey(dir));
+    const found = reuse && everyone.find((a) => a.plugin === plugin && a.model === model && accountOf(a) === account && sameWorkspacePath(a.cwd, dir));
     if (found) return withReasoning(found, agentEffort, agentSpeed);
     const created = await createAgentOn(choice, dir, agentEffort, permission, agentSpeed);
     upsertAgentInCache(created);
@@ -336,7 +336,7 @@ export function HomePage() {
           modelOpenSignal={modelOpenSignal}
           wsItems={wsItems}
           wsLabel={wsLabel}
-          wsDotClass={wsLabel ? wsDotClass(wsKey(folder ?? current?.path ?? fallbackScopePath ?? "")) : undefined}
+          wsDotClass={wsLabel ? wsDotClass(folder ?? current?.path ?? fallbackScopePath ?? "") : undefined}
           wsTitle={folder ?? current?.path ?? (mode === "chat" ? t("home.noProjectHint") : "团队在这个项目里做")}
           chatPermLabel={chatPermNow.short}
           chatPermTitle={`${t("home.permission")} · ${chatPermNow.label}：${chatPermNow.hint}`}

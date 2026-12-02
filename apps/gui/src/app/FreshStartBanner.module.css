@@ -1,5 +1,0 @@
-/* 横幅文字最多两行：窄屏自然换行，宽屏一行放得下就不变。 */
-.text {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  overflow: hidden; white-space: normal; overflow-wrap: anywhere;
-}

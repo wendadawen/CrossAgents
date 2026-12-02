@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { useHubInfo } from "../hub";
+import { useHubInfo } from "../state/hub";
 import { registerHostScoped } from "./hostScope";
 import { deriveMultiHostView, hostIdOfConnection, type MultiHostView } from "./hosts";
 import { isMac } from "./shortcuts";

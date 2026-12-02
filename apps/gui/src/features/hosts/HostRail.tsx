@@ -2,7 +2,7 @@ import { PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
 import { hostShortBadge } from "../../lib/hosts";
 import { isMac } from "../../lib/shortcuts";
 import { useHosts } from "../../lib/useHosts";
-import { OsIcon } from "../../osIcon";
+import { OsIcon } from "../../views/widgets/osIcon";
 import { usePlatform } from "../../platform";
 import { IconButton } from "../../ui/IconButton";
 import { BrandMark } from "../../ui/Marks";

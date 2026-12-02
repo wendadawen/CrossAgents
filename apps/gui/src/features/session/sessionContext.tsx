@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { LiveTurn } from "../../liveTurn";
+import type { LiveTurn } from "../../views/widgets/liveTurn";
 import type { ToolDetailHook } from "./types";
 
 type SideSlotValue = {

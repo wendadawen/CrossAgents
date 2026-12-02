@@ -2,7 +2,7 @@
 // Whether pairing works, why it fails and whether the tunnel drops are set by the options.
 
 import type { ConnectionState, CrossAgentsBridge, PairStep } from "../bridge";
-import type { HostSummary } from "../hostTypes";
+import type { HostSummary } from "../state/hostTypes";
 
 export type MockConnectionOptions = {
   /** Start with this paired host active. */

@@ -1,5 +1,5 @@
 import type { ConnectionState, CrossAgentsBridge, HubResponse, PairStep, RemoteClientBridge, RemoteClientSnapshot } from "../bridge";
-import type { HostSummary } from "../hostTypes";
+import type { HostSummary } from "../state/hostTypes";
 import { getAndroidKeepAliveConfig, requestAndroidIgnoreBatteryOptimizations, setKeepAlivePreference, syncAndroidKeepAlive } from "./androidKeepAlive.ts";
 import { createAndroidUpdatesBridge } from "./androidUpdater.ts";
 import { getClientName as readStoredClientName, setStoredClientName } from "./clientIdentity.ts";

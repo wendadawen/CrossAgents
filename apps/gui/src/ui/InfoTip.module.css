@@ -1,0 +1,81 @@
+:global(.title-with-tip) { position: relative; display: inline-flex; align-items: center; gap: calc(var(--space-1) * 1.5); flex-wrap: wrap; }
+:global(.field-label) { position: relative; display: inline-flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
+:global(.guide-step-title),
+:global(.guide-goal-title) { position: relative; }
+:global(.info-tip),
+:global(button.info-tip-btn) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-0.5 * var(--space-1));
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  outline: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+:global(button.info-tip-btn:hover:not(:disabled)),
+:global(.info-tip-btn:hover),
+:global(.info-tip-btn.is-open) {
+  background: transparent;
+  color: var(--color-text);
+}
+:global(button.info-tip-btn:focus-visible),
+:global(.info-tip-btn:focus-visible) {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+:global(.setting-label-tip-icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.6;
+  transition: opacity var(--duration-fast) ease;
+}
+:global(.info-tip-btn:hover .setting-label-tip-icon),
+:global(.info-tip-btn.is-open .setting-label-tip-icon),
+:global(.info-tip-btn:focus-visible .setting-label-tip-icon) {
+  opacity: 1;
+}
+:global(.info-tip-portal) {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  width: max-content;
+  overflow-y: auto;
+  padding: calc(var(--space-2) - 1px) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-text);
+  color: var(--color-raised);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  letter-spacing: normal;
+  line-height: var(--leading-normal);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  box-shadow: var(--shadow-overlay);
+  pointer-events: none;
+  animation: info-tip-in var(--duration-fast) ease both;
+}
+:global(.info-tip-arrow) {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin-left: calc(-1 * var(--space-1));
+  background: var(--color-text);
+  transform: rotate(45deg);
+}
+:global(.info-tip-portal.place-bottom .info-tip-arrow) { top: calc(-1 * var(--space-1) + 1px); }
+:global(.info-tip-portal.place-top .info-tip-arrow) { bottom: calc(-1 * var(--space-1) + 1px); }
+@keyframes info-tip-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
+}

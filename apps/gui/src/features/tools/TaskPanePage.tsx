@@ -1,14 +1,15 @@
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { api } from "../../api";
-import { Avatar, useAgents } from "../../components";
-import { useHubData } from "../../hub";
+import { useAgents } from "../../state/agents";
+import { useHubData } from "../../state/hub";
 import { runHash } from "../../lib/routes";
 import { paneRows } from "../../lib/taskPane";
 import { stClass } from "../../lib/taskWord";
 import { displayName } from "../../lib/text";
-import type { Target } from "../../paneTypes";
+import type { Target } from "../../state/paneTypes";
 import { ErrorBox } from "../../ui";
+import { Avatar } from "../../ui/Avatar";
 import { TaskDetail } from "../../views/Run";
 
 function Blank({ text }: { text: string }) {

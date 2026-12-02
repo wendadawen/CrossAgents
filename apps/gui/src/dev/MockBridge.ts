@@ -16,7 +16,7 @@ import { turnStat } from "../lib/diff";
 import { FEATURES, operationOf } from "../lib/features";
 import type { AgentRelations } from "../lib/relations";
 import { turnsOf } from "../lib/transcriptFold";
-import { applyEvent } from "../session";
+import { applyEvent } from "../state/session";
 import { createMockBrowser, type MockBrowser } from "./browser.mock";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
 import { capabilitiesOf, contextParts, driverOf, HUB_MACHINE, transcript, uid } from "./fixtures";
@@ -224,7 +224,7 @@ export class MockBridge implements CrossAgentsBridge {
       machine: { os: HUB_MACHINE.os, hostname: this.hubName ?? HUB_MACHINE.hostname },
       debug: false, api: s.api ?? API_VERSION, pid: 0, home: "（mock 模式，无 hub）", started_at: new Date().toISOString(),
       summary: this.computeSummary(),
-      ...(s.freshStart ? { fresh_start: s.freshStart } : {}), ...(features ? { features } : {}),
+      ...(features ? { features } : {}),
     };
   }
 

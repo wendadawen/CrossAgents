@@ -24,9 +24,10 @@ export function beyondFirstLine(text?: string | null): string | undefined {
 
 /** Avatar colour palette. */
 export const AVATAR_COLORS = ["indigo", "violet", "rose", "amber", "emerald", "teal", "sky", "slate"] as const;
+export type AvatarColor = (typeof AVATAR_COLORS)[number];
 
 /** A stable colour from the palette for any text (a workspace path, an agent name). */
-export function hueOf(text: string): (typeof AVATAR_COLORS)[number] {
+export function hueOf(text: string): AvatarColor {
   let h = 0;
   for (const c of text) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   // Slate is for "no colour"; generated colours skip it.
@@ -34,7 +35,7 @@ export function hueOf(text: string): (typeof AVATAR_COLORS)[number] {
 }
 
 /** Deterministic avatar colour keyed strictly on `agent.id`. */
-export function colorOf(agent: Agent): string {
+export function colorOf(agent: Agent): AvatarColor {
   return hueOf(agent.id);
 }
 

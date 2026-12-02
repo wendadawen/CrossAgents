@@ -3,16 +3,17 @@ import type { Agent } from "@bindings/Agent";
 import type { Event as HubEvent } from "@bindings/Event";
 import type { TurnDiffResponse } from "@bindings/TurnDiffResponse";
 import { api, errorText } from "../../api";
-import { Avatar, useAgents } from "../../components";
-import { ChangeStat, DiffView } from "../../diffview";
-import { useEventLog } from "../../eventlog";
+import { useAgents } from "../../state/agents";
+import { ChangeStat, DiffView } from "../../views/widgets/diffview";
+import { useEventLog } from "../../state/eventlog";
 import { parseDiff } from "../../lib/diff";
 import { displayName } from "../../lib/text";
 import { clock, full } from "../../lib/time";
 import { turnsOf } from "../../lib/transcriptFold";
-import type { Target } from "../../paneTypes";
-import { useSession, type TranscriptTurn } from "../../session";
+import type { Target } from "../../state/paneTypes";
+import { useSession, type TranscriptTurn } from "../../state/session";
 import { ErrorBox } from "../../ui";
+import { Avatar } from "../../ui/Avatar";
 
 function Blank({ text }: { text: string }) {
   return <p className="muted small tool-blank">{text}</p>;

@@ -3,14 +3,14 @@ import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
-import { HandoffLine } from "../../handoff";
+import { HandoffLine } from "../../views/widgets/handoff";
 import { inConversation } from "../../lib/conversation";
 import type { SegmentMark } from "../../lib/segments";
 import { entryAt, entryKey } from "../../lib/transcriptFold";
 import type { WorkDecision } from "../../lib/workNotes";
-import { AgentImageContext, FileScopeProvider, useFileScope } from "../../Prose";
-import { ScrollThumb } from "../../scrollthumb";
-import { TurnMap, type MapEntry } from "../../turnmap";
+import { AgentImageContext, FileScopeProvider, useFileScope } from "../../views/widgets/Prose";
+import { ScrollThumb } from "../../shell/scrollthumb";
+import { TurnMap, type MapEntry } from "../../views/widgets/turnmap";
 import {
   ConversationEmpty,
   RoundDivider,

@@ -6,8 +6,8 @@
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { PermissionChoice } from "../lib/permission";
 import type { Member } from "../lib/team";
-import { PermissionPicks } from "../permissionPicks";
-import { TeamDraftEditor } from "../team";
+import { PermissionPicks } from "./widgets/permissionPicks";
+import { TeamDraftEditor } from "./widgets/team";
 import styles from "./HomeWorkOptions.module.css";
 
 export function HomeWorkOptions({

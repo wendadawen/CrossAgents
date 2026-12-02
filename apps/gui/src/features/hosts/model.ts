@@ -1,4 +1,4 @@
-import type { HostSummary } from "../../hostTypes";
+import type { HostSummary } from "../../state/hostTypes";
 
 export type HostStatusTone = "ok" | "relay" | "connecting" | "offline";
 

@@ -1,5 +1,5 @@
 import { ArrowRight } from "lucide-react";
-import type { HostSummary } from "../../hostTypes";
+import type { HostSummary } from "../../state/hostTypes";
 import { crossHostWaitLabel } from "./model";
 import styles from "./CrossHostWaitBar.module.css";
 

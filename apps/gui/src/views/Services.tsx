@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ErrorBox, VendorMark } from "../ui";
-import { usePlugins } from "../hub";
+import { usePlugins } from "../state/hub";
 import { vendorLabel } from "../lib/models";
 import { useQuota } from "../lib/quotaStore";
 import { useHosts } from "../lib/useHosts";
@@ -14,7 +14,8 @@ import { VendorAccountsSection } from "./Quota";
 import { VendorModelsSection } from "./services/VendorModelsSection";
 import { buildServiceRowInfo, type ServiceTab } from "./services/serviceRows";
 import styles from "./services/Services.module.css";
-import "../usage.css";
+import "./Settings.module.css";
+import "./Network.module.css";
 
 export { VendorModelsSection };
 

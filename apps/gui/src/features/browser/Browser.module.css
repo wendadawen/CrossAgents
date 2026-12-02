@@ -327,59 +327,6 @@
   flex: none;
 }
 
-.bmMenu {
-  position: absolute;
-  left: 0;
-  top: calc(100% + var(--space-1));
-  width: min(260px, calc(100vw - var(--space-4)));
-  max-height: 280px;
-  overflow: auto;
-  z-index: var(--z-menu);
-  padding: var(--space-1);
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-raised);
-  box-shadow: var(--shadow-overlay);
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.bmMenuItem {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  width: 100%;
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  text-align: left;
-}
-
-.bmMenuItem:hover {
-  background: var(--color-hover);
-}
-
-.bmMenuName {
-  font-size: var(--text-xs);
-  color: var(--color-text);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bmMenuUrl {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
 /* Controller banner */
 .control {
   flex: none;

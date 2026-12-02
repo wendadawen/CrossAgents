@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { InfoTip } from "../InfoTip";
+import { InfoTip } from "./InfoTip";
 import { statusLabel, type Tone } from "../lib/status";
 
 export function Dot({ tone, title }: { tone: Tone; title?: string }) {

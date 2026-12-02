@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ToolCallDetailResponse } from "@bindings/ToolCallDetailResponse";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import { api, errorText } from "../api";
-import { onHubReset } from "../hubCacheStore";
+import { onHubReset } from "../state/hubCacheStore";
 
 type ToolCall = Extract<TranscriptItem, { type: "tool_call" }>;
 

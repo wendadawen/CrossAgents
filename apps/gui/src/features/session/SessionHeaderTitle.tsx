@@ -1,10 +1,10 @@
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
-import { useWorkGroupMembers } from "../../components";
+import { useWorkGroupMembers } from "../../state/agents";
 import { agentModel, vendorName } from "../../lib/brands";
 import { agentStateWord } from "../../lib/conversation";
 import { goesByName } from "../../lib/workGroup";
-import { navigate } from "../../router";
+import { navigate } from "../../state/router";
 import { AgentName } from "./SessionResume";
 import type { HeaderExtras } from "./viewItems";
 import styles from "./Session.module.css";

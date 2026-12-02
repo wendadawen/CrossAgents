@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { usePlugins } from "../../hub";
+import { usePlugins } from "../../state/hub";
 import { vendorName } from "../../lib/brands";
 import { useQuota } from "../../lib/quotaStore";
 import { AddAccount } from "./AccountForms";

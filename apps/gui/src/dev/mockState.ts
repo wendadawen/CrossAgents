@@ -40,7 +40,6 @@ export type MockState = {
   api?: string;
   features?: string[] | null;
   version?: string;
-  freshStart?: string;
   forbidden?: Partial<Record<string, string>>;
   executions?: Record<string, AgentExecution>;
   resume?: Record<string, ResumeCommandResponse>;

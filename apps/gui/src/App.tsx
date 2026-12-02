@@ -1,31 +1,31 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorText } from "./api";
-import { useHubData } from "./hub";
+import { useHubData } from "./state/hub";
 import { useVersionMismatch, type VersionMismatch } from "./hubEvents";
-import { closeBottom, closeTools, openTool, routeTool, useLayout } from "./panes";
+import { closeBottom, closeTools, openTool, routeTool, useLayout } from "./state/panes";
 import { shownTab } from "./lib/docks";
-import { TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./terminal";
-import { startNew } from "./menubar";
-import { toggleRail } from "./rail";
-import { useSystemNotices } from "./notify";
-import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
+import { TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./shell/terminal";
+import { startNew } from "./app/startNew";
+import { toggleRail } from "./shell/rail";
+import { useSystemNotices } from "./state/notify";
+import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./state/router";
 import { ConversationListPage } from "./features/conversation-list";
 import { NarrowBackButton } from "./shell/BackButton";
-import { toggleSidebar, useSidebar } from "./sidebarState";
-import { Titlebar, inDesktop } from "./titlebar";
-import { ToolColumn } from "./ToolColumn";
+import { toggleSidebar, useSidebar } from "./state/sidebarState";
+import { Titlebar, inDesktop } from "./shell/titlebar";
+import { ToolColumn } from "./shell/ToolColumn";
 import { BOTTOM, COLLAPSE, dragBottom, setBottomHeight, useBottomHeight } from "./lib/widths";
 import { HomeView } from "./features/home";
 import { SessionView } from "./features/session";
 import { SettingsView } from "./views/Settings";
 import { WorkView } from "./views/Work";
 import { useFeatureSupport } from "./lib/features";
-import { TitleTipLayer } from "./TitleTip";
+import { TitleTipLayer } from "./shell/TitleTip";
 import { listCovered, requestConvSearch } from "./lib/convSearch";
 import { usePlatform } from "./platform";
 import { AppHosts } from "./app/AppHosts";
 import { AppShell } from "./app/AppShell";
-import { ConnectionBanner, FreshStartBanner, UpdateBanner } from "./app/BannersPage";
+import { ConnectionBanner, UpdateBanner } from "./app/BannersPage";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/routes";
 import {
   AddHostModal,
@@ -287,7 +287,6 @@ export function App() {
       banners={
         <>
           <ConnectionBanner />
-          <FreshStartBanner />
           <UpdateBanner />
         </>
       }

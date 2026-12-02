@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { Work } from "@bindings/Work";
-import { Avatar } from "../../components";
+import { Avatar } from "../../ui/Avatar";
 import { displayName, sessionHref } from "../../lib/text";
 import { PERMISSION_OPTIONS, permissionOf, type PermissionChoice } from "../../lib/permission";
 import { nextMember, teamConcurrencyTip, teamLine, type Member } from "../../lib/team";
-import { PermissionPicks } from "../../permissionPicks";
-import { MemberRow, TeamFoot } from "../../team";
-import { memberOf } from "../../teamAgents";
+import { PermissionPicks } from "../../views/widgets/permissionPicks";
+import { MemberRow, TeamFoot } from "../../views/widgets/team";
+import { memberOf } from "../../state/teamAgents";
 import { RailSection } from "./RailSection";
 import styles from "./Session.module.css";
 

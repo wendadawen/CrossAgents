@@ -8,6 +8,7 @@ import { isIOS, isStandalonePwa } from "./push";
 import { QrScannerModal } from "./QrScannerModal";
 import { decodeInviteLocal, redeemInviteWasm, runRelayDiagnostics } from "./transport/index";
 import type { InvitePreview, PairingRecord, RelayDiagItem } from "./types";
+import "./PairingGate.module.css";
 
 function relayHostLabel(url?: string | null): string {
   if (!url) return "";

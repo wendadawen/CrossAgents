@@ -1,6 +1,6 @@
 import type { HubInfo } from "@bindings/HubInfo";
 import type { RemotePhase } from "../bridge";
-import type { HostLinkStatus, HostOs, HostSummary } from "../hostTypes";
+import type { HostLinkStatus, HostOs, HostSummary } from "../state/hostTypes";
 import { isUnauthorizedError, type SlotPhase } from "./slotMachine.ts";
 import { cleanHostName } from "./storage.ts";
 import type { EventHandle, HubTransport } from "./transport/index.ts";

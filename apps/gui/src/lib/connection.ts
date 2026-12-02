@@ -1,7 +1,7 @@
 // Status pill copy for sidebar header & collapsed desktop titlebar. Pure.
 
 import type { ConnectionState, RemoteClientSnapshot } from "../bridge";
-import type { HostSummary } from "../hostTypes";
+import type { HostSummary } from "../state/hostTypes";
 import { activeHostOfConnection, cleanHostName } from "./hosts.ts";
 
 /** A colour a page gives a state; the sidebar's dot and the page's chips share it. */

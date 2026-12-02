@@ -1,5 +1,5 @@
 import type { ConnectionState, RemoteClientSnapshot } from "../bridge";
-import type { HostLinkStatus, HostOs, HostSummary } from "../hostTypes";
+import type { HostLinkStatus, HostOs, HostSummary } from "../state/hostTypes";
 
 export type MultiHostInput = {
   connection?: ConnectionState;

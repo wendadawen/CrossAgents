@@ -2,16 +2,16 @@ import type { ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { PlannedTask } from "@bindings/PlannedTask";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import { Avatar } from "../../components";
 import { t } from "../../lib/i18n";
 import { vendorLabel } from "../../lib/models";
 import type { PermissionChoice } from "../../lib/permission";
 import { displayName } from "../../lib/text";
-import { ChipMenu, type MenuItem } from "../../menu";
-import { useModelChoices } from "../../modelChoices";
-import { PermissionPicks } from "../../permissionPicks";
-import { ReasoningPicks } from "../../reasoningPicks";
+import { useModelChoices } from "../widgets/modelChoices";
+import { PermissionPicks } from "../widgets/permissionPicks";
+import { ReasoningPicks } from "../widgets/reasoningPicks";
 import { VendorMark } from "../../ui";
+import { Avatar } from "../../ui/Avatar";
+import { ChipMenu, type MenuItem } from "../../ui/Menu";
 
 /** A model and reasoning effort picked for one task. */
 export type ReasoningChoice = { model: string | null; effort: string };

@@ -1,0 +1,35 @@
+/* Inline file links & rendered document prose shared by replies and file viewers. */
+
+button.file-link {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-decoration-color: var(--color-link-underline);
+  text-underline-offset: calc(var(--space-1) / 2);
+  cursor: pointer;
+  border-radius: calc(var(--space-1) * 0.75);
+}
+button.file-link:hover { text-decoration-color: currentColor; background: var(--color-accent-soft); }
+button.file-link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+button.file-link.code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  text-decoration: none;
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-sm);
+  background: var(--color-link-bg);
+  border: 1px solid var(--color-link-border);
+}
+button.file-link.code:hover { background: var(--color-link-bg-hover); }
+
+.prose-doc h1, .prose-doc h2 { margin: 1.2em 0 0.5em; line-height: var(--leading-tight); font-weight: var(--weight-strong); }
+.prose-doc h1 { font-size: 1.5em; }
+.prose-doc h2 { font-size: 1.25em; padding-bottom: 0.25em; border-bottom: 1px solid var(--color-line); }
+.prose-doc h3 { font-size: 1.1em; }
+.prose-doc h4 { font-size: 1em; }
+.prose-doc pre { overflow-x: auto; }

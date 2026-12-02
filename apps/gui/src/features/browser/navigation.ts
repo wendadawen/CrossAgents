@@ -5,7 +5,7 @@ import { errorText, scopePath, type FileScope } from "../../api";
 import type { BookmarkEntry, ChromeBridgeStatus } from "../../bridge";
 import { getBrowserBridge, isHashOnlyChange } from "../../lib/browserControl";
 import type { DockId } from "../../lib/docks";
-import { rememberWeb } from "../../paneStore";
+import { rememberWeb } from "../../state/paneStore";
 import { browserUrl, type NavAction } from "./model";
 import {
   mockBrowser,

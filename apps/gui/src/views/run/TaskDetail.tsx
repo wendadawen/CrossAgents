@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
-import { TaskRuns } from "../../attempts";
-import { useAgents } from "../../components";
-import { HandoffChain } from "../../handoff";
+import { TaskRuns } from "../widgets/attempts";
+import { useAgents } from "../../state/agents";
+import { HandoffChain } from "../widgets/handoff";
 import { taskTone } from "../../lib/status";
 import { agentName, sessionHref } from "../../lib/text";
 import { full as time, when as ago } from "../../lib/time";
-import { TaskChanges } from "../../parts";
-import { FileScopeProvider, Prose } from "../../Prose";
+import { TaskChanges } from "../widgets/TaskChanges";
+import { FileScopeProvider, Prose } from "../widgets/Prose";
 import { ErrorBox, StatusChip } from "../../ui";
 import { SpecView } from "./PlanTasks";
 import { useRun } from "./useRun";

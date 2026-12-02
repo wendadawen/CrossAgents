@@ -50,11 +50,11 @@ registerHooks({
 
 Object.assign(globalThis, { __BUILD__: { dev: false }, __MOCK__: false });
 
-const { applyEvent, toolCallNeedsDetail } = await import("../session.ts");
+const { applyEvent, toolCallNeedsDetail } = await import("../state/session.ts");
 const { turnsOf } = await import("./transcriptFold.ts");
-const { quietBaseline } = await import("../liveTurn.tsx");
-const { noteTurn, pulseKnown } = await import("../activity.ts");
-const { foldRunTreeEvent, runIdFromEvent } = await import("../runTree.ts");
+const { quietBaseline } = await import("../views/widgets/liveTurn.tsx");
+const { noteTurn, pulseKnown } = await import("../state/activity.ts");
+const { foldRunTreeEvent, runIdFromEvent } = await import("../state/runTree.ts");
 const { noteKnownSeq } = await import("../hubEvents.ts");
 const { api } = await import("../api.ts");
 

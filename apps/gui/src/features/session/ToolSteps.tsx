@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Image as ImageIcon } from "lucide-react";
-import { ChangeStat } from "../../diffview";
+import { ChangeStat } from "../../views/widgets/diffview";
 import { parseDiff, tailLines } from "../../lib/diff";
 import { firstLine } from "../../lib/text";
 import { toolChanges, toolError, toolFailed, toolShowsStat } from "../../lib/toolcall";
 import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
 import { duration, failed, stepLine, type Step } from "../../lib/workGroups";
-import { StepProducts } from "../../stepproducts";
+import { StepProducts } from "../../views/widgets/stepproducts";
 import { Icon, OneLine } from "../../ui";
 import { needsToolDetail, summarizeProcessSteps } from "./model";
 import { ToolDetailView } from "./ToolDetailView";

@@ -45,13 +45,10 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { Agent } from "@bindings/Agent";
 import { vendorName, vendorOf } from "../lib/brands";
 import { modelFamily } from "../lib/modelFamily";
 import { prettyModel } from "../lib/models";
-import { agentTone } from "../lib/status";
-import { colorOf, displayName } from "../lib/text";
-import { MODEL_ICONS, VENDOR_ICONS, type BrandIcon } from "../modelIcons";
+import { MODEL_ICONS, VENDOR_ICONS, type BrandIcon } from "./modelIcons";
 
 const ICONS = {
   plus: Plus,
@@ -172,40 +169,6 @@ export function Vendor({ plugin, model, title }: { plugin: string; model?: strin
           <span className="model">{modelLabel}</span>
         </>
       )}
-    </span>
-  );
-}
-
-/**
- * Deterministic agent badge keyed strictly on `agent.id` (or its vendor mark when `showVendor`
- * is true for solo chats). With `status`, a small dot at the corner says whether it is working.
- */
-export function Avatar({
-  agent,
-  size = 20,
-  status = false,
-  showVendor = false,
-}: {
-  agent: Agent;
-  size?: number;
-  status?: boolean;
-  showVendor?: boolean;
-}) {
-  const text = Array.from(displayName(agent))[0]?.toUpperCase() || "?";
-  const tone = agentTone(agent.status);
-  const avatarStyle: CSSProperties = {
-    width: size,
-    height: size,
-    fontSize: Math.round(size * 0.5),
-  };
-  return (
-    <span
-      className={showVendor ? "avatar chat-avatar" : `avatar av-${colorOf(agent)}`}
-      style={avatarStyle}
-      aria-hidden="true"
-    >
-      {showVendor ? <VendorMark plugin={agent.plugin} size={Math.round(size * 0.6)} /> : text}
-      {status && tone.color !== "off" && <span className={`presence ${tone.color} ${tone.live ? "live" : ""}`} />}
     </span>
   );
 }

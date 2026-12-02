@@ -1,4 +1,4 @@
-import type { HostSummary } from "../hostTypes";
+import type { HostSummary } from "../state/hostTypes";
 
 export interface PairingRecord {
   /** Stable unique profile id for Multi-Hub storage. */

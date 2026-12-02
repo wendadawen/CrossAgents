@@ -3,8 +3,10 @@ import { RefreshCw } from "lucide-react";
 import { api, errorText } from "../api";
 import type { EgressCandidate } from "@bindings/EgressCandidate";
 import { ErrorBox, InfoTip, VendorMark } from "../ui";
-import { seedNetworkOverview, useSharedNetwork } from "../hub";
+import { seedNetworkOverview, useSharedNetwork } from "../state/hub";
 import { isImeEvent } from "../lib/ime";
+import "./Settings.module.css";
+import "./Network.module.css";
 import {
   CN_GUARD_CANDIDATE_PROVIDERS,
   formatExitBadge,

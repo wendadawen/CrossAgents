@@ -6,9 +6,10 @@ import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { Icon } from "../ui";
-import { useCompact } from "../contextusage";
-import { homeOf, isChat, selectWorkspace, wsKey } from "../workspace";
-import "./moderation.css";
+import { useCompact } from "./widgets/contextusage";
+import { homeOf, isChat, wsKey } from "../lib/projectView";
+import { selectWorkspace } from "../state/workspace";
+import "./SessionModeration.module.css";
 
 /** Where 新开会话 goes: the same entry the sidebar's 新会话 uses, in this session's workspace. */
 const newChatWorkspace = (agent: Agent) => (isChat(agent) ? "" : wsKey(homeOf(agent)));

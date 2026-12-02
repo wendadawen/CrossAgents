@@ -8,6 +8,7 @@ import { vendorName } from "../lib/brands";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
 import { prefetchQuota, useQuota } from "../lib/quotaStore";
 import { ErrorBox, VendorMark } from "../ui";
+import "./Quota.module.css";
 
 export { prefetchQuota, useQuota };
 export { VendorAccountsSection } from "./services/VendorAccountsPage";

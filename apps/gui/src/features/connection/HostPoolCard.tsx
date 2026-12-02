@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { HostSummary } from "../../hostTypes";
-import { OsIcon } from "../../osIcon";
+import type { HostSummary } from "../../state/hostTypes";
+import { OsIcon } from "../../views/widgets/osIcon";
 import { ErrorBox } from "../../ui";
 import styles from "./Connection.module.css";
 import { canReconnectHost, hostSecondaryText, hostStatusBadge } from "./model";
