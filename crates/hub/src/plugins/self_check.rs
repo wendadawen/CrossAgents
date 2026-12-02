@@ -399,10 +399,10 @@ async fn check(
                     message,
                     cause,
                     code,
-                } if cause == Some(ExitCause::Crashed) || code.is_some_and(|c| c != 0) => {
-                    if !message.trim().is_empty() {
-                        errors.push(message);
-                    }
+                } if (cause == Some(ExitCause::Crashed) || code.is_some_and(|c| c != 0))
+                    && !message.trim().is_empty() =>
+                {
+                    errors.push(message);
                 }
                 _ => {}
             }

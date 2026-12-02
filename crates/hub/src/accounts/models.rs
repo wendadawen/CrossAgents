@@ -76,14 +76,14 @@ fn manual_api_models(account: &Account) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn extract_model_fields(
-    result: Vec<ModelInfo>,
-) -> (
+type ExtractedModelFields = (
     Vec<String>,
     Vec<ModelInfo>,
     BTreeMap<String, Vec<String>>,
     BTreeMap<String, Vec<ModelSpeed>>,
-) {
+);
+
+fn extract_model_fields(result: Vec<ModelInfo>) -> ExtractedModelFields {
     let mut ids = Vec::with_capacity(result.len());
     let mut efforts = BTreeMap::new();
     let mut speeds = BTreeMap::new();

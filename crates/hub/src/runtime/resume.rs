@@ -334,16 +334,16 @@ fn printable_env(env: &[(String, String)]) -> PrintableEnvSummary {
     let mut has_socks_proxy = false;
     let mut seen_config: Vec<String> = Vec::new();
     for (name, _) in env.iter().rev() {
-        if CONFIG_DIRS.contains(&name.as_str()) && !seen_config.contains(name) {
-            if let Some((_, value)) = env.iter().rev().find(|(k, _)| k == name)
-                && !value.is_empty()
-            {
-                seen_config.push(name.clone());
-                out.push(ResumeEnv {
-                    name: name.clone(),
-                    value: value.clone(),
-                });
-            }
+        if CONFIG_DIRS.contains(&name.as_str())
+            && !seen_config.contains(name)
+            && let Some((_, value)) = env.iter().rev().find(|(k, _)| k == name)
+            && !value.is_empty()
+        {
+            seen_config.push(name.clone());
+            out.push(ResumeEnv {
+                name: name.clone(),
+                value: value.clone(),
+            });
         }
     }
     out.reverse();

@@ -113,7 +113,7 @@ impl Remote {
             .hosts
             .iter()
             .find(|h| h.id == host_id)
-            .is_some_and(|h| match &h.route {
+            .is_some_and(|h| match &h.pairing.route {
                 types::Route::Direct { url } => reqwest::Url::parse(url)
                     .ok()
                     .and_then(|u| u.host_str().map(str::to_owned))
