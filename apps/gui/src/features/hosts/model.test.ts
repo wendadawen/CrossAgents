@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostSummary } from "../../state/hostTypes.ts";
 import {
+  createWindowEventBinder,
   crossHostWaitLabel,
   hostRailTooltip,
   hostShortcutLabel,
@@ -104,4 +105,27 @@ test("crossHostWaitLabel formats single and multi-host waiting summaries", () =>
     onlineHostCount([makeHost({ id: "a", status: "connected" }), makeHost({ id: "b", status: "offline" })]),
     1,
   );
+});
+
+test("createWindowEventBinder deduplicates listener registration and cleans up on release", () => {
+  const added: Array<[string, () => void]> = [];
+  const removed: Array<[string, () => void]> = [];
+  const fakeWindow = {
+    addEventListener: (type: string, fn: () => void) => added.push([type, fn]),
+    removeEventListener: (type: string, fn: () => void) => removed.push([type, fn]),
+  };
+
+  const binder = createWindowEventBinder("crossagents:open-add-host", () => {}, () => fakeWindow);
+  binder.retain();
+  binder.retain();
+  assert.equal(added.length, 1);
+  assert.equal(binder.isBound(), true);
+
+  binder.release();
+  assert.equal(removed.length, 1);
+  assert.equal(removed[0][1], added[0][1]);
+  assert.equal(binder.isBound(), false);
+
+  binder.retain();
+  assert.equal(added.length, 2);
 });

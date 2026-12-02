@@ -56,5 +56,6 @@ export function segmentsOf(agent: string, runs: readonly SegmentRun[]): SegmentM
   return [...out.values()].sort((a, b) => a.at.localeCompare(b.at));
 }
 
-/** The anchor id of a task's segment in a conversation. */
-export const segmentAnchor = (taskId: string) => `segment-${taskId}`;
+/** The anchor id of a task's segment in a conversation (optionally keyed by start/end edge). */
+export const segmentAnchor = (taskId: string, edge?: "start" | "end") =>
+  edge ? `segment-${edge}-${taskId}` : `segment-${taskId}`;

@@ -50,6 +50,38 @@ export function endOfPress(p: { dragging: boolean; armed: boolean }, kind: "up" 
   return { drop: p.dragging, swallowClick: p.dragging || p.armed };
 }
 
+/** Short-lived click guard after a drag ends: suppresses at most one synthetic click on the
+ *  same tick and clears itself via `setTimeout(0)` so a drag without a click never swallows a
+ *  later click anywhere in the app. */
+export function createClickSuppressor(
+  schedule: (fn: () => void) => ReturnType<typeof setTimeout> = (fn) => setTimeout(fn, 0),
+  cancel: (id: ReturnType<typeof setTimeout>) => void = (id) => clearTimeout(id),
+) {
+  let suppressed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clear = () => {
+    suppressed = false;
+    if (timer !== undefined) {
+      cancel(timer);
+      timer = undefined;
+    }
+  };
+  const arm = () => {
+    clear();
+    suppressed = true;
+    timer = schedule(() => {
+      suppressed = false;
+      timer = undefined;
+    });
+  };
+  const consume = () => {
+    if (!suppressed) return false;
+    clear();
+    return true;
+  };
+  return { arm, consume, clear, isSuppressed: () => suppressed };
+}
+
 export function targetAt(x: number, y: number): DropTarget | null {
   const hit = document.elementFromPoint(x, y);
   const rowEl = hit?.closest<HTMLElement>("[data-row-key]");

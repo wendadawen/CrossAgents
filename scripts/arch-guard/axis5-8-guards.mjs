@@ -261,6 +261,10 @@ export function checkAxis8(root) {
       { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
       { label: "Multi-host E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
       { label: "Real-Hub E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e:real-hub\b/ },
+      {
+        label: "Clean ts-rs bindings regeneration check",
+        re: /rm\s+-rf\s+packages\/protocol\/bindings\/\*[\s\S]*cargo\s+test\s+-p\s+crossagents-api-types[\s\S]*git\s+(?:diff\s+--exit-code|status\s+--porcelain)\s+packages\/protocol\/bindings\//,
+      },
     ];
     for (const check of requiredChecks) {
       if (!check.re.test(ci)) {
@@ -269,6 +273,21 @@ export function checkAxis8(root) {
     }
     if (/\bmacos-latest\b/.test(ci)) {
       failures.push("Baseline CI wiring: .github/workflows/ci.yml must not use macos-latest (queue starvation); use macos-15-intel");
+    }
+  }
+
+  // 8d. .github/workflows/mobile-pwa.yml WASM cache key must hash all crates/link/src/** + Cargo.lock
+  const pwaPath = resolve(root, ".github/workflows/mobile-pwa.yml");
+  if (!existsSync(pwaPath)) {
+    failures.push("Baseline CI wiring: missing .github/workflows/mobile-pwa.yml");
+  } else {
+    const pwa = readFileSync(pwaPath, "utf8");
+    const keyLine = pwa.match(/key:\s*\$\{\{[^\n]*hashFiles\(([^)]+)\)/)?.[1] ?? "";
+    if (!keyLine.includes("crates/link/src/**")) {
+      failures.push("Baseline CI wiring: .github/workflows/mobile-pwa.yml WASM cache hashFiles(...) must include 'crates/link/src/**'");
+    }
+    if (!keyLine.includes("Cargo.lock")) {
+      failures.push("Baseline CI wiring: .github/workflows/mobile-pwa.yml WASM cache hashFiles(...) must include 'Cargo.lock'");
     }
   }
 

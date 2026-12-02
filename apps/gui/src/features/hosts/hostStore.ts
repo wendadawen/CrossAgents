@@ -6,6 +6,7 @@ import {
   pendingHostSwitchTarget,
   saveHostRoute,
 } from "../../lib/useHosts";
+import { createWindowEventBinder } from "./model";
 
 const RAIL_COLLAPSED_KEY = "ca.hostRailCollapsed";
 export const OPEN_ADD_HOST_EVENT = "crossagents:open-add-host";
@@ -51,15 +52,9 @@ export function setHostRailCollapsed(collapsed: boolean): void {
 
 const modalListeners = new Set<() => void>();
 let addHostOpen = false;
-let windowListenerBound = false;
-
-function ensureWindowOpenListener() {
-  if (windowListenerBound || typeof window === "undefined") return;
-  windowListenerBound = true;
-  window.addEventListener(OPEN_ADD_HOST_EVENT, () => {
-    openAddHostModal();
-  });
-}
+const openAddHostBinder = createWindowEventBinder(OPEN_ADD_HOST_EVENT, () => {
+  openAddHostModal();
+});
 
 /** Opens the in-app host pairing modal from any trigger or custom event. */
 export function openAddHostModal(): void {
@@ -76,9 +71,12 @@ export function closeAddHostModal(): void {
 }
 
 function subscribeModal(listener: () => void) {
-  ensureWindowOpenListener();
+  if (modalListeners.size === 0) openAddHostBinder.retain();
   modalListeners.add(listener);
-  return () => modalListeners.delete(listener);
+  return () => {
+    modalListeners.delete(listener);
+    if (modalListeners.size === 0) openAddHostBinder.release();
+  };
 }
 
 function getAddHostOpen(): boolean {

@@ -6,6 +6,7 @@ import {
   findMatchingDelim,
   isRustTestFile,
   rustProdCode,
+  splitTopLevel,
   stripComments,
   walkFiles,
 } from "./common.mjs";
@@ -253,6 +254,102 @@ export function checkApiVersionParity(root = DEFAULT_ROOT) {
   return { ok: failures.length === 0, failures, rustVer, guiVer };
 }
 
+function stripRustStringLiterals(src) {
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (ch === "r" && (next === '"' || next === "#")) {
+      let j = i + 1;
+      while (j < src.length && src[j] === "#") j++;
+      if (src[j] === '"') {
+        const endSeq = `"${"#".repeat(j - (i + 1))}`;
+        const endIdx = src.indexOf(endSeq, j + 1);
+        if (endIdx !== -1) {
+          out += src.slice(i, endIdx + endSeq.length).replace(/[^\n]/g, " ");
+          i = endIdx + endSeq.length;
+          continue;
+        }
+      }
+    }
+    if (ch === '"') {
+      const start = i++;
+      while (i < src.length) {
+        if (src[i] === "\\" && i + 1 < src.length) {
+          i += 2;
+          continue;
+        }
+        i++;
+        if (src[i - 1] === '"') break;
+      }
+      out += src.slice(start, i).replace(/[^\n]/g, " ");
+      continue;
+    }
+    out += src[i++];
+  }
+  return out;
+}
+
+/**
+ * Axis 3g: Detects duplicate Rust imports inside `use ...::{...};` trees (e.g. `use foo::{A, B, A};`).
+ */
+export function checkDuplicateRustImports(root = DEFAULT_ROOT) {
+  const failures = [];
+  const rustFiles = [
+    ...walkFiles(root, "crates", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/android/wasm/src", (p) => p.endsWith(".rs")),
+  ];
+
+  for (const f of rustFiles) {
+    const raw = readFileSync(resolve(root, f), "utf8");
+    const clean = stripRustStringLiterals(stripComments(raw, { rust: true }));
+    const useRe = /(?:^|[\s{};])(?:pub(?:\s*\([^)]*\))?\s+)?use\s+([^;]+);/g;
+    let m;
+    while ((m = useRe.exec(clean)) !== null) {
+      const stmt = m[1];
+      if (!stmt.includes("{")) continue;
+      const line = clean.slice(0, m.index).split("\n").length;
+      const seenPaths = new Set();
+      const seenBindings = new Set();
+      const visitTree = (expr, prefix) => {
+        for (const rawEntry of splitTopLevel(expr, ",", { rust: true })) {
+          const trimmed = rawEntry.trim();
+          if (!trimmed || /#\[\s*cfg\s*\(/.test(trimmed)) continue;
+          const entry = trimmed.replace(/^(?:#\[[^\]]*\]\s*)+/, "").trim();
+          if (!entry) continue;
+          const braceIdx = entry.indexOf("{");
+          if (braceIdx !== -1 && entry.endsWith("}")) {
+            const subPrefix = entry.slice(0, braceIdx).replace(/\s+/g, "");
+            visitTree(entry.slice(braceIdx + 1, -1), `${prefix}${subPrefix}`);
+            continue;
+          }
+          const norm = entry.replace(/\s+/g, " ").trim();
+          const asMatch = norm.match(/^(.+?)\s+as\s+([A-Za-z0-9_]+)$/);
+          const pathPart = (asMatch ? asMatch[1] : norm).replace(/\s+/g, "");
+          const fullPath = `${prefix}${pathPart}`;
+          const binding = asMatch
+            ? asMatch[2]
+            : pathPart === "self"
+              ? prefix.replace(/::$/, "").split("::").pop() || "self"
+              : pathPart.split("::").pop();
+          if (seenPaths.has(fullPath) || (binding && binding !== "*" && binding !== "_" && seenBindings.has(binding))) {
+            failures.push(`Duplicate Rust import '${fullPath}' in ${f}:${line}`);
+          } else {
+            seenPaths.add(fullPath);
+            if (binding && binding !== "*" && binding !== "_") seenBindings.add(binding);
+          }
+        }
+      };
+      visitTree(stmt, "");
+    }
+  }
+
+  return { ok: failures.length === 0, failures };
+}
+
 export function checkAxis3(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
@@ -424,9 +521,13 @@ export function checkAxis3(root, ratchet, guiGraph) {
   const legacyCompat = checkLegacyCompat(root);
   failures.push(...legacyCompat.failures);
 
+  // 3g. Duplicate Rust Import Detector
+  const dupImports = checkDuplicateRustImports(root);
+  failures.push(...dupImports.failures);
+
   return {
     failures,
     notes,
-    summary: `hubRoutes=${routeParity.hubRouteCount}, apiCalls=${routeParity.checkedCalls}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, legacyCompat=${legacyCompat.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
+    summary: `hubRoutes=${routeParity.hubRouteCount}, apiCalls=${routeParity.checkedCalls}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, legacyCompat=${legacyCompat.failures.length}, dupRustImports=${dupImports.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
   };
 }

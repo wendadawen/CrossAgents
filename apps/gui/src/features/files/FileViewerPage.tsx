@@ -47,6 +47,9 @@ export function FileViewerHost() {
 /** The tree, the file shown and how they load for the modal viewer. */
 function useFileBrowser(scope: FileScope, target: FileTarget | null) {
   const [path, setPath] = useState<string | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<{ path: string; message: string } | null>(null);
+  const resolveSeqRef = useRef(0);
   const ws = useWorkspaceFiles(scope, {
     initialShowAll: true,
     initialLine: target?.line,
@@ -56,19 +59,31 @@ function useFileBrowser(scope: FileScope, target: FileTarget | null) {
 
   useEffect(() => {
     if (!target) return;
+    const seq = ++resolveSeqRef.current;
     let live = true;
+    setResolving(true);
+    setResolveError(null);
     ws.setLine(target.line);
-    ws.setFile("loading");
-    ws.resolvePath(target.path).then((rel) => {
-      if (!live) return;
-      if (!rel) {
-        setPath(target.path);
-        ws.setFile({ error: "文件不存在，或不在这个工作区内" });
-        return;
-      }
-      setPath(rel);
-      ws.revealParents(rel);
-    });
+    ws.resolvePath(target.path).then(
+      (rel) => {
+        if (!live || resolveSeqRef.current !== seq) return;
+        setResolving(false);
+        if (!rel) {
+          setPath(null);
+          setResolveError({ path: target.path, message: "文件不存在，或不在这个工作区内" });
+          return;
+        }
+        setResolveError(null);
+        setPath(rel);
+        ws.revealParents(rel);
+      },
+      (err) => {
+        if (!live || resolveSeqRef.current !== seq) return;
+        setResolving(false);
+        setPath(null);
+        setResolveError({ path: target.path, message: err instanceof Error ? err.message : String(err) });
+      },
+    );
     return () => {
       live = false;
     };
@@ -76,11 +91,16 @@ function useFileBrowser(scope: FileScope, target: FileTarget | null) {
   }, [target?.nonce]);
 
   const pick = (p: string) => {
+    resolveSeqRef.current += 1;
+    setResolving(false);
+    setResolveError(null);
     ws.setLine(undefined);
     setPath(p);
   };
 
-  return { ...ws, path, pick };
+  const file = resolveError ? { error: resolveError.message } : resolving ? "loading" : ws.file;
+  const shownPath = resolveError?.path ?? path;
+  return { ...ws, file, path: shownPath, pick };
 }
 
 type FloatingRect = { x: number; y: number; w: number; h: number };
@@ -253,7 +273,7 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
           <FileCode size={16} className="fv-head-icon" />
           <div className="fv-title">
             <div className="fv-path" title={loaded?.abs_path ?? path ?? ""}>
-              {(path ?? target.path).split("/").map((seg, i, all) => (
+              {(path ?? target.path).split(/[\\/]/).filter(Boolean).map((seg, i, all) => (
                 <span key={i} className={i === all.length - 1 ? "leaf" : ""}>
                   {seg}
                   {i < all.length - 1 && <span className="sep">/</span>}

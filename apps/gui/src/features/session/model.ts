@@ -199,6 +199,16 @@ export function clampRailWidth(v: number, paneWidth: number): number {
   return Math.round(Math.min(maxByPane, Math.max(RAIL_WIDTH_MIN, v)));
 }
 
+/** Tracks an incrementing epoch so stale async completions after a reset/switch are ignored. */
+export function createEpochTracker() {
+  let epoch = 0;
+  return {
+    current: () => epoch,
+    bump: () => ++epoch,
+    isCurrent: (captured: number) => epoch === captured,
+  };
+}
+
 /** Pure presentation model for an ActionCard tool call. */
 export function actionCardModel(action: ActionTool, call: ToolCall) {
   const args = fields(call.detail?.arguments);

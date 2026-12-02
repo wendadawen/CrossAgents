@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, scopePath } from "../../api";
 import { resolvePath } from "../../state/fileResolve";
-import { parentDirs, type DirState, type FileScope, type FileState } from "./model";
+import { createKeyedSeqGuard } from "./helpers";
+import { parentDirs, scopeKey, type DirState, type FileScope, type FileState } from "./model";
 
 export function useWorkspaceFiles(
   scope: FileScope,
@@ -13,6 +14,7 @@ export function useWorkspaceFiles(
     contentNonce?: number;
   },
 ) {
+  const scopeId = scopeKey(scope);
   const [showAll, setShowAll] = useState(opts.initialShowAll ?? true);
   const [dirs, setDirs] = useState<Map<string, DirState>>(new Map());
   const [open, setOpen] = useState<Set<string>>(opts.initialOpen ?? new Set([""]));
@@ -20,25 +22,41 @@ export function useWorkspaceFiles(
   const [line, setLine] = useState<number | undefined>(opts.initialLine);
   const [file, setFile] = useState<FileState>(null);
   const [reloads, setReloads] = useState(0);
+  const dirGuardRef = useRef(createKeyedSeqGuard());
+  const fileSeqRef = useRef(0);
+  const openRef = useRef(open);
+  openRef.current = open;
 
-  const loadDir = (dir: string, all = showAll) => {
-    setDirs((m) => new Map(m).set(dir, m.get(dir) && m.get(dir) !== "loading" ? m.get(dir)! : "loading"));
-    api.filesTree(scope, dir, all).then(
-      (r) => {
-        if (dir === "") setRoot(r.root);
-        setDirs((m) => new Map(m).set(dir, r.entries));
-      },
-      (e) => setDirs((m) => new Map(m).set(dir, { error: errorText(e) })),
-    );
-  };
-
-  useEffect(() => {
-    setDirs(new Map());
-    for (const d of open) loadDir(d, showAll);
+  const loadDir = useCallback(
+    (dir: string, all = showAll) => {
+      const token = dirGuardRef.current.next(dir);
+      setDirs((m) => new Map(m).set(dir, m.get(dir) && m.get(dir) !== "loading" ? m.get(dir)! : "loading"));
+      api.filesTree(scope, dir, all).then(
+        (r) => {
+          if (!dirGuardRef.current.isCurrent(token, dir)) return;
+          if (dir === "") setRoot(r.root);
+          setDirs((m) => new Map(m).set(dir, r.entries));
+        },
+        (e) => {
+          if (!dirGuardRef.current.isCurrent(token, dir)) return;
+          setDirs((m) => new Map(m).set(dir, { error: errorText(e) }));
+        },
+      );
+    },
+    // `scopeId` uniquely captures `scope` identity without re-running on fresh object literals.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showAll, reloads]);
+    [scopeId, showAll],
+  );
 
   useEffect(() => {
+    dirGuardRef.current.resetEpoch();
+    setDirs(new Map());
+    setRoot("");
+    for (const d of openRef.current) loadDir(d, showAll);
+  }, [loadDir, reloads, showAll]);
+
+  useEffect(() => {
+    const seq = ++fileSeqRef.current;
     if (!opts.activePath) {
       setFile(null);
       return;
@@ -46,14 +64,18 @@ export function useWorkspaceFiles(
     let live = true;
     setFile("loading");
     api.filesContent(scope, opts.activePath).then(
-      (r) => live && setFile(r),
-      (e) => live && setFile({ error: errorText(e) }),
+      (r) => {
+        if (live && fileSeqRef.current === seq) setFile(r);
+      },
+      (e) => {
+        if (live && fileSeqRef.current === seq) setFile({ error: errorText(e) });
+      },
     );
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opts.activePath, reloads, opts.contentNonce]);
+  }, [scopeId, opts.activePath, reloads, opts.contentNonce]);
 
   const toggle = (dir: string) => {
     setOpen((s) => {

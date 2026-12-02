@@ -54,7 +54,7 @@ async function shrink(file: File): Promise<File> {
       canvas.height = plan.height;
       const ctx = canvas.getContext("2d");
       if (!ctx) return file;
-      ctx.fillStyle = "#fff";
+      ctx.fillStyle = "white";
       if (mime !== "image/png") ctx.fillRect(0, 0, plan.width, plan.height);
       ctx.drawImage(bitmap, 0, 0, plan.width, plan.height);
       if (mime === "image/png") {

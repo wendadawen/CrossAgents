@@ -1,6 +1,7 @@
 import { ChevronLeft, Maximize2, RefreshCw, X } from "lucide-react";
 import { baseOf } from "../../lib/files";
 import { DisplayControls } from "./CodePreview";
+import { splitFilePath } from "./helpers";
 import { OpenWithMenu } from "./OpenWithMenu";
 
 /** The files open in the pane, with a close button each. */
@@ -73,14 +74,14 @@ export function FileCrumbs({
   canOpen: boolean;
   onOpen: (path: string, appId?: string) => void;
 }) {
-  const parts = path.split("/");
+  const parts = splitFilePath(path);
   return (
     <div className="fp-crumbs">
       <nav className="fp-crumb" title={title ?? path} aria-label="文件路径">
         {parts.map((part, i) => (
           <span key={i}>
             <span className={i === parts.length - 1 ? "leaf" : ""}>{part}</span>
-            {i < parts.length - 1 && <span className="sep">\</span>}
+            {i < parts.length - 1 && <span className="sep">/</span>}
           </span>
         ))}
         {line && <span className="fp-line-tag">第 {line} 行</span>}

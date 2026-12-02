@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useHeld } from "../../views/widgets/attach";
 import * as draft from "../../lib/draft";
 import { t } from "../../lib/i18n";
+import { deliverInitialChat, restoreDraftHeld } from "./draftHelpers";
 
 const DRAFT: draft.Where = { kind: "home" };
 
@@ -12,8 +13,7 @@ export function useHomeDraft(onError: (msg: string | undefined) => void) {
   const files = useHeld(onError);
 
   useEffect(() => {
-    if (kept.current?.held.length) files.restore(kept.current.held);
-    kept.current = undefined;
+    restoreDraftHeld(kept.current, files.restore);
   }, []);
 
   useEffect(() => {
@@ -31,6 +31,7 @@ export function useHomeDraft(onError: (msg: string | undefined) => void) {
   }, [request, files.held]);
 
   const clearDraft = () => {
+    kept.current = undefined;
     draft.forget(DRAFT);
     setDraftNote(undefined);
     files.clear();
@@ -38,5 +39,5 @@ export function useHomeDraft(onError: (msg: string | undefined) => void) {
 
   const uploads = () => files.held.map(({ name, mime, data }) => ({ name, mime, data }));
 
-  return { request, setRequest, draftNote, files, clearDraft, uploads };
+  return { request, setRequest, draftNote, files, clearDraft, uploads, deliverInitialChat };
 }

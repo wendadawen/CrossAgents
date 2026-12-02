@@ -98,6 +98,29 @@ function countEventCallbackResets(src) {
   return { resetCount, resetAllCount };
 }
 
+export function checkRustProdUnwraps(root, ratchet) {
+  const failures = [];
+  const notes = [];
+  const unwrapSummary = {};
+  for (const [crateDir, limit] of Object.entries(ratchet.axis4?.rustProdUnwraps ?? {})) {
+    const files = walkFiles(root, crateDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
+    let count = 0;
+    for (const f of files) {
+      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+      count += (prod.match(/\.unwrap\(\)/g) || []).length;
+    }
+    unwrapSummary[crateDir] = count;
+    checkScalarRatchet(
+      failures,
+      notes,
+      `Production .unwrap() in ${crateDir}`,
+      count,
+      limit ?? 0,
+    );
+  }
+  return { failures, notes, unwrapSummary };
+}
+
 export function checkAxis4(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
@@ -121,24 +144,11 @@ export function checkAxis4(root, ratchet, guiGraph) {
     );
   }
 
-  // 4b. Production .unwrap() ratchet
-  const unwrapSummary = {};
-  for (const crateDir of ["crates/hub/src", "crates/orchestrator/src", "crates/drivers/src"]) {
-    const files = walkFiles(root, crateDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
-    let count = 0;
-    for (const f of files) {
-      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
-      count += (prod.match(/\.unwrap\(\)/g) || []).length;
-    }
-    unwrapSummary[crateDir] = count;
-    checkScalarRatchet(
-      failures,
-      notes,
-      `Production .unwrap() in ${crateDir}`,
-      count,
-      ratchet.axis4.rustProdUnwraps[crateDir] ?? 0,
-    );
-  }
+  // 4b. Production .unwrap() ratchet (supports crates/* and apps/* paths in arch-ratchet.json)
+  const unwraps = checkRustProdUnwraps(root, ratchet);
+  failures.push(...unwraps.failures);
+  notes.push(...unwraps.notes);
+  const unwrapSummary = unwraps.unwrapSummary;
 
   // 4c. No reset() / resetAll() inside event callbacks
   const prodFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));

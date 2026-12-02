@@ -6,12 +6,16 @@ import { test } from "node:test";
 import {
   checkApiRouteParity,
   checkApiVersionParity,
+  checkAxis8,
+  checkDuplicateRustImports,
   checkLegacyCompat,
   checkLegacyTerminology,
   checkRustPhysicalTotalLoc,
+  checkRustProdUnwraps,
   checkTauriIpcContracts,
   checkUseSyncExternalStoreStability,
   runArchGuard,
+  rustProdCode,
 } from "./arch-guard.mjs";
 
 function makeTempRepo(files) {
@@ -298,6 +302,100 @@ test("checkApiVersionParity passes on real repo and catches Rust/GUI drift", () 
     const res = checkApiVersionParity(root);
     assert.equal(res.ok, false);
     assert.ok(res.failures.some((f) => f.includes("(v4) !== ") && f.includes("(v3)")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("rustProdCode strips mid-file #[cfg(test)] items brace-aware and keeps subsequent production code", () => {
+  const src = [
+    "pub struct Engine {",
+    "  #[cfg(test)]",
+    "  test_hook: std::sync::Mutex<Option<String>>,",
+    "  pub count: usize,",
+    "}",
+    "#[cfg(test)]",
+    "mod tests;",
+    "#[cfg(test)]",
+    "fn test_only() {",
+    "  let _ = Some(1).unwrap();",
+    "}",
+    "pub fn prod_after_test() -> usize {",
+    "  let x = Some(42).unwrap();",
+    "  x",
+    "}",
+  ].join("\n");
+
+  const prod = rustProdCode(src);
+  assert.equal(prod.includes("test_hook"), false);
+  assert.equal(prod.includes("test_only"), false);
+  assert.equal(prod.includes("Some(1).unwrap()"), false);
+  assert.equal(prod.includes("pub count: usize,"), true);
+  assert.equal(prod.includes("pub fn prod_after_test()"), true);
+  assert.equal(prod.includes("Some(42).unwrap()"), true);
+  assert.ok(prod.split("\n").length < src.split("\n").length, "stripped #[cfg(test)] lines should not inflate prod LOC");
+  assert.equal(checkLegacyTerminology(`${src}\npub fn bad() -> &'static str { "正在连接中心" }`, "mid.rs", { isRust: true }).length, 1);
+});
+
+test("checkDuplicateRustImports passes on real repo and catches duplicate imports", () => {
+  const real = checkDuplicateRustImports();
+  assert.equal(real.ok, true, `unexpected duplicate Rust imports:\n${real.failures.join("\n")}`);
+
+  const root = makeTempRepo({
+    "crates/demo/src/lib.rs": `
+      use std::collections::{HashMap, HashSet, HashMap};
+      use crate::foo::{a::{X, Y, X}, b::Z};
+      use crate::ok::{One, Two};
+      const STR: &str = "use fake::{A, A};";
+    `,
+  });
+  try {
+    const res = checkDuplicateRustImports(root);
+    assert.equal(res.ok, false);
+    assert.ok(res.failures.some((f) => f.includes("std::collections::HashMap")));
+    assert.ok(res.failures.some((f) => f.includes("crate::foo::a::X")));
+    assert.equal(res.failures.length, 2, `expected 2 duplicate import failures, got:\n${res.failures.join("\n")}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkRustProdUnwraps supports optional extra crates/* and apps/* paths", () => {
+  const root = makeTempRepo({
+    "crates/link/src/lib.rs": "pub fn f() { let _ = Some(1).unwrap(); }\n",
+    "apps/gui/src-tauri/src/lib.rs": "pub fn g() { let _ = Some(2).unwrap(); }\n",
+  });
+  try {
+    const res = checkRustProdUnwraps(root, {
+      axis4: {
+        rustProdUnwraps: {
+          "crates/link/src": 0,
+          "apps/gui/src-tauri/src": 0,
+        },
+      },
+    });
+    assert.equal(res.unwrapSummary["crates/link/src"], 1);
+    assert.equal(res.unwrapSummary["apps/gui/src-tauri/src"], 1);
+    assert.equal(res.failures.length, 2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkAxis8 passes on real repo and catches stale mobile-pwa cache key or missing ts-rs clean", () => {
+  const real = checkAxis8(process.cwd());
+  assert.equal(real.failures.length, 0, `unexpected axis8 failures:\n${real.failures.join("\n")}`);
+
+  const root = makeTempRepo({
+    ".github/workflows/ci.yml": "cargo test -p crossagents-api-types --lib --locked\ngit diff --exit-code packages/protocol/bindings/\n",
+    ".github/workflows/mobile-pwa.yml": "key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('apps/android/wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/proto.rs') }}\n",
+    "apps/gui/package.json": JSON.stringify({ scripts: { test: "node --test src/remote/*.test.ts", "test:e2e": "x", "test:e2e:real-hub": "y" } }),
+  });
+  try {
+    const res = checkAxis8(root);
+    assert.ok(res.failures.some((f) => f.includes("Clean ts-rs bindings regeneration")));
+    assert.ok(res.failures.some((f) => f.includes("crates/link/src/**")));
+    assert.ok(res.failures.some((f) => f.includes("Cargo.lock")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

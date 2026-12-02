@@ -84,13 +84,14 @@ function MarkDivider({
   );
 }
 
-/** Where a round of the work group began: 第 N 轮 · title · its state. */
-export function RoundDivider({ round }: { round: RoundMark & { round_id?: string } }) {
+/** Where a round of the work group began or ended: 第 N 轮 · title · its state. */
+export function RoundDivider({ round }: { round: RoundMark & { round_id?: string; edge?: "start" | "end" } }) {
   const state = runState(round.status);
   const word = state.tone === "ok" ? "完成" : state.word;
+  const edge = round.edge ?? "start";
   return (
     <MarkDivider
-      anchor={{ id: `round-${round.id}`, data: { "data-round": round.id } }}
+      anchor={{ id: `round-${edge}-${round.id}`, data: { "data-round": round.id } }}
       label={`第 ${round.n} 轮`}
       title={round.title}
       state={{ glyph: state.glyph, word, tone: state.tone }}
@@ -109,16 +110,20 @@ const SEGMENT_TONE: Record<SegmentMark["word"]["tone"], { glyph: string; tone: s
   off: { glyph: "✕", tone: "muted" },
 };
 
-/** Where a teammate took a task: #key · title · the task's state. */
-export function SegmentDivider({ segment }: { segment: SegmentMark }) {
+/** Where a teammate took or finished a task: #key · title · the task's state. */
+export function SegmentDivider({ segment }: { segment: SegmentMark & { edge?: "start" | "end" } }) {
   const look = SEGMENT_TONE[segment.word.tone];
+  const edge = segment.edge ?? "start";
   const href =
     segment.work_id || segment.planner
       ? runHash({ id: segment.run_id, work_id: segment.work_id, planner: segment.planner ?? "" }, segment.id)
       : undefined;
   return (
     <MarkDivider
-      anchor={{ id: segmentAnchor(segment.id), data: { "data-segment": segment.id } }}
+      anchor={{
+        id: segmentAnchor(segment.id, edge),
+        data: edge === "start" ? { "data-segment": segment.id } : { "data-segment-end": segment.id },
+      }}
       label={`#${segment.key}`}
       href={href}
       title={segment.title}

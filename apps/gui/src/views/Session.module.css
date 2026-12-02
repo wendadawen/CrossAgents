@@ -47,7 +47,7 @@
 }
 :global(.version-mismatch h2) { margin: 0 0 8px; font-size: 16px; }
 :global(.version-mismatch p) { margin: 6px 0 0; }
-@media (max-width: 640px) { :global(.version-mismatch) { margin: 24px 16px 0; } }
+@container app (max-width: 719px) { :global(.version-mismatch) { margin: 24px 16px 0; } }
 :global(.error-bar .mono) { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :global(.ca-chat-who-link) { cursor: pointer; }
 :global(.ca-chat-who-link:hover) { text-decoration: underline; }

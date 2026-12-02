@@ -1,0 +1,21 @@
+/**
+ * Pure helpers for home draft restoration and initial chat delivery so React 19
+ * StrictMode double-mounts remain idempotent and send failures never vanish silently.
+ */
+
+export function restoreDraftHeld<T>(
+  kept: { held: T[] } | undefined,
+  restore: (files: T[]) => void,
+): number {
+  if (!kept?.held.length) return 0;
+  restore(kept.held);
+  return kept.held.length;
+}
+
+export async function deliverInitialChat(opts: {
+  send: () => Promise<void>;
+  onSuccess: () => void;
+}): Promise<void> {
+  await opts.send();
+  opts.onSuccess();
+}

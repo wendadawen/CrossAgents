@@ -51,4 +51,6 @@ test("a review is a segment from where the work last ended", () => {
   assert.equal(mark.at, "2026-11-30T02:00:00Z");
   assert.equal(mark.word.word, "检查");
   assert.equal(segmentAnchor("t1"), "segment-t1");
+  assert.equal(segmentAnchor("t1", "start"), "segment-start-t1");
+  assert.equal(segmentAnchor("t1", "end"), "segment-end-t1");
 });

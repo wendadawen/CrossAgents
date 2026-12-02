@@ -56,3 +56,34 @@ export function crossHostWaitLabel(hosts: readonly HostSummary[], total: number)
 export function onlineHostCount(hosts: readonly HostSummary[]): number {
   return hosts.filter((h) => h.status === "connected").length;
 }
+
+export type WindowEventTargetLike = {
+  addEventListener(type: string, fn: () => void): void;
+  removeEventListener(type: string, fn: () => void): void;
+};
+
+/** Reference-counted singleton window event binder so listeners deduplicate and detach on zero subscribers. */
+export function createWindowEventBinder(
+  eventName: string,
+  handler: () => void,
+  getTarget: () => WindowEventTargetLike | undefined = () =>
+    typeof window !== "undefined" ? window : undefined,
+) {
+  let bound = false;
+  return {
+    retain() {
+      if (bound) return;
+      const target = getTarget();
+      if (!target) return;
+      target.addEventListener(eventName, handler);
+      bound = true;
+    },
+    release() {
+      if (!bound) return;
+      const target = getTarget();
+      target?.removeEventListener(eventName, handler);
+      bound = false;
+    },
+    isBound: () => bound,
+  };
+}

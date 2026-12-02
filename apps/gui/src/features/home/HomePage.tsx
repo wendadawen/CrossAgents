@@ -81,7 +81,7 @@ export function HomePage() {
   const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const { request, setRequest, draftNote, files, clearDraft, uploads } = useHomeDraft(setError);
+  const { request, setRequest, draftNote, files, clearDraft, uploads, deliverInitialChat } = useHomeDraft(setError);
   const ref = useRef<HTMLTextAreaElement>(null);
 
   const { offered, modelMenu, choiceLabel, chipLabel } = useModelChoices(plugins.data, narrow);
@@ -173,9 +173,13 @@ export function HomePage() {
       });
       const agent = await api.createAgent(payload);
       upsertAgentInCache(agent);
-      void sendMessage(agent.id, text, { attachments: uploads() }).catch(() => {});
-      clearDraft();
-      replaceNavigate("s", agent.id);
+      await deliverInitialChat({
+        send: () => sendMessage(agent.id, text, { attachments: uploads(), takeBack: true }),
+        onSuccess: () => {
+          clearDraft();
+          replaceNavigate("s", agent.id);
+        },
+      });
     } catch (err) {
       setError(errorText(err));
     } finally {

@@ -16,7 +16,6 @@ export function PairingQr({ code, size = 168 }: { code: string; size?: number })
       errorCorrectionLevel: "M",
       margin: 2,
       width: size * 2,
-      color: { dark: "#111827", light: "#ffffff" },
     })
       .then((url) => {
         if (!cancelled) setDataUrl(url);

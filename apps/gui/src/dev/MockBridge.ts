@@ -72,10 +72,26 @@ export class MockBridge implements CrossAgentsBridge {
       const snapshot: RemoteClientSnapshot = { platform: "android", pairing: null, ...state.remote };
       const noopAsync = async () => {};
       this.remoteClient = {
-        platform: "android", getSnapshot: () => snapshot, onSnapshot: () => () => {},
-        pairWithRecord: noopAsync, switchHost: noopAsync, renameHost: noopAsync, reconnectHost: noopAsync, forgetHost: noopAsync,
-        dismissRevokedNotice: () => {}, reconnectNow: noopAsync,
-      } as unknown as RemoteClientBridge;
+        platform: "android",
+        getSnapshot: () => snapshot,
+        onSnapshot: () => () => {},
+        getClientName: () => snapshot.clientName ?? "Mock Android",
+        setClientName: noopAsync,
+        pairWithRecord: noopAsync,
+        switchHost: noopAsync,
+        renameHost: noopAsync,
+        reconnectHost: noopAsync,
+        forgetHost: noopAsync,
+        dismissRevokedNotice: () => {},
+        reconnectNow: noopAsync,
+        runRelayDiagnostics: async () => [],
+        getPushSupport: () => ({ supported: false, reason: "mock" }),
+        getCurrentPushEndpoint: async () => null,
+        enableWebPush: async () => "",
+        disableWebPush: noopAsync,
+        sendTestPush: async () => ({ sent: 0, failed: 0 }),
+        forceRefreshPwa: noopAsync,
+      };
     }
   }
 
