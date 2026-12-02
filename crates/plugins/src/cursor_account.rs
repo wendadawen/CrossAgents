@@ -24,8 +24,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
-    Account, AccountProvider, AccountStatus, CoreError, DataSource, LoginCommand, ModelInfo,
-    SessionUsage, mask_email,
+    Account, AccountProvider, AccountStatus, CoreError, DataSource, EgressPolicy, LoginCommand,
+    ModelInfo, SessionUsage, mask_email,
 };
 use crossagents_drivers::locate::{Cli, os_name};
 use crossagents_drivers::process::{
@@ -94,6 +94,11 @@ impl CursorAccounts {
         let Some(command) = self.command() else {
             return Err(NOT_INSTALLED.into());
         };
+        crate::resolve_proxy_for_egress(
+            account.proxy.as_deref(),
+            account.egress.unwrap_or(EgressPolicy::AllowDirect),
+        )
+        .await?;
         let (program, rest) = command
             .split_first()
             .ok_or_else(|| "empty Cursor command".to_owned())?;
@@ -247,8 +252,9 @@ impl CursorAccounts {
         team_id: Option<i64>,
     ) -> Result<Value, String> {
         let token = self.read_access_token().await?;
-        let http = crate::http_client_for_proxy_async(
+        let http = crate::http_client_for_egress_async(
             account.proxy.as_deref(),
+            account.egress.unwrap_or(EgressPolicy::AllowDirect),
             CLI_TIMEOUT,
             Some(USER_AGENT),
         )

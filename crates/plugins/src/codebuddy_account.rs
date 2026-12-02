@@ -21,7 +21,8 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use crossagents_core::{
-    Account, AccountProvider, AccountStatus, CoreError, LoginCommand, ModelInfo, SessionUsage,
+    Account, AccountProvider, AccountStatus, CoreError, EgressPolicy, LoginCommand, ModelInfo,
+    SessionUsage,
 };
 use crossagents_drivers::codebuddy_native;
 use crossagents_drivers::locate::Cli;
@@ -200,7 +201,8 @@ impl CodebuddyAccounts {
                     ))
                 });
             if let Some((token, uid)) = creds {
-                match billing_summary(&token, &uid, account.proxy.as_deref()).await {
+                match billing_summary(&token, &uid, account.proxy.as_deref(), account.egress).await
+                {
                     Ok(summary) => {
                         read_summary(&mut status, &summary);
                         apply_enterprise_quota_note(&mut status, enterprise_name.as_deref());
@@ -225,7 +227,14 @@ impl CodebuddyAccounts {
                                         ))
                                     })
                                 {
-                                    match billing_summary(token, uid, account.proxy.as_deref()).await {
+                                    match billing_summary(
+                                        token,
+                                        uid,
+                                        account.proxy.as_deref(),
+                                        account.egress,
+                                    )
+                                    .await
+                                    {
                                         Ok(summary) => {
                                             read_summary(&mut status, &summary);
                                             apply_enterprise_quota_note(
@@ -262,9 +271,15 @@ impl CodebuddyAccounts {
 
 /// The login's billing summary (`data` of the answer). The token goes into this request's
 /// header and nowhere else; errors name the origin, never the token.
-async fn billing_summary(token: &str, uid: &str, proxy: Option<&str>) -> Result<Value, String> {
-    let http = crate::http_client_for_proxy_async(
+async fn billing_summary(
+    token: &str,
+    uid: &str,
+    proxy: Option<&str>,
+    egress: Option<EgressPolicy>,
+) -> Result<Value, String> {
+    let http = crate::http_client_for_egress_async(
         proxy,
+        egress.unwrap_or(EgressPolicy::AllowDirect),
         BILLING_TIMEOUT,
         // Without one the API answers "请求不合法" (code 10085).
         Some(concat!("CrossAgents/", env!("CARGO_PKG_VERSION"))),

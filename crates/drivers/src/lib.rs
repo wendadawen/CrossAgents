@@ -22,14 +22,20 @@ pub mod codex_native;
 #[cfg(windows)]
 mod conpty;
 pub mod cursor_native;
-pub mod hooks;
+pub(crate) mod hooks;
 pub mod host;
 pub mod install;
 pub mod jsonrpc;
 pub mod launch;
 pub mod locate;
-pub mod mcp_config;
+pub(crate) mod mcp_config;
 pub mod process;
 pub mod qoder_native;
 pub mod socks5_bridge;
-pub mod stream_turn;
+pub(crate) mod stream_turn;
+
+pub(crate) fn lock_unpoisoned<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

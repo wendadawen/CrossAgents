@@ -64,11 +64,7 @@ struct PendingRequest<'a> {
 
 impl Drop for PendingRequest<'_> {
     fn drop(&mut self) {
-        self.shared
-            .pending
-            .lock()
-            .expect("pending lock")
-            .remove(self.id);
+        crate::lock_unpoisoned(&self.shared.pending).remove(self.id);
     }
 }
 
@@ -199,7 +195,7 @@ impl Shared {
                 }
             }
         });
-        *self.writer_task.lock().expect("writer task lock") = Some(task);
+        *crate::lock_unpoisoned(&self.writer_task) = Some(task);
     }
 
     pub(super) fn emit(&self, kind: SessionEventKind, raw: Option<&Value>) {
@@ -212,7 +208,7 @@ impl Shared {
     pub(super) async fn write(&self, message: &Value) -> Result<(), CoreError> {
         let permit = self.reserve_write().await?;
         let done = {
-            let _gate = self.writer_gate.lock().expect("writer gate");
+            let _gate = crate::lock_unpoisoned(&self.writer_gate);
             self.check_writable()?;
             self.enqueue(permit, message)
         };
@@ -276,16 +272,13 @@ impl Shared {
     ) -> Result<Value, CoreError> {
         let subtype = request["subtype"].as_str().unwrap_or("request").to_owned();
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .expect("pending lock")
-            .insert(id.clone(), tx);
+        crate::lock_unpoisoned(&self.pending).insert(id.clone(), tx);
         let _pending = PendingRequest {
             shared: self,
             id: &id,
         };
         if let Err(err) = self.write(&wire::control_request(&id, request)).await {
-            self.pending.lock().expect("pending lock").remove(&id);
+            crate::lock_unpoisoned(&self.pending).remove(&id);
             return Err(err);
         }
         match tokio::time::timeout(timeout, rx).await {
@@ -296,7 +289,7 @@ impl Shared {
                 self.program
             ))),
             Err(_) => {
-                self.pending.lock().expect("pending lock").remove(&id);
+                crate::lock_unpoisoned(&self.pending).remove(&id);
                 Err(CoreError::Agent(format!("{subtype}: no answer")))
             }
         }
@@ -308,7 +301,7 @@ impl Shared {
         if unread.is_empty() {
             return;
         }
-        let mut stale = self.stale_steers.lock().expect("stale lock");
+        let mut stale = crate::lock_unpoisoned(&self.stale_steers);
         for steer in &unread {
             self.emit(
                 SessionEventKind::Warning {
@@ -333,7 +326,7 @@ impl Shared {
         let stop = turn.held_stop.take().unwrap_or(stop);
         let unread: Vec<PendingSteer> = std::mem::take(&mut turn.steers);
         self.warn_unread(unread);
-        let mut stale = self.stale_steers.lock().expect("stale lock");
+        let mut stale = crate::lock_unpoisoned(&self.stale_steers);
         if turn.separate_steer_turn {
             for id in &turn.steered {
                 if !turn.steer_results.contains(id) && !stale.contains(id) {
@@ -347,10 +340,7 @@ impl Shared {
         }
         drop(stale);
         if let (Some(id), Some(last)) = (turn.id.take(), turn.last_assistant.take()) {
-            self.turn_ends
-                .lock()
-                .expect("turn_ends lock")
-                .insert(id, last);
+            crate::lock_unpoisoned(&self.turn_ends).insert(id, last);
         }
         if let Some(waiter) = turn.waiter.take() {
             let _ = waiter.send(stop);
@@ -361,9 +351,9 @@ impl Shared {
     /// The process ended: wake everyone waiting on it.
     pub(super) fn ended(&self) -> bool {
         self.exited.store(true, Ordering::SeqCst);
-        self.pending.lock().expect("pending lock").clear();
+        crate::lock_unpoisoned(&self.pending).clear();
         let unread = {
-            let mut turn = self.turn.lock().expect("turn lock");
+            let mut turn = crate::lock_unpoisoned(&self.turn);
             let unread: Vec<PendingSteer> = std::mem::take(&mut turn.steers);
             *turn = Turn::default();
             unread
@@ -377,7 +367,7 @@ impl Shared {
                 None,
             );
         }
-        self.stale_steers.lock().expect("stale lock").clear();
+        crate::lock_unpoisoned(&self.stale_steers).clear();
         !self.closing.load(Ordering::SeqCst)
     }
 }

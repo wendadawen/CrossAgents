@@ -9,14 +9,13 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use crossagents_core::process::Job;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use crate::process::{
-    apply_cli_path_with_env, apply_env_with_proxy_overrides, hide_console, proxy_env_for,
-    resolve_program,
+    apply_cli_path_with_env, apply_env_with_proxy_overrides, hide_console, kill_and_reap,
+    proxy_env_for, resolve_program,
 };
 
 /// How long an install or upgrade may take.
@@ -112,8 +111,8 @@ where
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .env("DISABLE_AUTOUPDATER", "1");
     hide_console(&mut command);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+    let (mut child, mut tree) = match crossagents_core::process::spawn_tree(&mut command) {
+        Ok(spawned) => spawned,
         Err(err) => {
             on_line(format!("cannot start {}: {err}", program.display()), 0);
             return Run {
@@ -122,14 +121,6 @@ where
             };
         }
     };
-
-    // The whole tree goes with the job: closing it (on a timeout, or here) ends every
-    // process the installer started, not just the one whose pid we know.
-    let job = child.id().and_then(|pid| {
-        let job = Job::new().ok()?;
-        job.assign(pid).ok()?;
-        Some(job)
-    });
 
     let (tx, mut rx) = mpsc::channel::<String>(512);
     if let Some(stdout) = child.stdout.take() {
@@ -197,11 +188,9 @@ where
         }
     }
 
-    // Dropping the job closes its last handle, which kills whatever is still in it.
-    drop(job);
+    drop(wait);
     if timed_out {
-        drop(wait);
-        let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+        kill_and_reap(&mut child, &mut tree).await;
         return Run {
             code: None,
             timed_out: true,
@@ -209,6 +198,7 @@ where
             not_started: false,
         };
     }
+    drop(tree);
     Run {
         code: exit.unwrap_or(None),
         timed_out: false,

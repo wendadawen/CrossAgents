@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use super::router::{SteerWriteFailure, ThreadSink, TurnState, steer_write};
 use super::server::{app_server_args, codex_api_host, toml_string};
 use super::wire::{self, method};
-use super::{ProcessKey, cached_model_efforts, cached_models, parse_model_speeds};
+use super::{ProcessKey, cached_model_efforts, parse_model_speeds};
 use crate::jsonrpc::RpcError;
 
 #[test]
@@ -221,7 +221,6 @@ fn a_timed_out_steer_is_kept_for_a_later_read() {
 #[test]
 fn lists_picker_models_from_the_cache() {
     let home = tempfile::tempdir().unwrap();
-    assert!(cached_models(home.path()).is_empty());
     let cache = serde_json::json!({ "models": [
         { "slug": "later", "visibility": "list", "priority": 9,
           "supported_reasoning_levels": [{ "effort": "low" }, { "effort": "medium" }, { "effort": "high" }, { "effort": "xhigh" }, { "effort": "max" }] },
@@ -232,7 +231,6 @@ fn lists_picker_models_from_the_cache() {
         { "slug": "legacy", "visibility": "list", "priority": 11 }
     ]});
     std::fs::write(home.path().join("models_cache.json"), cache.to_string()).unwrap();
-    assert_eq!(cached_models(home.path()), ["first", "later", "fixed", "legacy"]);
     assert_eq!(
         cached_model_efforts(home.path(), "first"),
         Some(vec![

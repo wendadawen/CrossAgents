@@ -6,9 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use crossagents_core::{
-    AttachmentSupport, CoreError, DriverSession, EgressPolicy, OutputStream, PermissionPolicy,
-    Prompt, SessionEvent, SessionEventKind, SessionSpec, StopReason, ToolDetail, ToolStatus,
-    TurnOutcome,
+    AttachmentSupport, CoreError, DriverSession, OutputStream, PermissionPolicy, Prompt,
+    SessionEvent, SessionEventKind, SessionSpec, StopReason, ToolDetail, ToolStatus, TurnOutcome,
 };
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -18,7 +17,7 @@ use super::resolve_model_effort;
 use super::usage::{UsageTracker, tool_detail, tool_kind, tool_title};
 use super::wire::{self, Event, Step};
 use crate::launch::{BoxWrite, LaunchSpec, Launched, ProcessHandle};
-use crate::process::{StderrTail, check_proxy, system_proxy_env_for};
+use crate::process::{StderrTail, check_proxy, resolve_egress, system_proxy_env_for};
 
 pub(super) const ATTACHMENTS: AttachmentSupport = AttachmentSupport {
     image: true,
@@ -42,11 +41,7 @@ struct RunningGuard<'a>(&'a AntigravitySession);
 
 impl Drop for RunningGuard<'_> {
     fn drop(&mut self) {
-        *self
-            .0
-            .running
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *crate::lock_unpoisoned(&self.0.running) = None;
     }
 }
 
@@ -147,7 +142,7 @@ impl AntigravitySession {
 
     /// The headless message includes the opening instructions once and references to text files.
     fn prompt_text(&self, prompt: &Prompt) -> String {
-        let mut text = match self.instructions.lock().expect("instructions").take() {
+        let mut text = match crate::lock_unpoisoned(&self.instructions).take() {
             Some(instructions) => format!("{instructions}\n\n{}", prompt.text),
             None => prompt.text.clone(),
         };
@@ -163,7 +158,7 @@ impl AntigravitySession {
         if id.is_empty() {
             return;
         }
-        let mut conversation = self.conversation.lock().expect("conversation");
+        let mut conversation = crate::lock_unpoisoned(&self.conversation);
         if conversation.as_deref() == Some(id) {
             return;
         }
@@ -189,9 +184,9 @@ impl AntigravitySession {
     /// Model and effort flags after resolving conflicts with effort-suffixed slugs and
     /// per-model support.
     pub(super) fn effective_model_and_effort(&self) -> (Option<String>, Option<String>) {
-        let model = self.model.lock().expect("model").clone();
-        let effort = self.effort.lock().expect("effort").clone();
-        let listed = self.listed.lock().expect("model list");
+        let model = crate::lock_unpoisoned(&self.model).clone();
+        let effort = crate::lock_unpoisoned(&self.effort).clone();
+        let listed = crate::lock_unpoisoned(&self.listed);
         resolve_model_effort(model.as_deref(), effort.as_deref(), &listed)
     }
 
@@ -204,10 +199,7 @@ impl AntigravitySession {
             "--output-format".to_owned(),
             "stream-json".to_owned(),
         ];
-        if let Some(id) = self
-            .conversation
-            .lock()
-            .expect("conversation")
+        if let Some(id) = crate::lock_unpoisoned(&self.conversation)
             .clone()
             .filter(|id| !id.is_empty())
         {
@@ -245,8 +237,7 @@ impl AntigravitySession {
         let args = self.args();
         let (program, all_args) = crate::argv::launch_command(&self.command, args)
             .ok_or_else(|| CoreError::Agent("empty Antigravity launch command".into()))?;
-        let egress = EgressPolicy::from_env(&self.env)
-            .unwrap_or_else(|| EgressPolicy::default_for_provider("antigravity"));
+        let egress = resolve_egress(&self.env, None, "antigravity");
         let extra =
             check_proxy(&self.env, Some("daily-cloudcode-pa.googleapis.com"), egress).await?;
         let mut env = system_proxy_env_for(&self.env);
@@ -278,7 +269,7 @@ impl AntigravitySession {
             }
         });
         let process = Arc::new(process);
-        *self.running.lock().expect("running") = Some(process.clone());
+        *crate::lock_unpoisoned(&self.running) = Some(process.clone());
         *child = Some(Live {
             stdin,
             lines,
@@ -294,7 +285,7 @@ impl AntigravitySession {
             self.remember(id);
         }
         if let Some(usage) = step.usage
-            && let Some((used, tokens)) = self.usage.lock().expect("usage").on_step(usage)
+            && let Some((used, tokens)) = crate::lock_unpoisoned(&self.usage).on_step(usage)
         {
             self.emit(SessionEventKind::Usage {
                 used,
@@ -327,7 +318,7 @@ impl AntigravitySession {
         let title = tool_title(&name, info);
         let detail = tool_detail(&name, step);
         if step.running() {
-            let first_sight = self.tools.lock().expect("tools").insert(id.clone());
+            let first_sight = crate::lock_unpoisoned(&self.tools).insert(id.clone());
             if first_sight {
                 self.emit(SessionEventKind::ToolCall {
                     tool_call_id: id.clone(),
@@ -357,7 +348,7 @@ impl AntigravitySession {
         } else {
             ToolStatus::Completed
         };
-        let first_sight = self.tools.lock().expect("tools").insert(id.clone());
+        let first_sight = crate::lock_unpoisoned(&self.tools).insert(id.clone());
         if first_sight {
             self.emit(SessionEventKind::ToolCall {
                 tool_call_id: id.clone(),
@@ -387,7 +378,7 @@ impl AntigravitySession {
             self.remember(id);
         }
         if let Some(usage) = result.usage {
-            let (used, tokens) = self.usage.lock().expect("usage").on_result(usage);
+            let (used, tokens) = crate::lock_unpoisoned(&self.usage).on_result(usage);
             self.emit(SessionEventKind::Usage {
                 used,
                 // agy never says its window.
@@ -404,8 +395,8 @@ impl AntigravitySession {
             return Err(CoreError::Agent("the session has ended".into()));
         }
         self.cancelled.store(false, Ordering::SeqCst);
-        self.tools.lock().expect("tools").clear();
-        self.usage.lock().expect("usage").start_turn();
+        crate::lock_unpoisoned(&self.tools).clear();
+        crate::lock_unpoisoned(&self.usage).start_turn();
         if prompt
             .attachments
             .iter()
@@ -559,7 +550,7 @@ impl AntigravitySession {
     fn stop(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         self.interrupt_image.notify_waiters();
-        if let Some(process) = self.running.lock().expect("running").as_ref() {
+        if let Some(process) = crate::lock_unpoisoned(&self.running).as_ref() {
             process.start_kill();
         }
     }
@@ -625,11 +616,11 @@ impl DriverSession for AntigravitySession {
 
     async fn set_model(&self, model: Option<&str>, effort: Option<&str>) -> Result<(), CoreError> {
         if let Some(model) = model {
-            *self.model.lock().expect("model") =
+            *crate::lock_unpoisoned(&self.model) =
                 Some(model.to_owned()).filter(|m: &String| !m.is_empty());
         }
         if let Some(effort) = effort {
-            *self.effort.lock().expect("effort") =
+            *crate::lock_unpoisoned(&self.effort) =
                 Some(effort.to_owned()).filter(|e: &String| !e.is_empty());
         }
         // The flags are read when the process starts, so the next turn starts a new one.

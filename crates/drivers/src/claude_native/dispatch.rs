@@ -10,7 +10,7 @@ impl Shared {
     pub(super) fn handle(self: &Arc<Self>, message: Value) {
         // Before the replay filter: a resumed CodeBuddy session's init is still the CLI's.
         if let Some(commands) = wire::commands(&message) {
-            *self.commands.lock().expect("commands lock") = Some(commands);
+            *crate::lock_unpoisoned(&self.commands) = Some(commands);
         }
         let kind = message.get("type").and_then(Value::as_str);
         // The CLI opens a turn of its own for a message written too late (`system/init`
@@ -19,13 +19,13 @@ impl Shared {
         // say) must not make the turn wait for a result that will never come.
         if kind == Some("system") && message.get("subtype").and_then(Value::as_str) == Some("init")
         {
-            let mut turn = self.turn.lock().expect("turn lock");
+            let mut turn = crate::lock_unpoisoned(&self.turn);
             if !turn.steers.is_empty() {
                 turn.separate_steer_turn = true;
             }
         }
         if !matches!(kind, Some("control_response" | "control_request")) {
-            let mut replay = self.replay.lock().expect("replay lock");
+            let mut replay = crate::lock_unpoisoned(&self.replay);
             if replay.is_some() {
                 // History the hub already has.
                 if kind == Some("result")
@@ -39,8 +39,8 @@ impl Shared {
         match kind {
             Some("control_response") => {
                 if let Some((id, answer)) = wire::control_answer(&message) {
-                    let tx = self.pending.lock().expect("pending lock").remove(&id);
-                    let mut turn = self.turn.lock().expect("turn lock");
+                    let tx = crate::lock_unpoisoned(&self.pending).remove(&id);
+                    let mut turn = crate::lock_unpoisoned(&self.turn);
                     if let Some(index) = turn
                         .interrupt_requests
                         .iter()
@@ -73,7 +73,7 @@ impl Shared {
                 // A steer's own turn may report after the hub turn it belonged to ended.
                 // Absorb its result: it must never end the next prompt's turn.
                 if let Some(id) = ended {
-                    let mut stale = self.stale_steers.lock().expect("stale lock");
+                    let mut stale = crate::lock_unpoisoned(&self.stale_steers);
                     if stale.contains(&id) {
                         stale.retain(|stale| *stale != id);
                         drop(stale);
@@ -84,18 +84,14 @@ impl Shared {
                         return;
                     }
                 }
-                let mut turn = self.turn.lock().expect("turn lock");
-                let (stop, events) = self
-                    .translator
-                    .lock()
-                    .expect("translator lock")
+                let mut turn = crate::lock_unpoisoned(&self.turn);
+                let (stop, events) = crate::lock_unpoisoned(&self.translator)
                     .turn_end(&message, turn.interrupted);
                 for kind in events {
                     self.emit(kind, Some(&message));
                 }
-                if ended.is_some_and(|id| turn.steered.contains(&id)) {
+                if let Some(id) = ended.filter(|id| turn.steered.contains(id)) {
                     // The follow-up turn for a late message: it read it, and ends here.
-                    let id = ended.expect("checked");
                     if turn.steers.iter().any(|steer| steer.id == id) {
                         turn.steers.retain(|steer| steer.id != id);
                         self.emit(
@@ -145,7 +141,7 @@ impl Shared {
                     None => "error".into(),
                 };
                 self.emit(SessionEventKind::Error { message: error }, Some(&message));
-                let mut turn = self.turn.lock().expect("turn lock");
+                let mut turn = crate::lock_unpoisoned(&self.turn);
                 if let Some(waiter) = turn.waiter.take() {
                     self.emit(
                         SessionEventKind::TurnCompleted {
@@ -173,7 +169,7 @@ impl Shared {
                         .and_then(|uuid| uuid.parse::<MessageId>().ok())
                 {
                     let read = {
-                        let mut turn = self.turn.lock().expect("turn lock");
+                        let mut turn = crate::lock_unpoisoned(&self.turn);
                         match turn.steers.iter().position(|steer| steer.id == id) {
                             Some(index) => {
                                 turn.steers.remove(index);
@@ -183,7 +179,7 @@ impl Shared {
                             // turn has started now.
                             None => {
                                 drop(turn);
-                                let mut stale = self.stale_steers.lock().expect("stale lock");
+                                let mut stale = crate::lock_unpoisoned(&self.stale_steers);
                                 let found = stale.contains(&id);
                                 stale.retain(|stale| *stale != id);
                                 found
@@ -201,13 +197,9 @@ impl Shared {
                     && message.get("parent_tool_use_id").is_none_or(Value::is_null)
                     && let Some(uuid) = message.get("uuid").and_then(Value::as_str)
                 {
-                    self.turn.lock().expect("turn lock").last_assistant = Some(uuid.to_owned());
+                    crate::lock_unpoisoned(&self.turn).last_assistant = Some(uuid.to_owned());
                 }
-                let events = self
-                    .translator
-                    .lock()
-                    .expect("translator lock")
-                    .translate(&message);
+                let events = crate::lock_unpoisoned(&self.translator).translate(&message);
                 for kind in events {
                     self.emit(kind, Some(&message));
                 }

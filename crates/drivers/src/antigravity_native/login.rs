@@ -125,7 +125,10 @@ impl SignIn {
         let mut child = cmd
             .spawn()
             .map_err(|e| CoreError::Agent(format!("cannot start the Antigravity CLI: {e}")))?;
-        let stdin = child.stdin.take().expect("piped stdin");
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| CoreError::Agent("Antigravity CLI stdin was not piped".into()))?;
         let tail = Arc::new(Mutex::new(VecDeque::new()));
         let (lines_tx, mut lines_rx) = mpsc::unbounded_channel::<String>();
         let streams: Vec<Box<dyn AsyncRead + Unpin + Send>> = [
@@ -148,7 +151,7 @@ impl SignIn {
                 let mut lines = BufReader::new(stream).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     {
-                        let mut tail = tail.lock().expect("login tail");
+                        let mut tail = crate::lock_unpoisoned(&tail);
                         tail.push_back(line.clone());
                         while tail.len() > 40 {
                             tail.pop_front();
@@ -175,7 +178,7 @@ impl SignIn {
     /// The CLI's own words about a refused code: its last line that is not the link or a
     /// blank.
     fn error_text(&self) -> String {
-        let tail = self.tail.lock().expect("login tail");
+        let tail = crate::lock_unpoisoned(&self.tail);
         tail.iter()
             .rev()
             .find(|line| !line.trim().is_empty() && !line.contains("https://"))
@@ -334,13 +337,18 @@ fn percent_decode(value: &str) -> String {
     while i < bytes.len() {
         match bytes[i] {
             b'+' => out.push(b' '),
-            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&value[i + 1..i + 3], 16) {
-                Ok(byte) => {
+            b'%' => {
+                if let Some(hex) = bytes.get(i + 1..i + 3)
+                    && hex.iter().all(u8::is_ascii_hexdigit)
+                    && let Ok(s) = std::str::from_utf8(hex)
+                    && let Ok(byte) = u8::from_str_radix(s, 16)
+                {
                     out.push(byte);
-                    i += 2;
+                    i += 3;
+                    continue;
                 }
-                Err(_) => out.push(b'%'),
-            },
+                out.push(b'%');
+            }
             byte => out.push(byte),
         }
         i += 1;
@@ -567,5 +575,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     fn a_form_value_is_decoded() {
         assert_eq!(form_value(b"code=4%2F0A+a%2Bb", "code"), "4/0A a+b");
         assert_eq!(form_value(b"other=x", "code"), "");
+    }
+
+    #[test]
+    fn percent_decode_handles_multibyte_utf8_and_truncated_escapes_without_panic() {
+        assert_eq!(percent_decode("%中"), "%中");
+        assert_eq!(percent_decode("x%中y%20z"), "x%中y z");
+        assert_eq!(percent_decode("%a"), "%a");
+        assert_eq!(percent_decode("%"), "%");
     }
 }

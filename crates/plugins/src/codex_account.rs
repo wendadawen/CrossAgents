@@ -21,8 +21,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, TimeZone, Utc};
 use crossagents_core::{
-    Account, AccountProvider, AccountStatus, CoreError, Credits, DataSource, LoginCommand,
-    ModelInfo, RateWindow, SessionUsage, mask_email,
+    Account, AccountProvider, AccountStatus, CoreError, Credits, DataSource, EgressPolicy,
+    LoginCommand, ModelInfo, RateWindow, SessionUsage, mask_email,
 };
 use serde_json::Value;
 
@@ -181,7 +181,12 @@ fn snapshot_windows(rate_limits: &Value) -> Vec<RateWindow> {
 // session log scanning lives in `scan.rs`
 
 impl CodexAccounts {
-    async fn live_status(&self, auth: &Auth, proxy: Option<&str>) -> Result<Value, String> {
+    async fn live_status(
+        &self,
+        auth: &Auth,
+        proxy: Option<&str>,
+        egress: Option<EgressPolicy>,
+    ) -> Result<Value, String> {
         let token = auth
             .access_token
             .as_deref()
@@ -190,13 +195,15 @@ impl CodexAccounts {
             || self.usage_url.starts_with("http://localhost")
             || self.usage_url.starts_with("http://[::1]");
         let http = if is_loopback {
-            reqwest::Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .unwrap_or_default()
+            crate::http_client_direct(Duration::from_secs(10), None)?
         } else {
-            crate::http_client_for_proxy_async(proxy, Duration::from_secs(10), None).await?
+            crate::http_client_for_egress_async(
+                proxy,
+                egress.unwrap_or(EgressPolicy::AllowDirect),
+                Duration::from_secs(10),
+                None,
+            )
+            .await?
         };
         let mut request = http.get(&self.usage_url).bearer_auth(token).header(
             "user-agent",
@@ -289,7 +296,8 @@ impl AccountProvider for CodexAccounts {
         let live = if auth.access_token_expired() {
             Err("the login has expired; log in again or run any Codex session".to_owned())
         } else {
-            self.live_status(&auth, account.proxy.as_deref()).await
+            self.live_status(&auth, account.proxy.as_deref(), account.egress)
+                .await
         };
         match live {
             Ok(usage) => {

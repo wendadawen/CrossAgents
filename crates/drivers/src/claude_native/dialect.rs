@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use crossagents_core::{CoreError, Driver, EgressPolicy, SessionSpec};
+use crossagents_core::{CoreError, Driver, SessionSpec};
 use tokio::process::Command;
 
 use super::ClaudeNativeDriver;
@@ -133,7 +133,7 @@ pub(crate) fn check_cli_available(
 }
 
 /// Lists inherited environment variable names that `flavor` withholds from child processes.
-pub(crate) fn withheld_env_for(flavor: Flavor) -> Vec<String> {
+fn withheld_env_for(flavor: Flavor) -> Vec<String> {
     std::env::vars_os()
         .map(|(key, _)| key.to_string_lossy().into_owned())
         .filter(|key| flavor.withholds(key))
@@ -220,8 +220,7 @@ pub(crate) async fn prepare_flavor_command(
     process_env.extend(without_internal_env(env));
     if verify_api_proxy {
         let api_host = flavor.api_host(env);
-        let egress = EgressPolicy::from_env(env)
-            .unwrap_or_else(|| EgressPolicy::default_for_provider(flavor.program()));
+        let egress = crate::process::resolve_egress(env, None, flavor.program());
         let direct = check_proxy(env, Some(&api_host), egress).await?;
         process_env.extend(direct);
     }

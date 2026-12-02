@@ -12,17 +12,19 @@
 //! without reading or exporting the keyring credential. There are no
 //! session files with token counts — per-turn tokens come from the driver's event stream.
 
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::process::Stdio;
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Account, AccountProvider, AccountStatus, CoreError, Credits, DataSource, LimitGroup,
-    LoginCommand, ModelInfo, RateWindow, SessionUsage, mask_email,
+    Account, AccountProvider, AccountStatus, CoreError, Credits, DataSource, EgressPolicy,
+    LimitGroup, LoginCommand, ModelInfo, RateWindow, SessionUsage, mask_email,
 };
 #[cfg(not(windows))]
 use crossagents_drivers::antigravity_native::prepare_query;
@@ -67,6 +69,7 @@ pub struct AntigravityAccounts {
     live: crate::status_cache::ProxyAwareTtlCache<AccountStatus>,
     model_epoch: std::sync::atomic::AtomicU64,
     model_cache: tokio::sync::Mutex<Option<(Instant, String, Vec<ModelInfo>)>>,
+    model_inflight: StdMutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
 }
 
 impl Default for AntigravityAccounts {
@@ -83,6 +86,7 @@ impl AntigravityAccounts {
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             model_epoch: std::sync::atomic::AtomicU64::new(0),
             model_cache: tokio::sync::Mutex::default(),
+            model_inflight: StdMutex::default(),
         }
     }
 
@@ -95,6 +99,7 @@ impl AntigravityAccounts {
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             model_epoch: std::sync::atomic::AtomicU64::new(0),
             model_cache: tokio::sync::Mutex::default(),
+            model_inflight: StdMutex::default(),
         }
     }
 
@@ -122,11 +127,16 @@ impl AntigravityAccounts {
         let (program, rest) = command
             .split_first()
             .ok_or_else(|| "empty Antigravity command".to_owned())?;
+        let resolved_proxy = crate::resolve_proxy_for_egress(
+            account.proxy.as_deref(),
+            account.egress.unwrap_or(EgressPolicy::AllowDirect),
+        )
+        .await?;
         #[cfg(windows)]
         let (stdout, stderr, success) = {
             let mut all_args: Vec<String> = rest.to_vec();
             all_args.extend(args.iter().map(|s| (*s).to_owned()));
-            let mut env = proxy_env_for(account.proxy.as_deref());
+            let mut env = proxy_env_for(resolved_proxy.as_deref());
             env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
             let mut launched = crossagents_drivers::launch::launch(
                 crossagents_drivers::launch::LaunchSpec {
@@ -166,21 +176,6 @@ impl AntigravityAccounts {
         };
         #[cfg(not(windows))]
         let (stdout, stderr, success) = {
-            let resolved_proxy = match account.proxy.as_deref() {
-                Some(p) => Some(
-                    crossagents_drivers::socks5_bridge::resolve_cli_proxy(p)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                ),
-                None => match crossagents_drivers::process::effective_proxy_url(&[]) {
-                    Some(sys) => Some(
-                        crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys)
-                            .await
-                            .map_err(|e| e.to_string())?,
-                    ),
-                    None => None,
-                },
-            };
             let program_path = resolve_program(program);
             let mut child = tokio::process::Command::new(&program_path);
             child
@@ -354,24 +349,49 @@ impl AccountProvider for AntigravityAccounts {
 
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
         // Model discovery never runs headless /usage or /credits reports. Concurrent
-        // pickers share a query, scoped to the account and its proxy configuration.
-        let mut cache = self.model_cache.lock().await;
+        // pickers share a query per key, without holding `model_cache` across `probe`.
         let key = self.cache_key(account);
-        if let Some((at, cached_key, models)) = cache.as_ref()
+        if let Some((at, cached_key, models)) = self.model_cache.lock().await.as_ref()
             && *cached_key == key
             && at.elapsed() < LIVE_TTL
         {
             return models.clone();
         }
+        let inflight = {
+            let mut map = crate::lock_unpoisoned(&self.model_inflight);
+            map.retain(|_, lock| lock.strong_count() > 0);
+            if let Some(lock) = map.get(&key).and_then(Weak::upgrade) {
+                lock
+            } else {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                map.insert(key.clone(), Arc::downgrade(&lock));
+                lock
+            }
+        };
+        let _flight = inflight.lock().await;
+        let key_now = self.cache_key(account);
+        if let Some((at, cached_key, models)) = self.model_cache.lock().await.as_ref()
+            && *cached_key == key_now
+            && at.elapsed() < LIVE_TTL
+        {
+            return models.clone();
+        }
         let (_, models, note) = self.probe(account).await;
+        if self.cache_key(account) == key_now {
+            let mut cache = self.model_cache.lock().await;
+            if !models.is_empty() {
+                *cache = Some((Instant::now(), key_now, models.clone()));
+                return models;
+            }
+            if note.as_deref() == Some(SIGN_IN_NOTE) {
+                *cache = Some((Instant::now(), key_now, Vec::new()));
+            }
+        }
         if !models.is_empty() {
-            *cache = Some((Instant::now(), key, models.clone()));
-            return models;
+            models
+        } else {
+            Vec::new()
         }
-        if note.as_deref() == Some(SIGN_IN_NOTE) {
-            *cache = Some((Instant::now(), key, Vec::new()));
-        }
-        Vec::new()
     }
 
     /// `<crossagents> agy-login --command <agy> --port <n>`: the helper serves the page the

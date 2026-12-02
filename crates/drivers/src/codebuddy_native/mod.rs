@@ -28,7 +28,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use crate::claude_native::ClaudeNativeDriver;
 use crate::claude_native::dialect::{
     StreamJsonHooks, adopt_project_transcript, check_cli_available, find_project_transcript,
-    prepare_flavor_command, prepare_flavor_env, withheld_env_for,
+    prepare_flavor_command, prepare_flavor_env,
 };
 use crate::claude_native::wire::{self, Flavor, Start};
 use crate::locate::Cli;
@@ -327,12 +327,6 @@ pub fn default_home() -> Option<PathBuf> {
     Some(PathBuf::from(user).join(".codebuddy"))
 }
 
-/// The inherited variables a CodeBuddy process is started without (see
-/// [`Flavor::withholds`]), for processes this module does not start itself.
-pub fn withheld_env() -> Vec<String> {
-    withheld_env_for(Flavor::Codebuddy)
-}
-
 /// Prepare a CodeBuddy child's environment. Empty auth overrides mean "use this
 /// profile's saved login", but the CLI treats even an empty AUTH_TOKEN as an
 /// explicit credential. Remove those variables, including inherited values,
@@ -385,8 +379,10 @@ pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value
         .stdin(Stdio::piped());
     let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut child)
         .map_err(|e| CoreError::Agent(format!("cannot start {program}: {e}")))?;
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        crate::process::kill_and_reap(&mut child, &mut tree).await;
+        return Err(CoreError::Agent("codebuddy stdio was not piped".into()));
+    };
     let ask = async {
         let mut line =
             wire::control_request("init", json!({ "subtype": "initialize" })).to_string();

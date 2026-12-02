@@ -189,7 +189,7 @@ impl Driver for AntigravityDriver {
     }
 
     fn models(&self) -> Vec<String> {
-        let listed = self.listed.lock().expect("model list");
+        let listed = crate::lock_unpoisoned(&self.listed);
         if !listed.is_empty() {
             return listed.clone();
         }
@@ -210,7 +210,7 @@ impl Driver for AntigravityDriver {
         {
             return Some(Vec::new());
         }
-        let listed = self.listed.lock().expect("model list");
+        let listed = crate::lock_unpoisoned(&self.listed);
         if listed.is_empty() {
             return None;
         }

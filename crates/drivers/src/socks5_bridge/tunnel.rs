@@ -133,7 +133,7 @@ pub(super) fn parse_host_port(raw: &str, default_port: u16) -> Option<(String, u
         Some(rest) => {
             let (host, after) = rest.split_once(']')?;
             let port = match after.strip_prefix(':') {
-                Some(p) => p.parse::<u16>().ok()?,
+                Some(p) => p.parse::<u16>().ok().filter(|p| *p > 0)?,
                 None if after.is_empty() => default_port,
                 None => return None,
             };
@@ -141,7 +141,7 @@ pub(super) fn parse_host_port(raw: &str, default_port: u16) -> Option<(String, u
         }
         None => match authority.rsplit_once(':') {
             Some((host, port)) if !host.is_empty() => {
-                let parsed = port.parse::<u16>().ok()?;
+                let parsed = port.parse::<u16>().ok().filter(|p| *p > 0)?;
                 (host.to_owned(), parsed)
             }
             Some(_) => return None,
@@ -149,6 +149,7 @@ pub(super) fn parse_host_port(raw: &str, default_port: u16) -> Option<(String, u
         },
     };
     if host.is_empty()
+        || port == 0
         || host
             .bytes()
             .any(|b| b.is_ascii_whitespace() || b < 0x20 || b == 0x7f)

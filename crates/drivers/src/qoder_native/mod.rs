@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::claude_native::ClaudeNativeDriver;
 use crate::claude_native::dialect::{
     StreamJsonHooks, adopt_project_transcript, check_cli_available, prepare_flavor_command,
-    prepare_flavor_env, withheld_env_for,
+    prepare_flavor_env,
 };
 use crate::claude_native::wire::Flavor;
 use crate::locate::Cli;
@@ -63,10 +63,6 @@ const AUTH_ENV_VARS: [&str; 4] = [
 /// The `qoder-native` driver for one Profile.
 pub struct QoderNativeDriver {
     inner: ClaudeNativeDriver,
-    /// Models explicitly pinned by configuration: skip replacing with `--list-models`.
-    pinned: bool,
-    /// Model ids discovered for `qodercli`.
-    discovered_models: Mutex<Option<Vec<String>>>,
     /// What to say when a session is asked of a CLI this machine does not have.
     missing: Option<String>,
 }
@@ -86,15 +82,12 @@ impl QoderNativeDriver {
                 Flavor::Qoder,
                 Arc::new(QoderHooks),
             ),
-            pinned: false,
-            discovered_models: Mutex::new(None),
             missing,
         }
     }
 
     /// Keep the configured `models` list rather than replacing it with `--list-models`.
-    pub fn pinned(mut self, pinned: bool) -> Self {
-        self.pinned = pinned;
+    pub fn pinned(self, _pinned: bool) -> Self {
         self
     }
 
@@ -118,16 +111,6 @@ impl Driver for QoderNativeDriver {
     }
 
     fn models(&self) -> Vec<String> {
-        if !self.pinned
-            && let Some(models) = self
-                .discovered_models
-                .lock()
-                .expect("discovered_models lock")
-                .as_ref()
-            && !models.is_empty()
-        {
-            return models.clone();
-        }
         self.inner.models()
     }
 
@@ -148,10 +131,6 @@ impl Driver for QoderNativeDriver {
     /// Forward every default-implemented method so takeover, refresh, and lookup reports work.
     fn refresh_cli(&self) {
         self.inner.refresh_cli();
-        *self
-            .discovered_models
-            .lock()
-            .expect("discovered_models lock") = None;
     }
 
     fn cli_places(&self) -> Vec<String> {
@@ -211,11 +190,6 @@ fn home(env: &[(String, String)]) -> Option<PathBuf> {
 pub fn default_home() -> Option<PathBuf> {
     let user = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
     Some(PathBuf::from(user).join(".qoder"))
-}
-
-/// The inherited variables a Qoder process is started without (see [`Flavor::withholds`]).
-pub fn withheld_env() -> Vec<String> {
-    withheld_env_for(Flavor::Qoder)
 }
 
 /// Prepare a Qoder child's environment: withhold enclosing `QODER_*` session variables and
@@ -382,13 +356,6 @@ fn strip_ansi(text: &str) -> String {
         out.push(c);
     }
     out
-}
-
-/// Upstream `qodercli >= 1.1.101` does not support `get_usage_info` in headless
-/// `-p --input-format stream-json` mode, so skip spawning a doomed 3s probe and return
-/// immediately.
-pub async fn probe_usage(_command: &[String], _env: &[(String, String)]) -> Result<Value, CoreError> {
-    Err(CoreError::Agent("Qoder CLI 暂不支持读取额度".into()))
 }
 
 #[cfg(test)]

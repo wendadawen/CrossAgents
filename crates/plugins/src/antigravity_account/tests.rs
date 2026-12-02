@@ -276,6 +276,7 @@ async fn a_cli_installed_after_start_is_picked_up_without_restart() {
         live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
         model_epoch: std::sync::atomic::AtomicU64::new(0),
         model_cache: tokio::sync::Mutex::default(),
+        model_inflight: StdMutex::default(),
     };
 
     // Before the CLI is installed, status reports NOT_INSTALLED.
@@ -489,4 +490,35 @@ async fn a_signed_out_status_shows_no_log_email() {
     let status = provider.status(&account(home.path())).await;
     assert!(!status.logged_in);
     assert_eq!(status.email, None, "signed out: no email shown");
+}
+
+#[tokio::test]
+async fn proxy_only_account_refuses_direct_without_spawning_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.txt");
+    let script = dir.path().join("agy.mjs");
+    std::fs::write(
+        &script,
+        format!(
+            "import {{ appendFileSync }} from 'node:fs'; appendFileSync({:?}, 'run\\n');",
+            calls.display().to_string()
+        ),
+    )
+    .unwrap();
+    let provider = AntigravityAccounts::new(
+        Some(vec!["node".into(), script.display().to_string()]),
+        None,
+    );
+    let mut acct = account(dir.path());
+    acct.egress = Some(EgressPolicy::ProxyOnly);
+    acct.proxy = Some("direct".into());
+    let status = provider.status(&acct).await;
+    assert!(!status.logged_in);
+    assert!(status.login_unknown);
+    assert!(
+        status.note.as_deref().is_some_and(|n| n.contains("proxy_only")),
+        "{:?}",
+        status.note
+    );
+    assert!(!calls.exists(), "must fail closed before spawning CLI");
 }

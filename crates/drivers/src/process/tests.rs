@@ -790,3 +790,31 @@ use super::*;
             assert!(!alive, "pid {pid} must be killed and reaped");
         }
     }
+
+    #[test]
+    fn resolve_egress_honors_env_account_and_proxy_presence() {
+        let proxy_env = [("HTTPS_PROXY".to_owned(), "http://127.0.0.1:7890".to_owned())];
+        let direct_env = [
+            ("HTTPS_PROXY".to_owned(), String::new()),
+            ("NO_PROXY".to_owned(), "*".to_owned()),
+        ];
+        // Env marker wins over account override and provider default.
+        let forced_direct = [
+            (crossagents_core::EGRESS_ENV.to_owned(), "allow_direct".to_owned()),
+            ("HTTPS_PROXY".to_owned(), "http://127.0.0.1:7890".to_owned()),
+        ];
+        assert_eq!(
+            resolve_egress(&forced_direct, Some(EgressPolicy::ProxyOnly), "claude"),
+            EgressPolicy::AllowDirect
+        );
+        // Explicit account_egress wins when env marker is absent, even without a proxy.
+        assert_eq!(
+            resolve_egress(&direct_env, Some(EgressPolicy::ProxyOnly), "cursor"),
+            EgressPolicy::ProxyOnly
+        );
+        // With an active proxy and no overrides, provider default applies.
+        assert_eq!(resolve_egress(&proxy_env, None, "claude"), EgressPolicy::ProxyOnly);
+        assert_eq!(resolve_egress(&proxy_env, None, "cursor"), EgressPolicy::AllowDirect);
+        // With explicit direct (no proxy) and no overrides, direct is allowed.
+        assert_eq!(resolve_egress(&direct_env, None, "antigravity"), EgressPolicy::AllowDirect);
+    }

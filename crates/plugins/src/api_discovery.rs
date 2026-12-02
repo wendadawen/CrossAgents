@@ -7,7 +7,9 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use crossagents_core::{Account, AccountApi, EgressPolicy, ModelInfo, read_api_key};
+use crossagents_core::{
+    Account, AccountApi, AccountStatus, DataSource, EgressPolicy, ModelInfo, read_api_key,
+};
 use reqwest::StatusCode;
 use serde_json::Value;
 
@@ -111,25 +113,16 @@ async fn discovery_http_client(
     egress: Option<EgressPolicy>,
 ) -> Result<reqwest::Client, String> {
     let trimmed_proxy = proxy.map(str::trim).filter(|s| !s.is_empty());
-    if egress == Some(EgressPolicy::ProxyOnly) && !api.is_loopback() {
-        let is_direct = trimmed_proxy.is_some_and(|p| p.eq_ignore_ascii_case("direct"));
-        let has_proxy = trimmed_proxy.is_some_and(|p| !p.eq_ignore_ascii_case("direct"))
-            || crossagents_drivers::process::effective_proxy_url(&[]).is_some();
-        if is_direct || !has_proxy {
-            return Err(
-                "为保护账号，egress=proxy_only 且未配置有效代理时拒绝直连拉取 /models".to_owned(),
-            );
-        }
-    }
     if api.is_loopback() && trimmed_proxy.is_none() {
-        return reqwest::Client::builder()
-            .no_proxy()
-            .timeout(DISCOVERY_TIMEOUT)
-            .user_agent(USER_AGENT)
-            .build()
-            .map_err(|e| format!("无法创建 HTTP 客户端：{e}"));
+        return crate::http_client_direct(DISCOVERY_TIMEOUT, Some(USER_AGENT));
     }
-    crate::http_client_for_proxy_async(proxy, DISCOVERY_TIMEOUT, Some(USER_AGENT)).await
+    crate::http_client_for_egress_async(
+        proxy,
+        egress.unwrap_or(EgressPolicy::AllowDirect),
+        DISCOVERY_TIMEOUT,
+        Some(USER_AGENT),
+    )
+    .await
 }
 
 /// Auto-discovers available models from an [`AccountApi`] endpoint (without an API key
@@ -189,6 +182,37 @@ pub async fn discover_api_models_with_key(
             .map(|s| s.to_string())
             .unwrap_or_else(|| "404".to_owned())
     ))
+}
+
+/// What a relay / API account reads as. `None` for an account with a login of its own.
+///
+/// "Logged in" only means a key is stored; a relay has no plan and no quota to read, and the
+/// note says so. Nothing here asks the vendor, so nothing leaves the machine.
+pub(crate) fn api_status(account: &Account) -> Option<AccountStatus> {
+    let api = account.api.as_ref()?;
+    let key_set = read_api_key(&account.home).is_some();
+    let place = api.host().unwrap_or_else(|| "（地址无法识别）".to_owned());
+    let note = if key_set {
+        format!("中转账号（{place}）：没有套餐和额度信息，「已登录」只表示已设置密钥")
+    } else {
+        format!("中转账号（{place}）：还没有设置密钥")
+    };
+    Some(AccountStatus {
+        logged_in: key_set,
+        auth_mode: Some("api_key".to_owned()),
+        email: None,
+        plan: None,
+        subscription_until: None,
+        rate_limits: Vec::new(),
+        limit_reached: false,
+        credits: None,
+        limits: Vec::new(),
+        reset_credits: Vec::new(),
+        source: Some(DataSource::Snapshot),
+        as_of: Some(chrono::Utc::now()),
+        note: Some(note),
+        login_unknown: false,
+    })
 }
 
 /// Discovers models for a relay [`Account`], falling back to manually configured
