@@ -3,26 +3,31 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { Menu, type MenuItem } from "../../ui/Menu";
+import { createRetryingLoader } from "./helpers";
 
 type OpenApp = { id: string; label: string };
 
 const LAST_APP_KEY = "crossagents.openWithApp";
 const FALLBACK_APPS: OpenApp[] = [{ id: "default", label: "默认程序" }];
 
-let cachedApps: OpenApp[] | null = null;
-let loadingApps: Promise<OpenApp[]> | null = null;
+let appsLoader: ReturnType<typeof createRetryingLoader<OpenApp[]>> | null = null;
+
+function getAppsLoader() {
+  if (!appsLoader) {
+    appsLoader = createRetryingLoader(
+      () => {
+        const fetcher = window.crossagents?.listOpenApps;
+        return fetcher ? fetcher() : Promise.resolve(FALLBACK_APPS);
+      },
+      (apps) => (apps.length ? apps : FALLBACK_APPS),
+    );
+  }
+  return appsLoader;
+}
 
 function loadOpenApps(): Promise<OpenApp[]> {
-  if (cachedApps) return Promise.resolve(cachedApps);
-  const fetcher = window.crossagents?.listOpenApps;
-  if (!fetcher) return Promise.resolve(FALLBACK_APPS);
-  loadingApps ??= fetcher()
-    .then((apps) => {
-      cachedApps = apps.length ? apps : FALLBACK_APPS;
-      return cachedApps;
-    })
-    .catch(() => FALLBACK_APPS);
-  return loadingApps;
+  if (!window.crossagents?.listOpenApps) return Promise.resolve(FALLBACK_APPS);
+  return getAppsLoader().load(FALLBACK_APPS);
 }
 
 function readLastApp(): string {
@@ -52,12 +57,12 @@ export function OpenWithMenu({
   onOpen: (appId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [apps, setApps] = useState<OpenApp[]>(() => cachedApps ?? FALLBACK_APPS);
+  const [apps, setApps] = useState<OpenApp[]>(() => appsLoader?.getCached() ?? FALLBACK_APPS);
   const [lastApp, setLastApp] = useState<string>(() => readLastApp());
   const anchorRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!open || cachedApps) return;
+    if (!open || appsLoader?.getCached()) return;
     let active = true;
     void loadOpenApps().then((list) => {
       if (active) setApps(list);

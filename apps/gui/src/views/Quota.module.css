@@ -19,7 +19,7 @@
 :global(.models) { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted); }
 :global(.choice) { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 :global(.choice label) { display: flex; gap: 6px; align-items: center; }
-@media (max-width: 640px) {
+@container app (max-width: 719px) {
   :global(.quota-row) { grid-template-columns: minmax(0, 1fr) auto; }
   :global(.quota-row .quota-bar) { grid-column: 1 / -1; grid-row: 2; }
 }

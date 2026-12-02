@@ -8,9 +8,10 @@ export type Placement = { top: number; left: number; maxWidth: number; maxHeight
 export function getVisualViewportBox(): Required<ViewportBox> {
   if (typeof window === "undefined") return { width: 1440, height: 900, offsetLeft: 0, offsetTop: 0 };
   const vv = window.visualViewport;
+  const fallbackHeight = typeof document !== "undefined" ? document.documentElement.clientHeight : 900;
   return {
     width: vv?.width ?? window.innerWidth,
-    height: vv?.height ?? window.innerHeight,
+    height: vv?.height ?? (fallbackHeight || 900),
     offsetLeft: vv?.offsetLeft ?? 0,
     offsetTop: vv?.offsetTop ?? 0,
   };

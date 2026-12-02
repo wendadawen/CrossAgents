@@ -8,7 +8,7 @@ export function isIOS(): boolean {
 
 export function isStandalonePwa(): boolean {
   const mq = window.matchMedia?.("(display-mode: standalone)")?.matches ?? false;
-  const nav = (navigator as unknown as { standalone?: boolean }).standalone === true;
+  const nav = (navigator as Navigator & { standalone?: boolean }).standalone === true;
   return mq || nav;
 }
 

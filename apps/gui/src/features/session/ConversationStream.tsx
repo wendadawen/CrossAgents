@@ -409,14 +409,14 @@ export function ConversationStream({
                   if (x.kind === "round_started") {
                     return (
                       <div key={x.id} data-entry={x.id}>
-                        <RoundDivider round={{ id: x.run_id, n: x.round, title: x.title, status: "running", at: x.at }} />
+                        <RoundDivider round={{ id: x.run_id, n: x.round, title: x.title, status: "running", at: x.at, edge: "start" }} />
                       </div>
                     );
                   }
                   if (x.kind === "round_ended") {
                     return (
                       <div key={x.id} data-entry={x.id}>
-                        <RoundDivider round={{ id: x.run_id, n: x.round, title: x.title, status: x.status, at: x.at }} />
+                        <RoundDivider round={{ id: x.run_id, n: x.round, title: x.title, status: x.status, at: x.at, edge: "end" }} />
                       </div>
                     );
                   }
@@ -432,6 +432,7 @@ export function ConversationStream({
                             title: x.title,
                             role,
                             at: x.at,
+                            edge: "start",
                             word: { tone: "act", word: role === "reviewer" ? "检查中" : "进行中", detail: "" },
                           }}
                         />
@@ -450,6 +451,7 @@ export function ConversationStream({
                           title: x.title,
                           role,
                           at: x.at,
+                          edge: "end",
                           word: {
                             tone: ok ? "ok" : "back",
                             word:

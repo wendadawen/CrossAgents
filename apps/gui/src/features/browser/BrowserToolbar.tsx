@@ -41,14 +41,14 @@ export function BrowserToolbar({
   onOpenExtensionFolder,
 }: BrowserToolbarProps) {
   const [draft, setDraft] = useState(() => addressBarValue(url));
-  const [typing, setTyping] = useState(false);
+  const typingRef = useRef(false);
   const [chromeOpen, setChromeOpen] = useState(false);
   const [copiedExtUrl, setCopiedExtUrl] = useState(false);
   const chromeWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!typing) setDraft(addressBarValue(url));
-  }, [url, typing]);
+    if (!typingRef.current) setDraft(addressBarValue(url));
+  }, [url]);
 
   useEffect(() => {
     if (!chromeOpen) return;
@@ -128,16 +128,18 @@ export function BrowserToolbar({
         autoFocus={focusBar}
         onFocus={() => {
           onFocusHandled();
-          setTyping(true);
+          typingRef.current = true;
         }}
-        onBlur={() => setTyping(false)}
+        onBlur={() => {
+          typingRef.current = false;
+        }}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
-            setTyping(false);
+            typingRef.current = false;
             onNavigate(draft);
           } else if (e.key === "Escape") {
-            setTyping(false);
+            typingRef.current = false;
             setDraft(addressBarValue(url));
           }
         }}

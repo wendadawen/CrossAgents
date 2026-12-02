@@ -359,13 +359,13 @@ async function fetchWasmBytesDirect(): Promise<Uint8Array> {
 
 export async function loadWasm(onStage?: (detail: string) => void): Promise<WasmLinkModule> {
   if (wasmReady) {
-    return wasmBindings as unknown as WasmLinkModule;
+    return wasmBindings;
   }
   if (onStage) wasmStageListeners.add(onStage);
   try {
     if (!wasmPromise) {
       wasmPromise = (async () => {
-        const mod = wasmBindings as unknown as WasmLinkModule;
+        const mod: WasmLinkModule = wasmBindings;
         const bytes = await fetchWasmBytesDirect();
         notifyWasmStage("正在初始化加密内核…");
         await mod.default({ module_or_path: bytes });

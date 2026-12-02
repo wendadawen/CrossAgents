@@ -33,10 +33,184 @@ export function isRustTestFile(rel) {
   );
 }
 
-/** Returns only production Rust code before the first `#[cfg(test)]` module/block. */
+function skipRustNonCode(src, i) {
+  const n = src.length;
+  const ch = src[i];
+  const next = src[i + 1];
+  if (ch === "/" && next === "/") {
+    let j = i + 2;
+    while (j < n && src[j] !== "\n") j++;
+    return j;
+  }
+  if (ch === "/" && next === "*") {
+    let depth = 1;
+    let j = i + 2;
+    while (j < n && depth > 0) {
+      if (src[j] === "/" && src[j + 1] === "*") {
+        depth++;
+        j += 2;
+      } else if (src[j] === "*" && src[j + 1] === "/") {
+        depth--;
+        j += 2;
+      } else {
+        j++;
+      }
+    }
+    return j;
+  }
+  if (ch === "r" && (next === '"' || next === "#")) {
+    let j = i + 1;
+    while (j < n && src[j] === "#") j++;
+    if (src[j] === '"') {
+      const endSeq = `"${"#".repeat(j - (i + 1))}`;
+      const endIdx = src.indexOf(endSeq, j + 1);
+      if (endIdx !== -1) return endIdx + endSeq.length;
+    }
+  }
+  if (ch === '"') {
+    let j = i + 1;
+    while (j < n) {
+      if (src[j] === "\\" && j + 1 < n) {
+        j += 2;
+        continue;
+      }
+      j++;
+      if (src[j - 1] === '"') break;
+    }
+    return j;
+  }
+  if (ch === "'") {
+    if (next === "\\") {
+      let j = i + 2;
+      while (j < n && src[j] !== "'" && src[j] !== "\n" && j - i < 12) j++;
+      if (src[j] === "'") return j + 1;
+    } else if (next && next !== "\n" && src[i + 2] === "'") {
+      return i + 3;
+    }
+  }
+  return -1;
+}
+
+function skipAttrAndWs(src, idx) {
+  const n = src.length;
+  let j = idx;
+  while (j < n) {
+    while (j < n && /\s/.test(src[j])) j++;
+    if (src[j] === "/") {
+      const sk = skipRustNonCode(src, j);
+      if (sk !== -1) {
+        j = sk;
+        continue;
+      }
+    }
+    if (src[j] === "#" && src[j + 1] === "[") {
+      let depth = 1;
+      j += 2;
+      while (j < n && depth > 0) {
+        const sk = skipRustNonCode(src, j);
+        if (sk !== -1) {
+          j = sk;
+          continue;
+        }
+        if (src[j] === "[") depth++;
+        else if (src[j] === "]") depth--;
+        j++;
+      }
+      continue;
+    }
+    break;
+  }
+  return j;
+}
+
+function findCfgTestItemEnd(src, itemStart) {
+  const n = src.length;
+  const head = src.slice(itemStart, itemStart + 64);
+  const isUse = /^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(head);
+  let j = itemStart;
+  let parens = 0;
+  let brackets = 0;
+  let braces = 0;
+  let angles = 0;
+  let seenBrace = false;
+
+  while (j < n) {
+    const sk = skipRustNonCode(src, j);
+    if (sk !== -1) {
+      j = sk;
+      continue;
+    }
+    const ch = src[j];
+    if (ch === "(") parens++;
+    else if (ch === ")") parens = Math.max(0, parens - 1);
+    else if (ch === "[") brackets++;
+    else if (ch === "]") brackets = Math.max(0, brackets - 1);
+    else if (ch === "<" && parens === 0 && brackets === 0 && braces === 0 && src[j - 1] !== "<" && src[j + 1] !== "<" && src[j + 1] !== "=") {
+      angles++;
+    } else if (ch === ">" && parens === 0 && brackets === 0 && braces === 0 && angles > 0 && src[j - 1] !== "-" && src[j - 1] !== "=" && src[j + 1] !== "=") {
+      angles--;
+    } else if (ch === "{") {
+      braces++;
+      seenBrace = true;
+    } else if (ch === "}") {
+      if (braces === 0 && parens === 0 && brackets === 0) {
+        return j;
+      }
+      braces--;
+      if (braces === 0 && parens === 0 && brackets === 0 && !isUse) {
+        let k = j + 1;
+        while (k < n) {
+          while (k < n && /\s/.test(src[k])) k++;
+          const cmt = src[k] === "/" ? skipRustNonCode(src, k) : -1;
+          if (cmt !== -1) {
+            k = cmt;
+            continue;
+          }
+          break;
+        }
+        if (/^else\b/.test(src.slice(k))) {
+          j = k + 4;
+          continue;
+        }
+        return j + 1;
+      }
+    } else if (parens === 0 && brackets === 0 && braces === 0 && angles === 0) {
+      if (ch === ";") return j + 1;
+      if (ch === "," && !seenBrace && !isUse) return j + 1;
+    }
+    j++;
+  }
+  return n;
+}
+
+/** Strips all `#[cfg(test)]` items/blocks (brace-aware) while preserving production code and line numbers. */
 export function rustProdCode(src) {
-  const match = src.match(/^\s*#\[cfg\(test\)\]/m);
-  return match ? src.slice(0, match.index) : src;
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  const cfgTestRe = /^#\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
+
+  while (i < n) {
+    const sk = skipRustNonCode(src, i);
+    if (sk !== -1) {
+      out += src.slice(i, sk);
+      i = sk;
+      continue;
+    }
+    if (src[i] === "#" && src[i + 1] === "[" && cfgTestRe.test(src.slice(i, i + 32))) {
+      const m = src.slice(i, i + 32).match(cfgTestRe);
+      const itemStart = skipAttrAndWs(src, i + m[0].length);
+      const end = findCfgTestItemEnd(src, itemStart);
+      if (src[end] === "\n" && (out.length === 0 || out.endsWith("\n"))) {
+        i = end + 1;
+      } else {
+        i = end;
+      }
+      continue;
+    }
+    out += src[i++];
+  }
+  return out;
 }
 
 // Strips line and block comments from Rust/TS source while preserving string literals.

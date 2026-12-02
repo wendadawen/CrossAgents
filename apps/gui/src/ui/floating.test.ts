@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { placeFloating } from "./floating.ts";
+import { getVisualViewportBox, placeFloating } from "./floating.ts";
 
 const viewport = { width: 400, height: 600 };
 const size = { width: 200, height: 100 };
@@ -41,4 +41,8 @@ test("clamps oversized floating layers and respects visualViewport offsets", () 
   assert.equal(p.side, "below");
   assert.equal(p.top, 154);
   assert.equal(p.maxHeight, 178);
+});
+
+test("getVisualViewportBox falls back cleanly without reading window.innerHeight", () => {
+  assert.deepEqual(getVisualViewportBox(), { width: 1440, height: 900, offsetLeft: 0, offsetTop: 0 });
 });

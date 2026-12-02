@@ -17,9 +17,10 @@ import {
   checkApiRouteParity,
   checkApiVersionParity,
   checkAxis3,
+  checkDuplicateRustImports,
   checkLegacyCompat,
 } from "./arch-guard/axis3-parity.mjs";
-import { checkAxis4, checkUseSyncExternalStoreStability } from "./arch-guard/axis4-runtime.mjs";
+import { checkAxis4, checkRustProdUnwraps, checkUseSyncExternalStoreStability } from "./arch-guard/axis4-runtime.mjs";
 import {
   checkAxis5,
   checkAxis6,
@@ -27,17 +28,21 @@ import {
   checkAxis8,
   checkLegacyTerminology,
 } from "./arch-guard/axis5-8-guards.mjs";
-import { DEFAULT_ROOT } from "./arch-guard/common.mjs";
+import { DEFAULT_ROOT, rustProdCode } from "./arch-guard/common.mjs";
 import { buildGuiGraph } from "./arch-guard/graph.mjs";
 
 export {
   checkApiRouteParity,
   checkApiVersionParity,
+  checkAxis8,
+  checkDuplicateRustImports,
   checkLegacyCompat,
   checkLegacyTerminology,
   checkRustPhysicalTotalLoc,
+  checkRustProdUnwraps,
   checkTauriIpcContracts,
   checkUseSyncExternalStoreStability,
+  rustProdCode,
 };
 
 export function runArchGuard({ root = DEFAULT_ROOT, requireCargo = false, quiet = false } = {}) {

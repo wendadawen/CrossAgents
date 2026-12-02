@@ -251,7 +251,7 @@
 :global(.run-changes) { margin-top: 8px; }
 :global(.run-changes > summary) { cursor: pointer; color: var(--text-2); }
 :global(.run-changes .review) { margin-top: 8px; }
-@media (max-width: 600px) {
+@container app (max-width: 719px) {
   :global(.dl .ln) { width: 34px; }
 }
 

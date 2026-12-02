@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FileContentResponse } from "@bindings/FileContentResponse";
+import { createKeyedSeqGuard, createRetryingLoader, splitFilePath } from "./helpers.ts";
 import {
   addTab,
   closeTabState,
@@ -66,4 +67,41 @@ test("addTab deduplicates and closeTabState picks adjacent tab", () => {
     tabs: ["a.ts"],
     active: "a.ts",
   });
+});
+
+test("splitFilePath and parentDirs handle POSIX and Windows nested paths", () => {
+  assert.deepEqual(splitFilePath("apps/gui/src/App.tsx"), ["apps", "gui", "src", "App.tsx"]);
+  assert.deepEqual(splitFilePath("apps\\gui\\src\\App.tsx"), ["apps", "gui", "src", "App.tsx"]);
+  assert.deepEqual(parentDirs("apps\\gui\\src\\App.tsx"), ["apps", "apps/gui", "apps/gui/src"]);
+});
+
+test("createKeyedSeqGuard drops stale per-dir and cross-epoch responses", () => {
+  const guard = createKeyedSeqGuard();
+  const t1 = guard.next("src");
+  const t2 = guard.next("src");
+  assert.equal(guard.isCurrent(t1, "src"), false);
+  assert.equal(guard.isCurrent(t2, "src"), true);
+
+  guard.resetEpoch();
+  assert.equal(guard.isCurrent(t2, "src"), false);
+});
+
+test("createRetryingLoader does not cache rejected fetches and caches successes", async () => {
+  let calls = 0;
+  const loader = createRetryingLoader(async () => {
+    calls++;
+    if (calls === 1) throw new Error("temporary failure");
+    return [{ id: "vscode", label: "VS Code" }];
+  });
+  const fallback = [{ id: "default", label: "默认程序" }];
+
+  assert.deepEqual(await loader.load(fallback), fallback);
+  assert.equal(loader.getCached(), null);
+
+  assert.deepEqual(await loader.load(fallback), [{ id: "vscode", label: "VS Code" }]);
+  assert.deepEqual(loader.getCached(), [{ id: "vscode", label: "VS Code" }]);
+  assert.equal(calls, 2);
+
+  await loader.load(fallback);
+  assert.equal(calls, 2);
 });

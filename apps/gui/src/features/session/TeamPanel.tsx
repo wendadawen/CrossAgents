@@ -9,6 +9,7 @@ import { nextMember, teamConcurrencyTip, teamLine, type Member } from "../../lib
 import { PermissionPicks } from "../../views/widgets/permissionPicks";
 import { MemberRow, TeamFoot } from "../../views/widgets/team";
 import { memberOf } from "../../state/teamAgents";
+import { createEpochTracker } from "./model";
 import { RailSection } from "./RailSection";
 import styles from "./Session.module.css";
 
@@ -63,8 +64,12 @@ export function TeamPanelView({
   const latestIdsRef = useRef<string[]>(team);
   const queueRef = useRef(Promise.resolve());
   const inFlightOpsRef = useRef(0);
+  const epochRef = useRef(createEpochTracker());
 
   useEffect(() => {
+    epochRef.current.bump();
+    inFlightOpsRef.current = 0;
+    setPermBusy(false);
     setPicked(undefined);
     setConfirmedIds(null);
     setLocalAgents({});
@@ -92,11 +97,18 @@ export function TeamPanelView({
   const like = members[members.length - 1] ?? findAgent(lead ?? "");
   if (!like) return null;
 
-  const enqueueTeam = (work: () => Promise<void>) => {
+  const enqueueTeam = (opEpoch: number, work: () => Promise<void>) => {
     inFlightOpsRef.current++;
-    const next = queueRef.current.then(work, work).finally(() => {
-      inFlightOpsRef.current = Math.max(0, inFlightOpsRef.current - 1);
-    });
+    const next = queueRef.current
+      .then(
+        () => (epochRef.current.isCurrent(opEpoch) ? work() : undefined),
+        () => (epochRef.current.isCurrent(opEpoch) ? work() : undefined),
+      )
+      .finally(() => {
+        if (epochRef.current.isCurrent(opEpoch)) {
+          inFlightOpsRef.current = Math.max(0, inFlightOpsRef.current - 1);
+        }
+      });
     queueRef.current = next;
     return next;
   };
@@ -107,6 +119,7 @@ export function TeamPanelView({
   };
 
   const change = (agent: Agent, next: Member) => {
+    const opEpoch = epochRef.current.current();
     setError(undefined);
     setPendingMembers((prev) => ({ ...prev, [agent.id]: next }));
     setBusyIds((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]));
@@ -114,11 +127,16 @@ export function TeamPanelView({
     if (next.plugin === was.plugin && (next.account ?? "") === (was.account ?? "")) {
       void onSetModel(agent.id, next.model, next.effort, next.speed ?? "")
         .then((updated) => {
+          if (!epochRef.current.isCurrent(opEpoch)) return;
           setLocalAgents((prev) => ({ ...prev, [updated.id]: updated }));
           onChanged?.();
         })
-        .catch((err) => setError(formatError(err)))
+        .catch((err) => {
+          if (!epochRef.current.isCurrent(opEpoch)) return;
+          setError(formatError(err));
+        })
         .finally(() => {
+          if (!epochRef.current.isCurrent(opEpoch)) return;
           setPendingMembers((prev) => {
             const copy = { ...prev };
             delete copy[agent.id];
@@ -129,68 +147,84 @@ export function TeamPanelView({
       return;
     }
     const createPromise = onCreateTeammate(next, repo, agent, picked);
-    void enqueueTeam(async () => {
+    void enqueueTeam(opEpoch, async () => {
       try {
         const made = await createPromise;
+        if (!epochRef.current.isCurrent(opEpoch)) return;
         setLocalAgents((prev) => ({ ...prev, [made.id]: made }));
         const nextIds = latestIdsRef.current.map((id) => (id === agent.id ? made.id : id));
         latestIdsRef.current = nextIds;
         const updatedWork = await setTeam(nextIds, { from: agent.id, to: made.id });
+        if (!epochRef.current.isCurrent(opEpoch)) return;
         setConfirmedIds(updatedWork.team);
         onChanged?.();
       } catch (err) {
+        if (!epochRef.current.isCurrent(opEpoch)) return;
         setError(formatError(err));
       } finally {
-        setPendingMembers((prev) => {
-          const copy = { ...prev };
-          delete copy[agent.id];
-          return copy;
-        });
-        setBusyIds((prev) => prev.filter((id) => id !== agent.id));
+        if (epochRef.current.isCurrent(opEpoch)) {
+          setPendingMembers((prev) => {
+            const copy = { ...prev };
+            delete copy[agent.id];
+            return copy;
+          });
+          setBusyIds((prev) => prev.filter((id) => id !== agent.id));
+        }
       }
     });
   };
 
   const add = () => {
+    const opEpoch = epochRef.current.current();
     setError(undefined);
     const currentMembers = [...members.map(memberOf), ...pendingAdds.map((p) => p.member)];
     const memberSpec = nextMember(currentMembers, memberOf(like));
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setPendingAdds((prev) => [...prev, { tempId, member: memberSpec }]);
     const createPromise = onCreateTeammate(memberSpec, repo, like, picked);
-    void enqueueTeam(async () => {
+    void enqueueTeam(opEpoch, async () => {
       try {
         const made = await createPromise;
+        if (!epochRef.current.isCurrent(opEpoch)) return;
         setLocalAgents((prev) => ({ ...prev, [made.id]: made }));
         const nextIds = latestIdsRef.current.includes(made.id) ? latestIdsRef.current : [...latestIdsRef.current, made.id];
         latestIdsRef.current = nextIds;
         const updatedWork = await setTeam(nextIds);
+        if (!epochRef.current.isCurrent(opEpoch)) return;
         setConfirmedIds(updatedWork.team);
         onChanged?.();
       } catch (err) {
+        if (!epochRef.current.isCurrent(opEpoch)) return;
         setError(formatError(err));
       } finally {
-        setPendingAdds((prev) => prev.filter((p) => p.tempId !== tempId));
+        if (epochRef.current.isCurrent(opEpoch)) {
+          setPendingAdds((prev) => prev.filter((p) => p.tempId !== tempId));
+        }
       }
     });
   };
 
   const remove = (agent: Agent) => {
+    const opEpoch = epochRef.current.current();
     setError(undefined);
     setPendingRemoves((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]));
-    void enqueueTeam(async () => {
+    void enqueueTeam(opEpoch, async () => {
       const prevIds = latestIdsRef.current;
       const nextIds = prevIds.filter((id) => id !== agent.id);
       latestIdsRef.current = nextIds;
       try {
         const updatedWork = await setTeam(nextIds);
+        if (!epochRef.current.isCurrent(opEpoch)) return;
         setConfirmedIds(updatedWork.team);
         onChanged?.();
       } catch (err) {
+        if (!epochRef.current.isCurrent(opEpoch)) return;
         latestIdsRef.current = prevIds;
         setError(formatError(err));
       } finally {
-        setPendingRemoves((prev) => prev.filter((id) => id !== agent.id));
+        if (epochRef.current.isCurrent(opEpoch)) {
+          setPendingRemoves((prev) => prev.filter((id) => id !== agent.id));
+        }
       }
     });
   };
@@ -201,13 +235,23 @@ export function TeamPanelView({
   const permWord = (p: PermissionChoice) => PERMISSION_OPTIONS.find((o) => o.value === p)?.short ?? "";
   const shown: PermissionChoice | "mixed" = pending ? picked : mixed ? "mixed" : (perms[0] ?? null);
   const setPermission = (p: PermissionChoice) => {
+    const opEpoch = epochRef.current.current();
     setPicked(p);
     setPermBusy(true);
     setError(undefined);
     void Promise.all(members.map((a) => onApplyPermission(a, p)))
-      .then(() => onChanged?.())
-      .catch((err) => setError(formatError(err)))
-      .finally(() => setPermBusy(false));
+      .then(() => {
+        if (!epochRef.current.isCurrent(opEpoch)) return;
+        onChanged?.();
+      })
+      .catch((err) => {
+        if (!epochRef.current.isCurrent(opEpoch)) return;
+        setError(formatError(err));
+      })
+      .finally(() => {
+        if (!epochRef.current.isCurrent(opEpoch)) return;
+        setPermBusy(false);
+      });
   };
   const permTitle = `${mixed ? `不一致：${members.map((a, i) => `${displayName(a)} ${permWord(perms[i])}`).join("，")}。` : ""}空闲的队员下次启动生效，忙的做完这次再生效；之后加的队员也用它`;
 

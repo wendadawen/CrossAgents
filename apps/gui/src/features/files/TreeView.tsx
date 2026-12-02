@@ -142,7 +142,7 @@ function SearchResults({
           >
             <span className="chev" />
             <File size={14} className="ico" />
-            <span className="fp-hit-dir">{dir ? `${dir}\\` : ""}</span>
+            <span className="fp-hit-dir">{dir ? `${dir}/` : ""}</span>
             <span className={`name ${change ? `changed ${change}` : ""}`}>{baseOf(path)}</span>
             {change && (
               <span className={`fv-badge ${change}`} title={change}>

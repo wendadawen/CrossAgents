@@ -10,7 +10,7 @@ import {
   stepHistory,
   type NavAction,
   type NavHistory,
-} from "./model";
+} from "./model.ts";
 
 /** Neutral thin scrollbar injected once after the webview finishes its first load. */
 const PAGE_SCROLLBAR = `
@@ -45,6 +45,31 @@ export type NativeWebviewHandle = {
 };
 
 const toMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const ATTR_FILTER = ["class", "style", "open", "hidden"];
+
+/**
+ * Attaches scoped mutation observers to the browser host container and top-level overlay roots
+ * (never whole-body `subtree: true` on `document.body`, which triggers layout reflows on every
+ * streaming chat token).
+ */
+export function observeWebviewOcclusion(
+  host: { parentElement?: Node | null } & Node,
+  observer: Pick<MutationObserver, "observe">,
+  doc: { body?: Node | null; getElementById?(id: string): Node | null } = document,
+) {
+  observer.observe(host, { attributes: true, attributeFilter: ATTR_FILTER });
+  if (host.parentElement) {
+    observer.observe(host.parentElement, { childList: true, attributes: true, attributeFilter: ATTR_FILTER });
+  }
+  if (doc.body) {
+    observer.observe(doc.body, { childList: true, subtree: false });
+  }
+  const appRoot = doc.getElementById?.("root");
+  if (appRoot) {
+    observer.observe(appRoot, { childList: true, subtree: false });
+  }
+}
 
 export function createNativeWebview(
   native: NativeBrowser,
@@ -151,12 +176,7 @@ export function createNativeWebview(
       const resize = new ResizeObserver(schedule);
       resize.observe(host);
       const mutations = new MutationObserver(schedule);
-      mutations.observe(document.body, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        attributeFilter: ["class", "style", "open", "hidden"],
-      });
+      observeWebviewOcclusion(host, mutations);
       window.addEventListener("resize", schedule);
       window.addEventListener("scroll", schedule, true);
       schedule();

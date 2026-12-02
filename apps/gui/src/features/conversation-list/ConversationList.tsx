@@ -2,14 +2,14 @@
 // folded at the bottom; with a search, what the hub found inside conversations. It takes the
 // view-model and callbacks and fetches nothing. Rows are dragged to reorder them or to move them
 // into another project (useRowGestures).
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SquarePen } from "lucide-react";
 import { storedSet } from "../../lib/pins";
 import { markParts } from "../../lib/sidebarTree";
 import { ConversationRow } from "./ConversationRow";
 import { GroupHeader } from "./GroupHeader";
 import { DEFAULT_VISIBLE_ROWS, selectGroupRows, type ConversationGroup, type ConversationListView, type ConversationRow as RowModel } from "./model";
-import { useRowGestures, type DropTarget } from "./useRowGestures";
+import { createClickSuppressor, useRowGestures, type DropTarget } from "./useRowGestures";
 import styles from "./ConversationList.module.css";
 import "../../shell/Sidebar.module.css";
 
@@ -57,10 +57,20 @@ export function ConversationList(p: ConversationListProps) {
   const closed = folded.use();
   const expanded = expandedGroups.use();
   const [headDrag, setHeadDrag] = useState<{ key: string; to: number } | null>(null);
+  const headClickGuardRef = useRef<ReturnType<typeof createClickSuppressor> | null>(null);
+  if (!headClickGuardRef.current) headClickGuardRef.current = createClickSuppressor();
+  const headDragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    return () => {
+      headDragCleanupRef.current?.();
+      headClickGuardRef.current?.clear();
+    };
+  }, []);
   const draggableGroups = view.groups.filter((g) => g.kind !== "pinned");
   // Drag a group head (project or 其他): the group under the pointer is where it lands.
   const startHeadDrag = (e: React.PointerEvent, g: ConversationGroup) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("[data-no-drag]")) return;
+    headDragCleanupRef.current?.();
     const x0 = e.clientX, y0 = e.clientY;
     let on = false;
     let to = -1;
@@ -73,19 +83,27 @@ export function ConversationList(p: ConversationListProps) {
       to = at;
       setHeadDrag({ key: g.key, to: at });
     };
-    const up = () => {
+    const cleanup = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
       document.body.style.userSelect = "";
+      headDragCleanupRef.current = null;
+    };
+    const up = () => {
+      cleanup();
       setHeadDrag(null);
       if (on) {
-        // A click that ends a drag must not toggle the fold.
-        window.addEventListener("click", (c) => c.stopPropagation(), { capture: true, once: true });
+        // A click that ends a drag must not toggle the fold, and must self-clear on next tick
+        // if no synthetic click fires so later clicks elsewhere are never swallowed.
+        headClickGuardRef.current?.arm();
         if (to >= 0) p.onReorderGroup(g.key, to);
       }
     };
+    headDragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
   const find = (key: string) => view.groups.flatMap((g) => g.rows).find((r) => r.key === key);
 
@@ -172,7 +190,18 @@ export function ConversationList(p: ConversationListProps) {
                 <GroupHeader
                   name={g.name}
                   icon={g.kind === "pinned" ? "pin" : g.kind === "project" ? "folder" : "none"}
-                  fold={collapsible ? { open: !closed.has(g.key), onToggle: () => folded.toggle(g.key), onPointerDown: (e) => startHeadDrag(e, g) } : undefined}
+                  fold={
+                    collapsible
+                      ? {
+                          open: !closed.has(g.key),
+                          onToggle: () => {
+                            if (headClickGuardRef.current?.consume()) return;
+                            folded.toggle(g.key);
+                          },
+                          onPointerDown: (e) => startHeadDrag(e, g),
+                        }
+                      : undefined
+                  }
                   action={
                     g.kind === "project" && p.onNewInGroup
                       ? { label: `在 ${g.name} 中新建会话`, onClick: () => p.onNewInGroup!(g) }

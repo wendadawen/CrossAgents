@@ -50,8 +50,10 @@ jobs:
 
       - name: Verify ts-rs bindings are up to date
         run: |
-          cargo test -p crossagents-api-types --lib --locked
+          rm -rf packages/protocol/bindings/*
+          cargo test -p crossagents-api-types --locked -- --nocapture
           git diff --exit-code packages/protocol/bindings/
+          test -z "$(git status --porcelain packages/protocol/bindings/)"
 
       - name: Full workspace crate tests
         run: |

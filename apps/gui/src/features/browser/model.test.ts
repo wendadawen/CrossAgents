@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { observeWebviewOcclusion } from "./nativeWebview.ts";
 import {
   addressBarValue,
   browserUrl,
@@ -129,4 +131,29 @@ test("tabInfoOf and formatFailLoadError summarize tab control and errors", () =>
   );
   assert.equal(formatFailLoadError("ERR_CONNECTION_REFUSED", -102), "打不开这个页面：ERR_CONNECTION_REFUSED（-102）");
   assert.equal(formatFailLoadError(undefined, undefined), "打不开这个页面：加载失败");
+});
+
+test("observeWebviewOcclusion never attaches subtree:true to document.body and BrowserToolbar syncs draft only on url change", () => {
+  const observed: Array<{ target: unknown; opts: MutationObserverInit }> = [];
+  const hostParent = { id: "host-parent" } as unknown as Node;
+  const host = { id: "host", parentElement: hostParent } as unknown as Node & { parentElement: Node };
+  const body = { id: "body" } as unknown as Node;
+  const root = { id: "root" } as unknown as Node;
+
+  observeWebviewOcclusion(
+    host,
+    { observe: (target, opts) => observed.push({ target, opts: opts ?? {} }) },
+    { body, getElementById: (id) => (id === "root" ? root : null) },
+  );
+
+  const bodyCall = observed.find((o) => o.target === body);
+  assert.ok(bodyCall, "document.body top-level portal root should be observed");
+  assert.equal(bodyCall.opts.subtree, false, "document.body must NOT use subtree: true");
+  assert.equal(observed.some((o) => o.target === host), true);
+  assert.equal(observed.some((o) => o.target === hostParent), true);
+  assert.equal(observed.some((o) => o.target === root && o.opts.subtree === false), true);
+
+  const toolbarSrc = readFileSync(new URL("./BrowserToolbar.tsx", import.meta.url), "utf8");
+  assert.equal(toolbarSrc.includes("}, [url]);"), true);
+  assert.equal(toolbarSrc.includes("}, [url, typing]);"), false);
 });

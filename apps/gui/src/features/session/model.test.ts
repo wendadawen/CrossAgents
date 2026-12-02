@@ -11,6 +11,7 @@ import {
   actionCardModel,
   byTime,
   clampRailWidth,
+  createEpochTracker,
   moderationTurn,
   needsToolDetail,
   selectWorkingTask,
@@ -321,4 +322,25 @@ test("session/rail UX guards: stop in MoreMenu, subtracted rail, merged team per
   assert.equal(ctx.includes("menu pop ctx-menu"), false);
   assert.equal(ctx.includes("menu ctx-menu"), true);
   assert.equal(ctx.includes("<Ring pct={0} neutral />"), true);
+});
+
+test("createEpochTracker invalidates stale async ops across resetKey bumps", () => {
+  const tracker = createEpochTracker();
+  const op1 = tracker.current();
+  assert.equal(tracker.isCurrent(op1), true);
+  tracker.bump();
+  assert.equal(tracker.isCurrent(op1), false);
+  const op2 = tracker.current();
+  assert.equal(tracker.isCurrent(op2), true);
+});
+
+test("RoundDivider and SegmentDivider key start/end anchors uniquely while keeping data-segment on start", () => {
+  const here = fileURLToPath(new URL(".", import.meta.url));
+  const notes = readFileSync(join(here, "ConversationNotes.tsx"), "utf8");
+  const stream = readFileSync(join(here, "ConversationStream.tsx"), "utf8");
+
+  assert.equal(notes.includes("id: `round-${edge}-${round.id}`"), true);
+  assert.equal(notes.includes('edge === "start" ? { "data-segment": segment.id }'), true);
+  assert.equal(stream.includes('edge: "start"'), true);
+  assert.equal(stream.includes('edge: "end"'), true);
 });

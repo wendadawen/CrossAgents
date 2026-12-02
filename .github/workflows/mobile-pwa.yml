@@ -32,7 +32,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: apps/gui/src/remote/wasm-pkg
-          key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('apps/android/wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/proto.rs') }}
+          key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('apps/android/wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/**', 'Cargo.lock') }}
 
       - name: Install Rust toolchain (wasm32)
         if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'

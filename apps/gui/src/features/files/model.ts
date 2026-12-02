@@ -33,7 +33,7 @@ export function formatBytes(n: number): string {
 }
 
 export function parentDirs(path: string): string[] {
-  const parts = path.split("/");
+  const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
