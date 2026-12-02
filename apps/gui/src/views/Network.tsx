@@ -304,10 +304,9 @@ export function NetworkPage() {
         <div className="settings-head">
           <h2 className="title-with-tip">
             防国内 IP 保护
-            <InfoTip text="检测到账号真实出口为中国大陆 IP 时自动拦截启动，降低封号风险。" />
+            <InfoTip text="检测到出口为中国大陆 IP 且未走代理时自动拦截启动，降低封号风险。" />
           </h2>
         </div>
-        <p className="settings-lead">开启后，若出口为中国大陆 IP 且未走代理，会阻止向该服务直连发请求。</p>
 
         <div className="setting-card">
           {CN_GUARD_CANDIDATE_PROVIDERS.map((provider) => {

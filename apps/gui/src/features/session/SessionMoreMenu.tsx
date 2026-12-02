@@ -204,7 +204,7 @@ export function SessionMoreMenu({
                   </>
                 }
                 sub="停下当前输出，保留上下文与排队"
-                tip="停下正在跑的这一轮；进程、上下文和排队的消息都留着"
+                tip="停止当前执行，保留上下文与排队消息"
                 disabled={busy}
                 onClick={pick(interrupt)}
               />

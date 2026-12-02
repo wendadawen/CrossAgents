@@ -132,11 +132,11 @@ export function TurnLive({ agentId, since, lastOutputAt, items, task, run: activ
       )}
       {run &&
         (runHref ? (
-          <a className="live-run" href={runHref} title="这一轮的进度">
+          <a className="live-run" href={runHref} title="执行进度">
             {run}
           </a>
         ) : (
-          <span className="live-run" title="这一轮的进度">
+          <span className="live-run" title="执行进度">
             {run}
           </span>
         ))}
@@ -185,11 +185,11 @@ export function LiveExtras({ agentId, task, run: activeRun, siblings }: Pick<Liv
       )}
       {run &&
         (runHref ? (
-          <a className="live-run" href={runHref} title="这一轮的进度">
+          <a className="live-run" href={runHref} title="执行进度">
             {run}
           </a>
         ) : (
-          <span className="live-run" title="这一轮的进度">
+          <span className="live-run" title="执行进度">
             {run}
           </span>
         ))}

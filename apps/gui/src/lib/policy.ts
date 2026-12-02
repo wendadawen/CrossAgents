@@ -6,9 +6,9 @@ import type { RunPolicy } from "@bindings/RunPolicy";
 export type Preset = "manual" | "semi" | "full";
 
 export const PRESETS: { key: Preset; label: string; hint: string }[] = [
-  { key: "manual", label: "我审批", hint: "计划等你批准；有问题等你回答；结果由你落地" },
-  { key: "semi", label: "半托管", hint: "计划直接开工；问题 30 分钟没回就按默认；结果由你落地" },
-  { key: "full", label: "全托管", hint: "直接开工，问题超时按默认，Planner 自己落地到主分支" },
+  { key: "manual", label: "我审批", hint: "计划与合并均需你确认" },
+  { key: "semi", label: "半托管", hint: "计划自动执行，结果由你合并" },
+  { key: "full", label: "全托管", hint: "计划、执行与合并全自动" },
 ];
 
 export const DEFAULT_POLICY: RunPolicy = {

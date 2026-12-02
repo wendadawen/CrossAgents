@@ -94,9 +94,15 @@ export function HostGuideView({
             <div className="setting-line guide-line">
               <div>
                 <div className="guide-step-title">
-                  开启内置打洞 <span className={`chip small ${tone}`} data-role="entrance">{words.word}</span>
+                  开启内置打洞{" "}
+                  <span className={`chip small ${tone}`} data-role="entrance" title={words.detail || undefined}>
+                    {words.word}
+                  </span>
+                  {words.detail && status?.state !== "failed" && <InfoTip text={words.detail} />}
                 </div>
-                {words.detail && <div className="setting-hint">{words.detail}</div>}
+                {status?.state === "failed" && words.detail && (
+                  <div className="setting-hint danger">{words.detail}</div>
+                )}
               </div>
               <div className="row guide-actions">
                 {!on ? (
@@ -153,10 +159,8 @@ export function HostGuideView({
                   生成配对码
                   <InfoTip text="一码一台，30 分钟内有效；主机重启后作废。" />
                 </div>
-                {(!running || status?.state === "starting") && (
-                  <div className="setting-hint">
-                    {!running ? "请先开启上一步。" : "中继连接中，当前仅限局域网。"}
-                  </div>
+                {status?.state === "starting" && (
+                  <div className="setting-hint">中继连接中，仅限局域网。</div>
                 )}
               </div>
               <div className="row guide-actions">
@@ -187,6 +191,7 @@ export function HostGuideView({
                   type="button"
                   data-action="link-invite"
                   disabled={busy || !running}
+                  title={!running ? "请先开启内置打洞" : undefined}
                   onClick={onCreateInvite}
                 >
                   {invite ? "再生成一个" : "生成配对码"}

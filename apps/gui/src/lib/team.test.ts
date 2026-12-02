@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultTeam, nextMember, parseTeam, teamLine, teamOffered } from "./team.ts";
+import { defaultTeam, nextMember, parseTeam, teamConcurrencyTip, teamLine, teamOffered } from "./team.ts";
 
 test("the default team is two on the Leader's login, on the vendor's Sonnet", () => {
   const team = defaultTeam({ plugin: "claude", model: "claude-opus-5-5", account: "a1" }, ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
@@ -46,6 +46,8 @@ test("a team is offered when every model and optional validator pass", () => {
 });
 
 test("the line under the team", () => {
-  assert.equal(teamLine(2), "2 人 · 最多同时做 2 个任务");
-  assert.equal(teamLine(0), "还没有队员 · 任务由 Leader 的副本一个一个做");
+  assert.equal(teamLine(2), "2 人");
+  assert.equal(teamLine(0), "未添加成员");
+  assert.equal(teamConcurrencyTip(2), "每位成员同时执行 1 个任务");
+  assert.equal(teamConcurrencyTip(0), "未添加成员时，任务由 Leader 副本依次执行");
 });

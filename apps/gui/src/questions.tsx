@@ -144,7 +144,7 @@ function AskCard({ item, agent, own = false }: { item: HumanItem; agent?: Agent;
       {item.action === "approval" ? <ApprovalText text={item.text} /> : <div className="ask-text">{item.text}</div>}
       {item.detail && (
         <details className="ask-detail">
-          <summary className="small muted">交给这一轮的说明</summary>
+          <summary className="small muted">任务说明</summary>
           <div className="pre small">{item.detail}</div>
         </details>
       )}

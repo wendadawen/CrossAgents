@@ -19,7 +19,7 @@ export function TurnItem({ item }: { item: TranscriptItem }) {
           <OneLine tone="warn" icon={<Icon name="info" size={13} />} title="上下文已被污染" summary={firstLine(item.message)}>
             <div className="moderation-why-text">
               <p>
-                网关的内容审查拦下了这一轮：它扫的是整段上下文，不只是你最后那句话。触发的内容还在历史里，原样重试只会再烧一次
+                网关的内容审查拦截了当前请求：审查范围为整段上下文，而非最后一条消息。触发内容仍在历史中，原样重试仍会消耗
                 token。
               </p>
               <p>可以新开一个会话，或先把历史压缩成摘要再继续；仍然要发也可以，只是很可能再被拒一次。</p>

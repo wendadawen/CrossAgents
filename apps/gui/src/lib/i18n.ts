@@ -7,7 +7,7 @@ const zhCN = {
   "plan.keepConversation": "接着聊",
   "plan.keepConversationTip": "接着队员现在的对话做，用它现在的模型和推理强度",
 
-  "continuation.forbidden": "需要写入权限才能改这一轮的设置。",
+  "continuation.forbidden": "需要写入权限才能修改当前任务设置。",
 
   "home.greeting": "今天要做什么？",
   "home.placeholder": "描述想做的事，@ 引用文件，/ 调出指令，支持粘贴截图…",

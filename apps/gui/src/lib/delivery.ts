@@ -21,7 +21,7 @@ const REASON_TEXT: Record<QueuedReason, string> = {
   turn_running: "本轮结束后发送",
   owner_queue_ahead: "前面还有你的消息在排队",
   runtime_no_steer: "这个驱动不能插话，已排到下一轮",
-  no_active_turn: "这一轮刚结束，已排到下一轮",
+  no_active_turn: "当前回复刚结束，已排入下一条",
   steer_write_failed: "没插进去，也没有排队；要发送请重发一次",
   outcome_unknown: "不确定插没插进去，先别重发：可能已经送到，再发会让模型读两次",
   archived: "这个对话已归档，恢复后才能发送",

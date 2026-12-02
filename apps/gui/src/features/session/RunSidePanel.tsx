@@ -48,7 +48,7 @@ function Progress({
   return (
     <div className="ca-work-prog">
       <div className="ca-work-prog-top">
-        <div className="ca-work-prog-pick">{picker ?? <span className="ca-work-prog-title">这一轮</span>}</div>
+        <div className="ca-work-prog-pick">{picker ?? <span className="ca-work-prog-title">当前任务</span>}</div>
         {terminal && <StateWordV3 word={word} />}
       </div>
       <RailSection
@@ -157,7 +157,7 @@ function LeaderStopped({ run, onContinue }: { run: Run; onContinue: () => Promis
       <div className="q">
         <b>Leader 停下了</b>
         <span title={error ?? run.continuation?.next_step ?? undefined}>
-          {error ?? "这一轮还没做完，Leader 没有再动"}
+          {error ?? "当前执行尚未完成，Leader 已暂停推进"}
         </span>
       </div>
       <button type="button" className="v3-btn primary" disabled={busy} onClick={() => void carryOn()}>
@@ -263,7 +263,7 @@ export function RunSideView({
           {lines.length > 0 ? (
             <TaskLines lines={lines} selected={selected} />
           ) : (
-            <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
+            <p className="ca-work-empty">{run.status === "planning" ? "Leader 正在拆解计划，暂未生成任务" : "暂无任务"}</p>
           )}
         </RailSection>
       )}

@@ -1,5 +1,5 @@
 // A work group: the conversation with its Leader, plus one column for
-// 「这一轮做到哪了」. The header is the Leader's own (SessionView's Header: the Leader's name and
+// 「执行进度」. The header is the Leader's own (SessionView's Header: the Leader's name and
 // model, its context ring, 置顶, ⋯), with the group's name as its title (click to rename), the
 // round's state word only while it is 在做 / 等你 / 失败, and in ⋯ 看改动, 终端恢复, 终止团队任务
 // beside the Leader's 中断 / 停止 (the Leader's name under the title opens its session page).
@@ -98,7 +98,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
   };
 
   const menu: HeaderMenuItem[] = [
-    ...(currentRun && !currentRun.in_place ? [{ key: "graph", label: "看改动", sub: "在右侧看这一轮的分支和提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
+    ...(currentRun && !currentRun.in_place ? [{ key: "graph", label: "看改动", sub: "在右侧查看当前分支与提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
   ];
 
   const title = renaming ? (
@@ -174,7 +174,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
       top={top}
       bottom={bottom}
       side={side}
-      sideLabel="这一轮"
+      sideLabel="执行进度"
       rounds={marks}
     />
   );

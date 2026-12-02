@@ -16,7 +16,7 @@ export function scopeLabel(scope: FileScope): string {
     case "agent":
       return "会话工作目录";
     case "run":
-      return "这一轮的集成分支";
+      return "当前集成分支";
     case "task":
       return "任务工作树";
   }

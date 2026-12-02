@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { Icon, VendorMark } from "./ui";
 import { effortLevels, speedKept, speedsOf } from "./lib/models";
-import { type Member, nextMember, teamLine } from "./lib/team";
+import { type Member, nextMember, teamConcurrencyTip, teamLine } from "./lib/team";
 import { sameChoice, useModelChoices } from "./modelChoices";
 import { ChipMenu } from "./menu";
 import { ReasoningPicks } from "./reasoningPicks";
@@ -82,7 +82,9 @@ export function TeamFoot({ size, adding, onAdd }: { size: number; adding?: boole
       <button type="button" className="ghost small" disabled={adding} onClick={onAdd}>
         + 添加队员
       </button>
-      <span className={styles.line}>{teamLine(size)}</span>
+      <span className={styles.line} title={teamConcurrencyTip(size)}>
+        {teamLine(size)}
+      </span>
     </div>
   );
 }

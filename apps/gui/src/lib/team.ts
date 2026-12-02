@@ -49,8 +49,14 @@ export function teamOffered(
   return team.every((m) => offered.some((p) => p.name === m.plugin && p.models.includes(m.model)));
 }
 
-/** "2 人 · 最多同时做 2 个任务": each teammate does one task at a time, so the team is the limit. */
+/** Concise member count; concurrency detail belongs in a hover tooltip (`teamConcurrencyTip`). */
 export function teamLine(members: number): string {
-  if (members === 0) return "还没有队员 · 任务由 Leader 的副本一个一个做";
-  return `${members} 人 · 最多同时做 ${members} 个任务`;
+  if (members === 0) return "未添加成员";
+  return `${members} 人`;
+}
+
+/** Hover tooltip explaining team concurrency. */
+export function teamConcurrencyTip(members: number): string {
+  if (members === 0) return "未添加成员时，任务由 Leader 副本依次执行";
+  return "每位成员同时执行 1 个任务";
 }

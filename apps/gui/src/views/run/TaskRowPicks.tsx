@@ -27,7 +27,7 @@ export type TeammateOption = {
 };
 
 const unguardedMark = (
-  <span className="chip small warn" title="在这一轮里不经确认：危险操作直接执行，不会先问你">
+  <span className="chip small warn" title="本次执行不经确认：危险操作将直接执行">
     不经确认
   </span>
 );

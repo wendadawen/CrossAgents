@@ -48,7 +48,7 @@ function RunDiff({ run }: { run: Run }) {
         {changes.data.truncated && <span className="chip warn" style={{ marginLeft: 6 }}>diff 太长，已截断</span>}
       </div>
       {files.length === 0 ? (
-        <p className="muted small">这一轮的分支上还没有合并进任何改动。</p>
+        <p className="muted small">当前分支暂无已合并改动。</p>
       ) : (
         <>
           <FileList files={files} onPick={setFocus} />

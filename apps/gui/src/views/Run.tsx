@@ -82,7 +82,7 @@ export function Ending({
         </button>
         {land}
         {closing && (
-          <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => api.finishRun(run.id))} title="不等 Leader，直接结束这一轮">
+          <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => api.finishRun(run.id))} title="立即结束任务">
             结束
           </button>
         )}

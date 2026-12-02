@@ -665,13 +665,6 @@
   text-align: center;
 }
 
-.policyHint {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  line-height: var(--leading-normal);
-}
-
 .timelineNotice {
   display: flex;
   align-items: flex-start;
