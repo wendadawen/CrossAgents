@@ -449,7 +449,7 @@ mod tests {
         std::fs::write(dir.join("s1.jsonl"), text).unwrap();
         std::fs::write(dir.join("empty.jsonl"), "{\"type\":\"user\"}\n").unwrap();
 
-        let files = transcript_files(home.path());
+        let files = project_transcript_files(home.path());
         assert_eq!(files.len(), 2);
         let usage = scan_transcript(&dir.join("s1.jsonl")).unwrap();
         assert_eq!(usage.session_id, "s1");

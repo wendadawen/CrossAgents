@@ -428,7 +428,7 @@ impl TaskLedger {
 mod tests {
     use chrono::{Duration, TimeZone};
     use crossagents_core::{
-        Agent, AgentStatus, EVENT_SCHEMA_VERSION, MessageId, TaskStatus, ToolStatus,
+        Agent, AgentStatus, EVENT_SCHEMA_VERSION, MessageId, Store, TaskStatus, ToolStatus,
     };
     use crossagents_store_sqlite::SqliteStore;
 

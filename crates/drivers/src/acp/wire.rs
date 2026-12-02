@@ -47,15 +47,6 @@ pub struct InitializeRequest {
     pub client_info: Implementation,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct McpCapabilities {
-    #[serde(default)]
-    pub http: bool,
-    #[serde(default)]
-    pub sse: bool,
-}
-
 /// The prompt content kinds an agent says it takes (`agentCapabilities.promptCapabilities`
 /// at `initialize`). All default to false, as in the protocol: an agent that says nothing
 /// takes text only.
@@ -64,19 +55,11 @@ pub struct McpCapabilities {
 pub struct PromptCapabilities {
     #[serde(default)]
     pub image: bool,
-    #[serde(default)]
-    pub audio: bool,
-    #[serde(default)]
-    pub embedded_context: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCapabilities {
-    #[serde(default)]
-    pub load_session: bool,
-    #[serde(default)]
-    pub mcp_capabilities: McpCapabilities,
     #[serde(default)]
     pub prompt_capabilities: PromptCapabilities,
     #[serde(default)]
@@ -133,8 +116,6 @@ pub struct ResumeSessionRequest {
 #[serde(rename_all = "camelCase")]
 pub struct SessionMode {
     pub id: String,
-    #[serde(default)]
-    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,7 +195,6 @@ pub struct CancelNotification {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionNotification {
-    pub session_id: String,
     /// Parsed by `sessionUpdate` in the session handler; unknown kinds are skipped.
     pub update: Value,
 }
@@ -223,15 +203,12 @@ pub struct SessionNotification {
 #[serde(rename_all = "camelCase")]
 pub struct PermissionOption {
     pub option_id: String,
-    #[serde(default)]
-    pub name: String,
     pub kind: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestPermissionRequest {
-    pub session_id: String,
     #[serde(default)]
     pub tool_call: Value,
     pub options: Vec<PermissionOption>,

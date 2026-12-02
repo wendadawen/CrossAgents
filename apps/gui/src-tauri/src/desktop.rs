@@ -192,7 +192,6 @@ fn tray_update_item(state: crate::updates::UpdateState) -> Option<(&'static str,
         UpdateState::Checking { .. } => Some(("update-status", "正在检查更新…".into(), false)),
         UpdateState::Idle { current }
         | UpdateState::Latest { current, .. }
-        | UpdateState::Available { current, .. }
         | UpdateState::Error { current, .. } => {
             Some(("update-check", format!("检查更新（当前 {current}）"), true))
         }
@@ -242,7 +241,6 @@ pub fn refresh_tray(app: &AppHandle) {
             | UpdateState::Idle { .. }
             | UpdateState::Checking { .. }
             | UpdateState::Latest { .. }
-            | UpdateState::Available { .. }
             | UpdateState::Error { .. } => "CrossAgents".to_owned(),
         };
         let _ = tray.set_tooltip(Some(&tooltip));

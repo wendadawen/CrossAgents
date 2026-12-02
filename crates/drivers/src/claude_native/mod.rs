@@ -62,7 +62,7 @@ impl ClaudeNativeDriver {
     }
 
     /// The same protocol, launched with the flags `flavor` and `hooks` define.
-    pub fn with_dialect(
+    pub(crate) fn with_dialect(
         name: impl Into<String>,
         cli: Cli,
         models: Vec<String>,

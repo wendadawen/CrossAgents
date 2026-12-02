@@ -45,10 +45,7 @@ fn bypass_prefers_allow_always_and_deny_rejects() {
 fn finds_the_unrestricted_mode() {
     let modes = |ids: &[&str]| -> Vec<SessionMode> {
         ids.iter()
-            .map(|id| SessionMode {
-                id: (*id).into(),
-                name: String::new(),
-            })
+            .map(|id| SessionMode { id: (*id).into() })
             .collect()
     };
     let codex = modes(&["read-only", "workspace-write", "agent", "agent-full-access"]);

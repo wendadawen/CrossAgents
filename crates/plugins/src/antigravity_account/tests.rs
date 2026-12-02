@@ -1,5 +1,6 @@
 use super::*;
 use chrono::Utc;
+use crossagents_drivers::locate::Cli;
 
 #[tokio::test]
 async fn model_listing_does_not_run_quota_reports() {

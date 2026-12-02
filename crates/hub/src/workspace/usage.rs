@@ -823,13 +823,25 @@ mod tests {
             .await
             .unwrap();
         let run_id = RunId::new();
+        let task_id = TaskId::new();
         inner
             .append_event(EventKind::TaskStatusChanged {
                 run_id,
-                id: TaskId::new(),
+                id: task_id,
                 key: "t1".into(),
                 from: crossagents_core::TaskStatus::Pending,
                 to: crossagents_core::TaskStatus::Running,
+                assignee: Some(a.id),
+            })
+            .await
+            .unwrap();
+        inner
+            .append_event(EventKind::TaskStatusChanged {
+                run_id,
+                id: task_id,
+                key: "t1".into(),
+                from: crossagents_core::TaskStatus::Running,
+                to: crossagents_core::TaskStatus::Merged,
                 assignee: Some(a.id),
             })
             .await

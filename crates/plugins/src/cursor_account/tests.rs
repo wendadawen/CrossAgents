@@ -24,7 +24,7 @@ fn login_state_email_and_note_come_from_the_status_answer() {
         "hasRefreshToken": true,
         "userInfo": { "email": "zhang@gmail.com", "userId": "user-1", "teamName": "Team" }
     });
-    let mut status = blank_status();
+    let mut status = blank_account_status();
     read_status_json(&mut status, &signed_in);
     assert!(status.logged_in);
     assert_eq!(status.auth_mode.as_deref(), Some("cursor"));
@@ -34,7 +34,7 @@ fn login_state_email_and_note_come_from_the_status_answer() {
     assert!(status.rate_limits.is_empty());
 
     // No profile: logged in, and the CLI's own words are kept.
-    let mut unknown = blank_status();
+    let mut unknown = blank_account_status();
     read_status_json(
         &mut unknown,
         &json!({ "isAuthenticated": true, "message": "Logged in (unable to fetch user details)" }),
@@ -46,7 +46,7 @@ fn login_state_email_and_note_come_from_the_status_answer() {
         Some("Logged in (unable to fetch user details)")
     );
 
-    let mut out = blank_status();
+    let mut out = blank_account_status();
     read_status_json(
         &mut out,
         &json!({ "status": "unauthenticated", "isAuthenticated": false, "message": "Not logged in" }),
@@ -56,7 +56,7 @@ fn login_state_email_and_note_come_from_the_status_answer() {
     assert_eq!(out.note.as_deref(), Some("not logged in"));
 
     // A half login (no refresh token) is not signed in.
-    let mut partial = blank_status();
+    let mut partial = blank_account_status();
     read_status_json(
         &mut partial,
         &json!({ "status": "partially-authenticated", "isAuthenticated": false }),
@@ -112,7 +112,7 @@ fn the_period_usage_accepts_strings_and_numbers() {
             "totalSpend": 1234
         }
     });
-    let mut status = blank_status();
+    let mut status = blank_account_status();
     apply_period_usage(&mut status, &value);
 
     assert_eq!(status.rate_limits.len(), 1);
@@ -139,7 +139,7 @@ fn the_period_usage_accepts_strings_and_numbers() {
 /// One full pool (API) is not the account at its limit; only the total pool is.
 #[test]
 fn one_full_pool_does_not_limit_the_account() {
-    let mut status = blank_status();
+    let mut status = blank_account_status();
     apply_period_usage(
         &mut status,
         &json!({
@@ -161,7 +161,7 @@ fn one_full_pool_does_not_limit_the_account() {
         .collect();
     assert_eq!(reached, ["api"]);
 
-    let mut full = blank_status();
+    let mut full = blank_account_status();
     apply_period_usage(
         &mut full,
         &json!({ "planUsage": { "totalPercentUsed": 100, "apiPercentUsed": 20 } }),
@@ -182,7 +182,7 @@ fn missing_and_renamed_fields_leave_that_part_empty() {
         json!({ "planUsage": { "totalPercentUsed": "soon", "autoPercentUsed": "  " } }),
         json!({ "planUsage": { "totalPercentUsed": -1 } }),
     ] {
-        let mut status = blank_status();
+        let mut status = blank_account_status();
         apply_period_usage(&mut status, &value);
         assert!(status.rate_limits.is_empty(), "{value}");
         assert!(status.limits.is_empty(), "{value}");
@@ -190,7 +190,7 @@ fn missing_and_renamed_fields_leave_that_part_empty() {
     }
 
     // One field present is enough for its own part only.
-    let mut status = blank_status();
+    let mut status = blank_account_status();
     apply_period_usage(
         &mut status,
         &json!({ "planUsage": { "apiPercentUsed": "12" } }),
@@ -210,7 +210,7 @@ fn a_bad_cycle_only_costs_the_window_length() {
     ] {
         let mut value = cycle;
         value["planUsage"] = json!({ "totalPercentUsed": 5 });
-        let mut status = blank_status();
+        let mut status = blank_account_status();
         apply_period_usage(&mut status, &value);
         assert_eq!(status.rate_limits[0].used_percent, 5.0);
         assert!(status.rate_limits[0].window_seconds.is_none(), "{value}");
@@ -219,7 +219,7 @@ fn a_bad_cycle_only_costs_the_window_length() {
 
 #[test]
 fn a_full_pool_marks_only_its_group_and_all_full_marks_the_account() {
-    let mut status = blank_status();
+    let mut status = blank_account_status();
     apply_period_usage(
         &mut status,
         &json!({ "planUsage": { "totalPercentUsed": 99, "autoPercentUsed": "100" } }),
@@ -229,7 +229,7 @@ fn a_full_pool_marks_only_its_group_and_all_full_marks_the_account() {
     assert!(status.limits[1].reached);
 
     // Over the cap the bar is full, and the limit still counts as reached.
-    let mut over = blank_status();
+    let mut over = blank_account_status();
     apply_period_usage(
         &mut over,
         &json!({ "planUsage": { "autoPercentUsed": 140 } }),
@@ -242,7 +242,7 @@ fn a_full_pool_marks_only_its_group_and_all_full_marks_the_account() {
 /// signed in with no quota rather than failing.
 #[test]
 fn a_failed_quota_read_keeps_the_login_and_the_windows_empty() {
-    let mut status = blank_status();
+    let mut status = blank_account_status();
     read_status_json(
         &mut status,
         &json!({ "isAuthenticated": true, "userInfo": { "email": "zhang@gmail.com" } }),
@@ -315,7 +315,7 @@ async fn a_missing_login_file_is_an_error_and_not_a_request() {
 
 #[test]
 fn spend_limit_usage_populates_team_windows_and_display_message_fallback() {
-    let mut status = blank_status();
+    let mut status = blank_account_status();
     let value = json!({
         "billingCycleStart": "1730419200000",
         "billingCycleEnd": "1733011200000",
@@ -335,7 +335,7 @@ fn spend_limit_usage_populates_team_windows_and_display_message_fallback() {
     assert_eq!(ids, ["all", "individual", "pooled"]);
     assert!(!status.limit_reached);
 
-    let mut msg_only = blank_status();
+    let mut msg_only = blank_account_status();
     apply_period_usage(
         &mut msg_only,
         &json!({ "displayMessage": "Team plan managed by admin" }),

@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 
 use super::router::{ThreadSink, TurnState, steer_write};
 use super::server::AppServer;
-use super::wire::{self, ThreadSettings, TurnEnd, method};
+use super::wire::{self, TurnEnd, method};
 use super::{CLEANUP_TIMEOUT, REQUEST_TIMEOUT, settings_for, speed_of};
 
 /// A Codex thread.
@@ -18,7 +18,6 @@ pub struct CodexSession {
     server: Arc<AppServer>,
     thread_id: String,
     pub(super) sink: Arc<ThreadSink>,
-    settings: ThreadSettings,
     /// Model, effort and speed for the next turns, from `set_model` and `set_speed` (and
     /// `config.effort`, `config.speed`).
     next: Mutex<NextTurn>,
@@ -43,10 +42,9 @@ impl CodexSession {
         server: Arc<AppServer>,
         thread_id: String,
         spec: &SessionSpec,
-        settings: ThreadSettings,
         response: &Value,
     ) -> Self {
-        let session = Self::new(server, thread_id, spec, settings, None);
+        let session = Self::new(server, thread_id, spec, None);
         session.sink.emit(
             SessionEventKind::Started {
                 session_id: session.thread_id.clone(),
@@ -61,12 +59,11 @@ impl CodexSession {
         server: Arc<AppServer>,
         thread_id: String,
         spec: &SessionSpec,
-        settings: ThreadSettings,
         turn_running: bool,
     ) -> Self {
         let (tx, rx) = oneshot::channel();
         let waiter = turn_running.then_some(tx);
-        let session = Self::new(server, thread_id, spec, settings, waiter);
+        let session = Self::new(server, thread_id, spec, waiter);
         *crate::lock_unpoisoned(&session.sink.requests) = None;
         if turn_running {
             *crate::lock_unpoisoned(&session.adopted) = Some(rx);
@@ -78,7 +75,6 @@ impl CodexSession {
         server: Arc<AppServer>,
         thread_id: String,
         spec: &SessionSpec,
-        settings: ThreadSettings,
         waiter: Option<oneshot::Sender<TurnEnd>>,
     ) -> Self {
         let sink = Arc::new(ThreadSink {
@@ -104,7 +100,6 @@ impl CodexSession {
             server,
             thread_id,
             sink,
-            settings,
             next: Mutex::new(NextTurn {
                 model: None,
                 effort,
@@ -329,8 +324,7 @@ impl DriverSession for CodexSession {
         let thread_id = wire::thread_id_of(&response)
             .ok_or_else(|| CoreError::Agent("thread/fork returned no thread id".into()))?
             .to_owned();
-        let session =
-            CodexSession::attach(self.server.clone(), thread_id, &spec, settings, &response);
+        let session = CodexSession::attach(self.server.clone(), thread_id, &spec, &response);
         *crate::lock_unpoisoned(&session.sink.requests) = None;
         Ok(Box::new(session))
     }

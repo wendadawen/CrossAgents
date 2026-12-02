@@ -39,13 +39,6 @@ pub enum UpdateState {
         current: String,
         checked_at: String,
     },
-    Available {
-        current: String,
-        version: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        size: Option<u64>,
-        checked_at: String,
-    },
     Downloading {
         current: String,
         version: String,

@@ -310,7 +310,7 @@ impl Driver for CodexNativeDriver {
             .ok_or_else(|| CoreError::Agent("thread/start returned no thread id".into()))?
             .to_owned();
         Ok(Box::new(CodexSession::attach(
-            server, thread_id, &spec, settings, &response,
+            server, thread_id, &spec, &response,
         )))
     }
 
@@ -330,7 +330,7 @@ impl Driver for CodexNativeDriver {
         let thread_id = wire::thread_id_of(&response)
             .unwrap_or(session_id)
             .to_owned();
-        let session = CodexSession::attach(server, thread_id, &spec, settings, &response);
+        let session = CodexSession::attach(server, thread_id, &spec, &response);
         *crate::lock_unpoisoned(&session.sink.requests) = None;
         Ok(Box::new(session))
     }
@@ -352,12 +352,10 @@ impl Driver for CodexNativeDriver {
         {
             return Ok(None);
         }
-        let settings = settings_for(&spec);
         Ok(Some(Box::new(CodexSession::adopt(
             server,
             session_id.to_owned(),
             &spec,
-            settings,
             turn_running,
         ))))
     }

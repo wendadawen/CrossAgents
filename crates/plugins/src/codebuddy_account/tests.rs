@@ -26,7 +26,7 @@ fn counts_each_model_call_once_from_transcripts() {
     std::fs::write(dir.join("s1.jsonl"), text).unwrap();
     std::fs::write(dir.join("empty.jsonl"), "{\"type\":\"message\"}\n").unwrap();
 
-    assert_eq!(transcript_files(home.path()).len(), 2);
+    assert_eq!(project_transcript_files(home.path()).len(), 2);
     let usage = scan_transcript(&dir.join("s1.jsonl")).unwrap();
     assert_eq!(usage.session_id, "s1");
     assert_eq!(usage.model.as_deref(), Some("hy4-preview"));
