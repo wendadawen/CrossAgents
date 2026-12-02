@@ -7,6 +7,7 @@ import { useAgents } from "../../state/agents";
 import { onHubEvent } from "../../hubEvents";
 import { useHubData } from "../../state/hub";
 import { countdown, elapsed, watchOn, withoutReminder } from "../../lib/background";
+import { useClockTick } from "../../lib/clock";
 import { runHash } from "../../lib/routes";
 import { sessionHref } from "../../lib/text";
 import { clock, full } from "../../lib/time";
@@ -26,16 +27,6 @@ const backgroundRelevant = (e: HubEvent) =>
   e.type === "agent.updated" ||
   e.type === "agent.removed";
 
-/** A clock that ticks every second while the tab shows, for the countdowns. */
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
 /**
  * What the hub keeps going behind the conversations: the agents' reminders, their watches and
  * the tasks being verified. What concerns the followed conversation or the routed run comes first;
@@ -53,7 +44,8 @@ export function BackgroundPane({ follow, routeRun }: { follow?: string; routeRun
   // Reminders gone here before the board is read again: fired (the event) or cancelled from here.
   const [gone, setGone] = useState<Set<string>>(() => new Set());
   const [failed, setFailed] = useState<string>();
-  const now = useNow();
+  const nowMs = useClockTick();
+  const now = useMemo(() => new Date(nowMs), [nowMs]);
   useEffect(
     () =>
       onHubEvent((e) => {

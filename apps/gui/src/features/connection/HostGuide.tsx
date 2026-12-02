@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { DeviceLevel } from "@bindings/DeviceLevel";
 import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
+import { useClockTick } from "../../lib/clock";
 import { entranceWords, linkDetails } from "../../lib/link";
 import { PairingQr } from "../../ui/PairingQr";
 import { CopyButton, ErrorBox, Field, InfoTip } from "../../ui";
@@ -48,17 +49,11 @@ export function HostGuideView({
   onCreateInvite,
 }: HostGuideViewProps) {
   const [showCode, setShowCode] = useState(false);
-  const [now, setNow] = useState(() => new Date());
+  const nowMs = useClockTick(!!invite);
+  const now = useMemo(() => new Date(nowMs), [nowMs]);
 
   useEffect(() => {
     setShowCode(false);
-    setNow(new Date());
-  }, [invite]);
-
-  useEffect(() => {
-    if (!invite) return;
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
   }, [invite]);
 
   if (linkSupported.known && !linkSupported.show) {
