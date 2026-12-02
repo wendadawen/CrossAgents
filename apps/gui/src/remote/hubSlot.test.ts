@@ -13,6 +13,7 @@ import type { PairingRecord } from "./types.ts";
 function makeRecord(overrides: Partial<PairingRecord> = {}): PairingRecord {
   return {
     id: "host-a",
+    hubId: "hub-a",
     mode: "iroh",
     endpoint: "ep-a",
     host: "workstation.local",
@@ -28,6 +29,7 @@ class FakeTransport implements HubTransport {
   readonly mode = "iroh" as const;
   private responses = new Map<string, HttpReply | Error>();
   requestedPaths: string[] = [];
+  postedBodies: Array<{ path: string; body: unknown }> = [];
 
   setResponse(path: string, body: unknown, status = 200) {
     this.responses.set(path, { status, body: JSON.stringify(body) });
@@ -37,8 +39,9 @@ class FakeTransport implements HubTransport {
     this.responses.set(path, err);
   }
 
-  async request(_method: HttpMethod, path: string): Promise<HttpReply> {
+  async request(method: HttpMethod, path: string, body?: unknown): Promise<HttpReply> {
     this.requestedPaths.push(path);
+    if (method === "POST") this.postedBodies.push({ path, body });
     const entry = this.responses.get(path);
     if (entry instanceof Error) throw entry;
     return entry ?? { status: 404, body: "{}" };
@@ -55,8 +58,8 @@ class FakeTransport implements HubTransport {
   async close(): Promise<void> {}
 }
 
-test("slotToHostSummary cleans hostname, prefers alias, and maps link path", () => {
-  const slot = createSlot(makeRecord({ alias: "实验室 Mac" }));
+test("slotToHostSummary cleans canonical hostname, exposes hubId and via, and maps link path", () => {
+  const slot = createSlot(makeRecord({ host: "workstation.local", hubId: "hub-uuid-1" }));
   slot.phase = "connected";
   slot.detail = "";
   slot.os = "macos";
@@ -69,19 +72,24 @@ test("slotToHostSummary cleans hostname, prefers alias, and maps link path", () 
 
   const summary = slotToHostSummary(slot);
   assert.equal(summary.id, "host-a");
-  assert.equal(summary.name, "实验室 Mac");
+  assert.equal(summary.hubId, "hub-uuid-1");
+  assert.equal(summary.name, "workstation");
   assert.equal(summary.rawHost, "workstation.local");
   assert.equal(summary.os, "macos");
   assert.equal(summary.status, "connected");
   assert.equal(summary.path, "direct");
+  assert.equal(summary.via, "link");
   assert.equal(summary.waitingCount, 2);
   assert.equal(summary.runningCount, 3);
+  assert.equal("alias" in summary, false);
+  assert.equal("kind" in summary, false);
 });
 
 test("refreshSlotHubStatus consumes only GET /v1/info summary and never fans out to legacy endpoints", async () => {
   const slot = createSlot(makeRecord());
   const transport = new FakeTransport();
   transport.setResponse("/v1/info", {
+    hub_id: "hub-a",
     machine: { os: "macos", hostname: "workstation.local" },
     summary: { waiting_count: 0, running_count: 3 },
   });
@@ -101,11 +109,14 @@ test("refreshSlotHubStatus consumes only GET /v1/info summary and never fans out
 });
 
 test("refreshSlotHubStatus defaults counts to 0 when /v1/info omits summary without legacy fallback requests", async () => {
-  const slot = createSlot(makeRecord());
+  const slot = createSlot(makeRecord({ hubId: undefined }));
   slot.waitingCount = 5;
   slot.runningCount = 2;
   const transport = new FakeTransport();
-  transport.setResponse("/v1/info", { machine: { os: "linux", hostname: "gpu-box.lan" } });
+  transport.setResponse("/v1/info", {
+    hub_id: "hub-discovered",
+    machine: { os: "linux", hostname: "gpu-box.lan" },
+  });
 
   const persisted: Array<Partial<PairingRecord>> = [];
   let changedCalls = 0;
@@ -122,14 +133,41 @@ test("refreshSlotHubStatus defaults counts to 0 when /v1/info omits summary with
 
   assert.deepEqual(transport.requestedPaths, ["/v1/info"]);
   assert.equal(slot.os, "linux");
-  assert.deepEqual(persisted, [{ host: "gpu-box.lan" }]);
+  assert.deepEqual(persisted, [{ host: "gpu-box.lan", hubId: "hub-discovered" }]);
   assert.equal(slot.waitingCount, 0);
   assert.equal(slot.runningCount, 0);
   assert.equal(changedCalls, 1);
 });
 
+test("refreshSlotPairingMeta auto-syncs clientName via POST /v1/devices/self/name when drifted", async () => {
+  const slot = createSlot(makeRecord({ deviceName: "Old Name" }));
+  const transport = new FakeTransport();
+  transport.setResponse("/v1/devices", { devices: [{ id: "dev-a", name: "Old Name", level: "write" }] });
+  transport.setResponse("/v1/devices/self/name", { id: "dev-a", name: "主力手机", level: "write" });
+  transport.setResponse("/v1/link", { relay_url: "https://relay.example.com/", addrs: [] });
+
+  const persisted: Array<Partial<PairingRecord>> = [];
+  await refreshSlotPairingMeta(
+    slot,
+    transport,
+    {
+      isCurrent: () => true,
+      persist: (patch) => {
+        persisted.push(patch);
+        slot.record = { ...slot.record, ...patch };
+      },
+      onChange: () => {},
+      onUnauthorized: () => { assert.fail("should not be unauthorized"); },
+    },
+    "主力手机",
+  );
+
+  assert.deepEqual(transport.postedBodies, [{ path: "/v1/devices/self/name", body: { name: "主力手机" } }]);
+  assert.equal(slot.record.deviceName, "主力手机");
+  assert.ok(persisted.some((p) => p.deviceName === "主力手机"));
+});
+
 test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and TransportError(unauthorized) immediately", async () => {
-  // 1) /v1/info rejects with TransportError("unauthorized")
   {
     const slot = createSlot(makeRecord());
     const transport = new FakeTransport();
@@ -144,7 +182,6 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
     assert.deepEqual(reasons, ["token revoked"]);
   }
 
-  // 2) /v1/info returns HTTP 401
   {
     const slot = createSlot(makeRecord());
     const transport = new FakeTransport();
@@ -159,7 +196,6 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
     assert.equal(reasons.length, 1);
   }
 
-  // 3) refreshSlotPairingMeta /v1/devices rejects with TransportError("unauthorized")
   {
     const slot = createSlot(makeRecord());
     const transport = new FakeTransport();
@@ -174,7 +210,6 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
     assert.deepEqual(reasons, ["device revoked"]);
   }
 
-  // 4) refreshSlotPairingMeta /v1/link returns HTTP 401
   {
     const slot = createSlot(makeRecord());
     const transport = new FakeTransport();
@@ -191,21 +226,21 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
   }
 });
 
-test("applySlotInfoBody updates summary, hostname, and clearAlias without poisoning SSE cursor", () => {
-  const slot = createSlot(makeRecord({ alias: "旧别名" }));
+test("applySlotInfoBody updates summary, hub_id, and hostname without poisoning SSE cursor", () => {
+  const slot = createSlot(makeRecord({ hubId: undefined }));
   const patches: Array<Partial<PairingRecord>> = [];
   const changed = applySlotInfoBody(
     slot,
     JSON.stringify({
+      hub_id: "hub-uuid-99",
       machine: { os: "macos", hostname: "MacBook-Air.local" },
       summary: { waiting_count: 1, running_count: 2 },
     }),
     (p) => patches.push(p),
-    { clearAlias: true },
   );
   assert.equal(slot.os, "macos");
   assert.equal(slot.waitingCount, 1);
   assert.equal(slot.runningCount, 2);
-  assert.deepEqual(patches, [{ host: "MacBook-Air.local", alias: "" }]);
+  assert.deepEqual(patches, [{ host: "MacBook-Air.local", hubId: "hub-uuid-99" }]);
   assert.equal(changed, false);
 });

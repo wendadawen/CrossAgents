@@ -10,19 +10,14 @@ export function hostStatusTone(host: HostSummary | undefined): HostStatusTone {
   return "ok";
 }
 
-/** Returns a factual, concise status string for a host without marketing copy. */
-export function hostStatusText(
-  host: HostSummary | undefined,
-  opts: { includeLocalOnline?: boolean } = {},
-): string {
-  if (!host || host.status === "offline") return "离线";
+/** Returns a factual, concise status string for a host without local/remote dualism. */
+export function hostStatusText(host: HostSummary | undefined): string {
+  if (!host) return "未连接";
+  if (host.status === "offline") return "离线";
   if (host.status === "revoked") return "授权已吊销";
   if (host.status === "connecting") return "连接中";
-  if (host.kind === "local") {
-    return opts.includeLocalOnline ? "本机 · 在线" : "本机";
-  }
   if (host.path === "relay") return "中继在线";
-  if (host.via === "direct") return "HTTPS 直连";
+  if (host.via === "direct") return "直连";
   const rtt = typeof host.rttMs === "number" && host.rttMs > 0 ? ` · ${Math.round(host.rttMs)}ms` : "";
   return `P2P 直连${rtt}`;
 }

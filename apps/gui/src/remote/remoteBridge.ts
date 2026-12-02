@@ -2,11 +2,12 @@ import type { ConnectionState, CrossAgentsBridge, HubResponse, PairStep, RemoteC
 import type { HostSummary } from "../hostTypes";
 import { getAndroidKeepAliveConfig, requestAndroidIgnoreBatteryOptimizations, setKeepAlivePreference, syncAndroidKeepAlive } from "./androidKeepAlive.ts";
 import { createAndroidUpdatesBridge } from "./androidUpdater.ts";
+import { getClientName as readStoredClientName, setStoredClientName } from "./clientIdentity.ts";
 import { applySlotInfoBody, clearSlotTimers, createSlot, refreshSlotHubStatus, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, type HubSlot, type SlotSyncCallbacks } from "./hubSlot.ts";
 import { disableWebPush, enableWebPush, forceRefreshPwa, getCurrentPushEndpoint, getPushSupport, sendTestPush } from "./push.ts";
-import { applyRemoteTheme, attachSlotEvents, bindBrowserLifecycle, connectSlot, scheduleSlotReconnect, scheduleSlotStatusRefresh, type SlotLifecycleHost } from "./slotLifecycle.ts";
+import { applyRemoteTheme, attachSlotEvents, bindBrowserLifecycle, connectSlot, pushClientNameToSlot, renameSlotOnHub, scheduleSlotReconnect, scheduleSlotStatusRefresh, type SlotLifecycleHost } from "./slotLifecycle.ts";
 import { appendRevokedNotice, buildRemoteConnectionState, buildRemoteSnapshot, isUnauthorizedError, slotStatusString, transitionSlot, type SlotEvent } from "./slotMachine.ts";
-import { cleanHostName, loadHubStore, removeHubRecord, renameHubRecord, saveHubStore, setActiveHubId, upsertHubRecord } from "./storage.ts";
+import { cleanHostName, loadHubStore, removeHubRecord, saveHubStore, setActiveHubId, upsertHubRecord } from "./storage.ts";
 import type { HttpMethod, HubTransport, RelayDiagItem } from "./transport/index.ts";
 import type { HubStore, PairingRecord } from "./types.ts";
 
@@ -18,14 +19,6 @@ export interface RemoteBridgeDeps {
   redeemInvite?: (code: string, deviceName: string) => Promise<PairingRecord>;
   runRelayDiagnostics?: (preferredRelay?: string | null) => Promise<RelayDiagItem[]>;
   autoConnect?: boolean;
-}
-
-function defaultDeviceName(platform: "android" | "web"): string {
-  if (platform === "android") return "我的 Android";
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
-  if (/iPhone|iPad|iPod/i.test(ua)) return "我的 iPhone";
-  if (/Android/i.test(ua)) return "我的 Android";
-  return "我的浏览器";
 }
 
 function errorMessage(err: unknown, fallback = "连接已断开"): string {
@@ -48,6 +41,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     (async (preferredRelay) => (await loadTransportMod()).runRelayDiagnostics(preferredRelay));
 
   let store: HubStore = loadHubStore();
+  let clientName = readStoredClientName(platform);
   const slots = new Map<string, HubSlot>();
   for (const rec of store.hubs) {
     const slot = createSlot(rec);
@@ -65,7 +59,6 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
 
   let lastStatusEmitted = "";
   let lastConnectionJson = "";
-  const devNameDefault = defaultDeviceName(platform);
   const getActiveSlot = (): HubSlot | null => (activeId ? (slots.get(activeId) ?? null) : null);
 
   function buildHosts(): HostSummary[] {
@@ -78,15 +71,10 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
   }
 
   const buildSnapshot = (): RemoteClientSnapshot =>
-    buildRemoteSnapshot({ platform, active: getActiveSlot(), hosts: buildHosts(), revokedNotice });
+    buildRemoteSnapshot({ platform, active: getActiveSlot(), hosts: buildHosts(), clientName, revokedNotice });
 
   const buildConnectionState = (): ConnectionState =>
-    buildRemoteConnectionState({
-      active: getActiveSlot(),
-      hosts: buildHosts(),
-      defaultDeviceName: devNameDefault,
-      revokedNotice,
-    });
+    buildRemoteConnectionState({ active: getActiveSlot(), hosts: buildHosts(), clientName, revokedNotice });
 
   function notifySnapshots() {
     const snap = buildSnapshot();
@@ -114,7 +102,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     syncAndroidKeepAlive({
       paired: slots.size > 0,
       phase: active ? active.phase : "unpaired",
-      host: active ? cleanHostName(active.record.host, active.record.alias) : undefined,
+      host: active ? cleanHostName(active.record.host) : undefined,
       allowColdStart,
     });
   }
@@ -129,10 +117,25 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     if (slot.id === activeId) emitStatus(forceStatus);
   }
 
+  function pruneDroppedSlots() {
+    const validIds = new Set(store.hubs.map((h) => h.id).filter((id): id is string => Boolean(id)));
+    for (const [id, existing] of [...slots.entries()]) {
+      if (!validIds.has(id)) {
+        existing.epoch += 1;
+        slots.delete(id);
+        void teardownSlot(existing).catch(() => {});
+      }
+    }
+    if (!validIds.has(activeId)) {
+      activeId = store.activeId;
+    }
+  }
+
   function persistSlotRecord(slot: HubSlot, patch: Partial<PairingRecord>) {
     slot.record = { ...slot.record, ...patch, id: slot.id };
     store = upsertHubRecord(store, slot.record, false);
     saveHubStore(store);
+    pruneDroppedSlots();
     const saved = store.hubs.find((h) => h.id === slot.id);
     if (saved) slot.record = saved;
     if (slot.id === activeId) syncKeepAliveForActive(false);
@@ -176,7 +179,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
       if (parsed.type === "device.updated" && slot.record.deviceId && eventDevice?.id === slot.record.deviceId) {
         syncDeviceMeta(slot, eventDevice.name, eventDevice.level);
       }
-      if ((parsed.type === "node.changed" && parsed.data?.id === "local") || (parsed.type && STATUS_REFRESH_EVENTS.has(parsed.type))) {
+      if (parsed.type === "node.changed" || (parsed.type && STATUS_REFRESH_EVENTS.has(parsed.type))) {
         scheduleSlotStatusRefresh(lifecycleHost, slot);
       }
     } catch {
@@ -191,6 +194,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     platform,
     slots,
     getActiveId: () => activeId,
+    getClientName: () => clientName,
     connectTransport: connectImpl,
     applyEvent: applySlotEvent,
     persistRecord: persistSlotRecord,
@@ -225,7 +229,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     slot.sseHandle = null;
     void teardownSlot(slot).catch(() => {});
 
-    const hostDisplayName = cleanHostName(slot.record.host, slot.record.alias) || slot.record.host;
+    const hostDisplayName = cleanHostName(slot.record.host) || slot.record.host;
     slots.delete(slot.id);
     store = removeHubRecord(store, slot.id);
     saveHubStore(store);
@@ -244,6 +248,14 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     revokedNotice = undefined;
     notifySnapshots();
     notifyConnectionState(true);
+  }
+
+  async function setClientName(rawName: string): Promise<void> {
+    const clean = setStoredClientName(rawName);
+    clientName = clean;
+    notifySnapshots();
+    notifyConnectionState(true);
+    await Promise.all([...slots.values()].map((slot) => pushClientNameToSlot(lifecycleHost, slot, clean, syncDeviceMeta)));
   }
 
   async function switchHost(hostId: string): Promise<void> {
@@ -268,6 +280,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
   async function pairWithRecord(record: PairingRecord): Promise<void> {
     store = upsertHubRecord(store, record, true);
     saveHubStore(store);
+    pruneDroppedSlots();
     const id = store.activeId;
     const saved = store.hubs.find((h) => h.id === id);
     if (!saved) return;
@@ -288,33 +301,10 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     await connectSlot(lifecycleHost, slot);
   }
 
-  async function renameHost(hostId: string, alias: string): Promise<void> {
+  async function renameHost(hostId: string, name: string): Promise<void> {
     const target = slots.get(hostId);
     if (!target) throw new Error(`未知主机: ${hostId}`);
-    const trimmed = alias.trim();
-    const cur = target.transport;
-    if (cur && !cur.isClosed() && target.phase === "connected") {
-      try {
-        const res = await cur.request("POST", "/v1/hub/name", { name: trimmed });
-        if (res.status === 401) { handleSlotRevoked(target, "设备授权已失效或已被主机吊销"); return; }
-        if (res.status >= 200 && res.status < 300) {
-          applySlotInfoBody(target, res.body, (patch) => persistSlotRecord(target, patch), { clearAlias: true });
-          notifySnapshots();
-          notifyConnectionState(true);
-          return;
-        }
-      } catch (err) {
-        if (isUnauthorizedError(err)) { handleSlotRevoked(target, errorMessage(err, "设备授权已被主机吊销")); return; }
-      }
-    }
-    const localAlias = trimmed && trimmed !== cleanHostName(target.record.host) ? trimmed : "";
-    store = renameHubRecord(store, hostId, localAlias);
-    saveHubStore(store);
-    const updated = store.hubs.find((h) => h.id === hostId);
-    if (updated) target.record = updated;
-    if (hostId === activeId) syncKeepAliveForActive(false);
-    notifySnapshots();
-    notifyConnectionState(true);
+    await renameSlotOnHub(lifecycleHost, target, name);
   }
 
   async function reconnectHost(hostId: string): Promise<void> {
@@ -355,6 +345,8 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     platform,
     getSnapshot: buildSnapshot,
     onSnapshot(listener) { snapshotListeners.add(listener); return () => snapshotListeners.delete(listener); },
+    getClientName: () => clientName,
+    setClientName,
     pairWithRecord,
     switchHost,
     renameHost,
@@ -381,17 +373,18 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
   const bridge: CrossAgentsBridge = {
     connection: {
       get: async () => buildConnectionState(),
+      setClientName: async (name) => { await setClientName(name); return buildConnectionState(); },
       async pairCode(code, deviceName) {
         const emitStep = (step: PairStep) => pairListeners.forEach((cb) => cb(step));
         emitStep("redeem");
-        const record = await redeemImpl(code.trim(), deviceName.trim() || devNameDefault);
+        const record = await redeemImpl(code.trim(), deviceName?.trim() || clientName);
         emitStep("forward");
         await pairWithRecord(record);
         emitStep("check");
         return buildConnectionState();
       },
       switchHost: async (hostId) => { await switchHost(hostId); return buildConnectionState(); },
-      renameHost: async (hostId, alias) => { await renameHost(hostId, alias); return buildConnectionState(); },
+      renameHost: async (hostId, name) => { await renameHost(hostId, name); return buildConnectionState(); },
       reconnectHost: async (hostId) => { await reconnectHost(hostId); return buildConnectionState(); },
       forgetHost: async (hostId) => { await forgetHost(hostId); return buildConnectionState(); },
       dismissRevokedNotice: async () => { dismissRevokedNotice(); return buildConnectionState(); },
@@ -418,7 +411,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
         }
         const cleanPath = path.split("?")[0];
         if (res.status >= 200 && res.status < 300 && (cleanPath === "/v1/info" || cleanPath === "/v1/hub/name")) {
-          if (applySlotInfoBody(slot, res.body, (patch) => persistSlotRecord(slot, patch), { clearAlias: method === "POST" && cleanPath === "/v1/hub/name" })) {
+          if (applySlotInfoBody(slot, res.body, (patch) => persistSlotRecord(slot, patch))) {
             notifySnapshots();
             notifyConnectionState();
           }

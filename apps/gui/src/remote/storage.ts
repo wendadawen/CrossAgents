@@ -21,7 +21,7 @@ function normalizeUrl(url?: string): string {
   }
 }
 
-function deriveHubId(record: PairingRecord, usedIds: ReadonlySet<string>): string {
+function deriveRecordId(record: PairingRecord, usedIds: ReadonlySet<string>): string {
   const candidates: string[] = [];
   if (record.id?.trim()) candidates.push(record.id.trim());
   if (record.mode === "direct" && record.baseUrl?.trim()) {
@@ -43,32 +43,51 @@ function deriveHubId(record: PairingRecord, usedIds: ReadonlySet<string>): strin
   return `${base}-${n}`;
 }
 
+function sanitizeRecord(record: PairingRecord, id: string): PairingRecord {
+  const { hubId: rawHubId, ...rest } = record as PairingRecord & { alias?: unknown };
+  delete (rest as { alias?: unknown }).alias;
+  const hubId = typeof rawHubId === "string" ? rawHubId.trim() : "";
+  return {
+    ...rest,
+    id,
+    ...(hubId ? { hubId } : {}),
+  };
+}
+
 function normalizeStore(raw: unknown): HubStore | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as { activeId?: unknown; hubs?: unknown };
   if (!Array.isArray(obj.hubs)) return null;
+  const requestedActive = typeof obj.activeId === "string" ? obj.activeId.trim() : "";
   const usedIds = new Set<string>();
+  const seenHubIds = new Map<string, number>();
   const hubs: PairingRecord[] = [];
   for (const item of obj.hubs) {
     if (!item || typeof item !== "object") continue;
     const rec = item as PairingRecord;
     if (typeof rec.token !== "string" && typeof rec.host !== "string") continue;
-    const id = deriveHubId(rec, usedIds);
+    const id = deriveRecordId(rec, usedIds);
     usedIds.add(id);
-    const trimmedAlias = rec.alias?.trim();
-    const { alias: _dropAlias, ...rest } = rec;
-    hubs.push({
-      ...rest,
-      id,
-      ...(trimmedAlias ? { alias: trimmedAlias } : {}),
-    });
+    const cleaned = sanitizeRecord(rec, id);
+    if (cleaned.hubId) {
+      const prevIdx = seenHubIds.get(cleaned.hubId);
+      if (prevIdx !== undefined) {
+        if (cleaned.id === requestedActive) hubs[prevIdx] = cleaned;
+        continue;
+      }
+      seenHubIds.set(cleaned.hubId, hubs.length);
+    }
+    hubs.push(cleaned);
   }
-  const requestedActive = typeof obj.activeId === "string" ? obj.activeId.trim() : "";
   const activeId = hubs.some((h) => h.id === requestedActive) ? requestedActive : (hubs[0]?.id ?? "");
   return { activeId, hubs };
 }
 
 function hasSameIdentity(existing: PairingRecord, incoming: PairingRecord): boolean {
+  const exHubId = existing.hubId?.trim();
+  const inHubId = incoming.hubId?.trim();
+  if (exHubId && inHubId && exHubId === inHubId) return true;
+
   const inId = incoming.id?.trim();
   if (inId && existing.id === inId) return true;
 
@@ -93,10 +112,8 @@ function hasSameIdentity(existing: PairingRecord, incoming: PairingRecord): bool
   return false;
 }
 
-/** Strips trailing `.local` / `.lan` suffixes from a raw hostname and prefers a trimmed custom alias. */
-export function cleanHostName(rawHost: string, alias?: string): string {
-  const trimmedAlias = alias?.trim();
-  if (trimmedAlias) return trimmedAlias;
+/** Strips trailing `.local` / `.lan` suffixes from a raw hostname. */
+export function cleanHostName(rawHost: string): string {
   const trimmedHost = rawHost.trim();
   if (!trimmedHost) return "";
   const cleaned = trimmedHost.replace(/\.(local|lan)\.?$/i, "").trim();
@@ -130,33 +147,36 @@ export function loadHubStore(): HubStore {
 }
 
 export function upsertHubRecord(store: HubStore, record: PairingRecord, activate = true): HubStore {
-  const idx = store.hubs.findIndex((h) => hasSameIdentity(h, record));
-  if (idx >= 0) {
-    const existing = store.hubs[idx];
-    const id = existing.id || deriveHubId(record, new Set(store.hubs.map((h) => h.id ?? "")));
-    const nextAlias = record.alias !== undefined ? (record.alias.trim() || undefined) : existing.alias;
-    const { alias: _dropPrev, ...prevRest } = existing;
-    const { alias: _dropIn, ...inRest } = record;
-    const merged: PairingRecord = {
-      ...prevRest,
-      ...inRest,
+  const matchedIndices: number[] = [];
+  for (let i = 0; i < store.hubs.length; i += 1) {
+    if (hasSameIdentity(store.hubs[i], record)) matchedIndices.push(i);
+  }
+  if (matchedIndices.length > 0) {
+    const firstIdx = matchedIndices[0];
+    const existing = store.hubs[firstIdx];
+    const id = existing.id || deriveRecordId(record, new Set(store.hubs.map((h) => h.id ?? "")));
+    const mergedHubId = record.hubId?.trim() || existing.hubId?.trim() || undefined;
+    const merged = sanitizeRecord(
+      {
+        ...existing,
+        ...record,
+        ...(mergedHubId ? { hubId: mergedHubId } : {}),
+      },
       id,
-      ...(nextAlias ? { alias: nextAlias } : {}),
-    };
-    const hubs = store.hubs.map((h, i) => (i === idx ? merged : h));
+    );
+    const matchedSet = new Set(matchedIndices);
+    const hubs: PairingRecord[] = [];
+    for (let i = 0; i < store.hubs.length; i += 1) {
+      if (i === firstIdx) hubs.push(merged);
+      else if (!matchedSet.has(i)) hubs.push(store.hubs[i]);
+    }
     const activeId = activate ? id : (hubs.some((h) => h.id === store.activeId) ? store.activeId : id);
     return { activeId, hubs };
   }
 
   const usedIds = new Set(store.hubs.map((h) => h.id).filter((x): x is string => Boolean(x)));
-  const id = deriveHubId(record, usedIds);
-  const trimmedAlias = record.alias?.trim();
-  const { alias: _dropIn, ...inRest } = record;
-  const nextRecord: PairingRecord = {
-    ...inRest,
-    id,
-    ...(trimmedAlias ? { alias: trimmedAlias } : {}),
-  };
+  const id = deriveRecordId(record, usedIds);
+  const nextRecord = sanitizeRecord(record, id);
   const hubs = [...store.hubs, nextRecord];
   const activeId = activate ? id : (hubs.some((h) => h.id === store.activeId) ? store.activeId : id);
   return { activeId, hubs };
@@ -169,16 +189,6 @@ export function removeHubRecord(store: HubStore, hostId: string): HubStore {
       ? (hubs[0]?.id ?? "")
       : store.activeId;
   return { activeId, hubs };
-}
-
-export function renameHubRecord(store: HubStore, hostId: string, alias: string): HubStore {
-  const trimmed = alias.trim();
-  const hubs = store.hubs.map((h) => {
-    if (h.id !== hostId) return h;
-    const { alias: _prev, ...rest } = h;
-    return trimmed ? { ...rest, alias: trimmed } : rest;
-  });
-  return { ...store, hubs };
 }
 
 export function setActiveHubId(store: HubStore, hostId: string): HubStore {

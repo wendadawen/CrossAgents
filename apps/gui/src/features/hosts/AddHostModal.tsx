@@ -24,8 +24,6 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
   const touch = input === "touch";
 
   const [code, setCode] = useState("");
-  const [name, setName] = useState("");
-  const [defaultName, setDefaultName] = useState("CrossAgents");
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<PairStep>();
   const [failure, setFailure] = useState<{ error: string; next: CodeFailure }>();
@@ -52,25 +50,6 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, busy, close]);
-
-  useEffect(() => {
-    if (!open || can.pairing) return;
-    const conn = window.crossagents?.connection;
-    if (!conn) return;
-    let alive = true;
-    void conn.get().then(
-      (state) => {
-        if (!alive) return;
-        const fallback = state.defaultDeviceName || "CrossAgents";
-        setDefaultName(fallback);
-        setName((cur) => cur || fallback);
-      },
-      () => {},
-    );
-    return () => {
-      alive = false;
-    };
-  }, [open, can.pairing]);
 
   useEffect(() => {
     if (!open || !code.trim()) return;
@@ -105,7 +84,7 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
     setStep(undefined);
     const off = conn.onPairStep(setStep);
     try {
-      await conn.pairCode(code.trim(), name.trim() || defaultName);
+      await conn.pairCode(code.trim());
       setCode("");
       setStep(undefined);
       setFailure(undefined);
@@ -173,17 +152,6 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
                   : preview.error}
               </div>
             )}
-
-            <label className={styles.field}>
-              <span className={styles.label}>设备名称</span>
-              <input
-                className={styles.textInput}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={64}
-                disabled={busy}
-              />
-            </label>
 
             {busy && (
               <div className={styles.steps} role="status">

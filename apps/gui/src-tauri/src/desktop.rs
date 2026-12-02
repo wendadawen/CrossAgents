@@ -5,11 +5,10 @@ use std::{
 };
 
 use regex::Regex;
-use reqwest::{Client, Method};
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, Theme, Webview, Window, ipc::Channel};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -168,55 +167,24 @@ pub fn window_command(
     result.map_err(|err| err.to_string())
 }
 
-/// Tray status line for the local Hub.
-fn tray_label(running: bool, stopped_by_user: bool, update: bool) -> &'static str {
-    match (running, stopped_by_user, update) {
-        (false, true, _) => "后台已停止",
-        (false, false, _) => "后台未运行",
-        (true, _, true) => "后台运行中（有新版本）",
-        (true, _, false) => "后台运行中",
+/// Tray status line for the active host in the pure-client pool.
+fn tray_status_label(active: Option<(String, bool)>) -> String {
+    match active {
+        Some((target, true)) => format!("当前主机：{target}（已连接）"),
+        Some((target, false)) => format!("当前主机：{target}（未连接）"),
+        None => "未连接主机".into(),
     }
 }
 
-fn hub_tray_label(app: &AppHandle) -> &'static str {
-    let running = crate::hub_home()
-        .map(|home| home.join("hub.json").exists())
-        .unwrap_or(false);
-    #[cfg(feature = "bundled-hub")]
-    {
-        let stopped = app.state::<crate::HubRelay>().startup.manually_stopped();
-        let update = running
-            && matches!((crate::startup::running_version(), crate::startup::shipped_version()),
-                (Some(run), Some(ship)) if crate::startup::is_older(&run, &ship));
-        tray_label(running, stopped, update)
-    }
-    #[cfg(not(feature = "bundled-hub"))]
-    {
-        let _ = app;
-        tray_label(running, false, false)
-    }
-}
-
-fn build_tray_menu(
-    app: &AppHandle,
-    stopping: bool,
-) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 
-    let remote_summary = app.state::<Remote>().remote_summary();
-    let status_label = match &remote_summary {
-        Some((target, connected)) => format!(
-            "远程：{target}（{}）",
-            if *connected { "已连接" } else { "未连接" }
-        ),
-        None if stopping => "正在停止后台…".into(),
-        None => hub_tray_label(app).into(),
-    };
+    let status_label = tray_status_label(app.state::<Remote>().active_summary());
 
     let menu = Menu::new(app)?;
     let status = MenuItem::with_id(app, "status", status_label, false, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
-    let show = MenuItem::with_id(app, "show", "打开 CrossAgents", !stopping, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "打开窗口", true, None::<&str>)?;
     menu.append(&status)?;
     menu.append(&sep1)?;
     menu.append(&show)?;
@@ -227,11 +195,7 @@ fn build_tray_menu(
         let (id, label, enabled) = match update_kind {
             "ready" => {
                 let version = update_state["version"].as_str().unwrap_or("");
-                (
-                    "update-install",
-                    format!("重启并更新到 {version}"),
-                    !stopping,
-                )
+                ("update-install", format!("重启并更新到 {version}"), true)
             }
             "downloading" => {
                 let version = update_state["version"].as_str().unwrap_or("");
@@ -252,11 +216,7 @@ fn build_tray_menu(
                     .as_str()
                     .map(str::to_owned)
                     .unwrap_or_else(|| app.package_info().version.to_string());
-                (
-                    "update-check",
-                    format!("检查更新（当前 {current}）"),
-                    !stopping,
-                )
+                ("update-check", format!("检查更新（当前 {current}）"), true)
             }
         };
         let item = MenuItem::with_id(app, id, label, enabled, None::<&str>)?;
@@ -266,31 +226,14 @@ fn build_tray_menu(
     let sep2 = PredefinedMenuItem::separator(app)?;
     menu.append(&sep2)?;
 
-    let quit = MenuItem::with_id(
-        app,
-        "quit",
-        "退出界面（后台继续运行）",
-        !stopping,
-        None::<&str>,
-    )?;
+    let quit = MenuItem::with_id(app, "quit", "退出客户端", true, None::<&str>)?;
     menu.append(&quit)?;
-    #[cfg(feature = "bundled-hub")]
-    {
-        let stop = MenuItem::with_id(
-            app,
-            "stop-background",
-            "停止后台并退出",
-            !stopping,
-            None::<&str>,
-        )?;
-        menu.append(&stop)?;
-    }
     Ok(menu)
 }
 
 pub fn refresh_tray(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id("main") {
-        if let Ok(menu) = build_tray_menu(app, false) {
+        if let Ok(menu) = build_tray_menu(app) {
             let _ = tray.set_menu(Some(menu));
         }
         let update_state = crate::updates::current_state(app);
@@ -316,7 +259,7 @@ pub fn refresh_tray(app: &AppHandle) {
 pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let menu = build_tray_menu(app, false)?;
+    let menu = build_tray_menu(app)?;
     let mut tray = TrayIconBuilder::with_id("main")
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
@@ -326,8 +269,6 @@ pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
             "update-check" => crate::updates::check_from_tray(app.clone()),
             "update-install" => crate::updates::install_from_tray(app.clone()),
             "quit" => app.exit(0),
-            #[cfg(feature = "bundled-hub")]
-            "stop-background" => stop_background(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -351,69 +292,12 @@ pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "bundled-hub")]
-fn stop_background(app: &AppHandle) {
-    use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogKind};
-    let app = app.clone();
-    app.clone()
-        .dialog()
-        .message("停止本机 Hub 和所有正在运行的智能体，并退出 CrossAgents？")
-        .title("停止后台")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancel)
-        .show(move |confirmed| {
-            if !confirmed {
-                return;
-            }
-            tauri::async_runtime::spawn(async move {
-                match app.state::<crate::HubRelay>().startup.stop_all().await {
-                    Ok(()) => app.exit(0),
-                    Err(error) => app
-                        .dialog()
-                        .message(error)
-                        .title("停止后台失败")
-                        .show(|_| {}),
-                }
-            });
-        });
-}
-
 pub fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
-}
-
-#[tauri::command]
-pub async fn pick_folder(
-    app: AppHandle,
-    window: Window,
-    remote: State<'_, Remote>,
-) -> Result<Option<String>, String> {
-    if remote.is_remote() {
-        return Err("远程模式下不能选择本机目录".into());
-    }
-    let (send, receive) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
-        .set_parent(&window)
-        .pick_folder(move |folder| {
-            let _ = send.send(folder);
-        });
-    receive
-        .await
-        .map_err(|err| err.to_string())?
-        .map(|folder| {
-            folder
-                .into_path()
-                .map_err(|err| err.to_string())?
-                .into_os_string()
-                .into_string()
-                .map_err(|_| "路径无法用 Unicode 表示".to_owned())
-        })
-        .transpose()
 }
 
 #[derive(Deserialize)]
@@ -424,7 +308,6 @@ struct ResolvedPaths {
 #[derive(Deserialize)]
 pub(crate) struct ResolvedPath {
     pub path: Option<String>,
-    pub abs_path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -447,23 +330,12 @@ pub async fn open_path(
     let hub = remote.hub().await?;
     let entry = resolve_path(&client, &remote, &hub, &scope, &path).await?;
     let relative = entry.path.ok_or("文件不存在或不在工作区内")?;
-    if hub.remote_generation.is_some() {
-        let (directory, path) = download_copy(&client, &remote, &hub, &scope, &relative).await?;
-        app.opener()
-            .open_path(path, None::<&str>)
-            .map_err(|err| err.to_string())?;
-        copies.0.lock().expect("remote copies").push(directory);
-        return Ok(OpenedPath { copy: true });
-    }
-    let target = entry.abs_path.ok_or("文件不存在或不在工作区内")?;
-    let file = Path::new(&target);
-    if !file.is_absolute() || runs_when_opened(file) {
-        return Err("可执行文件或脚本不会用默认程序打开，请在查看器里阅读".into());
-    }
+    let (directory, temp_path) = download_copy(&client, &remote, &hub, &scope, &relative).await?;
     app.opener()
-        .open_path(target, None::<&str>)
+        .open_path(temp_path, None::<&str>)
         .map_err(|err| err.to_string())?;
-    Ok(OpenedPath { copy: false })
+    copies.0.lock().expect("remote copies").push(directory);
+    Ok(OpenedPath { copy: true })
 }
 
 pub(crate) async fn resolve_path(
@@ -476,14 +348,13 @@ pub(crate) async fn resolve_path(
     if path.is_empty() || !valid_scope(scope) {
         return Err("需要工作区中的文件路径".into());
     }
-    let url = hub.endpoint(&Method::POST, &format!("{scope}/files/resolve"))?;
-    // The Hub checks the resolved path against the workspace root in both connection modes.
+    let url = hub.endpoint(&format!("{scope}/files/resolve"))?;
     let request = client
         .post(url)
         .bearer_auth(&hub.token)
         .timeout(Duration::from_secs(30))
         .json(&serde_json::json!({ "paths": [path] }));
-    let response = client_headers(request, hub)
+    let response = client_headers(request)
         .send()
         .await
         .map_err(|err| err.without_url().to_string())?;
@@ -554,7 +425,7 @@ async fn download_copy(
         .get(url)
         .bearer_auth(&hub.token)
         .timeout(Duration::from_secs(600));
-    let mut response = client_headers(request, hub)
+    let mut response = client_headers(request)
         .send()
         .await
         .map_err(|err| err.without_url().to_string())?;
@@ -638,14 +509,19 @@ fn runs_when_opened(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{WindowAction, tray_label};
+    use super::{WindowAction, tray_status_label};
 
     #[test]
-    fn tray_label_shows_stopped_and_update() {
-        assert_eq!(tray_label(false, true, false), "后台已停止");
-        assert_eq!(tray_label(false, false, false), "后台未运行");
-        assert_eq!(tray_label(true, false, true), "后台运行中（有新版本）");
-        assert_eq!(tray_label(true, false, false), "后台运行中");
+    fn tray_status_label_reflects_active_host_state() {
+        assert_eq!(tray_status_label(None), "未连接主机");
+        assert_eq!(
+            tray_status_label(Some(("MacBook".into(), true))),
+            "当前主机：MacBook（已连接）"
+        );
+        assert_eq!(
+            tray_status_label(Some(("GPU".into(), false))),
+            "当前主机：GPU（未连接）"
+        );
     }
 
     #[test]

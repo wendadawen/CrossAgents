@@ -88,14 +88,13 @@ test("error classifiers and status strings match transport contract without lega
   const conn = buildRemoteConnectionState({
     active: null,
     hosts: [],
-    defaultDeviceName: "我的 Android",
+    clientName: "我的 Android",
     revokedNotice: "已移除",
   });
   assert.deepEqual(conn, {
-    bundledHub: false,
     activeHostId: "",
     hosts: [],
-    defaultDeviceName: "我的 Android",
+    clientName: "我的 Android",
     revokedNotice: "已移除",
   });
 });

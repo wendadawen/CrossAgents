@@ -54,7 +54,7 @@ export function HostRail() {
           const tone = hostStatusTone(host);
           const tip = hostRailTooltip(host, index, isMac);
           const badge = hostShortBadge(host.name);
-          const os = host.os ?? (host.kind === "local" ? "macos" : "other");
+          const os = host.os ?? "other";
           return (
             <div key={host.id} className={styles.tileRow}>
               {active && <span className={styles.indicator} aria-hidden="true" />}

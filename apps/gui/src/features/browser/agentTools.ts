@@ -81,12 +81,19 @@ export async function runBrowserTool(
     return [...localTabs, ...extTabs];
   }
 
+  const resolveAgentFileUrl = async (path: string) => {
+    if (!browser.scopedFileUrl || !agentId) {
+      throw new Error("当前连接不支持预览工作区文件");
+    }
+    return browser.scopedFileUrl(`/v1/agents/${encodeURIComponent(agentId)}`, path);
+  };
+
   if (isChromeTab(input.tab) && browser.chromeAction) {
-    return runChromeTool(tool, input, browser.fileUrl, browser.chromeAction);
+    return runChromeTool(tool, input, resolveAgentFileUrl, browser.chromeAction);
   }
 
   if (tool === "browser_open") {
-    const url = await resolveRequestedUrl(input, browser.fileUrl);
+    const url = await resolveRequestedUrl(input, resolveAgentFileUrl);
     if (typeof input.tab === "string" && input.tab) {
       const known = mustOwnedPage(input.tab, "browser_open", agentId);
       navigatePage(known, url);

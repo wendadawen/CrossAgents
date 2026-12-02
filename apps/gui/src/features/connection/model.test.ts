@@ -16,31 +16,28 @@ import {
 function host(overrides: Partial<HostSummary> = {}): HostSummary {
   return {
     id: "h-1",
-    kind: "remote",
+    hubId: "hub-1",
     name: "Mac-Mini",
     rawHost: "Mac-Mini.local",
     status: "connected",
     path: "direct",
+    via: "link",
     waitingCount: 0,
     runningCount: 0,
     ...overrides,
   };
 }
 
-test("hostStatusBadge maps local and remote host states cleanly", () => {
-  assert.deepEqual(hostStatusBadge(host({ id: "local", kind: "local", status: "connected" })), {
-    label: "本机",
-    toneClass: "",
+test("hostStatusBadge maps uniform host connection states cleanly", () => {
+  assert.deepEqual(hostStatusBadge(host({ status: "connected", path: "direct", via: "direct" })), {
+    label: "直连",
+    toneClass: "ok",
   });
-  assert.deepEqual(hostStatusBadge(host({ id: "local", kind: "local", status: "offline" })), {
-    label: "离线",
-    toneClass: "danger",
-  });
-  assert.deepEqual(hostStatusBadge(host({ status: "connected", path: "direct" })), {
+  assert.deepEqual(hostStatusBadge(host({ status: "connected", path: "direct", via: "link" })), {
     label: "P2P 直连",
     toneClass: "ok",
   });
-  assert.deepEqual(hostStatusBadge(host({ status: "connected", path: "relay" })), {
+  assert.deepEqual(hostStatusBadge(host({ status: "connected", path: "relay", via: "link" })), {
     label: "中继在线",
     toneClass: "warn",
   });
@@ -60,14 +57,14 @@ test("hostStatusBadge maps local and remote host states cleanly", () => {
 
 test("hostSecondaryText and canReconnectHost derive concise factual metadata", () => {
   assert.equal(hostSecondaryText(host({ status: "offline", reason: "连接超时" })), "连接超时");
-  assert.equal(hostSecondaryText(host({ name: "主力机", alias: "主力机", rawHost: "mac-pro.local" })), "mac-pro");
   assert.equal(hostSecondaryText(host({ status: "connected", rttMs: 22 })), "RTT 22ms");
-  assert.equal(hostSecondaryText(host({ id: "local", kind: "local", name: "本机", rawHost: "本机" })), undefined);
+  assert.equal(hostSecondaryText(host({ status: "connected", rttMs: undefined })), undefined);
 
-  assert.equal(canReconnectHost(host({ kind: "local", status: "offline" })), false);
-  assert.equal(canReconnectHost(host({ kind: "remote", status: "connected" })), false);
-  assert.equal(canReconnectHost(host({ kind: "remote", status: "offline" })), true);
-  assert.equal(canReconnectHost(host({ kind: "remote", status: "connecting" })), true);
+  assert.equal(canReconnectHost(host({ via: "direct", status: "offline" })), true);
+  assert.equal(canReconnectHost(host({ via: "link", status: "connected" })), false);
+  assert.equal(canReconnectHost(host({ via: "link", status: "offline" })), true);
+  assert.equal(canReconnectHost(host({ via: "link", status: "connecting" })), true);
+  assert.equal(canReconnectHost(host({ via: "link", status: "revoked" })), false);
 });
 
 test("relayHostLabel extracts URL host or falls back to raw text", () => {
@@ -119,8 +116,6 @@ test("inviteExpiryState, toneChipClass, and hostActionErrorText behave accuratel
   );
   assert.equal(toneChipClass("muted"), "");
   assert.equal(toneChipClass("ok"), "ok");
-  assert.equal(
-    hostActionErrorText("forbidden", true),
-    "forbidden（这个窗口的凭据不到 admin：在主机本机打开这一页）",
-  );
+  assert.match(hostActionErrorText("forbidden", true), /管理员权限/);
+  assert.equal(hostActionErrorText("offline", false), "offline");
 });

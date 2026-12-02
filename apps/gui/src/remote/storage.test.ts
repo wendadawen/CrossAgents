@@ -4,7 +4,6 @@ import {
   cleanHostName,
   loadHubStore,
   removeHubRecord,
-  renameHubRecord,
   saveHubStore,
   setActiveHubId,
   upsertHubRecord,
@@ -80,15 +79,17 @@ test("loadHubStore returns empty store when nothing is persisted or JSON is corr
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 });
 
-test("saveHubStore and loadHubStore round-trip v2 multi-hub store cleanly", () => {
-  let store = upsertHubRecord(loadHubStore(), makeIroh());
+test("saveHubStore and loadHubStore round-trip v2 multi-hub store cleanly and strip legacy alias", () => {
+  let store = upsertHubRecord(loadHubStore(), makeIroh({ hubId: "hub-uuid-a" }));
   saveHubStore(store);
 
   const loaded = loadHubStore();
   assert.equal(loaded.activeId, "dev-a");
   assert.equal(loaded.hubs.length, 1);
   assert.equal(loaded.hubs[0].id, "dev-a");
+  assert.equal(loaded.hubs[0].hubId, "hub-uuid-a");
   assert.equal(loaded.hubs[0].host, "mac-a.local");
+  assert.equal("alias" in loaded.hubs[0], false);
 
   const rawV2 = backing.get("crossagents.mobile.hubs.v2");
   assert.ok(rawV2);
@@ -97,8 +98,8 @@ test("saveHubStore and loadHubStore round-trip v2 multi-hub store cleanly", () =
 
 test("upsertHubRecord adds Mac A and Mac B without overwriting either", () => {
   let store = loadHubStore();
-  store = upsertHubRecord(store, makeIroh({ endpoint: "ep-a", deviceId: "dev-a", host: "Mac-A.local" }));
-  store = upsertHubRecord(store, makeIroh({ endpoint: "ep-b", deviceId: "dev-b", host: "Mac-B.local" }));
+  store = upsertHubRecord(store, makeIroh({ endpoint: "ep-a", deviceId: "dev-a", host: "Mac-A.local", hubId: "hub-a" }));
+  store = upsertHubRecord(store, makeIroh({ endpoint: "ep-b", deviceId: "dev-b", host: "Mac-B.local", hubId: "hub-b" }));
 
   assert.equal(store.hubs.length, 2);
   assert.equal(store.activeId, "dev-b");
@@ -118,24 +119,26 @@ test("upsertHubRecord keeps distinct direct HTTPS hosts even when deviceId is di
   assert.equal(store.activeId, store.hubs[1].id);
 });
 
-test("upsertHubRecord deduplicates by endpoint and deviceId while preserving id and alias", () => {
+test("upsertHubRecord deduplicates canonically by hubId across direct and iroh routes, plus endpoint/deviceId", () => {
   let store = loadHubStore();
-  store = upsertHubRecord(store, makeIroh({ endpoint: "ep-a", deviceId: "dev-a1", alias: "家里 Mac" }));
-  const firstId = store.hubs[0].id;
-  assert.equal(firstId, "dev-a1");
-
-  // Re-pairing the same endpoint issues a new deviceId + token, must update in-place and preserve id + alias
   store = upsertHubRecord(
     store,
-    makeIroh({ endpoint: "ep-a", deviceId: "dev-a2", token: "cad_new", host: "MacBook-Pro.local" }),
+    makeDirect({ baseUrl: "https://mac-a.example.com", host: "Mac-A.local", hubId: "hub-same" }),
   );
   assert.equal(store.hubs.length, 1);
-  assert.equal(store.hubs[0].id, "dev-a1");
+
+  // Pairing the same Hub over iroh with the same hubId updates in-place (zero duplicates)
+  store = upsertHubRecord(
+    store,
+    makeIroh({ endpoint: "ep-a", deviceId: "dev-a2", token: "cad_new", host: "MacBook-Pro.local", hubId: "hub-same" }),
+  );
+  assert.equal(store.hubs.length, 1);
+  assert.equal(store.hubs[0].mode, "iroh");
+  assert.equal(store.hubs[0].hubId, "hub-same");
   assert.equal(store.hubs[0].deviceId, "dev-a2");
   assert.equal(store.hubs[0].token, "cad_new");
-  assert.equal(store.hubs[0].alias, "家里 Mac");
 
-  // Updating by deviceId when endpoint is omitted also deduplicates
+  // Updating by deviceId when endpoint is omitted also deduplicates and preserves hubId
   store = upsertHubRecord(store, {
     mode: "iroh",
     host: "Mac-Renamed.local",
@@ -146,28 +149,19 @@ test("upsertHubRecord deduplicates by endpoint and deviceId while preserving id 
   });
   assert.equal(store.hubs.length, 1);
   assert.equal(store.hubs[0].host, "Mac-Renamed.local");
+  assert.equal(store.hubs[0].hubId, "hub-same");
   assert.equal(store.hubs[0].token, "cad_new_2");
 });
 
-test("setActiveHubId and renameHubRecord switch and rename hosts cleanly", () => {
+test("setActiveHubId switches active host and ignores unknown ids", () => {
   let store = loadHubStore();
   store = upsertHubRecord(store, makeIroh({ endpoint: "ep-a", deviceId: "dev-a", host: "mac-a.local" }));
   store = upsertHubRecord(store, makeIroh({ endpoint: "ep-b", deviceId: "dev-b", host: "linux-gpu.lan" }));
 
   store = setActiveHubId(store, "dev-a");
   assert.equal(store.activeId, "dev-a");
-  // Unknown host id leaves activeId untouched
   store = setActiveHubId(store, "missing-id");
   assert.equal(store.activeId, "dev-a");
-
-  store = renameHubRecord(store, "dev-b", "  公司 GPU  ");
-  assert.equal(store.hubs[1].alias, "公司 GPU");
-  assert.equal(store.hubs[1].host, "linux-gpu.lan");
-
-  // Clearing alias with blank string removes alias property
-  store = renameHubRecord(store, "dev-b", "   ");
-  assert.equal(store.hubs[1].alias, undefined);
-  assert.equal("alias" in store.hubs[1], false);
 });
 
 test("removeHubRecord falls back to remaining host or empty when active host is removed", () => {
@@ -176,22 +170,19 @@ test("removeHubRecord falls back to remaining host or empty when active host is 
   store = upsertHubRecord(store, makeIroh({ endpoint: "ep-b", deviceId: "dev-b", host: "mac-b.local" }));
   assert.equal(store.activeId, "dev-b");
 
-  // Remove active Mac B -> falls back to Mac A
   store = removeHubRecord(store, "dev-b");
   assert.equal(store.hubs.length, 1);
   assert.equal(store.activeId, "dev-a");
 
-  // Remove last Mac A -> empty store persists cleanly in v2
   store = removeHubRecord(store, "dev-a");
   assert.deepEqual(store, { activeId: "", hubs: [] });
   saveHubStore(store);
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 });
 
-test("cleanHostName strips .local and .lan suffixes and prefers trimmed alias", () => {
+test("cleanHostName strips .local and .lan suffixes canonically without alias", () => {
   assert.equal(cleanHostName("MacBook-Pro.local"), "MacBook-Pro");
   assert.equal(cleanHostName("dev-box.LAN."), "dev-box");
-  assert.equal(cleanHostName("  server.local  ", "  工作室 Mac  "), "工作室 Mac");
-  assert.equal(cleanHostName("server.local", "   "), "server");
+  assert.equal(cleanHostName("  工作室 Mac.local  "), "工作室 Mac");
   assert.equal(cleanHostName(""), "");
 });

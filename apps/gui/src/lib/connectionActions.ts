@@ -12,7 +12,7 @@ export function forgetPairing(hostId?: string): void {
     return;
   }
   void conn.get().then((state) => {
-    if (state.activeHostId && state.activeHostId !== "local") {
+    if (state.activeHostId) {
       return conn.forgetHost(state.activeHostId);
     }
   }).catch(() => {});

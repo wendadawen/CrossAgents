@@ -13,20 +13,23 @@ import {
 
 const makeHost = (extra: Partial<HostSummary> = {}): HostSummary => ({
   id: "h1",
-  kind: "remote",
+  hubId: "hub-1",
   name: "Office Mac",
   rawHost: "office-mac.local",
   status: "connected",
+  via: "link",
   waitingCount: 0,
   runningCount: 0,
   ...extra,
 });
 
-test("hostStatusText & hostStatusTone return factual status labels", () => {
-  const local = makeHost({ id: "local", kind: "local", name: "My Mac", path: "local" });
-  assert.equal(hostStatusTone(local), "ok");
-  assert.equal(hostStatusText(local), "本机");
-  assert.equal(hostStatusText(local, { includeLocalOnline: true }), "本机 · 在线");
+test("hostStatusText & hostStatusTone return factual uniform status labels", () => {
+  assert.equal(hostStatusTone(undefined), "offline");
+  assert.equal(hostStatusText(undefined), "未连接");
+
+  const direct = makeHost({ path: "direct", via: "direct" });
+  assert.equal(hostStatusTone(direct), "ok");
+  assert.equal(hostStatusText(direct), "直连");
 
   const p2p = makeHost({ path: "direct", rttMs: 11.4, via: "link" });
   assert.equal(hostStatusTone(p2p), "ok");
@@ -35,10 +38,6 @@ test("hostStatusText & hostStatusTone return factual status labels", () => {
   const relay = makeHost({ path: "relay", via: "link" });
   assert.equal(hostStatusTone(relay), "relay");
   assert.equal(hostStatusText(relay), "中继在线");
-
-  const https = makeHost({ path: "direct", via: "direct" });
-  assert.equal(hostStatusTone(https), "ok");
-  assert.equal(hostStatusText(https), "HTTPS 直连");
 
   const connecting = makeHost({ status: "connecting" });
   assert.equal(hostStatusTone(connecting), "connecting");

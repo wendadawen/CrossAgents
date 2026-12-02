@@ -1,10 +1,10 @@
 import type { HostSummary } from "../hostTypes";
 
 export interface PairingRecord {
-  /** Stable unique profile id for Multi-Hub storage (defaults to `deviceId` during migration). */
+  /** Stable unique profile id for Multi-Hub storage. */
   id?: string;
-  /** Optional user-defined nickname for this host. */
-  alias?: string;
+  /** Canonical Hub identity from `/v1/info` (`hub_id`), used for deduplication. */
+  hubId?: string;
   mode: "iroh" | "direct";
   // iroh fields
   endpoint?: string;
@@ -66,6 +66,7 @@ export interface RemoteClientSnapshot {
   pairing: PairingRecord | null;
   activeHostId?: string;
   hosts?: HostSummary[];
+  clientName?: string;
   linkStatus?: LinkStatus;
   connectedRelay?: string;
   revokedNotice?: string;

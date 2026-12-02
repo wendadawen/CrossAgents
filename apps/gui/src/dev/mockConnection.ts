@@ -5,8 +5,7 @@ import type { ConnectionState, CrossAgentsBridge, PairStep } from "../bridge";
 import type { HostSummary } from "../hostTypes";
 
 export type MockConnectionOptions = {
-  bundledHub?: boolean;
-  /** Start with this paired remote host active. */
+  /** Start with this paired host active. */
   paired?: { host: string };
   /** Pairing by code fails with this reason (as crossagents-link would say). */
   codeError?: string;
@@ -22,35 +21,23 @@ export type MockConnectionOptions = {
   offline?: { reason: string; retry?: boolean };
   /** How long each pairing step takes. */
   stepMs?: number;
-  defaultDeviceName?: string;
+  clientName?: string;
 };
 
 export type MockConnection = NonNullable<CrossAgentsBridge["connection"]>;
 
 const REVOKED = "这台设备已被吊销或 token 失效，请重新配对";
 
-function makeLocalHost(bundledHub: boolean, defaultDeviceName: string): HostSummary {
-  return {
-    id: "local",
-    kind: "local",
-    name: defaultDeviceName,
-    rawHost: defaultDeviceName,
-    status: bundledHub ? "connected" : "offline",
-    path: "local",
-    waitingCount: 0,
-    runningCount: 0,
-  };
-}
-
-function makeRemoteHost(
+function makeHost(
   id: string,
   host: string,
   via: "link" | "direct",
   deviceName: string,
+  hubId: string,
 ): HostSummary {
   return {
     id,
-    kind: "remote",
+    hubId,
     name: host,
     rawHost: host,
     status: "connecting",
@@ -66,25 +53,22 @@ function makeRemoteHost(
 /** The mock `connection`; `#connect-page` plugs it into MockBridge. */
 export function createMockConnection(options: MockConnectionOptions = {}): MockConnection {
   const stepMs = options.stepMs ?? 300;
-  const bundledHub = options.bundledHub ?? true;
-  const defaultDeviceName = options.defaultDeviceName ?? "mock-pc-gui";
+  const initialClientName = options.clientName ?? "mock-pc-gui";
   const stateListeners = new Set<(state: ConnectionState) => void>();
   const stepListeners = new Set<(step: PairStep) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const initialHosts: HostSummary[] = [makeLocalHost(bundledHub, defaultDeviceName)];
   let state: ConnectionState = {
-    bundledHub,
-    activeHostId: "local",
-    hosts: initialHosts,
-    defaultDeviceName,
+    activeHostId: "",
+    hosts: [],
+    clientName: initialClientName,
   };
   if (options.paired) {
-    const remoteHost = makeRemoteHost("dev-mock", options.paired.host, options.via ?? "link", defaultDeviceName);
+    const host = makeHost("dev-mock", options.paired.host, options.via ?? "link", initialClientName, "hub-mock");
     state = {
       ...state,
-      activeHostId: remoteHost.id,
-      hosts: [...initialHosts, remoteHost],
+      activeHostId: host.id,
+      hosts: [host],
     };
   }
 
@@ -105,12 +89,12 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
   };
   const activeHost = () => state.hosts.find((h) => h.id === state.activeHostId);
 
-  /** Brings a remote host's tunnel up, then drops or stops it as the options say. */
+  /** Brings a host's connection up, then drops or stops it as the options say. */
   const connect = (hostId: string) => {
     if (timer) clearTimeout(timer);
     patchHost(hostId, { status: "connecting", reason: undefined, stopped: undefined });
     timer = setTimeout(() => {
-      const target = state.hosts.find((h) => h.id === hostId && h.kind === "remote");
+      const target = state.hosts.find((h) => h.id === hostId);
       if (!target) return;
       if (options.offline) {
         patchHost(hostId, {
@@ -148,25 +132,41 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
     if (timer) clearTimeout(timer);
     timer = undefined;
   };
-  if (activeHost()?.kind === "remote") connect(state.activeHostId);
+  if (activeHost()) connect(state.activeHostId);
 
   return {
     get: async () => copy(),
+    async setClientName(name) {
+      const clean = name.trim();
+      if (!clean) throw new Error("客户端名称不能为空");
+      set({
+        ...state,
+        clientName: clean,
+        hosts: state.hosts.map((h) => (h.status === "connected" ? { ...h, deviceName: clean } : h)),
+      });
+      return copy();
+    },
     async pairCode(code, deviceName) {
       if (!code.trim().startsWith("ca1-")) throw new Error("这不是 CrossAgents 的配对码（配对码以 ca1- 开头）");
       step("redeem");
       await wait(stepMs * 2);
       if (options.codeError) throw new Error(options.codeError);
       disconnect();
-      const remoteHost = makeRemoteHost("dev-mock", "DESKTOP-CENTRE", "link", deviceName);
-      const others = state.hosts.filter((h) => h.id !== remoteHost.id);
+      const host = makeHost(
+        "dev-mock",
+        "DESKTOP-HUB",
+        "link",
+        deviceName?.trim() || state.clientName,
+        "hub-mock",
+      );
+      const others = state.hosts.filter((h) => h.id !== host.id);
       state = {
         ...state,
-        activeHostId: remoteHost.id,
-        hosts: [...others, remoteHost],
+        activeHostId: host.id,
+        hosts: [...others, host],
       };
       step("forward");
-      connect(remoteHost.id);
+      connect(host.id);
       await wait(stepMs);
       step("check");
       return copy();
@@ -174,37 +174,33 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
     async switchHost(hostId) {
       const target = state.hosts.find((h) => h.id === hostId);
       if (!target) throw new Error(`未知主机: ${hostId}`);
-      if (target.kind === "local") {
-        disconnect();
-        set({ ...state, activeHostId: hostId });
-      } else {
-        set({ ...state, activeHostId: hostId });
-        if (target.status !== "connected") connect(hostId);
-      }
+      set({ ...state, activeHostId: hostId });
+      if (target.status !== "connected") connect(hostId);
       return copy();
     },
-    async renameHost(hostId, alias) {
-      const trimmed = alias.trim();
+    async renameHost(hostId, name) {
+      const target = state.hosts.find((h) => h.id === hostId);
+      if (!target) throw new Error(`未知主机: ${hostId}`);
+      if (target.status !== "connected") throw new Error("主机当前离线，无法重命名");
+      const trimmed = name.trim();
       set({
         ...state,
-        hosts: state.hosts.map((h) => {
-          if (h.id !== hostId) return h;
-          const { alias: _prev, ...rest } = h;
-          return trimmed ? { ...rest, alias: trimmed, name: trimmed } : { ...rest, name: h.rawHost };
-        }),
+        hosts: state.hosts.map((h) =>
+          h.id === hostId ? { ...h, name: trimmed || h.rawHost, rawHost: trimmed || h.rawHost } : h,
+        ),
       });
       return copy();
     },
     async reconnectHost(hostId) {
-      const target = state.hosts.find((h) => h.id === hostId && h.kind === "remote");
+      const target = state.hosts.find((h) => h.id === hostId);
       if (target) connect(hostId);
       return copy();
     },
     async forgetHost(hostId) {
-      disconnect();
-      const hosts = state.hosts.filter((h) => h.id !== hostId);
-      const activeHostId = state.activeHostId === hostId ? (hosts[0]?.id ?? "local") : state.activeHostId;
-      set({ ...state, activeHostId, hosts });
+      const remaining = state.hosts.filter((h) => h.id !== hostId);
+      const nextActive = state.activeHostId === hostId ? (remaining[0]?.id ?? "") : state.activeHostId;
+      if (state.activeHostId === hostId) disconnect();
+      set({ ...state, activeHostId: nextActive, hosts: remaining });
       return copy();
     },
     async dismissRevokedNotice() {
@@ -214,11 +210,11 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
     },
     onState(listener) {
       stateListeners.add(listener);
-      return () => stateListeners.delete(listener);
+      return () => { stateListeners.delete(listener); };
     },
     onPairStep(listener) {
       stepListeners.add(listener);
-      return () => stepListeners.delete(listener);
+      return () => { stepListeners.delete(listener); };
     },
   };
 }

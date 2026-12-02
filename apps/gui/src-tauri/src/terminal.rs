@@ -82,7 +82,7 @@ async fn stream(
         .get(url)
         .bearer_auth(&hub.token)
         .header("accept", "text/event-stream");
-    let request = client_headers(request, &hub);
+    let request = client_headers(request);
     let response = tokio::time::timeout(Duration::from_secs(10), request.send())
         .await
         .map_err(|err| err.to_string())?

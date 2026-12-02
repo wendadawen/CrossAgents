@@ -1,4 +1,12 @@
-import type { ConnectionState, CrossAgentsBridge, HubResponse, NativeBrowserEvent, PairStep, UpdateState } from "./bridge";
+import type {
+  ConnectionState,
+  CrossAgentsBridge,
+  HubResponse,
+  LocalHubStatus,
+  NativeBrowserEvent,
+  PairStep,
+  UpdateState,
+} from "./bridge";
 
 type StreamFrame =
   | { type: "connected" }
@@ -74,7 +82,7 @@ export function installTauriBridge() {
     if (started) void relayLoop(relayEpoch);
   }
 
-  const hostIdOf = (state: ConnectionState): string => state.activeHostId || "local";
+  const hostIdOf = (state: ConnectionState): string => state.activeHostId || "";
 
   const emitConnection = (state: ConnectionState) => {
     const nextHostId = hostIdOf(state);
@@ -98,7 +106,7 @@ export function installTauriBridge() {
     const prevHostId = activeHostId;
     const state = await invoke<ConnectionState>(command, args);
     const nextHostId = hostIdOf(state);
-    if (prevHostId === undefined && nextHostId !== "local") {
+    if (prevHostId === undefined && nextHostId !== "") {
       activeHostId = "__initial__";
     }
     return emitConnection(state);
@@ -144,12 +152,11 @@ export function installTauriBridge() {
         return () => updateListeners.delete(listener);
       },
     },
-    hub: {
-      status: () => invoke("hub_status", {}),
-      start: () => invoke("hub_start", {}),
-      stop: (agents) => invoke("hub_stop", { agents }),
-      restart: () => invoke("hub_restart", {}),
-      logs: (lines) => invoke("hub_logs", { lines }),
+    localHub: {
+      status: () => invoke<LocalHubStatus>("local_hub_status", {}),
+      start: () => invoke<LocalHubStatus>("local_hub_start", {}),
+      stop: () => invoke<LocalHubStatus>("local_hub_stop", {}),
+      connect: () => switchConnection("local_hub_connect", {}),
     },
     nativeBrowser: {
       create: (id, url, onEvent) => invoke("browser_create", {
@@ -188,7 +195,6 @@ export function installTauriBridge() {
       }),
       screenshot: (id) => invoke("browser_screenshot", { id }),
       console: (id) => browserAction(id, { action: "console" }),
-      fileUrl: (path) => invoke("browser_local_file_url", { path }),
       scopedFileUrl: (scope, path) => invoke("browser_file_url", { scope, path }),
       bookmarks: () => invoke("browser_bookmarks", {}),
       openExternal: (url) => invoke("browser_open_external", { url }),
@@ -203,9 +209,10 @@ export function installTauriBridge() {
     },
     connection: {
       get: getConnection,
+      setClientName: (name) => changeConnection("connection_set_client_name", { name }, false),
       pairCode: (code, deviceName) => switchConnection("connection_pair_code", { code, deviceName, steps: steps() }),
       switchHost: (hostId) => switchConnection("connection_switch_host", { hostId }),
-      renameHost: (hostId, alias) => changeConnection("connection_rename_host", { hostId, alias }, false),
+      renameHost: (hostId, name) => changeConnection("connection_rename_host", { hostId, name }, false),
       reconnectHost: (hostId) => changeConnection("connection_reconnect_host", { hostId }, false),
       forgetHost: (hostId) => switchConnection("connection_forget_host", { hostId }),
       dismissRevokedNotice: () => changeConnection("connection_dismiss_revoked_notice", {}, false),
@@ -239,7 +246,6 @@ export function installTauriBridge() {
       statuses.add(listener);
       return () => statuses.delete(listener);
     },
-    pickFolder: () => invoke<string | null>("pick_folder", {}),
     openPath: (scope, path) => invoke<{ copy: boolean }>("open_path", { scope, path }),
     writeClipboard: (text) => invoke<void>("write_clipboard", { text }),
     setTheme: ({ dark }) => invoke<boolean>("set_theme", { dark }),

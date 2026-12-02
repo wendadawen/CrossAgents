@@ -88,9 +88,10 @@ export function buildRemoteSnapshot(opts: {
   platform: "android" | "web";
   active: ActiveSlotView | null;
   hosts: HostSummary[];
+  clientName?: string;
   revokedNotice?: string;
 }): RemoteClientSnapshot {
-  const { platform, active, hosts, revokedNotice } = opts;
+  const { platform, active, hosts, clientName, revokedNotice } = opts;
   return {
     platform,
     phase: active ? active.phase : "unpaired",
@@ -98,6 +99,7 @@ export function buildRemoteSnapshot(opts: {
     pairing: active ? active.record : null,
     activeHostId: active?.id,
     hosts,
+    ...(clientName ? { clientName } : {}),
     linkStatus: active?.linkStatus,
     connectedRelay: active?.connectedRelay,
     ...(revokedNotice ? { revokedNotice } : {}),
@@ -107,15 +109,14 @@ export function buildRemoteSnapshot(opts: {
 export function buildRemoteConnectionState(opts: {
   active: ActiveSlotView | null;
   hosts: HostSummary[];
-  defaultDeviceName: string;
+  clientName: string;
   revokedNotice?: string;
 }): ConnectionState {
-  const { active, hosts, defaultDeviceName, revokedNotice } = opts;
+  const { active, hosts, clientName, revokedNotice } = opts;
   return {
-    bundledHub: false,
     activeHostId: active?.id ?? "",
     hosts,
-    defaultDeviceName,
+    clientName,
     ...(revokedNotice ? { revokedNotice } : {}),
   };
 }

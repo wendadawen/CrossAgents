@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{path::PathBuf, sync::Mutex, time::Duration};
+use std::{sync::Mutex, time::Duration};
 
 use eventsource_stream::Eventsource;
 use futures_util::{
@@ -19,72 +19,50 @@ mod browser_bookmarks;
 mod chrome;
 mod desktop;
 mod file_preview;
+mod local_hub_switch;
 mod remote;
-mod routes;
-#[cfg(feature = "bundled-hub")]
-mod startup;
 mod terminal;
 mod updates;
 
-struct Hub {
-    base: Url,
-    token: String,
-    remote_host_id: Option<String>,
-    remote_generation: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct HubFile {
-    port: u16,
-}
-
-pub(crate) fn hub_home() -> Result<PathBuf, String> {
-    std::env::var_os("CROSSAGENTS_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|home| home.join(".crossagents")))
-        .ok_or_else(|| "Cannot determine the CrossAgents home directory".into())
+#[derive(Clone)]
+pub(crate) struct Hub {
+    pub base: Url,
+    pub token: String,
+    pub host_id: String,
+    pub device_id: String,
+    pub generation: u64,
 }
 
 impl Hub {
-    async fn discover() -> Result<Self, String> {
-        let home = hub_home()?;
-        let file = tauri::async_runtime::spawn_blocking(move || {
-            let hub = std::fs::read(home.join("hub.json"))
-                .map_err(|_| "Local Hub is unavailable. Start it with `crossagents hub start`.")?;
-            let token = std::fs::read_to_string(home.join("token"))
-                .map_err(|_| "Cannot read the local Hub token")?;
-            let hub: HubFile =
-                serde_json::from_slice(&hub).map_err(|_| "Cannot read the local Hub port")?;
-            let base = Url::parse(&format!("http://127.0.0.1:{}", hub.port))
-                .map_err(|_| "Invalid local Hub port")?;
-            if token.trim().is_empty() {
-                return Err("The local Hub token is empty");
-            }
-            Ok(Self {
-                base,
-                token: token.trim().into(),
-                remote_host_id: None,
-                remote_generation: None,
-            })
-        })
-        .await
-        .map_err(|_| "Cannot read the local Hub configuration")?;
-        file.map_err(str::to_owned)
-    }
-
-    fn endpoint(&self, method: &Method, path: &str) -> Result<Url, String> {
+    pub(crate) fn endpoint(&self, path: &str) -> Result<Url, String> {
         let url = self.base.join(path).map_err(|_| "Invalid Hub API path")?;
         if !path.starts_with("/v1/")
             || url.origin() != self.base.origin()
             || url.fragment().is_some()
         {
-            return Err("Only local Hub API routes are available".into());
+            return Err("Only Hub /v1/* API routes are available".into());
         }
-        if !routes::allowed(method, url.path()) {
-            return Err("桌面端没有放行这个操作".into());
+        if url.path() == "/v1/events" {
+            return Err("Use hub_events for SSE streaming".into());
         }
         Ok(url)
+    }
+}
+
+fn request_timeout(method: &Method, path: &str) -> Duration {
+    if method == Method::POST
+        && (path.ends_with("/compact")
+            || path.ends_with("/install")
+            || path.ends_with("/upgrade")
+            || path.ends_with("/login")
+            || path.ends_with("/messages")
+            || path.ends_with("/land")
+            || path.ends_with("/apply")
+            || path.ends_with("/self-check"))
+    {
+        Duration::from_secs(15 * 60)
+    } else {
+        Duration::from_secs(30)
     }
 }
 
@@ -105,17 +83,17 @@ async fn hub_request(
 ) -> Result<HubResponse, String> {
     let method = Method::from_bytes(method.as_bytes()).map_err(|_| "Invalid HTTP method")?;
     let hub = remote.hub().await?;
-    let url = hub.endpoint(&method, &path)?;
+    let url = hub.endpoint(&path)?;
     let mut request = client
         .request(method.clone(), url.clone())
         .bearer_auth(&hub.token)
-        .timeout(routes::timeout(&method, url.path()));
+        .timeout(request_timeout(&method, url.path()));
     if let Some(body) = body {
         request = request
             .header("content-type", "application/json")
             .body(body);
     }
-    let response = remote::client_headers(request, &hub)
+    let response = remote::client_headers(request)
         .send()
         .await
         .map_err(|err| err.without_url().to_string())?;
@@ -127,13 +105,6 @@ async fn hub_request(
         .text()
         .await
         .map_err(|err| err.without_url().to_string())?;
-    if method == Method::POST
-        && url.path() == "/v1/hub/name"
-        && (200..300).contains(&status)
-        && remote.note_hub_name_updated(&hub, &body)
-    {
-        desktop::refresh_tray(&app);
-    }
     Ok(HubResponse { status, body })
 }
 
@@ -147,117 +118,6 @@ enum StreamFrame {
 #[derive(Default)]
 struct HubRelay {
     abort: Mutex<Option<AbortHandle>>,
-    #[cfg(feature = "bundled-hub")]
-    startup: startup::BundledHub,
-}
-
-#[cfg(not(feature = "bundled-hub"))]
-const NO_LOCAL_HUB: &str = "当前构建未内置本机 Hub";
-
-#[cfg(feature = "bundled-hub")]
-type HubStatus = startup::HubStatus;
-#[cfg(not(feature = "bundled-hub"))]
-type HubStatus = serde_json::Value;
-
-/// Whether the local Hub runs, its versions, start time and whether the person stopped it.
-#[tauri::command]
-async fn hub_status(
-    app: tauri::AppHandle,
-    client: State<'_, Client>,
-    relay: State<'_, HubRelay>,
-) -> Result<HubStatus, String> {
-    #[cfg(feature = "bundled-hub")]
-    {
-        let ui = app.package_info().version.to_string();
-        return Ok(relay.startup.status(&client, &ui).await);
-    }
-    #[cfg(not(feature = "bundled-hub"))]
-    {
-        let _ = (app, client, relay);
-        Err(NO_LOCAL_HUB.into())
-    }
-}
-
-/// Start the local Hub (also allows automatic starts again). Returns the new status.
-#[tauri::command]
-async fn hub_start(
-    app: tauri::AppHandle,
-    client: State<'_, Client>,
-    relay: State<'_, HubRelay>,
-) -> Result<HubStatus, String> {
-    #[cfg(feature = "bundled-hub")]
-    {
-        relay.startup.start(&client).await?;
-        desktop::refresh_tray(&app);
-        let ui = app.package_info().version.to_string();
-        return Ok(relay.startup.status(&client, &ui).await);
-    }
-    #[cfg(not(feature = "bundled-hub"))]
-    {
-        let _ = (app, client, relay);
-        Err(NO_LOCAL_HUB.into())
-    }
-}
-
-/// Stop the local Hub; `agents` also stops the agents (`crossagents hub stop --agents`).
-/// It stays down until `hub_start` or the app is reopened. Returns the new status.
-#[tauri::command]
-async fn hub_stop(
-    app: tauri::AppHandle,
-    client: State<'_, Client>,
-    relay: State<'_, HubRelay>,
-    agents: Option<bool>,
-) -> Result<HubStatus, String> {
-    #[cfg(feature = "bundled-hub")]
-    {
-        relay.startup.stop(agents.unwrap_or(false)).await?;
-        desktop::refresh_tray(&app);
-        let ui = app.package_info().version.to_string();
-        return Ok(relay.startup.status(&client, &ui).await);
-    }
-    #[cfg(not(feature = "bundled-hub"))]
-    {
-        let _ = (app, client, relay, agents);
-        Err(NO_LOCAL_HUB.into())
-    }
-}
-
-/// Stop the Hub and start the bundled version ("restart to update"). Returns the new status.
-#[tauri::command]
-async fn hub_restart(
-    app: tauri::AppHandle,
-    client: State<'_, Client>,
-    relay: State<'_, HubRelay>,
-) -> Result<HubStatus, String> {
-    #[cfg(feature = "bundled-hub")]
-    {
-        relay.startup.restart().await?;
-        desktop::refresh_tray(&app);
-        let ui = app.package_info().version.to_string();
-        return Ok(relay.startup.status(&client, &ui).await);
-    }
-    #[cfg(not(feature = "bundled-hub"))]
-    {
-        let _ = (app, client, relay);
-        Err(NO_LOCAL_HUB.into())
-    }
-}
-
-/// The last `lines` (default 200, at most 2000) of the newest Hub log, credentials masked.
-#[tauri::command]
-async fn hub_logs(lines: Option<usize>) -> Result<serde_json::Value, String> {
-    #[cfg(feature = "bundled-hub")]
-    {
-        let logs = tauri::async_runtime::spawn_blocking(move || startup::logs(lines))
-            .await
-            .map_err(|err| err.to_string())??;
-        serde_json::to_value(logs).map_err(|err| err.to_string())
-    }
-    #[cfg(not(feature = "bundled-hub"))]
-    {
-        let _ = lines;
-        Err(NO_LOCAL_HUB.into())
-    }
 }
 
 #[tauri::command]
@@ -274,13 +134,7 @@ async fn hub_events(
         previous.abort();
     }
     let mut switch_rx = remote.subscribe_active_switch();
-    let task = async {
-        #[cfg(feature = "bundled-hub")]
-        if !remote.is_remote() {
-            relay.startup.ensure_running(&client).await?;
-        }
-        stream_hub_events(&app, &client, &remote, last_id, frames).await
-    };
+    let task = stream_hub_events(&app, &client, &remote, last_id, frames);
     Abortable::new(
         async move {
             tokio::select! {
@@ -295,18 +149,20 @@ async fn hub_events(
 }
 
 #[derive(Deserialize)]
-struct RevokedDeviceRef {
+struct DeviceEventRef {
     id: String,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct RevokedEventData {
-    device: RevokedDeviceRef,
+struct DeviceEventData {
+    device: DeviceEventRef,
 }
 
 #[derive(Deserialize)]
-struct RevokedEventEnvelope {
-    data: RevokedEventData,
+struct DeviceEventEnvelope {
+    data: DeviceEventData,
 }
 
 async fn stream_hub_events(
@@ -328,8 +184,7 @@ async fn stream_hub_events(
     if let Some(id) = last_id {
         request = request.header("last-event-id", id);
     }
-    // Bound the wait for headers while letting the SSE response body stay open.
-    let request = remote::client_headers(request, &hub);
+    let request = remote::client_headers(request);
     let response = tokio::time::timeout(Duration::from_secs(10), request.send())
         .await
         .map_err(|_| "Timed out opening the Hub event stream")?
@@ -346,10 +201,29 @@ async fn stream_hub_events(
     let mut events = response.bytes_stream().eventsource();
     while let Some(event) = events.next().await {
         let event = event.map_err(|err| err.to_string())?;
-        let revoked_self = event.event == "device.revoked"
-            && hub.remote_host_id.is_some()
-            && serde_json::from_str::<RevokedEventEnvelope>(&event.data)
-                .is_ok_and(|env| hub.remote_host_id.as_deref() == Some(env.data.device.id.as_str()));
+        let mut revoked_self = false;
+        if event.event == "device.revoked"
+            && let Ok(env) = serde_json::from_str::<DeviceEventEnvelope>(&event.data)
+            && env.data.device.id == hub.device_id
+        {
+            revoked_self = true;
+        } else if event.event == "device.updated"
+            && let Ok(env) = serde_json::from_str::<DeviceEventEnvelope>(&event.data)
+            && env.data.device.id == hub.device_id
+            && let Some(name) = env.data.device.name.as_deref()
+        {
+            remote.sync_device_meta(&hub.host_id, name);
+        } else if event.event == "node.changed" {
+            let app_clone = app.clone();
+            let client_clone = client.clone();
+            let hub_clone = hub.clone();
+            tauri::async_runtime::spawn(async move {
+                app_clone
+                    .state::<remote::Remote>()
+                    .refresh_host_info(&app_clone, &client_clone, &hub_clone)
+                    .await;
+            });
+        }
         if frames
             .send(StreamFrame::Event {
                 data: event.data,
@@ -370,18 +244,16 @@ async fn stream_hub_events(
 }
 
 fn main() {
-    // The updater enables TLS on the shared reqwest build without selecting a process-wide provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = Client::builder()
         .no_proxy()
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(3))
         .build()
-        .expect("build local Hub client");
+        .expect("build Hub client");
     let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         hub_request,
         hub_events,
-        desktop::pick_folder,
         desktop::open_path,
         desktop::write_clipboard,
         desktop::set_theme,
@@ -389,17 +261,17 @@ fn main() {
         desktop::notify,
         desktop::listen_for_notice,
         remote::connection_get,
+        remote::connection_set_client_name,
         remote::connection_pair_code,
         remote::connection_switch_host,
         remote::connection_rename_host,
         remote::connection_reconnect_host,
         remote::connection_forget_host,
         remote::connection_dismiss_revoked_notice,
-        hub_status,
-        hub_start,
-        hub_stop,
-        hub_restart,
-        hub_logs,
+        local_hub_switch::local_hub_status,
+        local_hub_switch::local_hub_start,
+        local_hub_switch::local_hub_stop,
+        local_hub_switch::local_hub_connect,
         terminal::terminal_start,
         terminal::terminal_stop,
         browser::browser_create,
@@ -413,7 +285,6 @@ fn main() {
         browser::browser_open_external,
         browser_bookmarks::browser_bookmarks,
         file_preview::browser_file_url,
-        file_preview::browser_local_file_url,
         chrome::chrome_status,
         chrome::chrome_open_extension,
         chrome::chrome_activate,
@@ -541,8 +412,7 @@ fn main() {
             desktop::install_tray(app.handle())?;
             desktop::install_notice_actions(app.handle())?;
             updates::start_auto_check(app.handle().clone());
-            // After an automatic update made while the window was hidden, stay in the tray.
-            if !updates::take_hidden_restart() {
+            if !updates::take_hidden_restart(app.handle()) {
                 desktop::show_window(app.handle());
             }
             Ok(())
@@ -567,4 +437,46 @@ fn main() {
                 desktop::show_window(app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_endpoint_forwards_v1_paths_and_blocks_events_and_non_v1() {
+        let hub = Hub {
+            base: Url::parse("http://127.0.0.1:4123").unwrap(),
+            token: "cad_testtoken".into(),
+            host_id: "h1".into(),
+            device_id: "d1".into(),
+            generation: 1,
+        };
+        assert!(hub.endpoint("/v1/agents").is_ok());
+        assert!(hub.endpoint("/v1/hub/name").is_ok());
+        assert!(hub.endpoint("/v1/devices/self/name").is_ok());
+        assert!(hub.endpoint("/v1/events").is_err());
+        assert!(hub.endpoint("/health").is_err());
+        assert!(hub.endpoint("https://evil.example/v1/agents").is_err());
+    }
+
+    #[test]
+    fn request_timeout_extends_long_running_post_routes() {
+        assert_eq!(
+            request_timeout(&Method::POST, "/v1/agents/a1/compact"),
+            Duration::from_secs(15 * 60)
+        );
+        assert_eq!(
+            request_timeout(&Method::POST, "/v1/agents/a1/messages"),
+            Duration::from_secs(15 * 60)
+        );
+        assert_eq!(
+            request_timeout(&Method::POST, "/v1/runs/r1/land"),
+            Duration::from_secs(15 * 60)
+        );
+        assert_eq!(
+            request_timeout(&Method::GET, "/v1/agents"),
+            Duration::from_secs(30)
+        );
+    }
 }

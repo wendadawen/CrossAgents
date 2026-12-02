@@ -5,7 +5,6 @@ import type { LinkInvite } from "@bindings/LinkInvite";
 import type { RemoteClientSnapshot } from "../../bridge";
 import type { HostSummary } from "../../hostTypes";
 import type { Tone } from "../../lib/connection.ts";
-import { cleanHostName } from "../../lib/hosts.ts";
 import { countdown } from "../../lib/link.ts";
 
 export function relayHostLabel(url?: string | null): string {
@@ -25,11 +24,6 @@ export function toneChipClass(tone: Tone): "danger" | "warn" | "ok" | "" {
 }
 
 export function hostStatusBadge(host: HostSummary): { label: string; toneClass: "ok" | "warn" | "danger" | "" } {
-  if (host.kind === "local") {
-    return host.status === "offline"
-      ? { label: "离线", toneClass: "danger" }
-      : { label: "本机", toneClass: "" };
-  }
   switch (host.status) {
     case "connecting":
       return { label: "连接中", toneClass: "warn" };
@@ -38,9 +32,9 @@ export function hostStatusBadge(host: HostSummary): { label: string; toneClass: 
     case "revoked":
       return { label: "授权已吊销", toneClass: "danger" };
     case "connected":
-      return host.path === "relay"
-        ? { label: "中继在线", toneClass: "warn" }
-        : { label: "P2P 直连", toneClass: "ok" };
+      if (host.path === "relay") return { label: "中继在线", toneClass: "warn" };
+      if (host.via === "direct") return { label: "直连", toneClass: "ok" };
+      return { label: "P2P 直连", toneClass: "ok" };
   }
 }
 
@@ -48,18 +42,14 @@ export function hostSecondaryText(host: HostSummary): string | undefined {
   if ((host.status === "offline" || host.status === "revoked" || host.status === "connecting") && host.reason?.trim()) {
     return host.reason.trim();
   }
-  if (host.alias?.trim() && host.rawHost?.trim()) {
-    const cleaned = cleanHostName(host.rawHost);
-    if (cleaned && cleaned !== host.name) return cleaned;
-  }
-  if (host.kind === "remote" && host.status === "connected" && host.rttMs && host.rttMs > 0) {
+  if (host.status === "connected" && host.rttMs && host.rttMs > 0) {
     return `RTT ${host.rttMs}ms`;
   }
   return undefined;
 }
 
 export function canReconnectHost(host: HostSummary): boolean {
-  return host.kind === "remote" && (host.status === "offline" || host.status === "connecting");
+  return host.status === "offline" || host.status === "connecting";
 }
 
 export function p2pDiagView(ls: RemoteClientSnapshot["linkStatus"]): {
@@ -86,5 +76,7 @@ export function inviteExpiryState(invite: LinkInvite | undefined, now: Date): { 
 }
 
 export function hostActionErrorText(message: string, isForbidden: boolean): string {
-  return isForbidden ? `${message}（这个窗口的凭据不到 admin：在主机本机打开这一页）` : message;
+  return isForbidden
+    ? `${message}（当前客户端在此主机没有管理员权限，请使用具有 admin 权限的客户端或在主机终端操作）`
+    : message;
 }

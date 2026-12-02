@@ -82,10 +82,9 @@ export function slotToHostSummary(slot: HubSlot): HostSummary {
             : undefined;
   return {
     id: slot.id,
-    kind: "remote",
-    name: cleanHostName(r.host, r.alias),
+    ...(r.hubId ? { hubId: r.hubId } : {}),
+    name: cleanHostName(r.host) || r.host,
     rawHost: r.host,
-    ...(r.alias ? { alias: r.alias } : {}),
     ...(slot.os ? { os: slot.os } : {}),
     status: toHostLinkStatus(slot.phase),
     ...(path ? { path } : {}),
@@ -173,7 +172,6 @@ export function applySlotInfoBody(
   slot: HubSlot,
   body: string,
   persist: (patch: Partial<PairingRecord>) => void,
-  opts?: { clearAlias?: boolean },
 ): boolean {
   const info = parseHubInfo(body);
   if (!info) return false;
@@ -196,13 +194,14 @@ export function applySlotInfoBody(
       changed = true;
     }
   }
-  const trimmed = info.machine?.hostname?.trim();
-  const hostChanged = Boolean(trimmed && slot.record.host !== trimmed);
-  const clearAlias = Boolean(opts?.clearAlias && slot.record.alias !== undefined);
-  if (hostChanged || clearAlias) {
+  const trimmedHost = info.machine?.hostname?.trim();
+  const trimmedHubId = typeof info.hub_id === "string" ? info.hub_id.trim() : "";
+  const hostChanged = Boolean(trimmedHost && slot.record.host !== trimmedHost);
+  const hubIdChanged = Boolean(trimmedHubId && slot.record.hubId !== trimmedHubId);
+  if (hostChanged || hubIdChanged) {
     persist({
-      ...(hostChanged ? { host: trimmed } : {}),
-      ...(clearAlias ? { alias: "" } : {}),
+      ...(hostChanged ? { host: trimmedHost } : {}),
+      ...(hubIdChanged ? { hubId: trimmedHubId } : {}),
     });
     changed = false; // persist already notifies listeners
   }
@@ -276,6 +275,7 @@ export async function refreshSlotPairingMeta(
   slot: HubSlot,
   t: HubTransport,
   cb: SlotSyncCallbacks,
+  desiredClientName?: string,
 ): Promise<void> {
   if (slot.record.deviceId) {
     try {
@@ -300,6 +300,32 @@ export async function refreshSlotPairingMeta(
             });
           }
         }
+      }
+    } catch (err) {
+      if (cb.isCurrent() && isUnauthorizedError(err)) {
+        cb.onUnauthorized(errMsg(err));
+        return;
+      }
+    }
+  }
+
+  const wantedName = desiredClientName?.trim();
+  if (wantedName && slot.record.deviceName !== wantedName && cb.isCurrent()) {
+    try {
+      const res = await t.request("POST", "/v1/devices/self/name", { name: wantedName });
+      if (!cb.isCurrent()) return;
+      if (res.status === 401) {
+        cb.onUnauthorized(UNAUTHORIZED_MSG);
+        return;
+      }
+      if (res.status >= 200 && res.status < 300) {
+        const parsed = JSON.parse(res.body) as { name?: string; level?: string };
+        const effectiveName = parsed?.name?.trim() || wantedName;
+        const effectiveLevel = parsed?.level || slot.record.level;
+        cb.persist({
+          deviceName: effectiveName,
+          ...(effectiveLevel ? { level: effectiveLevel } : {}),
+        });
       }
     } catch (err) {
       if (cb.isCurrent() && isUnauthorizedError(err)) {

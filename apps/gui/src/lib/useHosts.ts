@@ -9,8 +9,6 @@ import { useRemoteSnapshot } from "./useRemoteSnapshot";
 const ROUTE_MEMORY_KEY = "crossagents.hostRoutes.v1";
 const routeMemory = new Map<string, string>();
 let routeMemoryLoaded = false;
-let lastLocalName: string | undefined;
-let lastLocalOs: string | undefined;
 let latestActiveHostId: string | undefined;
 let programmaticSwitchTo: string | undefined;
 
@@ -104,20 +102,25 @@ async function switchHostBridge(hostId: string): Promise<void> {
   if (conn) await conn.switchHost(hostId);
 }
 
-export async function renameHost(hostId: string, alias: string): Promise<void> {
+async function renameHostBridge(hostId: string, name: string): Promise<void> {
   const conn = getConnectionBridge();
-  if (conn) await conn.renameHost(hostId, alias);
+  if (conn) await conn.renameHost(hostId, name);
 }
 
-export async function reconnectHost(hostId: string): Promise<void> {
+async function reconnectHostBridge(hostId: string): Promise<void> {
   const conn = getConnectionBridge();
   if (conn) await conn.reconnectHost(hostId);
 }
 
-export async function forgetHost(hostId: string): Promise<void> {
+async function forgetHostBridge(hostId: string): Promise<void> {
   clearHostRoute(hostId);
   const conn = getConnectionBridge();
   if (conn) await conn.forgetHost(hostId);
+}
+
+async function setClientNameBridge(name: string): Promise<void> {
+  const conn = getConnectionBridge();
+  if (conn) await conn.setClientName(name);
 }
 
 /**
@@ -166,10 +169,12 @@ async function dismissRevokedNoticeBridge(): Promise<void> {
 }
 
 export type HostsHandle = MultiHostView & {
+  clientName: string;
+  setClientName: (name: string) => Promise<void>;
   revokedNotice?: string;
   dismissRevokedNotice: () => Promise<void>;
   switchHost: (hostId: string, targetHash?: string) => Promise<void>;
-  renameHost: (hostId: string, alias: string) => Promise<void>;
+  renameHost: (hostId: string, name: string) => Promise<void>;
   reconnectHost: (hostId: string) => Promise<void>;
   forgetHost: (hostId: string) => Promise<void>;
 };
@@ -178,38 +183,30 @@ export function useHosts(): HostsHandle {
   const connection = useConnectionState();
   const remote = useRemoteSnapshot();
   const hubInfo = useHubInfo();
-  const rawActiveId = hostIdOfConnection(connection, remote);
-
-  if (rawActiveId === "local" && hubInfo.data?.machine) {
-    if (hubInfo.data.machine.hostname) lastLocalName = hubInfo.data.machine.hostname;
-    if (hubInfo.data.machine.os) lastLocalOs = hubInfo.data.machine.os;
-  }
 
   const activeHubName = hubInfo.data?.machine?.hostname;
   const activeHubOs = hubInfo.data?.machine?.os;
-  const localHubName = rawActiveId === "local" ? (activeHubName ?? lastLocalName) : lastLocalName;
-  const localOs = rawActiveId === "local" ? (activeHubOs ?? lastLocalOs) : lastLocalOs;
   const revokedNotice = remote?.revokedNotice ?? connection?.revokedNotice;
+  const clientName = remote?.clientName ?? connection?.clientName ?? "";
 
   const view = useMemo(
-    () => deriveMultiHostView({ connection, remote, activeHubName, activeHubOs, localHubName, localOs }),
-    [connection, remote, activeHubName, activeHubOs, localHubName, localOs],
+    () => deriveMultiHostView({ connection, remote, activeHubName, activeHubOs }),
+    [connection, remote, activeHubName, activeHubOs],
   );
 
   useEffect(() => {
     latestActiveHostId = view.activeHostId;
   }, [view.activeHostId]);
 
-  return useMemo(
-    () => ({
-      ...view,
-      revokedNotice,
-      dismissRevokedNotice: dismissRevokedNoticeBridge,
-      switchHost: switchHostWithRoute,
-      renameHost,
-      reconnectHost,
-      forgetHost,
-    }),
-    [view, revokedNotice],
-  );
+  return {
+    ...view,
+    clientName,
+    setClientName: setClientNameBridge,
+    revokedNotice,
+    dismissRevokedNotice: dismissRevokedNoticeBridge,
+    switchHost: switchHostWithRoute,
+    renameHost: renameHostBridge,
+    reconnectHost: reconnectHostBridge,
+    forgetHost: forgetHostBridge,
+  };
 }

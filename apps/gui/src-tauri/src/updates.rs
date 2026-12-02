@@ -84,12 +84,12 @@ fn apply_mirror_prefix(prefix: Option<&str>, target: &Url) -> Url {
     Url::parse(&format!("{clean_prefix}{target}")).unwrap_or_else(|_| target.clone())
 }
 
-fn mirror_config_path() -> Option<PathBuf> {
-    crate::hub_home().ok().map(|home| home.join("updater.json"))
+fn mirror_config_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|dir| dir.join("updater.json"))
 }
 
-fn load_mirror_config() -> MirrorConfig {
-    let Some(path) = mirror_config_path() else {
+fn load_mirror_config(app: &AppHandle) -> MirrorConfig {
+    let Some(path) = mirror_config_path(app) else {
         return MirrorConfig::default();
     };
     let Ok(bytes) = fs::read(path) else {
@@ -103,8 +103,8 @@ fn load_mirror_config() -> MirrorConfig {
     cfg
 }
 
-fn save_mirror_config(cfg: &MirrorConfig) -> Result<(), String> {
-    let path = mirror_config_path().ok_or_else(|| "无法定位应用配置目录".to_owned())?;
+fn save_mirror_config(app: &AppHandle, cfg: &MirrorConfig) -> Result<(), String> {
+    let path = mirror_config_path(app).ok_or_else(|| "无法定位应用配置目录".to_owned())?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败：{e}"))?;
     }
@@ -542,7 +542,7 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
         if keep_cached && let Some((ref cached_update, _)) = *ready {
             let version = cached_update.version.clone();
             drop(ready);
-            let auto_install = load_mirror_config().auto_install;
+            let auto_install = load_mirror_config(app).auto_install;
             return publish(
                 app,
                 updates,
@@ -563,9 +563,9 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
             .await
             .ok()
             .flatten();
-        let mirror_cfg = tauri::async_runtime::spawn_blocking(load_mirror_config)
-            .await
-            .unwrap_or_default();
+        let app_cfg = app.clone();
+        let mirror_cfg = tauri::async_runtime::spawn_blocking(move || load_mirror_config(&app_cfg))
+            .await.unwrap_or_default();
         let base_endpoints = configured_endpoints(app);
         let attempts = build_check_attempts(&mirror_cfg, proxy.is_some());
 
@@ -761,12 +761,12 @@ pub async fn updates_install(
 }
 
 #[tauri::command]
-pub fn updates_get_mirror() -> Value {
-    mirror_config_json(&load_mirror_config())
+pub fn updates_get_mirror(app: AppHandle) -> Value {
+    mirror_config_json(&load_mirror_config(&app))
 }
 
 #[tauri::command]
-pub fn updates_set_mirror(mode: String, custom_url: String) -> Result<Value, String> {
+pub fn updates_set_mirror(app: AppHandle, mode: String, custom_url: String) -> Result<Value, String> {
     let clean_mode = match mode.trim() {
         "auto" | "direct" | "custom" => mode.trim().to_owned(),
         _ => "auto".to_owned(),
@@ -783,15 +783,15 @@ pub fn updates_set_mirror(mode: String, custom_url: String) -> Result<Value, Str
     let cfg = MirrorConfig {
         mode: clean_mode,
         custom_url: clean_custom,
-        auto_install: load_mirror_config().auto_install,
+        auto_install: load_mirror_config(&app).auto_install,
     };
-    save_mirror_config(&cfg)?;
+    save_mirror_config(&app, &cfg)?;
     Ok(mirror_config_json(&cfg))
 }
 
 #[tauri::command]
-pub fn updates_get_auto_install() -> bool {
-    load_mirror_config().auto_install
+pub fn updates_get_auto_install(app: AppHandle) -> bool {
+    load_mirror_config(&app).auto_install
 }
 
 #[tauri::command]
@@ -800,9 +800,9 @@ pub fn updates_set_auto_install(
     updates: State<'_, Updates>,
     enabled: bool,
 ) -> Result<bool, String> {
-    let mut cfg = load_mirror_config();
+    let mut cfg = load_mirror_config(&app);
     cfg.auto_install = enabled;
-    save_mirror_config(&cfg)?;
+    save_mirror_config(&app, &cfg)?;
     // A countdown already on screen stops when the switch goes off; the banner follows the state.
     let mut current = state(&app, &updates);
     if current["state"].as_str() == Some("ready") {
@@ -899,10 +899,9 @@ async fn watch_idle(app: AppHandle) {
         if !ready {
             continue;
         }
-        let enabled = tauri::async_runtime::spawn_blocking(load_mirror_config)
-            .await
-            .map(|cfg| cfg.auto_install)
-            .unwrap_or(false);
+        let app_cfg = app.clone();
+        let enabled = tauri::async_runtime::spawn_blocking(move || load_mirror_config(&app_cfg))
+            .await.map(|cfg| cfg.auto_install).unwrap_or(false);
         let window = app.get_window("main");
         let focused = window
             .as_ref()
@@ -940,10 +939,10 @@ async fn watch_idle(app: AppHandle) {
             .is_none_or(|w| !w.is_visible().unwrap_or(false));
         if run_countdown(&app, &updates).await {
             if hidden {
-                remember_hidden_restart();
+                remember_hidden_restart(&app);
             }
             if run_install(&app, &updates, None).await.is_err() {
-                forget_hidden_restart();
+                forget_hidden_restart(&app);
             }
         }
     }
@@ -955,7 +954,7 @@ async fn run_countdown(app: &AppHandle, updates: &Updates) -> bool {
     updates.activity.lock().expect("update activity").countdown_from = Some(started);
     let mut shown = None;
     loop {
-        let enabled = load_mirror_config().auto_install;
+        let enabled = load_mirror_config(app).auto_install;
         let step = {
             let activity = updates.activity.lock().expect("update activity");
             if activity.countdown_from != Some(started) {
@@ -1006,27 +1005,28 @@ async fn run_countdown(app: &AppHandle, updates: &Updates) -> bool {
     }
 }
 
-fn hidden_restart_marker() -> Option<PathBuf> {
-    crate::hub_home().ok().map(|home| home.join("update-restart-hidden"))
+fn hidden_restart_marker(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|dir| dir.join("update-restart-hidden"))
 }
 
 /// The window was hidden when the update restarted the app: the new process stays in the tray.
-fn remember_hidden_restart() {
-    if let Some(path) = hidden_restart_marker() {
+fn remember_hidden_restart(app: &AppHandle) {
+    if let Some(path) = hidden_restart_marker(app) {
+        let _ = path.parent().map(fs::create_dir_all);
         let _ = fs::write(path, b"1");
     }
 }
 
-fn forget_hidden_restart() {
-    if let Some(path) = hidden_restart_marker() {
+fn forget_hidden_restart(app: &AppHandle) {
+    if let Some(path) = hidden_restart_marker(app) {
         let _ = fs::remove_file(path);
     }
 }
 
 /// Whether this launch follows an automatic update made while the window was hidden. Reading
 /// it removes it, so only the one launch right after stays hidden.
-pub fn take_hidden_restart() -> bool {
-    let Some(path) = hidden_restart_marker() else {
+pub fn take_hidden_restart(app: &AppHandle) -> bool {
+    let Some(path) = hidden_restart_marker(app) else {
         return false;
     };
     let fresh = fs::metadata(&path)
@@ -1039,10 +1039,9 @@ pub fn take_hidden_restart() -> bool {
 }
 
 /// Quitting the app installs a downloaded update (when the switch is on), so the next launch
-/// is the new version without a restart in between. The hub keeps running; the new bundled hub
-/// replaces it only when the person restarts it (`hub_restart`).
+/// is the new version without a restart in between.
 pub fn install_on_exit(app: &AppHandle) {
-    if !configured(app) || !load_mirror_config().auto_install {
+    if !configured(app) || !load_mirror_config(app).auto_install {
         return;
     }
     let updates = app.state::<Updates>();

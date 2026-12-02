@@ -1,19 +1,15 @@
-// 设置 → 主机与连接: Multi-Hub host pool management, inline pairing, and desktop host sharing.
+// 设置 → 主机与连接: Client identity, uniform Multi-Hub host pool, desktop local Hub switch, and mobile diagnostics.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { DeviceLevel } from "@bindings/DeviceLevel";
-import type { LinkInvite } from "@bindings/LinkInvite";
-import type { LinkStatus } from "@bindings/LinkStatus";
-import { ApiError, api, errorText } from "../../api";
-import type { ConnectionState, CrossAgentsBridge, RemoteClientBridge } from "../../bridge";
-import { useFeatureSupport } from "../../lib/features";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { errorText } from "../../api";
+import type { ConnectionState, CrossAgentsBridge, LocalHubStatus, LocalHubSwitch, RemoteClientBridge } from "../../bridge";
 import { useConnectionState } from "../../lib/useConnection";
 import { useHosts } from "../../lib/useHosts";
 import { useRemoteSnapshot } from "../../lib/useRemoteSnapshot";
 import { usePlatform } from "../../platform";
-import { HostGuide } from "./HostGuide";
+import { ErrorBox, SettingLabel } from "../../ui";
+import styles from "./Connection.module.css";
 import { HostPoolCard } from "./HostPoolCard";
-import { hostActionErrorText } from "./model";
 import { PairingPanel } from "./PairingPanel";
 import { RemoteTunnelDiagnostics } from "./TunnelStatus";
 
@@ -26,83 +22,248 @@ export type ConnectionPageProps = {
 export function ConnectionPage({ client }: ConnectionPageProps) {
   const bridge = window.crossagents?.connection;
   const state = useConnectionState();
-  // A plain browser tab has no main process: no token storage, so no remote hub.
   if (!bridge) {
     return (
       <section className="settings-section">
         <p className="settings-lead">
-          浏览器仅支持连接当前主机；配对远程主机请使用桌面端或手机 App。
+          浏览器仅支持连接当前主机；配对多台主机请使用桌面端或手机 App。
         </p>
       </section>
     );
   }
   if (!state) return <p className="settings-lead">正在读取连接状态…</p>;
-  return <ConnectionContent bridge={bridge} state={state} client={client} />;
+  return <ConnectionContent bridge={bridge} state={state} client={client} localHub={window.crossagents?.localHub} />;
+}
+
+function ClientIdentityCard({
+  clientName,
+  onSave,
+}: {
+  clientName: string;
+  onSave: (name: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(clientName);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    setDraft(clientName);
+  }, [clientName]);
+
+  const trimmed = draft.trim();
+  const dirty = trimmed !== clientName.trim();
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !dirty) return;
+    setBusy(true);
+    setError(undefined);
+    setSaved(false);
+    try {
+      await onSave(trimmed);
+      setSaved(true);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="settings-section" data-section="client-identity">
+      <div className="settings-head">
+        <h2>客户端名称</h2>
+      </div>
+      <div className="setting-card">
+        <div className="setting-line">
+          <SettingLabel
+            label="当前客户端名称"
+            hint="所有已连接主机的设备列表都会显示此名称，修改后自动同步。"
+          />
+          <form className={styles.clientNameForm} onSubmit={(e) => void submit(e)}>
+            <input
+              className={styles.renameInput}
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setSaved(false);
+                setError(undefined);
+              }}
+              maxLength={64}
+              disabled={busy}
+              aria-label="客户端名称"
+            />
+            <button type="submit" className="primary small" disabled={busy || !dirty || !trimmed}>
+              {busy ? "保存中…" : "保存"}
+            </button>
+            {saved && !dirty && <span className="chip small ok">已同步</span>}
+          </form>
+        </div>
+      </div>
+      {error && <ErrorBox error={error} />}
+    </section>
+  );
+}
+
+function LocalHubCard({
+  localHub,
+  connectedHubIds,
+  activeHostId,
+  hosts,
+  onSwitchHost,
+}: {
+  localHub: LocalHubSwitch;
+  connectedHubIds: ReadonlySet<string>;
+  activeHostId: string;
+  hosts: readonly { id: string; hubId?: string; status: string }[];
+  onSwitchHost: (hostId: string) => void;
+}) {
+  const [status, setStatus] = useState<LocalHubStatus>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await localHub.status());
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, [localHub]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  async function run(work: () => Promise<unknown>) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await work();
+      await refresh();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const matched = status?.hubId ? hosts.find((h) => h.hubId === status.hubId) : undefined;
+  const alreadyActive = Boolean(matched && matched.id === activeHostId && matched.status === "connected");
+  const alreadyEnrolled = Boolean(status?.hubId && connectedHubIds.has(status.hubId));
+
+  const badge = !status
+    ? { label: "检测中…", cls: "" }
+    : status.running
+      ? { label: "运行中", cls: "ok" }
+      : status.installed
+        ? { label: "未运行", cls: "" }
+        : { label: "未安装", cls: "warn" };
+
+  const hint = !status
+    ? "正在检测本机 Hub 服务…"
+    : status.running
+      ? [status.hostname, status.url].filter(Boolean).join(" · ") || "本机 Hub 正在运行"
+      : status.installed
+        ? "作为独立后台服务运行，可按需启动并以标准客户端身份连接。"
+        : "未在本机找到 crossagents 程序，可通过完整安装包或命令行安装。";
+
+  return (
+    <section className="settings-section" data-section="local-hub">
+      <div className="settings-head">
+        <h2>本机 Hub 服务</h2>
+      </div>
+      <div className="setting-card">
+        <div className="setting-line">
+          <div className={styles.hostIdentity}>
+            <div className={styles.hostTitleRow}>
+              <span className={styles.hostName}>本机后台服务</span>
+              <span className={`chip small ${badge.cls}`}>{badge.label}</span>
+              {alreadyActive && <span className="chip small accent">当前已连接</span>}
+            </div>
+            <div className="setting-hint">{hint}</div>
+          </div>
+
+          <div className={styles.hostActions}>
+            {status?.running ? (
+              <>
+                {matched && !alreadyActive ? (
+                  <button
+                    type="button"
+                    className="primary small"
+                    disabled={busy}
+                    onClick={() => onSwitchHost(matched.id)}
+                  >
+                    切换到本机
+                  </button>
+                ) : !alreadyEnrolled ? (
+                  <button
+                    type="button"
+                    className="primary small"
+                    disabled={busy}
+                    onClick={() => void run(() => localHub.connect())}
+                  >
+                    一键连接本机
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="ghost small"
+                  disabled={busy}
+                  onClick={() => void run(() => localHub.stop())}
+                >
+                  停止
+                </button>
+              </>
+            ) : (
+              status?.installed && (
+                <>
+                  <button
+                    type="button"
+                    className="primary small"
+                    disabled={busy}
+                    onClick={() => void run(() => localHub.connect())}
+                  >
+                    启动并连接本机
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost small"
+                    disabled={busy}
+                    onClick={() => void run(() => localHub.start())}
+                  >
+                    仅启动
+                  </button>
+                </>
+              )
+            )}
+          </div>
+        </div>
+      </div>
+      {error && <ErrorBox error={error} />}
+    </section>
+  );
 }
 
 function ConnectionContent({
   bridge,
   state,
   client,
+  localHub,
 }: {
   bridge: Bridge;
   state: ConnectionState;
   client?: RemoteClientBridge;
+  localHub?: LocalHubSwitch;
 }) {
   const { can } = usePlatform();
   const isPairingClient = can.pairing;
-  const { hosts, activeHostId, switchHost, renameHost, reconnectHost, forgetHost } = useHosts();
+  const { hosts, activeHostId, clientName, setClientName, switchHost, reconnectHost, forgetHost } = useHosts();
   const remoteSnapshot = useRemoteSnapshot();
-  const linkSupport = useFeatureSupport("link");
 
   const [pairingOpen, setPairingOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
-
-  // Host guide state & hub link API calls (kept in *Page.tsx).
-  const [linkStatus, setLinkStatus] = useState<LinkStatus>();
-  const [invite, setInvite] = useState<LinkInvite>();
-  const [inviteLevel, setInviteLevel] = useState<DeviceLevel>("write");
-  const [hostError, setHostError] = useState<string>();
-  const [hostBusy, setHostBusy] = useState(false);
-  const [relay, setRelay] = useState("");
-  const [advanced, setAdvanced] = useState(false);
-  const [details, setDetails] = useState(false);
-  const relayTouched = useRef(false);
-
-  const activeStateHost = state.hosts.find((h) => h.id === state.activeHostId);
-  const canLoadHostLink =
-    !isPairingClient &&
-    activeStateHost?.kind !== "remote" &&
-    !!state.bundledHub &&
-    (!linkSupport.known || linkSupport.show);
-
-  const loadLinkStatus = useCallback(
-    () =>
-      api.linkStatus().then(
-        (s) => {
-          setLinkStatus(s);
-          if (!relayTouched.current) setRelay(s.custom_relay ?? "");
-          if (s.custom_relay) {
-            setAdvanced(true);
-            setDetails(true);
-          }
-        },
-        (e) => setHostError(errorText(e)),
-      ),
-    [],
-  );
-
-  useEffect(() => {
-    if (!canLoadHostLink) return;
-    void loadLinkStatus();
-  }, [canLoadHostLink, loadLinkStatus]);
-
-  useEffect(() => {
-    if (!canLoadHostLink || linkStatus?.state !== "starting") return;
-    const timer = setInterval(() => void loadLinkStatus(), 2000);
-    return () => clearInterval(timer);
-  }, [canLoadHostLink, linkStatus?.state, loadLinkStatus]);
 
   async function act(run: () => Promise<unknown>) {
     setBusy(true);
@@ -117,43 +278,13 @@ function ConnectionContent({
     }
   }
 
-  async function runHostAction<T>(work: () => Promise<T>, then: (value: T) => void) {
-    setHostBusy(true);
-    setHostError(undefined);
-    try {
-      then(await work());
-    } catch (err) {
-      setHostError(hostActionErrorText(errorText(err), err instanceof ApiError && err.status === 403));
-    } finally {
-      setHostBusy(false);
-    }
-  }
-
-  const turnOnLink = () =>
-    void runHostAction(() => api.setLink({ enabled: true, relay: relay.trim() || undefined }), setLinkStatus);
-
-  const turnOffLink = () =>
-    void runHostAction(
-      () => api.setLink({ enabled: false }),
-      (s) => {
-        setLinkStatus(s);
-        setInvite(undefined);
-      },
-    );
-
-  const createInvite = () =>
-    void runHostAction(
-      () => api.createLinkInvite(inviteLevel),
-      (made) => {
-        setInvite(made);
-        void loadLinkStatus();
-      },
-    );
-
   const showPairing = pairingOpen || hosts.length === 0;
+  const connectedHubIds = new Set(hosts.map((h) => h.hubId).filter((id): id is string => Boolean(id)));
 
   return (
     <>
+      <ClientIdentityCard clientName={clientName || state.clientName} onSave={setClientName} />
+
       <HostPoolCard
         hosts={hosts}
         activeHostId={activeHostId}
@@ -163,18 +294,16 @@ function ConnectionContent({
         canTogglePairing={hosts.length > 0}
         onTogglePairing={() => setPairingOpen((open) => !open)}
         onSwitchHost={(hostId) => void act(() => switchHost(hostId, "#/settings/connection")).catch(() => {})}
-        onRenameHost={(hostId, alias) => act(() => renameHost(hostId, alias))}
         onReconnectHost={(hostId) => void act(() => reconnectHost(hostId)).catch(() => {})}
         onForgetHost={(hostId) => void act(() => forgetHost(hostId)).catch(() => {})}
         pairingPanel={
           showPairing ? (
             <PairingPanel
-              state={state}
               canScanQr={isPairingClient}
               onCancel={hosts.length > 0 ? () => setPairingOpen(false) : undefined}
-              onPairCode={async (code, name) => {
+              onPairCode={async (code) => {
                 try {
-                  await bridge.pairCode(code, name);
+                  await bridge.pairCode(code);
                   setPairingOpen(false);
                 } catch (err) {
                   throw new Error(errorText(err));
@@ -186,30 +315,13 @@ function ConnectionContent({
         }
       />
 
-      {!isPairingClient && state.bundledHub && (
-        <HostGuide
-          state={state}
-          linkSupported={{ known: linkSupport.known, show: linkSupport.show }}
-          status={linkStatus}
-          invite={invite}
-          inviteLevel={inviteLevel}
-          onInviteLevelChange={setInviteLevel}
-          error={hostError}
-          busy={hostBusy}
-          switchBusy={busy}
-          onSwitchLocal={() => void act(() => switchHost("local", "#/settings/connection")).catch(() => {})}
-          relay={relay}
-          onRelayChange={(value) => {
-            relayTouched.current = true;
-            setRelay(value);
-          }}
-          advanced={advanced}
-          onAdvancedChange={setAdvanced}
-          details={details}
-          onDetailsChange={setDetails}
-          onTurnOn={turnOnLink}
-          onTurnOff={turnOffLink}
-          onCreateInvite={createInvite}
+      {localHub && (
+        <LocalHubCard
+          localHub={localHub}
+          connectedHubIds={connectedHubIds}
+          activeHostId={activeHostId}
+          hosts={hosts}
+          onSwitchHost={(hostId) => void act(() => switchHost(hostId, "#/settings/connection")).catch(() => {})}
         />
       )}
 

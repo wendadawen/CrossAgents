@@ -1,30 +1,46 @@
-use std::{fs, io::Write, path::Path, process::Stdio, sync::LazyLock};
+use std::{collections::HashSet, fs, io::Write, path::Path, process::Stdio, sync::LazyLock};
 
 use regex::Regex;
 use reqwest::{RequestBuilder, Url};
 
-use crate::Hub;
+use super::types::{Route, Saved};
 
-use super::types::{LOCAL_HOST_ID, Route, Saved, default_local_id};
-
-static DEVICE_NAME_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z").expect("device name regex"));
 static TOKEN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9_.-]{8,256}\z").expect("token regex"));
 static PAIR_CODE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\Aca1-[A-Za-z0-9_-]{1,4096}\z").expect("pair code regex"));
 
-pub(super) fn route_endpoint(route: &Route) -> &str {
-    match route {
-        Route::Link { link } => &link.endpoint,
-    }
-}
-
-pub(super) fn normalize_alias(alias: Option<&str>) -> Option<String> {
-    alias
-        .map(str::trim)
+pub(super) fn normalize_hub_id(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
+}
+
+pub(super) fn validate_direct_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let url = Url::parse(trimmed).map_err(|_| "主机地址无效".to_owned())?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none_or(str::is_empty) {
+        return Err("主机地址必须是有效的 http:// 或 https:// 网址".into());
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub(super) fn normalize_direct_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let Ok(url) = Url::parse(trimmed) else {
+        return trimmed.to_ascii_lowercase();
+    };
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    let path = url.path().trim_end_matches('/');
+    format!("{}://{host}{port}{path}", url.scheme().to_ascii_lowercase())
+}
+
+pub(super) fn route_identity(route: &Route) -> String {
+    match route {
+        Route::Link { link } => format!("link:{}", link.endpoint.trim()),
+        Route::Direct { url } => format!("direct:{}", normalize_direct_url(url)),
+    }
 }
 
 pub(super) fn strip_mdns_suffix(raw: &str) -> String {
@@ -43,10 +59,7 @@ pub(super) fn strip_mdns_suffix(raw: &str) -> String {
     s.to_owned()
 }
 
-pub(super) fn clean_host_name(alias: Option<&str>, raw_host: &str) -> String {
-    if let Some(alias) = normalize_alias(alias) {
-        return alias;
-    }
+pub(super) fn clean_host_name(raw_host: &str) -> String {
     strip_mdns_suffix(raw_host)
 }
 
@@ -59,57 +72,32 @@ pub(super) fn normalize_os(raw: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn persist_saved(file: &Path, saved: &Saved) -> Result<(), String> {
-    let persist = || -> Result<(), Box<dyn std::error::Error>> {
-        let parent = file.parent().ok_or("missing app data directory")?;
-        fs::create_dir_all(parent)?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer(&mut temp, saved)?;
-        temp.flush()?;
-        temp.persist(file)?;
-        Ok(())
-    };
-    persist().map_err(|err| format!("无法保存配对设置：{err}"))
+/// Validates a client/device name matching Hub's exact Unicode rules:
+/// trimmed, 1..=64 chars, no control characters.
+pub(super) fn validate_client_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    let count = trimmed.chars().count();
+    if count == 0 {
+        return Err("客户端名称不能为空".into());
+    }
+    if count > 64 {
+        return Err("客户端名称不能超过 64 个字符".into());
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("客户端名称不能包含控制字符".into());
+    }
+    Ok(trimmed.to_owned())
 }
 
-pub(super) fn normalize_saved(mut saved: Saved) -> Saved {
-    saved.local_alias = normalize_alias(saved.local_alias.as_deref());
-    for host in &mut saved.hosts {
-        host.alias = normalize_alias(host.alias.as_deref());
-    }
-    if saved.active_host_id != LOCAL_HOST_ID
-        && !saved.hosts.iter().any(|h| h.id == saved.active_host_id)
+pub(super) fn validate_device_id(id: &str) -> Result<(), String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > 128
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
     {
-        saved.active_host_id = default_local_id();
+        return Err("设备 ID 无效".into());
     }
-    saved
-}
-
-pub(super) fn load_saved(file: &Path) -> Saved {
-    if let Ok(bytes) = fs::read(file)
-        && let Ok(saved) = serde_json::from_slice::<Saved>(&bytes)
-    {
-        return normalize_saved(saved);
-    }
-    Saved::default()
-}
-
-pub(super) fn resolved_active_host_id(saved: &Saved) -> &str {
-    if saved.active_host_id != LOCAL_HOST_ID
-        && saved.hosts.iter().any(|h| h.id == saved.active_host_id)
-    {
-        &saved.active_host_id
-    } else {
-        LOCAL_HOST_ID
-    }
-}
-
-pub(super) fn device_name(name: &str) -> Result<(), String> {
-    if DEVICE_NAME_RE.is_match(name) {
-        Ok(())
-    } else {
-        Err("设备名无效".into())
-    }
+    Ok(())
 }
 
 pub(super) fn validate_token(token: &str) -> Result<(), String> {
@@ -128,7 +116,7 @@ pub(super) fn validate_pair_code(code: &str) -> Result<(), String> {
     }
 }
 
-pub(super) fn default_device_name() -> String {
+pub(super) fn default_client_name() -> String {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut raw = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -157,29 +145,95 @@ pub(super) fn default_device_name() -> String {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .unwrap_or_default();
     }
-    let name: String = raw
-        .trim()
-        .strip_suffix(".local")
-        .unwrap_or(raw.trim())
+    let cleaned: String = strip_mdns_suffix(&raw)
         .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || "._-".contains(character) {
-                character
-            } else {
-                '-'
-            }
-        })
-        .take(58)
+        .filter(|c| !c.is_control())
+        .take(64)
         .collect();
-    let name = name.trim_matches(['.', '_', '-']);
-    if name.is_empty() {
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
         if cfg!(target_os = "macos") {
             "Mac".into()
+        } else if cfg!(windows) {
+            "Windows".into()
         } else {
             "CrossAgents".into()
         }
     } else {
-        name.to_owned()
+        trimmed.to_owned()
+    }
+}
+
+pub(super) fn persist_saved(file: &Path, saved: &Saved) -> Result<(), String> {
+    let persist = || -> Result<(), Box<dyn std::error::Error>> {
+        let parent = file.parent().ok_or("missing app data directory")?;
+        fs::create_dir_all(parent)?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        serde_json::to_writer(&mut temp, saved)?;
+        temp.flush()?;
+        temp.persist(file)?;
+        Ok(())
+    };
+    persist().map_err(|err| format!("无法保存配对设置：{err}"))
+}
+
+pub(super) fn normalize_saved(mut saved: Saved) -> Saved {
+    saved.client_name =
+        validate_client_name(&saved.client_name).unwrap_or_else(|_| default_client_name());
+
+    let mut seen_ids = HashSet::new();
+    let mut seen_hub_ids = HashSet::new();
+    let active_wanted = saved.active_host_id.clone();
+
+    // First ensure the active host wins if duplicate hub_ids exist on disk.
+    let mut deduped = Vec::with_capacity(saved.hosts.len());
+    for mut host in saved.hosts.drain(..) {
+        host.hub_id = normalize_hub_id(host.hub_id.as_deref());
+        if !seen_ids.insert(host.id.clone()) {
+            continue;
+        }
+        if let Some(hub_id) = host.hub_id.clone() {
+            if !seen_hub_ids.insert(hub_id.clone()) {
+                if host.id == active_wanted
+                    && let Some(pos) = deduped
+                        .iter()
+                        .position(|h: &super::types::SavedHost| h.hub_id.as_deref() == Some(&hub_id))
+                {
+                    deduped[pos] = host;
+                }
+                continue;
+            }
+        }
+        deduped.push(host);
+    }
+    saved.hosts = deduped;
+
+    if !saved.hosts.iter().any(|h| h.id == saved.active_host_id) {
+        saved.active_host_id = saved
+            .hosts
+            .first()
+            .map(|h| h.id.clone())
+            .unwrap_or_default();
+    }
+    saved
+}
+
+pub(super) fn load_saved(file: &Path) -> Saved {
+    if let Ok(bytes) = fs::read(file)
+        && let Ok(saved) = serde_json::from_slice::<Saved>(&bytes)
+    {
+        return normalize_saved(saved);
+    }
+    normalize_saved(Saved::default())
+}
+
+pub(super) fn resolved_active_host_id(saved: &Saved) -> &str {
+    if !saved.active_host_id.is_empty()
+        && saved.hosts.iter().any(|h| h.id == saved.active_host_id)
+    {
+        &saved.active_host_id
+    } else {
+        saved.hosts.first().map_or("", |h| h.id.as_str())
     }
 }
 
@@ -208,7 +262,7 @@ pub(super) fn loopback(port: u16) -> Url {
     Url::parse(&format!("http://127.0.0.1:{port}")).expect("valid loopback port")
 }
 
-pub(super) fn client_os() -> &'static str {
+pub(crate) fn client_os() -> &'static str {
     if cfg!(windows) {
         "windows"
     } else {
@@ -216,10 +270,6 @@ pub(super) fn client_os() -> &'static str {
     }
 }
 
-pub(crate) fn client_headers(request: RequestBuilder, hub: &Hub) -> RequestBuilder {
-    if hub.remote_generation.is_some() {
-        request.header("x-crossagents-client-os", client_os())
-    } else {
-        request
-    }
+pub(crate) fn client_headers(request: RequestBuilder) -> RequestBuilder {
+    request.header("x-crossagents-client-os", client_os())
 }

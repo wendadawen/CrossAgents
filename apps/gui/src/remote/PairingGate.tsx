@@ -3,9 +3,10 @@ import { Activity, AlertTriangle, Clipboard, Globe, QrCode, Share, ShieldCheck, 
 import { BrandMark } from "../ui/Marks";
 import { InfoTip } from "../ui";
 import { UpdateBanner } from "../app/BannersPage";
+import { getClientName } from "./clientIdentity";
 import { isIOS, isStandalonePwa } from "./push";
 import { QrScannerModal } from "./QrScannerModal";
-import { decodeInviteLocal, detectClientOs, redeemInviteWasm, runRelayDiagnostics } from "./transport";
+import { decodeInviteLocal, redeemInviteWasm, runRelayDiagnostics } from "./transport";
 import type { InvitePreview, PairingRecord, RelayDiagItem } from "./types";
 
 function relayHostLabel(url?: string | null): string {
@@ -30,11 +31,8 @@ export function PairingGate({
   revokedNotice?: string;
   onDismissRevokedNotice?: () => void;
 }) {
-  const os = detectClientOs();
-  const defaultDeviceName = os === "android" ? "我的 Android" : os === "ios" ? "我的 iPhone" : "我的浏览器";
   const [mode, setMode] = useState<"iroh" | "direct">("iroh");
   const [code, setCode] = useState("");
-  const [deviceName, setDeviceName] = useState(defaultDeviceName);
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [scanning, setScanning] = useState(false);
 
@@ -71,7 +69,7 @@ export function PairingGate({
     setBusy(true);
     setError(undefined);
     try {
-      const record = await redeemInviteWasm(targetCode, deviceName);
+      const record = await redeemInviteWasm(targetCode, getClientName());
       await onPaired(record);
       if (adding) onCancel?.();
     } catch (err) {
@@ -107,7 +105,7 @@ export function PairingGate({
         baseUrl: url,
         host,
         deviceId: "direct-client",
-        deviceName: deviceName.trim() || defaultDeviceName,
+        deviceName: getClientName(),
         token,
         pairedAt: new Date().toISOString(),
       });
@@ -184,7 +182,7 @@ export function PairingGate({
               <div className="pairing-card-head">
                 <span className="title-with-tip">
                   扫码配对
-                  <InfoTip text="在主机打开「设置 → 连接 → 共享本机」生成配对二维码；无界面主机运行 crossagents link invite。" />
+                  <InfoTip text="在主机打开「设置 → 设备 → 共享当前主机」生成配对二维码；无界面主机运行 crossagents link invite。" />
                 </span>
               </div>
               <button type="button" className="primary pairing-main-btn" disabled={busy} onClick={() => setScanning(true)}>
@@ -247,16 +245,6 @@ export function PairingGate({
                   </span>
                 </div>
               )}
-
-              <label className="field">
-                <span>这台设备的名字</span>
-                <input
-                  value={deviceName}
-                  onChange={(e) => setDeviceName(e.target.value)}
-                  maxLength={48}
-                  disabled={busy}
-                />
-              </label>
 
               {error && <div className="error">{error}</div>}
 
@@ -324,10 +312,6 @@ export function PairingGate({
                 onChange={(e) => setDirectToken(e.target.value)}
                 disabled={busy}
               />
-            </label>
-            <label className="field">
-              <span>这台设备的名字</span>
-              <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={48} disabled={busy} />
             </label>
             {error && <div className="error">{error}</div>}
             <button type="button" className="primary pairing-main-btn" disabled={busy} onClick={() => void pairDirect()}>

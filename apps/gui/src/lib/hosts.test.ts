@@ -2,15 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConnectionState, RemoteClientSnapshot } from "../bridge";
 import type { HostSummary } from "../hostTypes";
-import { activeHostOfConnection, cleanHostName, deriveMultiHostView, hostCacheIdentity, hostIdOfConnection, HostSnapshotPark, hostShortBadge } from "./hosts.ts";
+import {
+  activeHostOfConnection,
+  cleanHostName,
+  deriveMultiHostView,
+  hostCacheIdentity,
+  hostIdOfConnection,
+  HostSnapshotPark,
+  hostShortBadge,
+} from "./hosts.ts";
 
-test("cleanHostName prefers trimmed alias and strips trailing .local/.lan case-insensitively", () => {
+test("cleanHostName strips trailing .local/.lan case-insensitively without alias", () => {
   assert.equal(cleanHostName("wendadawens-MacBook-Pro.local"), "wendadawens-MacBook-Pro");
   assert.equal(cleanHostName("office-server.LOCAL"), "office-server");
   assert.equal(cleanHostName("nas-box.lan"), "nas-box");
-  assert.equal(cleanHostName("  dev-node.LAN  "), "dev-node");
-  assert.equal(cleanHostName("wendadawens-MacBook-Pro.local", "  家里主力机  "), "家里主力机");
-  assert.equal(cleanHostName("my-mac.local", "   "), "my-mac");
+  assert.equal(cleanHostName("  dev-node.LAN.  "), "dev-node");
+  assert.equal(cleanHostName("家里主力机"), "家里主力机");
+  assert.equal(cleanHostName("   "), "");
 });
 
 test("hostShortBadge picks Mac suffixes, uppercase acronyms, first 3 latin chars, or first 2 CJK chars", () => {
@@ -28,66 +36,63 @@ test("hostShortBadge picks Mac suffixes, uppercase acronyms, first 3 latin chars
   assert.equal(hostShortBadge(""), "?");
 });
 
-test("deriveMultiHostView falls back to local host in plain browser and merges live local stats", () => {
-  const browserView = deriveMultiHostView({});
-  assert.equal(browserView.hosts.length, 1);
-  assert.equal(browserView.activeHostId, "local");
-  assert.equal(browserView.activeHost?.name, "本机");
-  assert.equal(browserView.isMultiHost, false);
-  assert.equal(browserView.totalOtherWaiting, 0);
+test("deriveMultiHostView has zero local host fallback when unpaired or uninitialized", () => {
+  const emptyView = deriveMultiHostView({});
+  assert.equal(emptyView.hosts.length, 0);
+  assert.equal(emptyView.activeHost, undefined);
+  assert.equal(emptyView.activeHostId, "");
+  assert.equal(emptyView.isMultiHost, false);
+  assert.equal(emptyView.totalOtherWaiting, 0);
 
-  const namedView = deriveMultiHostView({
-    connection: { bundledHub: true, activeHostId: "local", hosts: [], defaultDeviceName: "my-mac.local" },
-    localHubName: "Work-MacBook-Pro.local",
-    localOs: "darwin",
-    localWaiting: 2,
-    localRunning: 3,
+  const emptyConn = deriveMultiHostView({
+    connection: { activeHostId: "", hosts: [], clientName: "My Mac" },
   });
-  assert.equal(namedView.activeHost?.name, "Work-MacBook-Pro");
-  assert.equal(namedView.activeHost?.os, "macos");
-  assert.equal(namedView.activeHost?.waitingCount, 2);
-  assert.equal(namedView.activeHost?.runningCount, 3);
+  assert.equal(emptyConn.hosts.length, 0);
+  assert.equal(emptyConn.activeHostId, "");
+  assert.equal(hostIdOfConnection({ activeHostId: "", hosts: [], clientName: "My Mac" }), "");
 });
 
-test("deriveMultiHostView handles desktop multi-host pools and mobile snapshots cleanly", () => {
+test("deriveMultiHostView handles uniform desktop multi-host pools and mobile snapshots cleanly", () => {
   const desktopConn: ConnectionState = {
-    bundledHub: true,
     activeHostId: "dev-gpu",
+    clientName: "My Mac",
     hosts: [
       {
-        id: "local",
-        kind: "local",
+        id: "dev-loopback",
+        hubId: "hub-a",
         name: "my-mac",
-        rawHost: "my-mac",
+        rawHost: "my-mac.local",
         status: "connected",
-        path: "local",
+        path: "direct",
+        via: "direct",
+        deviceName: "My Mac",
+        deviceId: "dev-loopback",
         waitingCount: 0,
         runningCount: 0,
       },
       {
         id: "dev-gpu",
-        kind: "remote",
+        hubId: "hub-b",
         name: "gpu-box",
         rawHost: "gpu-box.local",
         status: "connected",
         path: "direct",
         via: "link",
-        deviceName: "mac",
+        deviceName: "My Mac",
         deviceId: "dev-gpu",
         pairedAt: "2026-12-01T10:00:00Z",
         waitingCount: 0,
         runningCount: 0,
       },
     ],
-    defaultDeviceName: "my-mac",
   };
   assert.equal(activeHostOfConnection(desktopConn)?.id, "dev-gpu");
-  const desktopView = deriveMultiHostView({ connection: desktopConn, localHubName: "本地 Mac.local" });
+  const desktopView = deriveMultiHostView({ connection: desktopConn });
   assert.equal(desktopView.isMultiHost, true);
   assert.equal(desktopView.activeHostId, "dev-gpu");
   assert.equal(desktopView.activeHost?.name, "gpu-box");
-  assert.equal(desktopView.hosts[0].id, "local");
-  assert.equal(desktopView.hosts[0].name, "本地 Mac");
+  assert.equal(desktopView.hosts[0].id, "dev-loopback");
+  assert.equal(desktopView.hosts[0].name, "my-mac");
 
   const mobileSnap: RemoteClientSnapshot = {
     platform: "android",
@@ -95,8 +100,8 @@ test("deriveMultiHostView handles desktop multi-host pools and mobile snapshots 
     detail: "",
     pairing: {
       mode: "iroh",
+      hubId: "hub-office",
       host: "office-mac.local",
-      alias: "办公室 Mac",
       deviceId: "dev-office",
       deviceName: "pixel",
       token: "tok",
@@ -110,7 +115,8 @@ test("deriveMultiHostView handles desktop multi-host pools and mobile snapshots 
   const mobileView = deriveMultiHostView({ remote: mobileSnap });
   assert.equal(mobileView.hosts.length, 1);
   assert.equal(mobileView.activeHostId, "dev-office");
-  assert.equal(mobileView.activeHost?.name, "办公室 Mac");
+  assert.equal(mobileView.activeHost?.name, "office-mac");
+  assert.equal(mobileView.activeHost?.hubId, "hub-office");
   assert.equal(mobileView.activeHost?.path, "direct");
 
   const unpairedMobile: RemoteClientSnapshot = {
@@ -119,80 +125,82 @@ test("deriveMultiHostView handles desktop multi-host pools and mobile snapshots 
     detail: "尚未配对",
     pairing: null,
   };
-  const emptyView = deriveMultiHostView({ remote: unpairedMobile });
-  assert.equal(emptyView.hosts.length, 0);
-  assert.equal(emptyView.activeHost, undefined);
-  assert.equal(emptyView.activeHostId, "");
+  const unpairedView = deriveMultiHostView({ remote: unpairedMobile });
+  assert.equal(unpairedView.hosts.length, 0);
+  assert.equal(unpairedView.activeHost, undefined);
+  assert.equal(unpairedView.activeHostId, "");
 });
 
 test("deriveMultiHostView normalizes multi-host pool and sorts otherWaitingHosts descending", () => {
   const hosts: HostSummary[] = [
     {
-      id: "local",
-      kind: "local",
+      id: "h-mac",
+      hubId: "hub-mac",
       name: "MacBook-Pro.local",
       rawHost: "MacBook-Pro.local",
       os: "macos",
       status: "connected",
-      path: "local",
+      path: "direct",
+      via: "direct",
       waitingCount: 1,
       runningCount: 2,
     },
     {
       id: "h-gpu",
-      kind: "remote",
+      hubId: "hub-gpu",
       name: "linux-gpu.lan",
       rawHost: "linux-gpu.lan",
-      alias: "训练机",
       os: "linux",
       status: "connected",
       path: "direct",
+      via: "link",
       waitingCount: 5,
       runningCount: 4,
     },
     {
       id: "h-mini",
-      kind: "remote",
+      hubId: "hub-mini",
       name: "mac-mini.local",
       rawHost: "mac-mini.local",
       os: "macos",
       status: "connected",
       path: "relay",
+      via: "link",
       waitingCount: 2,
       runningCount: 0,
     },
     {
       id: "h-idle",
-      kind: "remote",
+      hubId: "hub-idle",
       name: "win-box",
       rawHost: "win-box",
       os: "windows",
       status: "offline",
+      via: "link",
       waitingCount: 0,
       runningCount: 0,
     },
   ];
   const connection: ConnectionState = {
-    bundledHub: true,
-    activeHostId: "local",
+    activeHostId: "h-mac",
     hosts,
-    defaultDeviceName: "MacBook-Pro",
+    clientName: "MacBook-Pro",
   };
 
   const view = deriveMultiHostView({ connection });
   assert.equal(view.isMultiHost, true);
-  assert.equal(view.activeHostId, "local");
+  assert.equal(view.activeHostId, "h-mac");
   assert.equal(view.activeHost?.name, "MacBook-Pro");
   assert.deepEqual(
     view.hosts.map((h) => h.name),
-    ["MacBook-Pro", "训练机", "mac-mini", "win-box"],
+    ["MacBook-Pro", "linux-gpu", "mac-mini", "win-box"],
   );
   assert.deepEqual(
     view.otherWaitingHosts.map((h) => [h.id, h.waitingCount]),
     [["h-gpu", 5], ["h-mini", 2]],
   );
   assert.equal(view.totalOtherWaiting, 7);
-  assert.equal(hostIdOfConnection(connection), "local");
+  assert.equal(hostIdOfConnection(connection), "h-mac");
 });
 
 test("HostSnapshotPark isolates and prunes per-host cached entries and hostCacheIdentity ignores mutable labels", () => {
@@ -209,12 +217,11 @@ test("HostSnapshotPark isolates and prunes per-host cached entries and hostCache
   assert.deepEqual(park.get("host-b")?.resources.get("agents"), ["b1"]);
 
   const connA: ConnectionState = {
-    bundledHub: true,
     activeHostId: "host-a",
     hosts: [
       {
         id: "host-a",
-        kind: "remote",
+        hubId: "hub-a",
         name: "old-name",
         rawHost: "old-name",
         status: "connected",
@@ -226,7 +233,7 @@ test("HostSnapshotPark isolates and prunes per-host cached entries and hostCache
         runningCount: 0,
       },
     ],
-    defaultDeviceName: "mac",
+    clientName: "mac",
   };
   const connRenamed: ConnectionState = {
     ...connA,
@@ -234,37 +241,39 @@ test("HostSnapshotPark isolates and prunes per-host cached entries and hostCache
   };
   assert.equal(hostCacheIdentity(connA), hostCacheIdentity(connRenamed));
   assert.equal(hostCacheIdentity(undefined, { platform: "web", phase: "connected", detail: "", activeHostId: "host-b", pairing: null }), "host-b");
+  assert.equal(hostCacheIdentity(undefined, undefined), "unpaired");
 });
 
-test("deriveMultiHostView applies live activeHubName and activeHubOs to the active remote host immediately", () => {
+test("deriveMultiHostView applies live activeHubName and activeHubOs to the active host immediately", () => {
   const hosts: HostSummary[] = [
     {
-      id: "local",
-      kind: "local",
+      id: "mac-a",
+      hubId: "hub-a",
       name: "LocalMac",
       rawHost: "LocalMac.local",
       os: "macos",
       status: "connected",
-      path: "local",
+      path: "direct",
+      via: "direct",
       waitingCount: 0,
       runningCount: 0,
     },
     {
       id: "mac-b",
-      kind: "remote",
+      hubId: "hub-b",
       name: "OldRemote",
       rawHost: "OldRemote.local",
       status: "connected",
       path: "direct",
+      via: "link",
       waitingCount: 1,
       runningCount: 0,
     },
   ];
   const view = deriveMultiHostView({
-    connection: { bundledHub: true, activeHostId: "mac-b", hosts, defaultDeviceName: "LocalMac" },
+    connection: { activeHostId: "mac-b", hosts, clientName: "LocalMac" },
     activeHubName: "RenamedRemote.local",
     activeHubOs: "linux",
-    localHubName: "LocalMac.local",
   });
   assert.equal(view.activeHost?.id, "mac-b");
   assert.equal(view.activeHost?.name, "RenamedRemote");

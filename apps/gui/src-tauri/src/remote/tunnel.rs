@@ -1,6 +1,6 @@
 use std::{path::PathBuf, process::Stdio, time::Duration};
 
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, StatusCode, Url};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
@@ -8,7 +8,7 @@ use tokio::{
 
 use super::{
     store::{client_os, loopback},
-    types::{LinkEventLine, Pairing, Route},
+    types::{HubInfoPayload, Link, LinkEventLine},
 };
 
 pub(super) enum Failure {
@@ -111,11 +111,10 @@ pub(super) fn parse_link_path_event(line: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) async fn connect(
-    pairing: &Pairing,
+pub(super) async fn connect_link(
+    link: &Link,
     token: &str,
 ) -> Result<(Child, u16, LinkLines), Failure> {
-    let Route::Link { link } = &pairing.route;
     let mut command = hidden(link_program()?);
     command.args([
         "connect",
@@ -164,13 +163,41 @@ pub(super) async fn connect(
     Ok((child, port, lines))
 }
 
-pub(super) async fn probe(
+pub(super) async fn probe_url(
+    client: &Client,
+    base: &Url,
+    token: &str,
+) -> Result<HubInfoPayload, Failure> {
+    let url = base
+        .join("/v1/info")
+        .map_err(|err| Failure::Offline(err.to_string()))?;
+    let response = client
+        .get(url)
+        .bearer_auth(token)
+        .header("x-crossagents-client-os", client_os())
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+        .map_err(|err| Failure::Offline(err.without_url().to_string()))?;
+    if response.status() == StatusCode::UNAUTHORIZED {
+        return Err(Failure::Revoked);
+    }
+    if !response.status().is_success() {
+        return Err(Failure::Offline(format!("主机返回 HTTP {}", response.status())));
+    }
+    response
+        .json::<HubInfoPayload>()
+        .await
+        .map_err(|err| Failure::Offline(err.to_string()))
+}
+
+pub(super) async fn probe_link(
     client: &Client,
     child: &mut Child,
     port: u16,
     token: &str,
-) -> Result<(), Failure> {
-    let url = loopback(port).join("/v1/info").expect("valid endpoint");
+) -> Result<HubInfoPayload, Failure> {
+    let base = loopback(port);
     for _ in 0..20 {
         if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
             return Err(if status.code() == Some(3) {
@@ -179,24 +206,14 @@ pub(super) async fn probe(
                 Failure::Offline(format!("转发进程已退出：{status}"))
             });
         }
-        if let Ok(response) = client
-            .get(url.clone())
-            .bearer_auth(token)
-            .header("x-crossagents-client-os", client_os())
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await
-        {
-            if response.status().is_success() {
-                return Ok(());
-            }
-            if response.status() == StatusCode::UNAUTHORIZED {
-                return Err(Failure::Revoked);
-            }
+        match probe_url(client, &base, token).await {
+            Ok(info) => return Ok(info),
+            Err(Failure::Revoked) => return Err(Failure::Revoked),
+            Err(Failure::Offline(_)) => {}
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    Err(Failure::Offline("远程主机暂时没有回应".into()))
+    Err(Failure::Offline("主机暂时没有回应".into()))
 }
 
 pub(super) fn spawn_link_event_watcher<F>(

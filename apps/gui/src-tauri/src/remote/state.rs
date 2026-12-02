@@ -5,48 +5,20 @@ use crate::Hub;
 use super::{
     Remote,
     store::{
-        clean_host_name, client_os, default_device_name, loopback, normalize_alias, normalize_os,
-        normalize_saved, persist_saved, resolved_active_host_id, route_endpoint,
+        clean_host_name, normalize_hub_id, normalize_saved, persist_saved,
+        resolved_active_host_id, route_identity, validate_client_name,
     },
-    types::{
-        Connection, HostSummary, LOCAL_HOST_ID, Pairing, Route, Saved, SavedHost, Tunnel,
-        default_local_id,
-    },
+    types::{Connection, HostSummary, Pairing, Route, Saved, SavedHost, Tunnel},
 };
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct HostStats {
+    pub hub_id: Option<String>,
     pub os: Option<&'static str>,
     pub raw_host: Option<String>,
     pub rtt_ms: Option<u64>,
     pub waiting_count: u32,
     pub running_count: u32,
-}
-
-pub(super) struct LocalRuntime {
-    pub status: &'static str,
-    pub reason: Option<String>,
-    pub stats: HostStats,
-    pub generation: u64,
-    pub worker: Option<tauri::async_runtime::JoinHandle<()>>,
-}
-
-impl Default for LocalRuntime {
-    fn default() -> Self {
-        Self {
-            status: "connecting",
-            reason: None,
-            stats: HostStats {
-                os: normalize_os(client_os()),
-                raw_host: Some(default_device_name()),
-                rtt_ms: None,
-                waiting_count: 0,
-                running_count: 0,
-            },
-            generation: 0,
-            worker: None,
-        }
-    }
 }
 
 pub(super) struct HostRuntime {
@@ -75,43 +47,13 @@ impl HostRuntime {
 #[derive(Default)]
 pub(super) struct Runtime {
     pub saved: Saved,
-    pub local: LocalRuntime,
     pub hosts: HashMap<String, HostRuntime>,
     pub revoked_notice: Option<String>,
 }
 
 pub(super) fn build_connection(state: &Runtime) -> Connection {
     let active_id = resolved_active_host_id(&state.saved).to_owned();
-    let local_raw = state
-        .local
-        .stats
-        .raw_host
-        .clone()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(default_device_name);
-    let local_alias = normalize_alias(state.saved.local_alias.as_deref());
-    let cleaned_local = clean_host_name(local_alias.as_deref(), &local_raw);
-
-    let mut hosts = Vec::with_capacity(1 + state.saved.hosts.len());
-    hosts.push(HostSummary {
-        id: LOCAL_HOST_ID.into(),
-        kind: "local",
-        name: if cleaned_local.is_empty() { "本机".into() } else { cleaned_local },
-        raw_host: local_raw,
-        alias: local_alias,
-        os: state.local.stats.os.or_else(|| normalize_os(client_os())),
-        status: state.local.status,
-        path: Some("local"),
-        rtt_ms: state.local.stats.rtt_ms,
-        reason: state.local.reason.clone(),
-        stopped: None,
-        waiting_count: state.local.stats.waiting_count,
-        running_count: state.local.stats.running_count,
-        via: None,
-        device_name: None,
-        device_id: None,
-        paired_at: None,
-    });
+    let mut hosts = Vec::with_capacity(state.saved.hosts.len());
 
     for saved_host in &state.saved.hosts {
         let rt = state.hosts.get(&saved_host.id);
@@ -119,8 +61,10 @@ pub(super) fn build_connection(state: &Runtime) -> Connection {
             .and_then(|r| r.stats.raw_host.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| saved_host.pairing.target.host.clone());
-        let alias = normalize_alias(saved_host.alias.as_deref());
-        let cleaned = clean_host_name(alias.as_deref(), &raw_host);
+        let cleaned = clean_host_name(&raw_host);
+        let hub_id = rt
+            .and_then(|r| r.stats.hub_id.clone())
+            .or_else(|| saved_host.hub_id.clone());
         let (status, path, rtt_ms, reason, stopped, os, waiting_count, running_count) = match rt {
             Some(r) => (
                 r.tunnel.status,
@@ -134,13 +78,19 @@ pub(super) fn build_connection(state: &Runtime) -> Connection {
             ),
             None => ("offline", None, None, None, None, None, 0, 0),
         };
-        let Route::Link { .. } = saved_host.pairing.route;
+        let via = match saved_host.pairing.route {
+            Route::Link { .. } => "link",
+            Route::Direct { .. } => "direct",
+        };
         hosts.push(HostSummary {
             id: saved_host.id.clone(),
-            kind: "remote",
-            name: if cleaned.is_empty() { "远程主机".into() } else { cleaned },
+            hub_id,
+            name: if cleaned.is_empty() {
+                "未命名主机".into()
+            } else {
+                cleaned
+            },
             raw_host,
-            alias,
             os,
             status,
             path,
@@ -149,7 +99,7 @@ pub(super) fn build_connection(state: &Runtime) -> Connection {
             stopped,
             waiting_count,
             running_count,
-            via: Some("link"),
+            via,
             device_name: Some(saved_host.pairing.device_name.clone()),
             device_id: Some(saved_host.pairing.device_id.clone()),
             paired_at: Some(saved_host.pairing.paired_at.clone()),
@@ -157,15 +107,23 @@ pub(super) fn build_connection(state: &Runtime) -> Connection {
     }
 
     Connection {
-        bundled_hub: true,
         active_host_id: active_id,
         hosts,
-        default_device_name: default_device_name(),
+        client_name: state.saved.client_name.clone(),
         revoked_notice: state.revoked_notice.clone(),
     }
 }
 
 impl Remote {
+    pub(crate) fn client_name(&self) -> String {
+        self.state
+            .lock()
+            .expect("remote state")
+            .saved
+            .client_name
+            .clone()
+    }
+
     pub(super) fn replace_saved(&self, saved: Saved) -> Result<(), String> {
         let saved = normalize_saved(saved);
         let mut state = self.state.lock().expect("remote state");
@@ -174,18 +132,47 @@ impl Remote {
         Ok(())
     }
 
-    pub(super) fn connected_remote_hub(&self, host_id: &str) -> Result<Option<Hub>, String> {
+    pub(super) fn set_client_name_state(&self, name: &str) -> Result<(String, Vec<Hub>), String> {
+        let clean = validate_client_name(name)?;
+        let mut state = self.state.lock().expect("remote state");
+        let mut next_saved = state.saved.clone();
+        next_saved.client_name = clean.clone();
+        let next_saved = normalize_saved(next_saved);
+        persist_saved(&self.file, &next_saved)?;
+        state.saved = next_saved;
+
+        let hubs = state
+            .saved
+            .hosts
+            .iter()
+            .filter_map(|saved_host| {
+                let rt = state.hosts.get(&saved_host.id)?;
+                let (token, base) = (rt.token.as_ref()?, rt.tunnel.base_url.as_ref()?);
+                Some(Hub {
+                    base: base.clone(),
+                    token: token.clone(),
+                    host_id: saved_host.id.clone(),
+                    device_id: saved_host.pairing.device_id.clone(),
+                    generation: rt.generation,
+                })
+            })
+            .collect();
+        Ok((clean, hubs))
+    }
+
+    pub(super) fn connected_hub(&self, host_id: &str) -> Result<Option<Hub>, String> {
         let state = self.state.lock().expect("remote state");
-        if !state.saved.hosts.iter().any(|h| h.id == host_id) {
+        let Some(host) = state.saved.hosts.iter().find(|h| h.id == host_id) else {
             return Err("找不到指定主机".into());
-        }
+        };
         Ok(state.hosts.get(host_id).and_then(|rt| {
-            let (token, port) = (rt.token.as_ref()?, rt.tunnel.local_port?);
+            let (token, base) = (rt.token.as_ref()?, rt.tunnel.base_url.as_ref()?);
             Some(Hub {
-                base: loopback(port),
+                base: base.clone(),
                 token: token.clone(),
-                remote_host_id: Some(host_id.to_owned()),
-                remote_generation: Some(rt.generation),
+                host_id: host_id.to_owned(),
+                device_id: host.pairing.device_id.clone(),
+                generation: rt.generation,
             })
         }))
     }
@@ -193,23 +180,24 @@ impl Remote {
     pub(super) fn upsert_host_state(
         &self,
         pairing: Pairing,
+        hub_id: Option<String>,
     ) -> Result<(String, bool, Vec<String>), String> {
         let new_id = pairing.device_id.clone();
-        let new_endpoint = route_endpoint(&pairing.route).to_owned();
+        let new_hub_id = normalize_hub_id(hub_id.as_deref());
+        let new_route_id = route_identity(&pairing.route);
         let (active_changed, replaced_device_ids) = {
             let mut state = self.state.lock().expect("remote state");
             let prev_active = resolved_active_host_id(&state.saved).to_owned();
             let mut next_saved = state.saved.clone();
-            let (mut preserved_alias, mut first_idx) = (None, None);
+            let mut first_idx = None;
             let (mut old_ids, mut old_device_ids) = (Vec::new(), Vec::new());
             let mut kept = Vec::with_capacity(next_saved.hosts.len() + 1);
             for existing in next_saved.hosts.drain(..) {
-                if existing.pairing.device_id == new_id
-                    || route_endpoint(&existing.pairing.route) == new_endpoint
-                {
+                let same_hub = new_hub_id.is_some() && existing.hub_id == new_hub_id;
+                let same_device = existing.pairing.device_id == new_id;
+                let same_route = route_identity(&existing.pairing.route) == new_route_id;
+                if same_hub || same_device || same_route {
                     first_idx.get_or_insert(kept.len());
-                    preserved_alias =
-                        preserved_alias.or_else(|| normalize_alias(existing.alias.as_deref()));
                     if existing.id != new_id {
                         old_ids.push(existing.id);
                     }
@@ -220,7 +208,11 @@ impl Remote {
                     kept.push(existing);
                 }
             }
-            let entry = SavedHost { id: new_id.clone(), alias: preserved_alias, pairing };
+            let entry = SavedHost {
+                id: new_id.clone(),
+                hub_id: new_hub_id,
+                pairing,
+            };
             match first_idx {
                 Some(idx) if idx <= kept.len() => kept.insert(idx, entry),
                 _ => kept.push(entry),
@@ -247,7 +239,7 @@ impl Remote {
     pub(super) fn switch_host_state(&self, host_id: &str) -> Result<bool, String> {
         let (next_saved, changed) = {
             let state = self.state.lock().expect("remote state");
-            if host_id != LOCAL_HOST_ID && !state.saved.hosts.iter().any(|h| h.id == host_id) {
+            if !state.saved.hosts.iter().any(|h| h.id == host_id) {
                 return Err("找不到指定主机".into());
             }
             let prev_active = resolved_active_host_id(&state.saved).to_owned();
@@ -262,36 +254,7 @@ impl Remote {
         Ok(changed)
     }
 
-    pub(super) fn rename_host_state(&self, host_id: &str, alias: &str) -> Result<(), String> {
-        let mut state = self.state.lock().expect("remote state");
-        let mut next_saved = state.saved.clone();
-        if host_id == LOCAL_HOST_ID {
-            let raw = state.local.stats.raw_host.as_deref().unwrap_or_default();
-            let cleaned_raw = clean_host_name(None, raw);
-            next_saved.local_alias =
-                normalize_alias(Some(alias)).filter(|val| val != &cleaned_raw);
-        } else if let Some(host) = next_saved.hosts.iter_mut().find(|h| h.id == host_id) {
-            let raw = state
-                .hosts
-                .get(host_id)
-                .and_then(|r| r.stats.raw_host.as_deref())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&host.pairing.target.host);
-            let cleaned_raw = clean_host_name(None, raw);
-            host.alias = normalize_alias(Some(alias)).filter(|val| val != &cleaned_raw);
-        } else {
-            return Err("找不到指定主机".into());
-        }
-        let next_saved = normalize_saved(next_saved);
-        persist_saved(&self.file, &next_saved)?;
-        state.saved = next_saved;
-        Ok(())
-    }
-
     pub(super) fn forget_host_state(&self, host_id: &str) -> Result<(SavedHost, bool), String> {
-        if host_id == LOCAL_HOST_ID {
-            return Err("不能移除本机".into());
-        }
         let (removed, active_changed) = {
             let mut state = self.state.lock().expect("remote state");
             let mut next_saved = state.saved.clone();
@@ -301,7 +264,11 @@ impl Remote {
             let removed = next_saved.hosts.remove(pos);
             let was_active = resolved_active_host_id(&state.saved) == host_id;
             if was_active {
-                next_saved.active_host_id = default_local_id();
+                next_saved.active_host_id = next_saved
+                    .hosts
+                    .first()
+                    .map(|h| h.id.clone())
+                    .unwrap_or_default();
             }
             persist_saved(&self.file, &next_saved)?;
             if let Some(mut rt) = state.hosts.remove(host_id) {
@@ -319,10 +286,7 @@ impl Remote {
         Ok((removed, active_changed))
     }
 
-    pub(super) fn resolve_reconnect_target(&self, host_id: &str) -> Result<Option<SavedHost>, String> {
-        if host_id == LOCAL_HOST_ID {
-            return Ok(None);
-        }
+    pub(super) fn resolve_reconnect_target(&self, host_id: &str) -> Result<SavedHost, String> {
         let state = self.state.lock().expect("remote state");
         state
             .saved
@@ -330,7 +294,23 @@ impl Remote {
             .iter()
             .find(|h| h.id == host_id)
             .cloned()
-            .map(Some)
             .ok_or_else(|| "找不到指定主机".into())
+    }
+
+    pub(crate) fn sync_device_meta(&self, host_id: &str, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let mut state = self.state.lock().expect("remote state");
+        let Some(host) = state.saved.hosts.iter_mut().find(|h| h.id == host_id) else {
+            return false;
+        };
+        if host.pairing.device_name == trimmed {
+            return false;
+        }
+        host.pairing.device_name = trimmed.to_owned();
+        let _ = persist_saved(&self.file, &state.saved);
+        true
     }
 }

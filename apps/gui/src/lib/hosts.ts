@@ -6,10 +6,6 @@ export type MultiHostInput = {
   remote?: RemoteClientSnapshot;
   activeHubName?: string;
   activeHubOs?: string;
-  localHubName?: string;
-  localOs?: string;
-  localWaiting?: number;
-  localRunning?: number;
 };
 
 export type MultiHostView = {
@@ -55,13 +51,11 @@ function remotePhaseToLinkStatus(phase: RemoteClientSnapshot["phase"]): HostLink
   }
 }
 
-/** Returns trimmed custom alias when present, otherwise trims raw hostname and strips `.local`/`.lan`. */
-export function cleanHostName(raw: string, alias?: string): string {
-  const custom = alias?.trim();
-  if (custom) return custom;
+/** Trims raw hostname and strips trailing `.local`/`.lan` mDNS suffixes. */
+export function cleanHostName(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
-  const stripped = trimmed.replace(/\.(?:local|lan)$/i, "");
+  const stripped = trimmed.replace(/\.(?:local|lan)\.?$/i, "").trim();
   return stripped || trimmed;
 }
 
@@ -92,7 +86,7 @@ export function hostShortBadge(name: string): string {
 
 /** Returns the active host summary from a Multi-Hub connection state. */
 export function activeHostOfConnection(connection?: ConnectionState): HostSummary | undefined {
-  if (!connection) return undefined;
+  if (!connection || !connection.activeHostId) return undefined;
   return connection.hosts.find((h) => h.id === connection.activeHostId);
 }
 
@@ -104,57 +98,32 @@ export function hostIdOfConnection(
   if (remote) {
     if (remote.activeHostId) return remote.activeHostId;
     if (remote.pairing) return remote.pairing.id ?? remote.pairing.deviceId;
-    return remote.phase === "unpaired" ? "" : "remote";
+    return "";
   }
   if (connection) {
-    return connection.activeHostId;
+    return connection.activeHostId || "";
   }
-  return "local";
+  return "";
 }
 
 function normalizeHostEntry(host: HostSummary, input: MultiHostInput, activeHostId: string): HostSummary {
-  const isLocal = host.kind === "local" || host.id === "local";
   const isActive = host.id === activeHostId;
   const liveActiveName = isActive ? input.activeHubName?.trim() : undefined;
-  const rawHost = liveActiveName
-    ? liveActiveName
-    : isLocal && input.localHubName?.trim()
-      ? input.localHubName.trim()
-      : (host.rawHost || host.name);
+  const rawHost = liveActiveName || host.rawHost || host.name;
   const liveActiveOs = isActive ? normalizeOs(input.activeHubOs) : undefined;
   return {
     ...host,
     rawHost,
-    name: cleanHostName(rawHost, host.alias) || "本机",
-    os: liveActiveOs ?? host.os ?? (isLocal ? normalizeOs(input.localOs) : undefined),
-    waitingCount: isLocal && input.localWaiting !== undefined ? input.localWaiting : host.waitingCount,
-    runningCount: isLocal && input.localRunning !== undefined ? input.localRunning : host.runningCount,
+    name: cleanHostName(rawHost) || "未命名主机",
+    os: liveActiveOs ?? host.os,
   };
 }
 
-function fallbackLocalHost(input: MultiHostInput, isActive: boolean): HostSummary {
-  const { connection, activeHubName, activeHubOs, localHubName, localOs, localWaiting, localRunning } = input;
-  const rawHost =
-    (isActive ? activeHubName?.trim() : undefined) ||
-    localHubName?.trim() ||
-    connection?.defaultDeviceName?.trim() ||
-    "本机";
-  const status: HostLinkStatus =
-    connection?.bundledHub === false ? "offline" : "connected";
-  return {
-    id: "local",
-    kind: "local",
-    name: cleanHostName(rawHost) || "本机",
-    rawHost,
-    os: normalizeOs(isActive ? (activeHubOs ?? localOs) : localOs),
-    status,
-    path: "local",
-    waitingCount: localWaiting ?? 0,
-    runningCount: localRunning ?? 0,
-  };
-}
-
-function fallbackRemoteHostFromSnapshot(remote: RemoteClientSnapshot, input: MultiHostInput, activeHostId: string): HostSummary | undefined {
+function fallbackHostFromSnapshot(
+  remote: RemoteClientSnapshot,
+  input: MultiHostInput,
+  activeHostId: string,
+): HostSummary | undefined {
   const { pairing, phase, detail, linkStatus } = remote;
   if (!pairing) return undefined;
   const id = pairing.id ?? pairing.deviceId;
@@ -162,17 +131,17 @@ function fallbackRemoteHostFromSnapshot(remote: RemoteClientSnapshot, input: Mul
   const rawHost = (isActive && input.activeHubName?.trim()) || pairing.host;
   return {
     id,
-    kind: "remote",
-    name: cleanHostName(rawHost, pairing.alias) || rawHost,
+    ...(pairing.hubId ? { hubId: pairing.hubId } : {}),
+    name: cleanHostName(rawHost) || rawHost,
     rawHost,
-    alias: pairing.alias,
     os: isActive ? normalizeOs(input.activeHubOs) : undefined,
     status: remotePhaseToLinkStatus(phase),
-    path: linkStatus?.kind === "p2p" || pairing.mode === "direct"
-      ? "direct"
-      : linkStatus?.kind === "relay"
-        ? "relay"
-        : undefined,
+    path:
+      linkStatus?.kind === "p2p" || pairing.mode === "direct"
+        ? "direct"
+        : linkStatus?.kind === "relay"
+          ? "relay"
+          : undefined,
     reason: phase === "offline" || phase === "revoked" || phase === "connecting" ? detail : undefined,
     stopped: phase === "revoked" ? true : undefined,
     waitingCount: 0,
@@ -194,23 +163,17 @@ export function deriveMultiHostView(input: MultiHostInput): MultiHostView {
     if (remote.hosts && remote.hosts.length > 0) {
       hosts = remote.hosts.map((h) => normalizeHostEntry(h, input, desiredId));
     } else {
-      const fallback = fallbackRemoteHostFromSnapshot(remote, input, desiredId);
+      const fallback = fallbackHostFromSnapshot(remote, input, desiredId);
       hosts = fallback ? [fallback] : [];
     }
   } else if (connection) {
-    if (connection.hosts.length > 0) {
-      hosts = connection.hosts.map((h) => normalizeHostEntry(h, input, desiredId));
-    } else if (connection.activeHostId === "local" || connection.bundledHub) {
-      hosts = [fallbackLocalHost(input, true)];
-    } else {
-      hosts = [];
-    }
+    hosts = connection.hosts.map((h) => normalizeHostEntry(h, input, desiredId));
   } else {
-    hosts = [fallbackLocalHost(input, true)];
+    hosts = [];
   }
 
   const activeHost = hosts.find((h) => h.id === desiredId) ?? hosts[0];
-  const activeHostId = activeHost?.id ?? desiredId;
+  const activeHostId = activeHost?.id ?? "";
   const otherWaitingHosts = hosts
     .filter((h) => h.id !== activeHostId && h.waitingCount > 0)
     .sort((a, b) => b.waitingCount - a.waitingCount);
@@ -277,6 +240,5 @@ export function hostCacheIdentity(
   if (connection) {
     return connection.activeHostId || "unpaired";
   }
-  return "local";
+  return "unpaired";
 }
-

@@ -1,5 +1,6 @@
 import { registerServiceWorker } from "./push.ts";
 import {
+  applySlotInfoBody,
   refreshSlotHubStatus,
   refreshSlotPairingMeta,
   teardownSlot,
@@ -19,6 +20,7 @@ export interface SlotLifecycleHost {
   platform: "android" | "web";
   slots: ReadonlyMap<string, HubSlot>;
   getActiveId: () => string;
+  getClientName: () => string;
   connectTransport: (record: PairingRecord, onStage?: (detail: string) => void) => Promise<HubTransport>;
   applyEvent: (slot: HubSlot, event: SlotEvent, forceStatus?: boolean) => void;
   persistRecord: (slot: HubSlot, patch: Partial<PairingRecord>) => void;
@@ -188,7 +190,7 @@ export async function connectSlot(host: SlotLifecycleHost, slot: HubSlot): Promi
     host.applyEvent(slot, { type: "connected" }, true);
     const cb = host.callbacksFor(slot, t, epoch);
     void refreshSlotHubStatus(slot, t, cb);
-    void refreshSlotPairingMeta(slot, t, cb);
+    void refreshSlotPairingMeta(slot, t, cb, host.getClientName());
   } catch (err) {
     if (epoch !== slot.epoch || !host.slots.has(slot.id) || isSlotRevoked(slot)) return;
     if (isUnauthorizedError(err)) {
@@ -300,6 +302,75 @@ export function bindBrowserLifecycle(host: SlotLifecycleHost, onAndroidWake: () 
               : window.location.hash;
       });
     }
+  }
+}
+
+function parseHubError(body: string, fallback: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: string } | string };
+    if (typeof parsed?.error === "string" && parsed.error.trim()) return parsed.error.trim();
+    if (typeof parsed?.error === "object" && parsed.error?.message?.trim()) return parsed.error.message.trim();
+  } catch {
+    // ignore non-JSON bodies
+  }
+  return fallback;
+}
+
+export async function pushClientNameToSlot(
+  host: SlotLifecycleHost,
+  slot: HubSlot,
+  cleanName: string,
+  onSynced: (slot: HubSlot, name?: string, level?: PairingRecord["level"]) => void,
+): Promise<void> {
+  const cur = slot.transport;
+  if (!cur || cur.isClosed() || slot.phase !== "connected") return;
+  try {
+    const res = await cur.request("POST", "/v1/devices/self/name", { name: cleanName });
+    if (res.status === 401) {
+      host.onRevoked(slot, "设备授权已失效或已被主机吊销");
+      return;
+    }
+    if (res.status >= 200 && res.status < 300) {
+      const parsed = JSON.parse(res.body) as { name?: string; level?: string };
+      onSynced(slot, parsed?.name || cleanName, parsed?.level);
+    }
+  } catch (err) {
+    if (isUnauthorizedError(err)) {
+      host.onRevoked(slot, errorMessage(err, "设备授权已被主机吊销"));
+    }
+  }
+}
+
+export async function renameSlotOnHub(
+  host: SlotLifecycleHost,
+  slot: HubSlot,
+  name: string,
+): Promise<void> {
+  const cur = slot.transport;
+  if (!cur || cur.isClosed() || slot.phase !== "connected") {
+    throw new Error("主机当前离线，无法重命名");
+  }
+  try {
+    const res = await cur.request("POST", "/v1/hub/name", { name: name.trim() });
+    if (res.status === 401) {
+      host.onRevoked(slot, "设备授权已失效或已被主机吊销");
+      throw new Error("设备授权已失效或已被主机吊销");
+    }
+    if (res.status === 403) {
+      throw new Error(parseHubError(res.body, "需要该主机的管理员权限才能修改主机名称"));
+    }
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(parseHubError(res.body, `修改主机名称失败（HTTP ${res.status}）`));
+    }
+    applySlotInfoBody(slot, res.body, (patch) => host.persistRecord(slot, patch));
+    host.onVisualChange();
+  } catch (err) {
+    if (isUnauthorizedError(err)) {
+      const msg = errorMessage(err, "设备授权已被主机吊销");
+      host.onRevoked(slot, msg);
+      throw new Error(msg);
+    }
+    throw err instanceof Error ? err : new Error(String(err));
   }
 }
 

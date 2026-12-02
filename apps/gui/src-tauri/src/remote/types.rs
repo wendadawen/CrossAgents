@@ -1,12 +1,7 @@
 use std::net::SocketAddr;
 
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
-
-pub(super) const LOCAL_HOST_ID: &str = "local";
-
-pub(super) fn default_local_id() -> String {
-    LOCAL_HOST_ID.to_owned()
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +13,7 @@ pub(super) struct Target {
 #[serde(tag = "via", rename_all = "lowercase")]
 pub(super) enum Route {
     Link { link: Link },
+    Direct { url: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -44,35 +40,25 @@ pub(super) struct Pairing {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct SavedHost {
     pub id: String,
-    #[serde(default)]
-    pub alias: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_id: Option<String>,
     pub pairing: Pairing,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct Saved {
-    #[serde(default = "default_local_id")]
+    #[serde(default)]
     pub active_host_id: String,
     #[serde(default)]
-    pub local_alias: Option<String>,
+    pub client_name: String,
     #[serde(default)]
     pub hosts: Vec<SavedHost>,
-}
-
-impl Default for Saved {
-    fn default() -> Self {
-        Self {
-            active_host_id: default_local_id(),
-            local_alias: None,
-            hosts: Vec::new(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Tunnel {
     pub(super) status: &'static str,
-    pub(super) local_port: Option<u16>,
+    pub(super) base_url: Option<Url>,
     pub(super) reason: Option<String>,
     pub(super) stopped: bool,
     pub(super) path: Option<&'static str>,
@@ -82,7 +68,7 @@ impl Tunnel {
     pub(super) fn connecting() -> Self {
         Self {
             status: "connecting",
-            local_port: None,
+            base_url: None,
             reason: None,
             stopped: false,
             path: None,
@@ -103,11 +89,10 @@ impl Tunnel {
 #[serde(rename_all = "camelCase")]
 pub struct HostSummary {
     pub(super) id: String,
-    pub(super) kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) hub_id: Option<String>,
     pub(super) name: String,
     pub(super) raw_host: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) alias: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) os: Option<&'static str>,
     pub(super) status: &'static str,
@@ -121,8 +106,7 @@ pub struct HostSummary {
     pub(super) stopped: Option<bool>,
     pub(super) waiting_count: u32,
     pub(super) running_count: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) via: Option<&'static str>,
+    pub(super) via: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) device_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,22 +118,24 @@ pub struct HostSummary {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Connection {
-    pub(super) bundled_hub: bool,
     pub(super) active_host_id: String,
     pub(super) hosts: Vec<HostSummary>,
-    pub(super) default_device_name: String,
+    pub(super) client_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) revoked_notice: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub(super) struct DevicePayload {
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct DevicePayload {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub level: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub(super) struct IssuedPayload {
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct IssuedPayload {
     pub device: DevicePayload,
     pub token: String,
 }
@@ -176,23 +162,29 @@ pub(super) struct SetHubNameBody<'a> {
     pub name: &'a str,
 }
 
+#[derive(Serialize)]
+pub(super) struct RenameDeviceBody<'a> {
+    pub name: &'a str,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-pub(super) struct HubMachinePayload {
+pub(crate) struct HubMachinePayload {
     pub os: Option<String>,
     pub hostname: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-pub(super) struct HubActivitySummaryPayload {
+pub(crate) struct HubActivitySummaryPayload {
     pub waiting_count: u32,
     pub running_count: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-pub(super) struct HubInfoPayload {
+pub(crate) struct HubInfoPayload {
+    pub hub_id: Option<String>,
     pub machine: Option<HubMachinePayload>,
     pub summary: Option<HubActivitySummaryPayload>,
 }

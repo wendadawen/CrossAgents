@@ -26,12 +26,13 @@ function installMemoryStorage(): Map<string, string> {
 function makeRecord(id: string, host: string, overrides: Partial<PairingRecord> = {}): PairingRecord {
   return {
     id,
+    hubId: `hub-${id}`,
     mode: "iroh",
     endpoint: `ep-${id}`,
     relay: "https://relay.example.com/",
     host,
     deviceId: `dev-${id}`,
-    deviceName: "My Android",
+    deviceName: "我的 Android",
     token: `cad_tok_${id}`,
     pairedAt: "2026-12-01T10:00:00Z",
     ...overrides,
@@ -58,10 +59,14 @@ class MockHubTransport implements HubTransport {
     const handler = this.handlers.get(`${method} ${path}`);
     if (handler) return handler(body);
     if (method === "GET" && path === "/v1/info") {
-      return { status: 200, body: JSON.stringify({ machine: { os: "macos", hostname: "default.local" }, summary: { waiting_count: 0, running_count: 0 } }) };
+      return { status: 200, body: JSON.stringify({ hub_id: "hub-default", machine: { os: "macos", hostname: "default.local" }, summary: { waiting_count: 0, running_count: 0 } }) };
     }
     if (method === "GET" && path === "/v1/devices") {
       return { status: 200, body: JSON.stringify({ devices: [] }) };
+    }
+    if (method === "POST" && path === "/v1/devices/self/name") {
+      const name = (body as { name?: string })?.name ?? "client";
+      return { status: 200, body: JSON.stringify({ id: "dev-self", name, level: "write" }) };
     }
     if (method === "GET" && path === "/v1/link") {
       return { status: 200, body: JSON.stringify({ relay_url: this.connectedRelay, addrs: [] }) };
@@ -144,11 +149,11 @@ test("revoking 1 of 2 connected hosts via device.revoked SSE removes only that h
   const tB = new MockHubTransport();
   tA.on("GET", "/v1/info", () => ({
     status: 200,
-    body: JSON.stringify({ machine: { os: "macos", hostname: "Mac-A.local" }, summary: { waiting_count: 1, running_count: 0 } }),
+    body: JSON.stringify({ hub_id: "hub-mac-a", machine: { os: "macos", hostname: "Mac-A.local" }, summary: { waiting_count: 1, running_count: 0 } }),
   }));
   tB.on("GET", "/v1/info", () => ({
     status: 200,
-    body: JSON.stringify({ machine: { os: "macos", hostname: "Mac-B.local" }, summary: { waiting_count: 0, running_count: 2 } }),
+    body: JSON.stringify({ hub_id: "hub-mac-b", machine: { os: "macos", hostname: "Mac-B.local" }, summary: { waiting_count: 0, running_count: 2 } }),
   }));
 
   const bridge = createRemoteBridge("android", {
@@ -160,7 +165,6 @@ test("revoking 1 of 2 connected hosts via device.revoked SSE removes only that h
   assert.equal(client.getSnapshot().activeHostId, "mac-a");
   assert.equal(client.getSnapshot().hosts?.length, 2);
 
-  // Revoke Mac A via SSE
   tA.emitEvent({ seq: 10, type: "device.revoked", data: { device: { id: "dev-mac-a" } } });
   await flush();
 
@@ -173,7 +177,6 @@ test("revoking 1 of 2 connected hosts via device.revoked SSE removes only that h
   assert.equal(tB.closed, false);
   assert.deepEqual(loadHubStore().hubs.map((h) => h.id), ["mac-b"]);
 
-  // Now revoke Mac B too -> transitions to unpaired with chained notice preserved for PairingGate
   tB.emitEvent({ seq: 11, type: "device.revoked", data: { device: { id: "dev-mac-b" } } });
   await flush();
 
@@ -187,26 +190,25 @@ test("revoking 1 of 2 connected hosts via device.revoked SSE removes only that h
   );
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 
-  // Dismissing notice clears it on both remoteClient snapshot and connection state
   client.dismissRevokedNotice();
   assert.equal(client.getSnapshot().revokedNotice, undefined);
   assert.equal((await bridge.connection!.get()).revokedNotice, undefined);
 });
 
-test("renameHost writes POST /v1/hub/name canonically and clears stale alias; falls back on 403", async () => {
-  const recA = makeRecord("mac-a", "OldMac.local", { alias: "StaleAlias" });
+test("renameHost writes POST /v1/hub/name strictly and throws on 403 or offline without local alias fallback", async () => {
+  const recA = makeRecord("mac-a", "OldMac.local");
   saveHubStore({ activeId: "mac-a", hubs: [recA] });
 
   const tA = new MockHubTransport();
   tA.on("GET", "/v1/info", () => ({
     status: 200,
-    body: JSON.stringify({ machine: { os: "macos", hostname: "OldMac.local" }, summary: { waiting_count: 0, running_count: 0 } }),
+    body: JSON.stringify({ hub_id: "hub-mac-a", machine: { os: "macos", hostname: "OldMac.local" }, summary: { waiting_count: 0, running_count: 0 } }),
   }));
   tA.on("POST", "/v1/hub/name", (body) => {
     const name = (body as { name: string }).name;
     return {
       status: 200,
-      body: JSON.stringify({ machine: { os: "macos", hostname: name }, summary: { waiting_count: 0, running_count: 0 } }),
+      body: JSON.stringify({ hub_id: "hub-mac-a", machine: { os: "macos", hostname: name }, summary: { waiting_count: 0, running_count: 0 } }),
     };
   });
 
@@ -220,30 +222,64 @@ test("renameHost writes POST /v1/hub/name canonically and clears stale alias; fa
   let snap = client.getSnapshot();
   assert.equal(snap.hosts?.[0].rawHost, "Studio-Mac");
   assert.equal(snap.hosts?.[0].name, "Studio-Mac");
-  assert.equal(snap.hosts?.[0].alias, undefined);
-  assert.equal(loadHubStore().hubs[0].alias, undefined);
   assert.equal(loadHubStore().hubs[0].host, "Studio-Mac");
 
-  // Non-admin 403 -> falls back to local alias
+  // Non-admin 403 -> strictly throws real error and does NOT mutate local name!
   tA.on("POST", "/v1/hub/name", () => ({
     status: 403,
     body: JSON.stringify({ error: { code: "forbidden", message: "admin required" } }),
   }));
-  await client.renameHost("mac-a", "MyLocalRemark");
+  await assert.rejects(() => client.renameHost("mac-a", "MyLocalRemark"), /admin required/);
   snap = client.getSnapshot();
-  assert.equal(snap.hosts?.[0].alias, "MyLocalRemark");
-  assert.equal(snap.hosts?.[0].name, "MyLocalRemark");
+  assert.equal(snap.hosts?.[0].name, "Studio-Mac");
 
-  // Direct bridge.request POST /v1/hub/name (as called by Devices.tsx) clears stale alias immediately
+  // Direct bridge.request POST /v1/hub/name updates canonical host name immediately
   tA.on("POST", "/v1/hub/name", () => ({
     status: 200,
-    body: JSON.stringify({ machine: { os: "macos", hostname: "Canonical-Mac" }, summary: { waiting_count: 0, running_count: 0 } }),
+    body: JSON.stringify({ hub_id: "hub-mac-a", machine: { os: "macos", hostname: "Canonical-Mac" }, summary: { waiting_count: 0, running_count: 0 } }),
   }));
   await bridge.request("POST", "/v1/hub/name", JSON.stringify({ name: "Canonical-Mac" }));
   snap = client.getSnapshot();
   assert.equal(snap.hosts?.[0].rawHost, "Canonical-Mac");
   assert.equal(snap.hosts?.[0].name, "Canonical-Mac");
-  assert.equal(snap.hosts?.[0].alias, undefined);
+});
+
+test("setClientName persists and broadcasts POST /v1/devices/self/name, and node.changed with UUID refreshes /v1/info", async () => {
+  const recA = makeRecord("mac-a", "Mac-A.local");
+  const recB = makeRecord("mac-b", "Mac-B.local");
+  saveHubStore({ activeId: "mac-a", hubs: [recA, recB] });
+
+  const tA = new MockHubTransport();
+  const tB = new MockHubTransport();
+  let hostAName = "Mac-A.local";
+  tA.on("GET", "/v1/info", () => ({
+    status: 200,
+    body: JSON.stringify({ hub_id: "hub-mac-a", machine: { os: "macos", hostname: hostAName }, summary: { waiting_count: 0, running_count: 0 } }),
+  }));
+  tB.on("GET", "/v1/info", () => ({
+    status: 200,
+    body: JSON.stringify({ hub_id: "hub-mac-b", machine: { os: "linux", hostname: "Mac-B.local" }, summary: { waiting_count: 0, running_count: 0 } }),
+  }));
+
+  const bridge = createRemoteBridge("android", {
+    connectTransport: async (rec) => (rec.id === "mac-a" ? tA : tB),
+  });
+  const client = bridge.remoteClient!;
+  await flush();
+
+  await client.setClientName("我的主力手机");
+  assert.equal(client.getClientName(), "我的主力手机");
+  assert.equal((await bridge.connection!.get()).clientName, "我的主力手机");
+  assert.ok(tA.requests.some((r) => r.method === "POST" && r.path === "/v1/devices/self/name"));
+  assert.ok(tB.requests.some((r) => r.method === "POST" && r.path === "/v1/devices/self/name"));
+  assert.equal(client.getSnapshot().hosts?.[0].deviceName, "我的主力手机");
+  assert.equal(client.getSnapshot().hosts?.[1].deviceName, "我的主力手机");
+
+  // Hub emits node.changed with hub_id UUID (NOT "local") -> triggers debounced /v1/info refresh
+  hostAName = "Renamed-By-Other-Client";
+  tA.emitEvent({ seq: 20, type: "node.changed", data: { id: "hub-mac-a" } });
+  await new Promise<void>((r) => setTimeout(r, 320));
+  assert.equal(client.getSnapshot().hosts?.[0].name, "Renamed-By-Other-Client");
 });
 
 test("401 during background status poll auto-removes host and cancelled dial does not trigger offline loop", async () => {
@@ -264,7 +300,6 @@ test("401 during background status poll auto-removes host and cancelled dial doe
   assert.equal(snap.phase, "unpaired");
   assert.equal(snap.revokedNotice, "主机「Mac-A」的设备授权已被吊销，已自动移除");
 
-  // Cancelled dial keeps phase connecting without turning into offline
   saveHubStore({ activeId: "mac-b", hubs: [makeRecord("mac-b", "Mac-B.local")] });
   const bridge2 = createRemoteBridge("android", {
     autoConnect: false,

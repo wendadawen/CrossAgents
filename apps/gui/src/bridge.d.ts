@@ -8,36 +8,21 @@ export type { UpdateMirrorConfig, UpdateMirrorMode };
 
 export type HubResponse = { status: number; body: string };
 
-/** What the desktop knows of the local hub (src-tauri/src/startup.rs `hub_status`). Fields are snake_case. */
-export type HubStatus = {
+/** Isolated desktop local Hub switch status (src-tauri/src/local_hub_switch.rs). */
+export type LocalHubStatus = {
+  installed: boolean;
   running: boolean;
-  pid: number | null;
-  running_version: string | null;
-  shipped_version: string | null;
-  ui_version: string;
-  /** The shipped hub is newer than the running one. */
-  update_available: boolean;
-  /** The running hub is older than this GUI. */
-  older_than_ui: boolean;
-  /** RFC 3339. */
-  started_at: string | null;
-  uptime_secs: number | null;
-  /** The person stopped it: the desktop will not start it again until asked. */
-  manually_stopped: boolean;
+  url?: string;
+  hubId?: string;
+  hostname?: string;
 };
 
-/** The tail of the newest hub log; oldest line first. */
-export type HubLogs = { file: string; lines: string[] };
-
-/** Control of the local hub; every call rejects in remote mode. */
-export type HubControl = {
-  status(): Promise<HubStatus>;
-  start(): Promise<HubStatus>;
-  /** `agents`: stop the agents' processes too. */
-  stop(agents: boolean): Promise<HubStatus>;
-  /** Stops the running hub and starts the shipped one. */
-  restart(): Promise<HubStatus>;
-  logs(lines?: number): Promise<HubLogs>;
+/** Desktop-only local Hub lifecycle switch and one-click loopback device enrollment. */
+export type LocalHubSwitch = {
+  status(): Promise<LocalHubStatus>;
+  start(): Promise<LocalHubStatus>;
+  stop(): Promise<LocalHubStatus>;
+  connect(): Promise<ConnectionState>;
 };
 
 /** Where the GUI's own update stands (src-tauri/src/updates.rs). Times are ISO strings. */
@@ -63,14 +48,13 @@ export type UpdateState =
 
 /** Multi-Hub connection pool state. Never carries any device token. */
 export type ConnectionState = {
-  /** Packaged: the hub executable is present; development: true. */
-  bundledHub: boolean;
-  /** Active host id in Multi-Hub mode (`"local"` or a paired remote host id, or `""` when unpaired on mobile). */
+  /** Active host id in the pool, or `""` when no host is paired/connected yet. */
   activeHostId: string;
-  /** All known hosts in the pool (desktop always includes `"local"` first; mobile lists paired remotes). */
+  /** All known hosts in the uniform pool. */
   hosts: HostSummary[];
-  defaultDeviceName: string;
-  /** Non-empty when one or more remote hosts were auto-removed due to device revocation. */
+  /** Persisted client display name pushed to all connected Hubs. */
+  clientName: string;
+  /** Non-empty when one or more hosts were auto-removed due to device revocation. */
   revokedNotice?: string;
 };
 /** Pairing goes: redeem the code on the hub, open the tunnel/forward, check the device token. */
@@ -128,8 +112,7 @@ export type BrowserBridge = {
   probe(wcId: number, cond: { text?: string; textGone?: string; selector?: string; url?: string }): Promise<BrowserProbeResult>;
   screenshot(wcId: number): Promise<{ base64: string; mime: "image/png" }>;
   console(wcId: number): Promise<BrowserConsoleEntry[]>;
-  /** A local file's preview url; the desktop shell lets the tab read that file's folder. */
-  fileUrl(absPath: string): Promise<string>;
+  /** Hub-proxied workspace HTML preview URL for a scoped path. */
   scopedFileUrl?(scope: string, path: string): Promise<string>;
   /** The url of a new tab the page asked for (a `window.open` or `target=_blank` in a tab). */
   onOpenTab(listener: (url: string) => void): () => void;
@@ -164,28 +147,31 @@ export interface CrossAgentsBridge {
   /** The built-in browser (native child webviews); absent where the page has no tab of its own. */
   browser?: BrowserBridge;
   nativeBrowser?: NativeBrowser;
+  /** Desktop-only isolated local Hub service switch (start/stop/one-click connect). */
+  localHub?: LocalHubSwitch;
   /**
-   * Which hub the GUI talks to (src-tauri/src/remote.rs). Switching mode, pairing anew or
-   * forgetting while remote reloads the window. Desktop only.
+   * Uniform Multi-Hub client connection pool (desktop Tauri or mobile/web remote client).
    */
   connection?: {
     get(): Promise<ConnectionState>;
-    /** Pairs a new remote host by a one-time code made on that host (hole punching), adding it to the pool and activating it. */
-    pairCode(code: string, deviceName: string): Promise<ConnectionState>;
+    /** Persists this client's display name and syncs it to all connected Hubs. */
+    setClientName(name: string): Promise<ConnectionState>;
+    /** Pairs a new host by a one-time code, adding it to the pool and activating it. */
+    pairCode(code: string, deviceName?: string): Promise<ConnectionState>;
     /** Switches the active host in-place without reloading the window. */
     switchHost(hostId: string): Promise<ConnectionState>;
-    /** Sets or clears a user-chosen display alias for a host (`""` clears the alias). */
-    renameHost(hostId: string, alias: string): Promise<ConnectionState>;
-    /** Reconnects a specific remote host tunnel. */
+    /** Renames a connected host canonically via `POST /v1/hub/name` (requires Admin). */
+    renameHost(hostId: string, name: string): Promise<ConnectionState>;
+    /** Reconnects a specific host tunnel. */
     reconnectHost(hostId: string): Promise<ConnectionState>;
-    /** Forgets a specific remote host pairing from this device only. */
+    /** Forgets a specific host pairing from this client only. */
     forgetHost(hostId: string): Promise<ConnectionState>;
-    /** Dismisses the revocation notice banner after a remote host was auto-removed. */
+    /** Dismisses the revocation notice banner after a host was auto-removed. */
     dismissRevokedNotice(): Promise<ConnectionState>;
     onState(listener: (state: ConnectionState) => void): () => void;
     onPairStep(listener: (step: PairStep) => void): () => void;
   };
-  /** Forwards one API request to the hub. Rejects when the hub cannot be reached. */
+  /** Forwards one API request to the active hub. Rejects when the hub cannot be reached. */
   request(method: string, path: string, body: string | null): Promise<HubResponse>;
   /** (Re)starts relaying `GET /v1/events`: live events, resuming by id after a drop. */
   startEvents(): void;
@@ -204,15 +190,10 @@ export interface CrossAgentsBridge {
    * and `{"type":"gone"}`. Returns an unsubscribe function.
    */
   onTerminal?(listener: (id: string, data: string) => void): () => void;
-  /** Status and control of the local hub; absent in a plain browser. */
-  hub?: HubControl;
-  /** Asks for a folder in the system dialog; null when cancelled. Rejects in remote mode (the folder is on the hub's machine). */
-  pickFolder?(): Promise<string | null>;
   writeClipboard?(text: string): Promise<void>;
   /**
    * Opens a file of a scope (`scope` is its API prefix, e.g. `/v1/agents/Rex`; `path` is relative
-   * to its root) with the system's default program. The main process first asks the hub's
-   * `files/resolve` that the path is inside the workspace; rejects with the reason when not.
+   * to its root) with the system's default program via a Hub-downloaded temporary copy.
    */
   openPath?(scope: string, path: string): Promise<{ copy: boolean }>;
   /** The page's theme changed: the window frame follows it (`dark: null` restores OS system theme and returns whether OS is dark). */
@@ -253,10 +234,10 @@ export interface CrossAgentsBridge {
 export type RemotePhase = "unpaired" | "connecting" | "connected" | "offline" | "revoked";
 
 export interface RemotePairingRecord {
-  /** Stable unique profile id for Multi-Hub storage (defaults to `deviceId` during migration). */
+  /** Stable unique profile id for Multi-Hub storage. */
   id?: string;
-  /** Optional user-defined nickname for this host. */
-  alias?: string;
+  /** Canonical Hub identity from `/v1/info` (`hub_id`), used for deduplication. */
+  hubId?: string;
   mode: "iroh" | "direct";
   endpoint?: string;
   relay?: string | null;
@@ -284,6 +265,7 @@ export interface RemoteClientSnapshot {
   pairing: RemotePairingRecord | null;
   activeHostId?: string;
   hosts?: HostSummary[];
+  clientName?: string;
   linkStatus?: RemoteLinkStatus;
   connectedRelay?: string;
   /** Non-empty when one or more hosts were auto-removed due to device revocation. */
@@ -309,9 +291,11 @@ export interface RemoteClientBridge {
   readonly platform: "android" | "web";
   getSnapshot(): RemoteClientSnapshot;
   onSnapshot(listener: (snapshot: RemoteClientSnapshot) => void): () => void;
+  getClientName(): string;
+  setClientName(name: string): Promise<void>;
   pairWithRecord(record: RemotePairingRecord): Promise<void>;
   switchHost(hostId: string): Promise<void>;
-  renameHost(hostId: string, alias: string): Promise<void>;
+  renameHost(hostId: string, name: string): Promise<void>;
   reconnectHost(hostId: string): Promise<void>;
   forgetHost(hostId: string): Promise<void>;
   dismissRevokedNotice(): void;

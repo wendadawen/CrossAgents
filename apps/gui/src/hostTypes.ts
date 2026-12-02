@@ -1,21 +1,19 @@
-export type HubHostKind = "local" | "remote";
 export type HostLinkStatus = "connected" | "connecting" | "offline" | "revoked";
 export type HostOs = "macos" | "windows" | "linux";
 
 export type HostSummary = {
-  /** `"local"` for the desktop's own hub, or a stable unique id for each paired remote host. */
+  /** Stable unique id for each connected host in the pool. */
   id: string;
-  kind: HubHostKind;
-  /** Display name (custom alias if set, otherwise cleaned hostname without `.local`). */
+  /** Canonical Hub identity from `/v1/info` (`hub_id`), used for deduplication. */
+  hubId?: string;
+  /** Canonical display name from Hub (cleaned hostname without `.local`/`.lan`). */
   name: string;
   /** Raw host string from the hub or pairing record. */
   rawHost: string;
-  /** Optional user-defined nickname. */
-  alias?: string;
   os?: HostOs;
   status: HostLinkStatus;
-  /** `"local"` for local hub, `"direct"` for P2P / direct HTTPS, `"relay"` for relayed link. */
-  path?: "local" | "direct" | "relay";
+  /** `"direct"` for P2P / loopback / direct HTTPS, `"relay"` for relayed link. */
+  path?: "direct" | "relay";
   rttMs?: number;
   reason?: string;
   stopped?: boolean;
@@ -23,7 +21,7 @@ export type HostSummary = {
   waitingCount: number;
   /** Real-time count of active running tasks/agents on this host. */
   runningCount: number;
-  via?: "link" | "direct";
+  via: "link" | "direct";
   deviceName?: string;
   deviceId?: string;
   pairedAt?: string;

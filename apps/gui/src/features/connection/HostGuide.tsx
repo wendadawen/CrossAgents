@@ -2,14 +2,13 @@ import { useEffect, useState } from "react";
 import type { DeviceLevel } from "@bindings/DeviceLevel";
 import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
-import type { ConnectionState } from "../../bridge";
-import { CopyButton, ErrorBox, Field, InfoTip, SettingLabel } from "../../ui";
 import { entranceWords, linkDetails } from "../../lib/link";
 import { PairingQr } from "../../PairingQr";
+import { CopyButton, ErrorBox, Field, InfoTip } from "../../ui";
 import { inviteExpiryState, toneChipClass } from "./model";
 
-export type HostGuideProps = {
-  state: ConnectionState;
+export type HostGuideViewProps = {
+  heading: string;
   linkSupported: { known: boolean; show: boolean };
   status?: LinkStatus;
   invite?: LinkInvite;
@@ -17,8 +16,6 @@ export type HostGuideProps = {
   onInviteLevelChange: (level: DeviceLevel) => void;
   error?: string;
   busy: boolean;
-  switchBusy?: boolean;
-  onSwitchLocal?: () => void;
   relay: string;
   onRelayChange: (value: string) => void;
   advanced: boolean;
@@ -30,8 +27,9 @@ export type HostGuideProps = {
   onCreateInvite: () => void;
 };
 
-export function HostGuide({
-  state,
+/** Pure presentational sharing & pairing invite guide for any connected Hub (local or remote). */
+export function HostGuideView({
+  heading,
   linkSupported,
   status,
   invite,
@@ -39,8 +37,6 @@ export function HostGuide({
   onInviteLevelChange,
   error,
   busy,
-  switchBusy,
-  onSwitchLocal,
   relay,
   onRelayChange,
   advanced,
@@ -50,7 +46,7 @@ export function HostGuide({
   onTurnOn,
   onTurnOff,
   onCreateInvite,
-}: HostGuideProps) {
+}: HostGuideViewProps) {
   const [showCode, setShowCode] = useState(false);
   const [now, setNow] = useState(() => new Date());
 
@@ -65,44 +61,11 @@ export function HostGuide({
     return () => clearInterval(timer);
   }, [invite]);
 
-  const activeHost = state.hosts.find((h) => h.id === state.activeHostId);
-  if (activeHost?.kind === "remote") {
-    return (
-      <section className="settings-section" data-section="host">
-        <div className="settings-head">
-          <h2>共享本机</h2>
-        </div>
-        <div className="setting-card">
-          <div className="setting-line">
-            <SettingLabel
-              label="生成本机配对码"
-              hint="需先切回本机，才能管理本机共享并生成配对码。"
-            />
-            {onSwitchLocal && (
-              <button type="button" className="primary small" disabled={switchBusy} onClick={onSwitchLocal}>
-                切回本机
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
-    );
-  }
-  if (!state.bundledHub) {
-    return (
-      <section className="settings-section" data-section="host">
-        <div className="settings-head">
-          <h2>共享本机</h2>
-        </div>
-        <div className="notice">当前安装包未附带内置主机服务，请在目标主机上生成配对码后再连接。</div>
-      </section>
-    );
-  }
   if (linkSupported.known && !linkSupported.show) {
     return (
       <section className="settings-section" data-section="host">
         <div className="settings-head">
-          <h2>共享本机</h2>
+          <h2>{heading}</h2>
         </div>
         <div className="notice">主机版本过旧，请升级后再试。</div>
       </section>
@@ -120,8 +83,8 @@ export function HostGuide({
     <section className="settings-section" data-section="host">
       <div className="settings-head">
         <h2 className="title-with-tip">
-          共享本机
-          <InfoTip text="开启后可生成一次性配对码，其他设备无需配置端口即可连接。" />
+          {heading}
+          <InfoTip text="开启后可为当前主机生成一次性配对码，其他设备无需配置端口即可连接；需要管理员权限。" />
         </h2>
       </div>
       <ErrorBox error={error} />
@@ -219,7 +182,13 @@ export function HostGuide({
                     管理
                   </button>
                 </div>
-                <button className={running && (!invite || expired) ? "primary" : ""} type="button" data-action="link-invite" disabled={busy || !running} onClick={onCreateInvite}>
+                <button
+                  className={running && (!invite || expired) ? "primary" : ""}
+                  type="button"
+                  data-action="link-invite"
+                  disabled={busy || !running}
+                  onClick={onCreateInvite}
+                >
                   {invite ? "再生成一个" : "生成配对码"}
                 </button>
               </div>
@@ -236,7 +205,14 @@ export function HostGuide({
                 <div className="pairing-invite-body">
                   <div className={`code-box ${showCode ? "open" : ""}`} data-role="invite">
                     {showCode ? (
-                      <textarea className="mono code-input" readOnly value={invite.code} rows={3} onFocus={(e) => e.currentTarget.select()} aria-label="配对码" />
+                      <textarea
+                        className="mono code-input"
+                        readOnly
+                        value={invite.code}
+                        rows={3}
+                        onFocus={(e) => e.currentTarget.select()}
+                        aria-label="配对码"
+                      />
                     ) : (
                       <code className="mono code-line" title={invite.code} aria-label="配对码">
                         {invite.code}
