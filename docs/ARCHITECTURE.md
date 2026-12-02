@@ -22,13 +22,13 @@ CrossAgents is a multi-vendor coding agent orchestrator built as a 10-crate Rust
 | `apps/mobile` (`apps/mobile/src/host.ts`) | Thin Android mobile `PlatformHost` wrapper over `createBrowserHost` (WebView/native bridge pairing, remote hub transport) | `@crossagents/core` (no cross-imports to `apps/desktop` or `apps/web`) |
 | `apps/web` (`apps/web/src/host.ts`) | Thin Web/PWA `PlatformHost` wrapper over `createBrowserHost` (`iroh-wasm` transport, Web Push notifications) | `@crossagents/core` (no cross-imports to `apps/desktop` or `apps/mobile`) |
 | `apps/gui` | Shared React + Vite + TypeScript client UI (`dist`, `dist-tauri`, `dist-android`, `dist-pwa`), selecting `activeHost` via `src/platform/host.ts` | `@crossagents/{protocol,core}`, `apps/{desktop,mobile,web}` |
-| `apps/android` | Android Tauri wrapper bundling the `android` Vite target (`https://tauri.localhost` origin) and `crossagents-link-wasm` crate | `apps/gui` frontend |
+| `apps/android` | Android Tauri wrapper (`src-tauri/`: native iroh QUIC dial/pool, typed invite redeem via `crossagents_link::PairedCredentials`; `wasm/`: `crossagents-link-wasm` browser/PWA transport; `android-src/` + `scripts/patch-android-manifest.mjs`: Kotlin keep-alive/APK-updater patches applied to the generated project) bundling the `android` Vite target (`https://tauri.localhost` origin) | `apps/gui` frontend, `crossagents-link` |
 
 ## Hub Domain Layout (`crates/hub/src/`)
 
 `crates/hub/src/` is decomposed into 7 focused domains alongside `lib.rs`, `paths.rs`, `data_format.rs`, and `shadow.rs`:
 
-1. **`api/`**: `axum` REST/SSE routes bound to `127.0.0.1` (`agents.rs`, `runs.rs`, `works.rs`, `files.rs`, `git_graph.rs`, `accounts.rs`, `network.rs`, `plugins.rs`, `devices.rs`, `terminal.rs`, `transcript.rs`, `events.rs`, `background.rs`, `bytes.rs`, `system.rs`, `error.rs`).
+1. **`api/`**: `axum` REST/SSE routes bound to `127.0.0.1` (`agents/{mod,settings}.rs`, `runs.rs`, `works.rs`, `files.rs`, `git_graph.rs`, `accounts.rs`, `network.rs`, `plugins.rs`, `devices.rs`, `terminal.rs`, `transcript.rs`, `events.rs`, `background.rs`, `bytes.rs`, `system.rs`, `error.rs`).
 2. **`runtime/`**: Session lifecycle, inbox/delivery queuing, streaming, rules, resume, collab/rounds, and notifications.
 3. **`accounts/`**: Multi-account CRUD, login, model catalogs, status/quota polling, risk/judge rules, and per-account egress policies.
 4. **`network/`**: Hub-wide proxy configuration (`mod.rs`) and candidate discovery (`egress.rs`).

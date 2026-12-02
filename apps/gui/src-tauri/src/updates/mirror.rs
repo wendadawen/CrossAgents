@@ -21,7 +21,6 @@ pub enum MirrorMode {
     Direct,
     Custom,
     #[default]
-    #[serde(other)]
     Auto,
 }
 
@@ -105,11 +104,8 @@ fn mirror_config_path(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|dir| dir.join("updater.json"))
 }
 
-pub(super) fn load_mirror_config(app: &AppHandle) -> MirrorConfig {
-    let Some(path) = mirror_config_path(app) else {
-        return MirrorConfig::default();
-    };
-    let Ok(bytes) = fs::read(path) else {
+fn decode_mirror_config(bytes: Option<Vec<u8>>) -> MirrorConfig {
+    let Some(bytes) = bytes else {
         return MirrorConfig::default();
     };
     let mut cfg: MirrorConfig = serde_json::from_slice(&bytes).unwrap_or_default();
@@ -117,13 +113,32 @@ pub(super) fn load_mirror_config(app: &AppHandle) -> MirrorConfig {
     cfg
 }
 
-pub(super) fn save_mirror_config(app: &AppHandle, cfg: &MirrorConfig) -> Result<(), String> {
+pub(super) async fn load_mirror_config(app: &AppHandle) -> MirrorConfig {
+    let Some(path) = mirror_config_path(app) else {
+        return MirrorConfig::default();
+    };
+    decode_mirror_config(tokio::fs::read(path).await.ok())
+}
+
+/// Synchronous twin for the quit path, which runs outside any async context.
+pub(super) fn load_mirror_config_blocking(app: &AppHandle) -> MirrorConfig {
+    let Some(path) = mirror_config_path(app) else {
+        return MirrorConfig::default();
+    };
+    decode_mirror_config(fs::read(path).ok())
+}
+
+pub(super) async fn save_mirror_config(app: &AppHandle, cfg: &MirrorConfig) -> Result<(), String> {
     let path = mirror_config_path(app).ok_or_else(|| "无法定位应用配置目录".to_owned())?;
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败：{e}"))?;
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("创建配置目录失败：{e}"))?;
     }
     let body = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    fs::write(path, body).map_err(|e| format!("保存下载加速配置失败：{e}"))
+    tokio::fs::write(path, body)
+        .await
+        .map_err(|e| format!("保存下载加速配置失败：{e}"))
 }
 
 pub(super) fn mirror_config_view(cfg: &MirrorConfig) -> MirrorConfigView {

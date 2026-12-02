@@ -22,7 +22,8 @@ mod wasm_api {
 
     use crate::http1::{build_http1_request, read_http1_response, stream_http1_sse};
     use crate::protocol::{
-        ALPN, FALLBACK_WAVE_SIZE, Hello, QUIC_HANDSHAKE_TIMEOUT, QUIC_KEEP_ALIVE, TunnelConfig,
+        ALPN, FALLBACK_WAVE_SIZE, Hello, PairedRecord, QUIC_HANDSHAKE_TIMEOUT, QUIC_KEEP_ALIVE,
+        TunnelConfig,
         candidate_relays, decode_invite as decode_invite_code, endpoint_addr_for,
         open_pipelined_tunnel as open_shared_pipelined_tunnel, parsed_invite_target,
         read_reply_line, sanitized_relay_string, write_hello_line,
@@ -332,7 +333,7 @@ mod wasm_api {
         code: &str,
         device_name: &str,
         os: &str,
-    ) -> Result<serde_json::Value, DialFailure> {
+    ) -> Result<PairedRecord, DialFailure> {
         let invite = decode_invite_code(code).map_err(|message| DialFailure {
             code: "bad_config",
             message,
@@ -379,15 +380,14 @@ mod wasm_api {
                     .error
                     .unwrap_or_else(|| "主机拒绝了该配对码".into()));
             }
-            let mut paired = reply
+            let credentials = reply
                 .paired
                 .ok_or_else(|| "主机配对回复中缺少设备凭据".to_owned())?;
-            paired["host"] = invite.host.clone().into();
-            paired["endpoint"] = invite.endpoint.clone().into();
-            paired["relay"] = active_relay.to_string().into();
-            paired["custom_relay"] = invite.custom_relay.into();
-            paired["addrs"] = invite.addrs.clone().into();
-            Ok(paired)
+            Ok(PairedRecord::new(
+                credentials,
+                &invite,
+                active_relay.to_string(),
+            ))
         }
         .await;
 

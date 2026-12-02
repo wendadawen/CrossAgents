@@ -104,19 +104,81 @@ export function checkHubPubLeaks(root, ratchet = {}) {
   return { ok: failures.length === 0, failures, notes, pubSummary };
 }
 
-export function checkOrchPubLeaks(root, ratchet = {}) {
+/**
+ * Counts bare `pub` items (outside tests) under one crate's `src/` and, when `max` is a number,
+ * ratchets the count against it.
+ */
+export function checkCratePubLeaks(root, relDir, label, max) {
   const failures = [];
   const notes = [];
-  const files = walkFiles(root, "crates/orchestrator/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  const files = walkFiles(root, relDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
   let count = 0;
   for (const f of files) {
     const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
     count += (prod.match(PUB_DECL_RE) || []).length;
   }
-  if (typeof ratchet.axis1?.orchPubLeaks === "number") {
-    checkScalarRatchet(failures, notes, "Orchestrator bare pub leaks", count, ratchet.axis1.orchPubLeaks);
+  if (typeof max === "number") {
+    checkScalarRatchet(failures, notes, `${label} bare pub leaks`, count, max);
   }
   return { ok: failures.length === 0, failures, notes, count };
+}
+
+const PUB_LEAK_CRATES = [
+  { key: "orchPubLeaks", relDir: "crates/orchestrator/src", label: "Orchestrator" },
+  { key: "driversPubLeaks", relDir: "crates/drivers/src", label: "Drivers" },
+  { key: "pluginsPubLeaks", relDir: "crates/plugins/src", label: "Plugins" },
+];
+
+function prodRustFiles(root, relDir) {
+  return walkFiles(root, relDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
+}
+
+function prodRustSource(root, rel) {
+  return stripComments(rustProdCode(readFileSync(resolve(root, rel), "utf8")), { rust: true });
+}
+
+/**
+ * Hub transport is a lower layer than the HTTP API: it must not import `crate::api` nor build
+ * its own `axum::Router` (routes are assembled by `api` only).
+ */
+export function checkHubTransportLayering(root) {
+  const failures = [];
+  const bannedUse = [
+    { label: "imports crate::api", re: /\bcrate::api\b|\buse\s+crate::\{[^}]*\bapi\b/ },
+    {
+      label: "defines an axum::Router",
+      re: /\baxum::Router\b|\bRouter::new\s*\(|\buse\s+axum::\{[^}]*\bRouter\b/,
+    },
+  ];
+  for (const f of prodRustFiles(root, "crates/hub/src/transport")) {
+    const prod = prodRustSource(root, f);
+    for (const rule of bannedUse) {
+      if (rule.re.test(prod)) failures.push(`Transport layering: ${f} ${rule.label}`);
+    }
+  }
+  return { ok: failures.length === 0, failures };
+}
+
+/** `sqlx` and the raw pool are store-sqlite internals: nothing else in production may reach them. */
+export function checkSqlxEncapsulation(root) {
+  const failures = [];
+  const banned = [
+    { label: "crossagents_store_sqlite::sqlx", re: /\bcrossagents_store_sqlite::sqlx\b/ },
+    { label: ".pool()", re: /\.pool\s*\(\s*\)/ },
+  ];
+  const files = [
+    ...prodRustFiles(root, "crates").filter((f) => f.includes("/src/") && !f.startsWith("crates/store-sqlite/")),
+    ...prodRustFiles(root, "apps/gui/src-tauri/src"),
+    ...prodRustFiles(root, "apps/android/src-tauri/src"),
+    ...prodRustFiles(root, "apps/android/wasm/src"),
+  ];
+  for (const f of files) {
+    const prod = prodRustSource(root, f);
+    for (const rule of banned) {
+      if (rule.re.test(prod)) failures.push(`Store encapsulation: ${f} must not use ${rule.label} outside crates/store-sqlite`);
+    }
+  }
+  return { ok: failures.length === 0, failures };
 }
 
 export function checkGuiLayerEdges(guiGraph, ratchet = {}) {
@@ -273,9 +335,18 @@ export function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   failures.push(...hubPub.failures);
   notes.push(...hubPub.notes);
   const pubSummary = hubPub.pubSummary;
-  const orchPub = checkOrchPubLeaks(root, ratchet);
-  failures.push(...orchPub.failures);
-  notes.push(...orchPub.notes);
+  const cratePub = {};
+  for (const { key, relDir, label } of PUB_LEAK_CRATES) {
+    const res = checkCratePubLeaks(root, relDir, label, ratchet.axis1?.[key]);
+    failures.push(...res.failures);
+    notes.push(...res.notes);
+    cratePub[key] = res.count;
+  }
+
+  // 1e'. Layer guards: hub transport below api, sqlx/pool sealed inside store-sqlite
+  for (const res of [checkHubTransportLayering(root), checkSqlxEncapsulation(root)]) {
+    failures.push(...res.failures);
+  }
 
   // 1f. Coupling Budgets: Fan-Out (> 12) and Cross-Feature Fan-In (> 2)
   const maxFanOut = ratchet.axis1.tsMaxFanOut;
@@ -316,6 +387,6 @@ export function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   return {
     failures,
     notes,
-    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, multiPlatformViolations=${multiPlatformViolations}, uiToShell=${guiLayers.uiToShellCount}, featuresToViews=${guiLayers.featuresToViewsCount}, pubLeaks=${JSON.stringify(pubSummary)}, orchPubLeaks=${orchPub.count}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
+    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, multiPlatformViolations=${multiPlatformViolations}, uiToShell=${guiLayers.uiToShellCount}, featuresToViews=${guiLayers.featuresToViewsCount}, pubLeaks=${JSON.stringify(pubSummary)}, cratePubLeaks=${JSON.stringify(cratePub)}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
   };
 }

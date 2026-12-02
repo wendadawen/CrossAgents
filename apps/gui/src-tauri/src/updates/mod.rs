@@ -72,6 +72,8 @@ pub struct Updates {
     install_failed: AtomicBool,
     watcher: Mutex<Option<Channel<UpdateState>>>,
     operation: tokio::sync::Mutex<()>,
+    /// Serializes read-modify-write of `updater.json` across concurrent setters.
+    config: tokio::sync::Mutex<()>,
     activity: Mutex<Activity>,
 }
 
@@ -181,28 +183,32 @@ async fn run_check(
         crate::lock_unpoisoned(&updates.current).as_ref(),
         Some(UpdateState::Ready { .. })
     );
-    {
+    // The guard is scoped so it is never held across an await.
+    let cached_version = {
         let mut ready = crate::lock_unpoisoned(&updates.ready);
-        let keep_cached =
-            is_ready_state || updates.install_failed.swap(false, Ordering::Relaxed);
-        if keep_cached && let Some((ref cached_update, _)) = *ready {
-            let version = cached_update.version.clone();
-            drop(ready);
-            let auto_install = load_mirror_config(app).auto_install;
-            return publish(
-                app,
-                updates,
-                events,
-                UpdateState::Ready {
-                    current,
-                    version,
-                    permission_needed: None,
-                    auto_install: Some(auto_install),
-                    restart_in: None,
-                },
-            );
+        let keep_cached = is_ready_state || updates.install_failed.swap(false, Ordering::Relaxed);
+        let version = keep_cached
+            .then(|| ready.as_ref().map(|(update, _)| update.version.clone()))
+            .flatten();
+        if version.is_none() {
+            *ready = None;
         }
-        *ready = None;
+        version
+    };
+    if let Some(version) = cached_version {
+        let auto_install = load_mirror_config(app).await.auto_install;
+        return publish(
+            app,
+            updates,
+            events,
+            UpdateState::Ready {
+                current,
+                version,
+                permission_needed: None,
+                auto_install: Some(auto_install),
+                restart_in: None,
+            },
+        );
     }
     publish(
         app,
@@ -217,10 +223,7 @@ async fn run_check(
             .await
             .ok()
             .flatten();
-        let app_cfg = app.clone();
-        let mirror_cfg = tauri::async_runtime::spawn_blocking(move || load_mirror_config(&app_cfg))
-            .await
-            .unwrap_or_default();
+        let mirror_cfg = load_mirror_config(app).await;
         let base_endpoints = configured_endpoints(app);
         let attempts = build_check_attempts(&mirror_cfg, proxy.is_some());
 
@@ -433,13 +436,15 @@ pub async fn updates_install(
 }
 
 #[tauri::command]
-pub fn updates_get_mirror(app: AppHandle) -> MirrorConfigView {
-    mirror_config_view(&load_mirror_config(&app))
+pub async fn updates_get_mirror(app: AppHandle) -> MirrorConfigView {
+    mirror_config_view(&load_mirror_config(&app).await)
 }
 
+/// `mode` is parsed strictly by the IPC layer: an unknown value is rejected, never coerced.
 #[tauri::command]
-pub fn updates_set_mirror(
+pub async fn updates_set_mirror(
     app: AppHandle,
+    updates: State<'_, Updates>,
     mode: MirrorMode,
     custom_url: String,
 ) -> Result<MirrorConfigView, String> {
@@ -452,29 +457,33 @@ pub fn updates_set_mirror(
     if mode == MirrorMode::Custom && clean_custom.is_empty() {
         return Err("选择自定义镜像时，请填写 https:// 镜像地址".to_owned());
     }
+    let _guard = updates.config.lock().await;
     let cfg = MirrorConfig {
         mode,
         custom_url: clean_custom,
-        auto_install: load_mirror_config(&app).auto_install,
+        auto_install: load_mirror_config(&app).await.auto_install,
     };
-    save_mirror_config(&app, &cfg)?;
+    save_mirror_config(&app, &cfg).await?;
     Ok(mirror_config_view(&cfg))
 }
 
 #[tauri::command]
-pub fn updates_get_auto_install(app: AppHandle) -> bool {
-    load_mirror_config(&app).auto_install
+pub async fn updates_get_auto_install(app: AppHandle) -> bool {
+    load_mirror_config(&app).await.auto_install
 }
 
 #[tauri::command]
-pub fn updates_set_auto_install(
+pub async fn updates_set_auto_install(
     app: AppHandle,
     updates: State<'_, Updates>,
     enabled: bool,
 ) -> Result<bool, String> {
-    let mut cfg = load_mirror_config(&app);
-    cfg.auto_install = enabled;
-    save_mirror_config(&app, &cfg)?;
+    {
+        let _guard = updates.config.lock().await;
+        let mut cfg = load_mirror_config(&app).await;
+        cfg.auto_install = enabled;
+        save_mirror_config(&app, &cfg).await?;
+    }
     // A countdown already on screen stops when the switch goes off; the banner follows the state.
     if let UpdateState::Ready {
         current,

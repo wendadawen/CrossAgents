@@ -115,7 +115,7 @@ struct HubErrorEnvelope {
     error: Option<HubErrorDetail>,
 }
 
-fn extract_error_message(body: &str) -> Option<String> {
+pub(crate) fn extract_error_message(body: &str) -> Option<String> {
     serde_json::from_str::<HubErrorEnvelope>(body)
         .ok()
         .and_then(|env| env.error?.message)

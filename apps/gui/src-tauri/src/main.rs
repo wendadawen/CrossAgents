@@ -218,7 +218,7 @@ async fn stream_hub_events(
             && let Some(name) = env.data.device.name.as_deref()
         {
             remote.sync_device_meta(&hub.host_id, name);
-        } else if event.event == "node.changed" {
+        } else if event.event == "hub.changed" {
             let app_clone = app.clone();
             let client_clone = client.clone();
             let hub_clone = hub.clone();

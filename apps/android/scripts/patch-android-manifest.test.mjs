@@ -87,6 +87,38 @@ test("patchMainActivityKt supports braceful and braceless MainActivity idempoten
   assert.equal(patchMainActivityKt(braceless), braceless);
 });
 
+test("patchMainActivityKt ignores braces inside strings, templates, char literals and comments", () => {
+  const tricky = `package dev.crossagents.android
+
+class MainActivity : TauriActivity() {
+  // a stray } in a line comment {
+  /* block } comment { /* nested } */ still } comment */
+  private val open = '{'
+  private val quote = '\\''
+  private val close = "}"
+  private val template = "value: \${listOf(1).map { it + 1 }} }"
+  private val escaped = "say \\"}\\" {"
+  private val raw = """
+    } { \${"}"}
+  """
+}
+trailing }
+`;
+  const patched = patchMainActivityKt(tricky);
+  const bridgeAt = patched.indexOf("override fun onResume()");
+  const classEnd = patched.indexOf("\n}\ntrailing }");
+  assert.ok(bridgeAt > patched.indexOf('private val raw'), "bridges land after the last member");
+  assert.ok(classEnd > bridgeAt, "bridges land inside the class body");
+  assert.equal(patchMainActivityKt(patched), patched);
+});
+
+test("patchMainActivityKt rejects an unterminated class body", () => {
+  assert.throws(
+    () => patchMainActivityKt("package a\n\nclass MainActivity : TauriActivity() {\n  val s = \"}\"\n"),
+    /unmatched/,
+  );
+});
+
 test("applyAndroidPatches populates kotlin sources, xml paths, and substitutes repository", () => {
   const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "crossagents-android-patch-"));
   try {

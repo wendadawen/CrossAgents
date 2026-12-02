@@ -123,6 +123,75 @@ export function patchManifestXml(rawXml) {
   return xml;
 }
 
+/** Index just past the Kotlin string literal starting at `i` (`"..."` or `"""..."""`), or -1. */
+function skipKotlinString(src, i) {
+  const raw = src.startsWith('"""', i);
+  let j = i + (raw ? 3 : 1);
+  while (j < src.length) {
+    if (raw ? src.startsWith('"""', j) : src[j] === '"') {
+      if (raw) {
+        while (src[j + 3] === '"') j++;
+        return j + 3;
+      }
+      return j + 1;
+    }
+    if (!raw && src[j] === "\\") {
+      j += 2;
+    } else if (src[j] === "$" && src[j + 1] === "{") {
+      const end = findClosingBrace(src, j + 2);
+      if (end === -1) return -1;
+      j = end + 1;
+    } else {
+      j++;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Index of the `}` closing a block whose `{` sits just before `from`, ignoring braces inside
+ * string literals (and their `${}` templates), char literals and comments; -1 when unmatched.
+ */
+function findClosingBrace(src, from) {
+  let depth = 1;
+  let i = from;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "/" && src[i + 1] === "/") {
+      const eol = src.indexOf("\n", i);
+      if (eol === -1) return -1;
+      i = eol + 1;
+    } else if (ch === "/" && src[i + 1] === "*") {
+      let nesting = 1;
+      i += 2;
+      while (i < src.length && nesting > 0) {
+        if (src[i] === "/" && src[i + 1] === "*") {
+          nesting++;
+          i += 2;
+        } else if (src[i] === "*" && src[i + 1] === "/") {
+          nesting--;
+          i += 2;
+        } else {
+          i++;
+        }
+      }
+      if (nesting > 0) return -1;
+    } else if (ch === '"') {
+      i = skipKotlinString(src, i);
+      if (i === -1) return -1;
+    } else if (ch === "'") {
+      i += src[i + 1] === "\\" ? 3 : 2;
+      while (i < src.length && src[i] !== "'") i++;
+      i++;
+    } else {
+      if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) return i;
+      i++;
+    }
+  }
+  return -1;
+}
+
 export function patchMainActivityKt(rawSource) {
   let source = rawSource;
   if (source.includes(BRIDGE_MARKER)) {
@@ -160,19 +229,7 @@ export function patchMainActivityKt(rawSource) {
   }
 
   const openIdx = afterHeaderIdx + openRel;
-  let depth = 0;
-  let closeIdx = -1;
-  for (let i = openIdx; i < source.length; i++) {
-    const ch = source[i];
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) {
-        closeIdx = i;
-        break;
-      }
-    }
-  }
+  const closeIdx = findClosingBrace(source, openIdx + 1);
 
   if (closeIdx === -1) {
     throw new Error("patch-android-manifest: unmatched '{' in MainActivity.kt");

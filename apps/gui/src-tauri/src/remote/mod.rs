@@ -16,6 +16,7 @@ use tauri::{AppHandle, Manager};
 use crate::Hub;
 
 pub use commands::*;
+pub(crate) use pool::extract_error_message;
 pub(crate) use store::{client_headers, client_os, credential};
 pub use types::Connection;
 pub(crate) use types::{HubInfoPayload, IssuedPayload};

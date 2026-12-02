@@ -8,7 +8,7 @@ use crossagents_link_wasm::http1::{
     SseError, build_http1_request, read_http1_response, stream_http1_sse,
 };
 use crossagents_link_wasm::protocol::{
-    Hello, decode_invite, parse_target, parsed_invite_target, read_reply_line,
+    Hello, PairedRecord, decode_invite, parse_target, parsed_invite_target, read_reply_line,
     sanitized_relay_string, write_hello_line,
 };
 use serde::{Deserialize, Serialize};
@@ -112,31 +112,6 @@ enum InvitePreviewReply {
         ok: bool,
         error: String,
     },
-}
-
-#[derive(Deserialize, Serialize)]
-struct PairedDevice {
-    id: String,
-    name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    level: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct IssuedPairing {
-    device: PairedDevice,
-    token: String,
-}
-
-#[derive(Serialize)]
-struct PairedRecord {
-    device: PairedDevice,
-    token: String,
-    host: String,
-    endpoint: String,
-    relay: String,
-    custom_relay: bool,
-    addrs: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -257,20 +232,14 @@ async fn link_redeem_invite(
         if !reply.ok {
             return Err(reply.error.unwrap_or_else(|| "主机拒绝了该配对码".into()));
         }
-        let raw_paired = reply
+        let credentials = reply
             .paired
             .ok_or_else(|| "主机配对回复中缺少设备凭据".to_owned())?;
-        let issued: IssuedPairing =
-            serde_json::from_value(raw_paired).map_err(|_| "主机配对回复格式无效".to_owned())?;
-        Ok::<PairedRecord, String>(PairedRecord {
-            device: issued.device,
-            token: issued.token,
-            host: invite.host.clone(),
-            endpoint: invite.endpoint.clone(),
-            relay: active_relay.to_string(),
-            custom_relay: invite.custom_relay,
-            addrs: invite.addrs.clone(),
-        })
+        Ok::<PairedRecord, String>(PairedRecord::new(
+            credentials,
+            &invite,
+            active_relay.to_string(),
+        ))
     }
     .await;
 
@@ -348,7 +317,9 @@ async fn link_connect(
     let replaced = match state.commit_session(&slot_key, Arc::clone(&session)).await {
         Ok(prev) => prev,
         Err(discarded) => {
-            discarded.close().await;
+            tokio::spawn(async move {
+                discarded.close().await;
+            });
             return Err(json_err("cancelled", "连接已被新会话取代"));
         }
     };
@@ -594,7 +565,9 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_allowed_navigation;
+    use crossagents_link_wasm::protocol::{Invite, PairedCredentials};
+
+    use super::{PairedRecord, is_allowed_navigation};
 
     #[test]
     fn navigation_allows_only_tauri_local_origins() {
@@ -635,26 +608,39 @@ mod tests {
         assert_eq!(preview_json["has_relay"], true);
         assert_eq!(preview_json["lan_addrs"], 1);
 
-        let issued: super::IssuedPairing = serde_json::from_value(serde_json::json!({
-            "device": { "id": "dev-1", "name": "Phone", "level": "write" },
+        let credentials: PairedCredentials = serde_json::from_value(serde_json::json!({
+            "device": {
+                "id": "dev-1",
+                "name": "Phone",
+                "level": "write",
+                "created_at": "2026-01-01T00:00:00Z",
+                "os": "android"
+            },
             "token": "tok-1"
         }))
         .unwrap();
+        let invite = Invite {
+            endpoint: "ep-1".into(),
+            relay: None,
+            custom_relay: true,
+            addrs: vec!["192.168.1.2:4433".into()],
+            secret: "s1".into(),
+            host: "Mac".into(),
+            expires: 123,
+        };
         let reply = super::RedeemInviteReply::Ok {
             ok: true,
-            paired: super::PairedRecord {
-                device: issued.device,
-                token: issued.token,
-                host: "Mac".into(),
-                endpoint: "ep-1".into(),
-                relay: "https://relay.example/".into(),
-                custom_relay: true,
-                addrs: vec!["192.168.1.2:4433".into()],
-            },
+            paired: PairedRecord::new(credentials, &invite, "https://relay.example/".into()),
         };
         let reply_json = serde_json::to_value(&reply).unwrap();
         assert_eq!(reply_json["ok"], true);
         assert_eq!(reply_json["paired"]["custom_relay"], true);
         assert_eq!(reply_json["paired"]["device"]["id"], "dev-1");
+        assert_eq!(reply_json["paired"]["device"]["created_at"], "2026-01-01T00:00:00Z");
+        assert_eq!(reply_json["paired"]["token"], "tok-1");
+        assert_eq!(reply_json["paired"]["host"], "Mac");
+        assert_eq!(reply_json["paired"]["endpoint"], "ep-1");
+        assert_eq!(reply_json["paired"]["relay"], "https://relay.example/");
+        assert_eq!(reply_json["paired"]["addrs"][0], "192.168.1.2:4433");
     }
 }

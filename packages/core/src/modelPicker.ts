@@ -8,9 +8,9 @@ import type { AccountQuota, ModelSelection, PluginInfo } from "../../protocol/sr
 
 export type Choice = { plugin: string; model: string; account?: string };
 
-export type EmptyModelReason = "no_login" | "all_models_closed" | "no_cli" | null;
+type EmptyModelReason = "no_login" | "all_models_closed" | "no_cli" | null;
 
-export type ModelPickerOptions = {
+type ModelPickerOptions = {
   quotaLoaded: boolean;
 };
 

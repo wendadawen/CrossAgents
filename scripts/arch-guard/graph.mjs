@@ -6,7 +6,15 @@ import { stripComments, walkFiles } from "./common.mjs";
 export function resolveTsImport(fileSet, fromFile, spec) {
   if (!spec.startsWith(".")) return null;
   const base = posix.normalize(posix.join(posix.dirname(fromFile), spec));
-  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
+  for (const candidate of [
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.d.ts`,
+    `${base}/index.ts`,
+    `${base}/index.tsx`,
+    `${base}/index.d.ts`,
+  ]) {
     if (fileSet.has(candidate)) return candidate;
   }
   return null;

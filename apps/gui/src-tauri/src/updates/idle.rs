@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 
-use super::mirror::load_mirror_config;
+use super::mirror::{load_mirror_config, load_mirror_config_blocking};
 use super::{UpdateState, Updates, configured, publish, run_install, state};
 
 /// What the automatic install looks at, besides the window itself.
@@ -125,11 +125,7 @@ pub(super) async fn watch_idle(app: AppHandle) {
         if !ready {
             continue;
         }
-        let app_cfg = app.clone();
-        let enabled = tauri::async_runtime::spawn_blocking(move || load_mirror_config(&app_cfg))
-            .await
-            .map(|cfg| cfg.auto_install)
-            .unwrap_or(false);
+        let enabled = load_mirror_config(&app).await.auto_install;
         let window = app.get_window("main");
         let focused = window
             .as_ref()
@@ -297,7 +293,7 @@ pub fn take_hidden_restart(app: &AppHandle) -> bool {
 /// Quitting the app installs a downloaded update (when the switch is on), so the next launch
 /// is the new version without a restart in between.
 pub fn install_on_exit(app: &AppHandle) {
-    if !configured(app) || !load_mirror_config(app).auto_install {
+    if !configured(app) || !load_mirror_config_blocking(app).auto_install {
         return;
     }
     let updates = app.state::<Updates>();

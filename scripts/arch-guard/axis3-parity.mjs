@@ -39,6 +39,10 @@ export function checkLegacyCompat(root = DEFAULT_ROOT) {
     { label: "deleted device enum DeviceKind", re: /\bDeviceKind\b/ },
     { label: "deleted mutable-name lookup AgentKey", re: /\bAgentKey\b/ },
     { label: "deleted mutable-name store helper get_agent_by_name", re: /\bget_agent_by_name\b/ },
+    { label: "renamed event kind EventKind::NodeChanged (now HubChanged)", re: /\bNodeChanged\b/ },
+    { label: "renamed wire event \"node.changed\" (now \"hub.changed\")", re: /["'`]node\.changed["'`]/ },
+    { label: "deleted Run::in_place field", re: /\bRun::in_place\b|\.in_place\b|\bin_place\s*:/ },
+    { label: "deleted Device::revoked_at field", re: /\bDevice::revoked_at\b|\.revoked_at\b|\brevoked_at\s*:/ },
   ];
 
   const prodRust = [
@@ -126,6 +130,34 @@ export function checkLegacyCompat(root = DEFAULT_ROOT) {
     }
   }
 
+  return { ok: failures.length === 0, failures };
+}
+
+const HUB_API_JSON_VALUE_ALLOWLIST = new Set(["crates/hub/src/api/system.rs"]);
+
+/**
+ * Axis 3h: wire payloads are typed. No `Json<serde_json::Value>` in hub API handlers (except the
+ * generic tool-call passthrough in `api/system.rs`) and no `serde_json::Value` in the link wire
+ * protocol (`crates/link/src/proto.rs`).
+ */
+export function checkWireTyping(root = DEFAULT_ROOT) {
+  const failures = [];
+  const apiJsonValue = /\bJson\s*<\s*(?:serde_json::)?Value\s*>/;
+  for (const f of walkFiles(root, "crates/hub/src/api", (p) => p.endsWith(".rs") && !isRustTestFile(p))) {
+    if (HUB_API_JSON_VALUE_ALLOWLIST.has(f)) continue;
+    const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+    if (apiJsonValue.test(prod)) {
+      failures.push(`Typed boundary: ${f} must not use Json<serde_json::Value> (use a typed DTO)`);
+    }
+  }
+  const protoRel = "crates/link/src/proto.rs";
+  const protoAbs = resolve(root, protoRel);
+  if (existsSync(protoAbs)) {
+    const prod = stripComments(rustProdCode(readFileSync(protoAbs, "utf8")), { rust: true });
+    if (/\bserde_json::Value\b|\buse\s+serde_json::\{[^}]*\bValue\b/.test(prod)) {
+      failures.push(`Typed boundary: ${protoRel} must not use serde_json::Value on the wire protocol`);
+    }
+  }
   return { ok: failures.length === 0, failures };
 }
 
@@ -591,6 +623,10 @@ export function checkAxis3(root, ratchet, guiGraph) {
   const legacyCompat = checkLegacyCompat(root);
   failures.push(...legacyCompat.failures);
 
+  // 3h. Typed wire boundaries (hub API handlers, link protocol)
+  const wireTyping = checkWireTyping(root);
+  failures.push(...wireTyping.failures);
+
   // 3g. Duplicate Rust Import Detector
   const dupImports = checkDuplicateRustImports(root);
   failures.push(...dupImports.failures);
@@ -598,6 +634,6 @@ export function checkAxis3(root, ratchet, guiGraph) {
   return {
     failures,
     notes,
-    summary: `hubRoutes=${routeParity.hubRouteCount}, apiCalls=${routeParity.checkedCalls}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, tauriRawJson=${tauriRawJson.count}, legacyCompat=${legacyCompat.failures.length}, dupRustImports=${dupImports.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
+    summary: `hubRoutes=${routeParity.hubRouteCount}, apiCalls=${routeParity.checkedCalls}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, tauriRawJson=${tauriRawJson.count}, legacyCompat=${legacyCompat.failures.length}, wireTyping=${wireTyping.failures.length}, dupRustImports=${dupImports.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
   };
 }
