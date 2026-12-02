@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use crossagents_core::{McpServerSpec, OutputStream, SessionEventKind, ToolDetail, ToolStatus};
 use serde_json::{Value, json};
 
+use super::tools::{IMAGES_LIMIT, RESULT_LIMIT};
 use super::*;
 
 #[test]

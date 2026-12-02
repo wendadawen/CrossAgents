@@ -256,7 +256,7 @@ impl ClaudeSession {
         self.shared.turn.lock().expect("turn lock").waiter.is_some()
     }
 
-    async fn close(&self) {
+    pub(super) async fn close(&self) {
         {
             let _gate = self.shared.writer_gate.lock().expect("writer gate");
             self.shared.closing.store(true, Ordering::SeqCst);

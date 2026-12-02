@@ -77,7 +77,7 @@ fn claude_permission_response(decision: PermissionDecision, request: &Value) -> 
     }
 }
 
-const FIVE_HOURS: u64 = 5 * 3600;
+pub(super) const FIVE_HOURS: u64 = 5 * 3600;
 const SEVEN_DAYS: u64 = 7 * 86_400;
 
 fn window(name: &str, seconds: u64, percent: f64, resets_at: Option<DateTime<Utc>>) -> RateWindow {

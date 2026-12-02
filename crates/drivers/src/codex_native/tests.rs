@@ -5,7 +5,7 @@ use crossagents_core::{
     CoreError, MessageId, PermissionPolicy, RELAY_BASE_URL_ENV, RELAY_KEY_ENV, SessionEvent,
     SessionEventKind, TokenUsage,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::router::{SteerWriteFailure, ThreadSink, TurnState, steer_write};

@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use crossagents_core::{
-    FileChange, McpServerSpec, OutputStream, PermissionDecision, RateLimits, SessionEventKind,
-    StopReason, ToolDetail, ToolStatus,
+    FileChange, McpServerSpec, OutputStream, PermissionDecision, SessionEventKind, StopReason,
+    ToolDetail, ToolStatus,
 };
 use serde_json::{Value, json};
 

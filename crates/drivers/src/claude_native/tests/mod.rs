@@ -9,9 +9,6 @@ use tokio::sync::mpsc;
 use super::launch_for;
 use super::wire::{self, Flavor, Start};
 
-/// The switches on `config` are read when the launch is built, together.
-use crossagents_core::{Agent, AgentId, AgentStatus, NameSource};
-
 fn spec(config: Value) -> SessionSpec {
     let (events, _rx) = mpsc::unbounded_channel();
     SessionSpec {

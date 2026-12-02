@@ -1,16 +1,16 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossagents_core::{
-    MessageId, PermissionPolicy, Prompt, SessionEvent, SessionEventKind, StopReason,
+    DriverSession, MessageId, PermissionPolicy, Prompt, SessionEvent, SessionEventKind, StopReason,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
 use super::super::dialect::ClaudeHooks;
-use super::super::shared::{PendingSteer, Shared, Turn, WriteCommand, read};
+use super::super::shared::{PendingSteer, Shared, Turn, WriteCommand};
 use super::super::wire::{self, Flavor};
 use super::super::{CLEANUP_TIMEOUT, ClaudeSession, REQUEST_TIMEOUT};
 use crate::launch::{BoxWrite, ProcessHandle};

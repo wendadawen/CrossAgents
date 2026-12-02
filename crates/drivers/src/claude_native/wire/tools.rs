@@ -2,9 +2,9 @@ use crossagents_core::{FileChange, ToolDetail};
 use serde_json::{Value, json};
 
 /// Tool results longer than this are cut (the end is kept for output, the start for results).
-const RESULT_LIMIT: usize = 16 * 1024;
+pub(super) const RESULT_LIMIT: usize = 16 * 1024;
 /// How much base64 of a tool result's images is kept.
-const IMAGES_LIMIT: usize = 8 * 1024 * 1024;
+pub(super) const IMAGES_LIMIT: usize = 8 * 1024 * 1024;
 
 /// `(title, kind)` of a tool call, in the hub's kinds (`execute`, `edit`, `read`, ...).
 pub fn tool_call(name: &str, input: &Value) -> (String, &'static str) {

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crossagents_core::{AgentCommandKind, PermissionDecision, SessionEventKind, StopReason};
 use serde_json::{Value, json};
 
+use super::super::limits::FIVE_HOURS;
 use super::super::*;
 
 /// A new process does not know its window until the first turn's `result`: the deltas
