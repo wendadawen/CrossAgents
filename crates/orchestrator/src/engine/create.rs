@@ -4,8 +4,8 @@ use std::path::Path;
 
 use chrono::Utc;
 use crossagents_core::{
-    CoreError, Envelope, EventKind, HumanItemKind, LeadPlace, MessageSource, NoteScope, NoticeClass,
-    Run, RunId, RunMode, RunStatus, WorkspaceVcs,
+    CoreError, Envelope, EventKind, HumanItemKind, LeadPlace, MessageSource, NoteScope, Run,
+    RunId, RunMode, RunStatus, WorkspaceVcs,
 };
 
 use crate::brief;

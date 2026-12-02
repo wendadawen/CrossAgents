@@ -11,7 +11,7 @@ use std::time::Duration;
 use chrono::Utc;
 use crossagents_core::{
     AgentId, AgentStatus, CoreError, Event, EventBus, EventKind, MessageSource, NoticeClass,
-    NoticeClass, StopReason, TaskStatus, WatchOn, WatchTarget,
+    StopReason, TaskStatus, WatchOn, WatchTarget,
 };
 use crossagents_orchestrator::breaker;
 use crossagents_orchestrator::watch::{Trigger, WAIT_MAX_DAYS, account_trigger, save_rule};

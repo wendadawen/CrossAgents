@@ -1,6 +1,5 @@
 use crossagents_core::{
-    AgentId, ClaimRole, CoreError, Run, RunId, RunStatus, SegmentSession, TaskSpec, WorkId,
-    TaskStatus,
+    AgentId, ClaimRole, CoreError, Run, RunId, RunStatus, SegmentSession, TaskSpec, TaskStatus,
 };
 use serde_json::json;
 

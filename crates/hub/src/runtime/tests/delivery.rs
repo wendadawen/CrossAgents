@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, CoreError, DeliveryState, DeliveryStatus, Driver, DriverSession,
-    DriverSession, EventBus, EventKind, MessageId, MessageSource, SessionSpec, StopReason, Store,
+    EventBus, EventKind, MessageId, MessageSource, SessionSpec, StopReason, Store,
 };
 use crossagents_plugins::PluginRegistry;
 use tokio::sync::{Notify, mpsc};

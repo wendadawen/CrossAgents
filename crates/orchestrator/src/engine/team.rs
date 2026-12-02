@@ -5,7 +5,7 @@ use std::path::Path;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, ClaimRole, CoreError, PlannedTask, Run, RunConfig, RunId,
-    RunId, SegmentPlan, SegmentSession,
+    SegmentPlan, SegmentSession,
 };
 
 use crate::plan::PlannedTaskInput;

@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use crossagents_core::{
     Agent, AgentId, AgentStatus, AttachmentSupport, Capabilities, CoreError, EventBus, EventKind,
-    EventKind, MessageId, SessionEvent, StopReason, Store,
+    MessageId, SessionEvent, StopReason, Store,
 };
 use crossagents_plugins::PluginRegistry;
 use tokio::sync::{Mutex, RwLock, mpsc};

@@ -100,7 +100,7 @@ const MAIN_HTML = `<!doctype html>
 </body>
 </html>`;
 
-test("browser_page.js & browser_console.js work end-to-end in real Chromium", async () => {
+test("browser_page.js & browser_console.js work end-to-end in real Chromium", { timeout: 60_000 }, async () => {
   const server = http.createServer((req, res) => {
     if (req.url === "/iframe.html") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -127,8 +127,13 @@ test("browser_page.js & browser_console.js work end-to-end in real Chromium", as
   try {
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: consoleScript });
     await page.navigate(`${baseUrl}/`);
-    // Ensure iframe has also finished loading.
-    await page.evaluate(`new Promise((r) => { const f = document.getElementById('child-frame'); if (f.contentDocument?.readyState === 'complete') r(); else f.addEventListener('load', () => r(), { once: true }); })`);
+    // Ensure iframe has also finished loading (bounded so a stalled iframe never hangs CI).
+    await page.evaluate(`new Promise((r, j) => {
+      const f = document.getElementById('child-frame');
+      if (f?.contentDocument?.readyState === 'complete' && f.contentDocument.getElementById('frame-btn')) return r();
+      const t = setTimeout(() => j(new Error('child-frame did not finish loading within 5s')), 5000);
+      f.addEventListener('load', () => { clearTimeout(t); r(); }, { once: true });
+    })`);
 
     // 1. Rich snapshot: labels, password masking, select options, disabled state, shadow DOM, iframe, scroll info
     const snap = await drive({ action: "snapshot" });
@@ -240,6 +245,7 @@ test("browser_page.js & browser_console.js work end-to-end in real Chromium", as
     assert.ok(logs.some((e) => e.level === "error" && e.text.includes("boom-rejection")), JSON.stringify(logs));
   } finally {
     await page.close();
+    server.closeAllConnections?.();
     server.close();
   }
 });

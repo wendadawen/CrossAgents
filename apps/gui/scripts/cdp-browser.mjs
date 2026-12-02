@@ -114,7 +114,13 @@ async function pageTargetUrl(port) {
 }
 
 /** Launches a headless Chromium browser and returns a lightweight CDP session wrapper. */
-export async function launchCdpBrowser({ width = 1280, height = 800, noSandbox = false, mobile = false, onConsoleError } = {}) {
+export async function launchCdpBrowser({
+  width = 1280,
+  height = 800,
+  noSandbox = process.platform === "linux" && Boolean(process.env.CI),
+  mobile = false,
+  onConsoleError,
+} = {}) {
   const executable = findBrowser();
   const userDataDir = mkdtempSync(join(tmpdir(), "crossagents-cdp-"));
   const args = [
@@ -197,6 +203,7 @@ export async function launchCdpBrowser({ width = 1280, height = 800, noSandbox =
       if (msg.id) {
         const waiter = pending.get(msg.id);
         if (!waiter) return;
+        clearTimeout(waiter.timer);
         pending.delete(msg.id);
         if (msg.error) waiter.reject(new Error(`CDP ${waiter.method}: ${msg.error.message}`));
         else waiter.resolve(msg.result);
@@ -211,14 +218,21 @@ export async function launchCdpBrowser({ width = 1280, height = 800, noSandbox =
     });
 
     ws.addEventListener("close", () => {
-      for (const [, waiter] of pending) waiter.reject(new Error("CDP connection closed"));
+      for (const [, waiter] of pending) {
+        clearTimeout(waiter.timer);
+        waiter.reject(new Error("CDP connection closed"));
+      }
       pending.clear();
     });
 
-    const send = (method, params = {}) =>
+    const send = (method, params = {}, timeoutMs = 30_000) =>
       new Promise((resolve, reject) => {
         const id = seq++;
-        pending.set(id, { resolve, reject, method });
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`Timed out after ${timeoutMs}ms waiting for CDP ${method}`));
+        }, timeoutMs);
+        pending.set(id, { resolve, reject, method, timer });
         ws.send(JSON.stringify({ id, method, params }));
       });
 

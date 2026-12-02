@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use crossagents_core::{
-    AgentId, ClaimRole, CoreError, EventKind, HandoffKind, NoticeClass, Run, RunStatus, SegmentPlan,
+    AgentId, ClaimRole, CoreError, EventKind, HandoffKind, NoticeClass, Run, RunStatus,
     SegmentSession, Task, TaskStatus,
 };
 

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crossagents_core::{
-    AgentId, AgentStatus, CoreError, EventKind, MessageId, NoticeClass, Run, RunStatus, Task,
+    AgentId, AgentStatus, CoreError, EventKind, MessageId, NoticeClass, Run, RunStatus,
     StopReason, Task, TaskRunOutcome, TaskStatus,
 };
 

@@ -268,7 +268,7 @@ impl Shared {
         self.control_with_id(request, timeout, new_id()).await
     }
 
-    async fn control_with_id(
+    pub(super) async fn control_with_id(
         &self,
         request: Value,
         timeout: Duration,

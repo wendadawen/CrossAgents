@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crossagents_core::{
     Agent, AgentId, AgentStatus, CoreError, EventKind, RESUME_SESSION, SEGMENT_HOME, SegmentHome,
-    SegmentHome, SegmentPlan, SegmentSession,
+    SegmentPlan, SegmentSession,
 };
 
 use super::{Control, NEW_SESSION, Runtime, publish, set_status};
