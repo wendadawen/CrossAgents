@@ -142,7 +142,7 @@ impl LifecycleState {
                         seq: event.seq,
                         at: event.ts,
                         run_id: *run_id,
-                        handoff: handoff.clone(),
+                        handoff: Box::new(handoff.clone()),
                     });
                 }
                 true

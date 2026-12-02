@@ -119,7 +119,7 @@ pub enum TimelineEntry {
         seq: u64,
         at: DateTime<Utc>,
         run_id: RunId,
-        handoff: Handoff,
+        handoff: Box<Handoff>,
     },
     SegmentStarted {
         id: String,
