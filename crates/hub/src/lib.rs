@@ -1,22 +1,25 @@
 //! The CrossAgents hub: owns all state and serves the local API.
 
-pub mod accounts;
-pub mod api;
+pub(crate) mod accounts;
+pub(crate) mod api;
 pub mod data_format;
-pub mod network;
+pub(crate) mod network;
 pub mod paths;
-pub mod plugins;
-pub mod runtime;
+pub(crate) mod plugins;
+pub(crate) mod runtime;
 pub mod shadow;
-pub mod transport;
-pub mod workspace;
+pub(crate) mod transport;
+pub(crate) mod workspace;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Crate-root public facades for external callers and integration tests.
 pub mod api_bytes {
-    pub use crate::api::MAX_RAW_FILE_BYTES;
+    pub const MAX_RAW_FILE_BYTES: u64 = 64 * 1024 * 1024;
 }
 pub mod collab {
-    pub use crate::runtime::{TOKEN_ENV, URL_ENV};
+    pub const URL_ENV: &str = "CROSSAGENTS_URL";
+    pub const TOKEN_ENV: &str = "CROSSAGENTS_AGENT_TOKEN";
 }
 pub mod event_log {
     use std::path::{Path, PathBuf};
@@ -28,7 +31,32 @@ pub mod event_log {
         crate::runtime::event_log::file(dir, date)
     }
 }
-pub use plugins::shims;
+pub mod shims {
+    use std::ffi::OsStr;
+    use std::path::{Path, PathBuf};
+
+    use crate::Paths;
+
+    /// `<home>/shims/<version>`: where this executable's shims are.
+    pub fn dir(paths: &Paths) -> PathBuf {
+        crate::plugins::shims::dir(paths)
+    }
+
+    /// One shim file in `dir`: `cargo.exe` on Windows, `cargo` elsewhere.
+    pub fn file(dir: &Path, name: &str) -> PathBuf {
+        crate::plugins::shims::file(dir, name)
+    }
+
+    /// The shim name `argv[0]` asks for, if any.
+    pub fn invoked_as(argv0: &OsStr) -> Option<&'static str> {
+        crate::plugins::shims::invoked_as(argv0)
+    }
+
+    /// The real `name` on this process's `PATH`, skipping `skip`.
+    pub fn real(name: &str, skip: &Path) -> Option<PathBuf> {
+        crate::plugins::shims::real(name, skip)
+    }
+}
 pub use transport::devices;
 pub use workspace::trace;
 
@@ -71,7 +99,6 @@ use crossagents_plugins::qoder_account::QoderAccounts;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use api::VERSION;
 use crossagents_plugins::PluginRegistry;
 pub use paths::{DEFAULT_PORT, HOME_ENV, HUB_HOME_ENV, HubConfig, HubFile, Paths};
 pub use runtime::{AgentTokens, Runtime};

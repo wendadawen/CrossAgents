@@ -19,8 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    AgentId, AgentStatus, CoreError, Event, EventKind, RunId, Store, TaskId,
-    TaskStatus, TokenUsage,
+    AgentId, AgentStatus, Event, EventKind, RunId, TaskId, TaskStatus, TokenUsage,
 };
 
 use crate::workspace::usage::{Price, Prices};
@@ -406,7 +405,11 @@ impl TaskLedger {
     }
 
     /// The whole run's tasks, replayed from the store's event log.
-    pub(crate) async fn replay(store: &dyn Store, prices: Prices) -> Result<Self, CoreError> {
+    #[cfg(test)]
+    pub(crate) async fn replay(
+        store: &dyn crossagents_core::Store,
+        prices: Prices,
+    ) -> Result<Self, crossagents_core::CoreError> {
         let mut ledger = Self::new(prices);
         let mut after = 0;
         loop {

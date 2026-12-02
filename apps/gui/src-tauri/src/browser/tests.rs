@@ -104,3 +104,26 @@ fn tab_registry_isolates_and_clears_tabs_on_host_switch() {
     );
     assert!(registry.tabs.is_empty());
 }
+
+#[test]
+fn browser_action_results_preserve_exact_wire_shapes() {
+    let cases = [
+        r#"[{"level":"log","text":"hi","ts":1700000000000.5}]"#,
+        r#"{"title":"Home","url":"https://example.com","text":"hello"}"#,
+        r#"{"matched":true,"url":"https://example.com","title":"Home","readyState":"complete"}"#,
+        r#"{"ok":true,"selected_value":"v1","selected_label":"Label 1"}"#,
+        r#"{"ok":true,"scroll_y":120,"max_scroll_y":600,"at_top":false,"at_bottom":false}"#,
+        r#"{"ok":true}"#,
+    ];
+    for raw in cases {
+        let parsed = parse_page_eval_output(raw).unwrap();
+        let reserialized: serde_json::Value = serde_json::to_value(&parsed).unwrap();
+        let expected: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(reserialized, expected, "wire shape changed for {raw}");
+    }
+    assert_eq!(parse_page_eval_output("null").unwrap_err(), "浏览器页面没有返回结果");
+    assert_eq!(
+        parse_page_eval_output(r#"{"error":"boom"}"#).unwrap_err(),
+        "boom"
+    );
+}

@@ -448,41 +448,19 @@ async fn handle_client(mut client: TcpStream, upstream: Upstream, expected_b64: 
             .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("Upgrade"))
     });
 
-    match &upstream {
+    let (mut up, mut forward) = match &upstream {
         Upstream::Http {
             host,
             port,
             auth_header,
         } => {
-            let Ok(mut up) = connect_http_upstream(host.as_str(), *port).await else {
+            let Ok(up) = connect_http_upstream(host.as_str(), *port).await else {
                 let _ = client
                     .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
                     .await;
                 return;
             };
-            let mut forward = format!("{method} {target} {version}\r\n{auth_header}");
-            for line in &headers {
-                let name = line.split_once(':').map_or("", |(n, _)| n.trim());
-                if name.eq_ignore_ascii_case("Proxy-Authorization")
-                    || name.eq_ignore_ascii_case("Proxy-Connection")
-                    || (!has_upgrade && name.eq_ignore_ascii_case("Connection"))
-                {
-                    continue;
-                }
-                forward.push_str(line);
-                forward.push_str("\r\n");
-            }
-            if !has_upgrade {
-                forward.push_str("Connection: close\r\n");
-            }
-            forward.push_str("\r\n");
-            if up.write_all(forward.as_bytes()).await.is_err() {
-                return;
-            }
-            if !leftover.is_empty() && up.write_all(leftover).await.is_err() {
-                return;
-            }
-            let _ = tokio::io::copy_bidirectional(&mut client, &mut up).await;
+            (up, format!("{method} {target} {version}\r\n{auth_header}"))
         }
         Upstream::Socks5 { host, port, auth } => {
             if has_https_scheme(target) {
@@ -504,7 +482,7 @@ async fn handle_client(mut client: TcpStream, upstream: Upstream, expected_b64: 
                     .await;
                 return;
             };
-            let Ok(mut up) =
+            let Ok(up) =
                 connect_socks_upstream(host, *port, auth.as_deref(), &dst_host, dst_port).await
             else {
                 let _ = client
@@ -512,32 +490,32 @@ async fn handle_client(mut client: TcpStream, upstream: Upstream, expected_b64: 
                     .await;
                 return;
             };
-
-            let mut forward = format!("{method} {path} {version}\r\n");
-            for line in &headers {
-                let name = line.split_once(':').map_or("", |(n, _)| n.trim());
-                if name.eq_ignore_ascii_case("Proxy-Authorization")
-                    || name.eq_ignore_ascii_case("Proxy-Connection")
-                    || (!has_upgrade && name.eq_ignore_ascii_case("Connection"))
-                {
-                    continue;
-                }
-                forward.push_str(line);
-                forward.push_str("\r\n");
-            }
-            if !has_upgrade {
-                forward.push_str("Connection: close\r\n");
-            }
-            forward.push_str("\r\n");
-            if up.write_all(forward.as_bytes()).await.is_err() {
-                return;
-            }
-            if !leftover.is_empty() && up.write_all(leftover).await.is_err() {
-                return;
-            }
-            let _ = tokio::io::copy_bidirectional(&mut client, &mut up).await;
+            (up, format!("{method} {path} {version}\r\n"))
         }
+    };
+
+    for line in &headers {
+        let name = line.split_once(':').map_or("", |(n, _)| n.trim());
+        if name.eq_ignore_ascii_case("Proxy-Authorization")
+            || name.eq_ignore_ascii_case("Proxy-Connection")
+            || (!has_upgrade && name.eq_ignore_ascii_case("Connection"))
+        {
+            continue;
+        }
+        forward.push_str(line);
+        forward.push_str("\r\n");
     }
+    if !has_upgrade {
+        forward.push_str("Connection: close\r\n");
+    }
+    forward.push_str("\r\n");
+    if up.write_all(forward.as_bytes()).await.is_err() {
+        return;
+    }
+    if !leftover.is_empty() && up.write_all(leftover).await.is_err() {
+        return;
+    }
+    let _ = tokio::io::copy_bidirectional(&mut client, &mut up).await;
 }
 
 #[cfg(test)]

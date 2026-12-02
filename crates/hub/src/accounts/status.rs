@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use chrono::Utc;
 use crossagents_core::{
@@ -141,15 +141,22 @@ impl Accounts {
                 status
             }
             None => {
-                self.refresh_status(account, provider);
-                let deadline = Instant::now() + OVERVIEW_PROBE_WAIT;
+                let deadline = tokio::time::Instant::now() + OVERVIEW_PROBE_WAIT;
+                let mut started = false;
                 loop {
+                    let notified = self.status_notify.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
                     if let Some((_, status)) =
                         crate::lock_unpoisoned(&self.statuses).get(id).cloned()
                     {
                         break status;
                     }
-                    if Instant::now() >= deadline {
+                    if !started {
+                        started = true;
+                        self.refresh_status(account.clone(), provider.clone());
+                    }
+                    if tokio::time::timeout_at(deadline, notified).await.is_err() {
                         break AccountStatus {
                             logged_in: false,
                             auth_mode: None,
@@ -167,7 +174,6 @@ impl Accounts {
                             login_unknown: false,
                         };
                     }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             }
         };
@@ -222,6 +228,7 @@ impl Accounts {
                 let effective = self.with_effective_proxy(&account);
                 let fresh = provider.status(&effective).await;
                 let (status, _, signal) = record_status(&self.statuses, id, fresh);
+                self.status_notify.notify_waiters();
                 clear_if_logged_out(&self.model_reads, id, &status);
                 if let Some(signal) = signal {
                     self.record_risk(id, signal).await;
@@ -387,6 +394,7 @@ impl Accounts {
         }
         let guard = RefreshGuard {
             refreshing: self.refreshing.clone(),
+            notify: self.status_notify.clone(),
             id: account.id.clone(),
         };
         let account = self.with_effective_proxy(&account);
@@ -525,17 +533,21 @@ fn keep_last_quota(previous: Option<&AccountStatus>, fresh: AccountStatus) -> Ac
 
 struct RefreshGuard {
     refreshing: Arc<std::sync::Mutex<HashSet<String>>>,
+    notify: Arc<tokio::sync::Notify>,
     id: String,
 }
 
 impl Drop for RefreshGuard {
     fn drop(&mut self) {
         crate::lock_unpoisoned(&self.refreshing).remove(&self.id);
+        self.notify.notify_waiters();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -545,6 +557,7 @@ mod tests {
         {
             let _guard = RefreshGuard {
                 refreshing: refreshing.clone(),
+                notify: Arc::default(),
                 id: "acc-1".into(),
             };
             assert!(refreshing.lock().unwrap().contains("acc-1"));
@@ -555,6 +568,7 @@ mod tests {
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _guard = RefreshGuard {
                 refreshing: refreshing.clone(),
+                notify: Arc::default(),
                 id: "acc-2".into(),
             };
             panic!("simulated probe panic");
@@ -569,6 +583,7 @@ mod tests {
         refreshing.lock().unwrap().insert("acc-3".into());
         let guard = RefreshGuard {
             refreshing: refreshing.clone(),
+            notify: Arc::default(),
             id: "acc-3".into(),
         };
         let handle = tokio::spawn(async move {
@@ -579,5 +594,24 @@ mod tests {
         handle.abort();
         let _ = handle.await;
         assert!(!refreshing.lock().unwrap().contains("acc-3"));
+    }
+
+    #[tokio::test]
+    async fn refresh_guard_notifies_waiters_immediately_on_drop() {
+        let refreshing = Arc::new(std::sync::Mutex::new(HashSet::new()));
+        let notify = Arc::new(tokio::sync::Notify::new());
+        refreshing.lock().unwrap().insert("acc-4".into());
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let guard = RefreshGuard {
+            refreshing,
+            notify,
+            id: "acc-4".into(),
+        };
+        drop(guard);
+        tokio::time::timeout(Duration::from_millis(50), notified)
+            .await
+            .expect("notify waiter should wake immediately when guard drops");
     }
 }

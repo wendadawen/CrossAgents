@@ -14,7 +14,7 @@ use std::io::{Read, Write};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -42,9 +42,7 @@ pub(crate) const MAX_INPUT_BYTES: usize = 64 * 1024;
 const DRAIN: Duration = Duration::from_secs(2);
 pub(crate) const DEFAULT_IDLE: Duration = Duration::from_secs(2 * 60 * 60);
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+use crate::lock_unpoisoned as lock;
 
 fn not_found(id: &str) -> CoreError {
     CoreError::NotFound {

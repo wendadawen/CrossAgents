@@ -27,12 +27,13 @@ use crossagents_core::{
     Account, AccountProvider, AccountStatus, CoreError, DataSource, EgressPolicy, LoginCommand,
     ModelInfo, SessionUsage, mask_email,
 };
-use crossagents_drivers::locate::{Cli, os_name};
+use crossagents_drivers::locate::os_name;
 use crossagents_drivers::process::{
     hide_console, resolve_program, system_proxy_env, without_internal_env,
 };
 use serde_json::Value;
 
+use crate::account_common::{CliLookup, blank_account_status};
 use parse::{apply_period_usage, millis, models_of};
 
 /// The CLI is asked at most this often per account.
@@ -51,13 +52,6 @@ const NOT_INSTALLED: &str =
 /// Cached status read alongside the discovered models.
 type LiveEntry = (AccountStatus, Vec<ModelInfo>);
 
-enum CliLookup {
-    /// Look up the CLI on demand so an install while the hub runs is picked up.
-    Live(Option<Cli>),
-    /// A fixed command (or `None` to simulate an uninstalled CLI) for tests.
-    Fixed(Option<Vec<String>>),
-}
-
 pub struct CursorAccounts {
     /// How to run the CLI.
     command: CliLookup,
@@ -67,7 +61,7 @@ pub struct CursorAccounts {
 impl Default for CursorAccounts {
     fn default() -> Self {
         Self {
-            command: CliLookup::Live(crate::builtin::cli("cursor")),
+            command: CliLookup::live("cursor"),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
         }
     }
@@ -82,10 +76,7 @@ impl CursorAccounts {
     }
 
     fn command(&self) -> Option<Vec<String>> {
-        match &self.command {
-            CliLookup::Live(cli) => cli.as_ref().and_then(Cli::command),
-            CliLookup::Fixed(command) => command.clone(),
-        }
+        self.command.command()
     }
 
     /// The CLI's answer to `args`, as text. An empty-value env entry means "do not let the
@@ -156,7 +147,7 @@ impl CursorAccounts {
     }
 
     async fn read_status(&self, account: &Account) -> (AccountStatus, Vec<ModelInfo>) {
-        let mut status = blank_status();
+        let mut status = blank_account_status();
         let answer = match self.output(account, &["status", "--format", "json"]).await {
             Ok(text) => text,
             Err(err) => {
@@ -237,7 +228,7 @@ impl CursorAccounts {
             }
         }
         #[cfg(target_os = "macos")]
-        if matches!(self.command, CliLookup::Live(_)) {
+        if self.command.is_live() {
             return read_macos_keychain_token().await;
         }
         Err("no Cursor login file (log in first)".to_owned())
@@ -305,25 +296,6 @@ impl CursorAccounts {
         let value: Value = serde_json::from_str(&text).ok()?;
         let tier = value.get("subscriptionTier")?.as_str()?.trim();
         (!tier.is_empty()).then(|| tier.to_owned())
-    }
-}
-
-fn blank_status() -> AccountStatus {
-    AccountStatus {
-        logged_in: false,
-        auth_mode: None,
-        email: None,
-        plan: None,
-        subscription_until: None,
-        rate_limits: Vec::new(),
-        limit_reached: false,
-        credits: None,
-        limits: Vec::new(),
-        reset_credits: Vec::new(),
-        source: None,
-        as_of: None,
-        note: None,
-        login_unknown: false,
     }
 }
 

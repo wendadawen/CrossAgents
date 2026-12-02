@@ -259,24 +259,10 @@ pub(super) async fn create_agent(
     }
     let id = AgentId::new();
     let mut config = req.config;
-    if let Some(raw_val) = config.get("proxy") {
-        match raw_val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(raw) => {
-                let normalized = crossagents_drivers::process::normalize_proxy_url(raw)
-                    .ok_or_else(|| {
-                        let redacted = crossagents_drivers::process::redact_proxy_url(raw);
-                        AppError::bad_request(format!(
-                            "invalid proxy address {redacted:?} (expected \"direct\", http://host:port or socks5://host:port)"
-                        ))
-                    })?;
-                config["proxy"] = normalized.into();
-            }
-            None => {
-                if let Some(obj) = config.as_object_mut() {
-                    obj.remove("proxy");
-                }
-            }
-        }
+    if let Some(raw_proxy) = config.get("proxy").map(|v| v.as_str().map(str::to_owned))
+        && let Some(obj) = config.as_object_mut()
+    {
+        apply_proxy_config(obj, raw_proxy.as_deref())?;
     }
     // No directory: a chat outside any project gets its own under the hub home (by id: the
     // name can change).
@@ -402,6 +388,28 @@ pub(super) async fn create_agent(
         })
         .await?;
     Ok((StatusCode::CREATED, Json(agent)))
+}
+
+pub(super) fn apply_proxy_config(
+    config: &mut serde_json::Map<String, serde_json::Value>,
+    raw: Option<&str>,
+) -> ApiResult<()> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let normalized =
+                crossagents_drivers::process::normalize_proxy_url(raw).ok_or_else(|| {
+                    let redacted = crossagents_drivers::process::redact_proxy_url(raw);
+                    AppError::bad_request(format!(
+                        "invalid proxy address {redacted:?} (expected \"direct\", http://host:port or socks5://host:port)"
+                    ))
+                })?;
+            config.insert("proxy".into(), normalized.into());
+        }
+        None => {
+            config.remove("proxy");
+        }
+    }
+    Ok(())
 }
 
 pub(super) async fn resolve_agent_id(state: &AppState, key: &str) -> Result<AgentId, CoreError> {

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -18,23 +18,18 @@ use crossagents_core::{
     RequestUsage, SessionUsage, TokenTotals, mask_email,
 };
 use crossagents_drivers::claude_native::wire;
-use crossagents_drivers::locate::Cli;
 use crossagents_drivers::process::system_proxy_env;
 use crossagents_drivers::qoder_native;
 use serde_json::Value;
 
+use crate::account_common::{
+    CliLookup, ScanEntry, blank_account_status, project_transcript_files, scan_cached_sessions,
+};
+
 /// Live status and quota are asked at most once a minute per account.
 const LIVE_TTL: Duration = Duration::from_secs(60);
 
-type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
 type LiveEntry = (AccountStatus, Vec<ModelInfo>);
-
-enum CliLookup {
-    /// Look up `qodercli` on demand so an install while the hub runs is picked up.
-    Live(Option<Cli>),
-    /// Fixed command (or `None` to simulate an uninstalled CLI) for tests.
-    Fixed(Option<Vec<String>>),
-}
 
 pub struct QoderAccounts {
     command: CliLookup,
@@ -45,7 +40,7 @@ pub struct QoderAccounts {
 impl Default for QoderAccounts {
     fn default() -> Self {
         Self {
-            command: CliLookup::Live(crate::builtin::cli("qoder")),
+            command: CliLookup::live("qoder"),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             scanned: Mutex::default(),
         }
@@ -62,10 +57,7 @@ impl QoderAccounts {
     }
 
     fn command(&self) -> Option<Vec<String>> {
-        match &self.command {
-            CliLookup::Live(cli) => cli.as_ref().and_then(Cli::command),
-            CliLookup::Fixed(command) => command.clone(),
-        }
+        self.command.command()
     }
 
     /// The account's own `QODER_CONFIG_DIR`.
@@ -77,22 +69,7 @@ impl QoderAccounts {
     }
 
     async fn read_status(&self, account: &Account) -> (AccountStatus, Vec<ModelInfo>) {
-        let mut status = AccountStatus {
-            logged_in: false,
-            auth_mode: None,
-            email: None,
-            plan: None,
-            subscription_until: None,
-            rate_limits: Vec::new(),
-            limit_reached: false,
-            credits: None,
-            limits: Vec::new(),
-            reset_credits: Vec::new(),
-            source: None,
-            as_of: None,
-            note: None,
-            login_unknown: false,
-        };
+        let mut status = blank_account_status();
         let Some(command) = self.command() else {
             status.note = Some(
                 "the Qoder CLI is not installed (npm install -g @qoder-ai/qodercli)".into(),
@@ -161,19 +138,6 @@ fn apply_auth_status(status: &mut AccountStatus, auth: &Value) {
                 .to_owned(),
         );
     }
-}
-
-/// Transcripts: `<home>/projects/<directory>/<session id>.jsonl`.
-fn transcript_files(home: &Path) -> Vec<PathBuf> {
-    let Ok(projects) = std::fs::read_dir(home.join("projects")) else {
-        return Vec::new();
-    };
-    projects
-        .flatten()
-        .filter_map(|dir| std::fs::read_dir(dir.path()).ok())
-        .flat_map(|files| files.flatten().map(|f| f.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .collect()
 }
 
 type Reply = (Option<DateTime<Utc>>, Option<String>, Value);
@@ -309,41 +273,13 @@ impl AccountProvider for QoderAccounts {
     }
 
     async fn sessions(&self, account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
-        let files = transcript_files(&account.home);
-        let mut result = Vec::with_capacity(files.len());
-        let mut to_scan = Vec::new();
-        {
-            let cache = crate::lock_unpoisoned(&self.scanned);
-            for path in files {
-                let Ok(meta) = path.metadata() else { continue };
-                let key = (
-                    meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                    meta.len(),
-                );
-                match cache.get(&path) {
-                    Some((m, l, usage)) if (*m, *l) == key => result.extend(usage.clone()),
-                    _ => to_scan.push((path, key)),
-                }
-            }
-        }
-        let scanned = tokio::task::spawn_blocking(move || {
-            to_scan
-                .into_iter()
-                .map(|(path, key)| {
-                    let usage = scan_transcript(&path);
-                    (path, key, usage)
-                })
-                .collect::<Vec<_>>()
-        })
+        scan_cached_sessions(
+            project_transcript_files(&account.home),
+            &self.scanned,
+            "Qoder transcripts",
+            scan_transcript,
+        )
         .await
-        .map_err(|e| CoreError::Storage(format!("cannot scan Qoder transcripts: {e}")))?;
-        let mut cache = crate::lock_unpoisoned(&self.scanned);
-        for (path, (modified, len), usage) in scanned {
-            result.extend(usage.clone());
-            cache.insert(path, (modified, len, usage));
-        }
-        result.sort_by_key(|s| std::cmp::Reverse(s.started_at));
-        Ok(result)
     }
 
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
@@ -432,22 +368,7 @@ mod tests {
 
     #[test]
     fn auth_status_parses_signed_in_and_signed_out_json() {
-        let mut status = AccountStatus {
-            logged_in: false,
-            auth_mode: None,
-            email: None,
-            plan: None,
-            subscription_until: None,
-            rate_limits: Vec::new(),
-            limit_reached: false,
-            credits: None,
-            limits: Vec::new(),
-            reset_credits: Vec::new(),
-            source: None,
-            as_of: None,
-            note: None,
-            login_unknown: false,
-        };
+        let mut status = crate::account_common::blank_account_status();
         apply_auth_status(
             &mut status,
             &json!({
@@ -468,22 +389,7 @@ mod tests {
         assert_eq!(status.plan.as_deref(), Some("Pro"));
         assert!(status.note.is_none());
 
-        let mut signed_out = AccountStatus {
-            logged_in: false,
-            auth_mode: None,
-            email: None,
-            plan: None,
-            subscription_until: None,
-            rate_limits: Vec::new(),
-            limit_reached: false,
-            credits: None,
-            limits: Vec::new(),
-            reset_credits: Vec::new(),
-            source: None,
-            as_of: None,
-            note: None,
-            login_unknown: false,
-        };
+        let mut signed_out = crate::account_common::blank_account_status();
         apply_auth_status(
             &mut signed_out,
             &json!({

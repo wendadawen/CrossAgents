@@ -39,11 +39,9 @@ use accounts::stop_idle_agents_without_own_proxy;
 use devices::hub_addr;
 pub(crate) use error::{ApiResult, AppError};
 pub(crate) use devices::issue_device;
+pub(super) use runs::resolve_task;
 pub(crate) use system::effective_hub_name;
 pub(crate) use works::resolve_run;
-
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const MAX_RAW_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(super) const EVENT_PAGE: u32 = 4000;
 

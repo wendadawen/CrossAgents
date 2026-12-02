@@ -10,7 +10,7 @@ mod models;
 mod router;
 mod server;
 mod session;
-pub mod wire;
+pub(crate) mod wire;
 
 pub use models::{cached_model_efforts, parse_model_efforts, parse_model_speeds};
 pub use server::relay_overrides;
@@ -100,9 +100,7 @@ impl CodexNativeDriver {
 
     /// App-server processes currently running for this Profile.
     pub async fn process_count(&self) -> usize {
-        self.pool
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        crate::lock_unpoisoned(&self.pool)
             .values()
             .filter_map(Weak::upgrade)
             .filter(|s| !s.router.exited.load(Ordering::SeqCst))
@@ -110,10 +108,7 @@ impl CodexNativeDriver {
     }
 
     fn init_lock_for(&self, key: &ProcessKey) -> Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self
-            .init_locks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut locks = crate::lock_unpoisoned(&self.init_locks);
         locks.retain(|_, lock| lock.strong_count() > 0);
         if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
             return lock;
@@ -124,10 +119,7 @@ impl CodexNativeDriver {
     }
 
     fn pooled_server(&self, key: &ProcessKey) -> Option<Arc<AppServer>> {
-        let mut pool = self
-            .pool
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut pool = crate::lock_unpoisoned(&self.pool);
         pool.retain(|_, server| server.strong_count() > 0);
         pool.get(key)
             .and_then(Weak::upgrade)
@@ -135,10 +127,7 @@ impl CodexNativeDriver {
     }
 
     fn insert_server(&self, key: ProcessKey, server: &Arc<AppServer>) {
-        let mut pool = self
-            .pool
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut pool = crate::lock_unpoisoned(&self.pool);
         pool.retain(|_, s| s.strong_count() > 0);
         pool.insert(key, Arc::downgrade(server));
     }

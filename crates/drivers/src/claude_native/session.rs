@@ -520,6 +520,7 @@ impl DriverSession for ClaudeSession {
                     .into(),
             ));
         }
+        let effort = effort.filter(|s| !s.trim().is_empty());
         if self.flavor.caps().combined_set_model_effort {
             if let Some(model) = model {
                 let mut request = json!({ "subtype": "set_model", "model": model });
@@ -546,7 +547,7 @@ impl DriverSession for ClaudeSession {
                 .await?;
             self.note_model_switched(model);
         }
-        if let Some(effort) = effort.filter(|e| !e.is_empty()) {
+        if let Some(effort) = effort {
             self.shared
                 .control(wire::set_effort(self.flavor, effort), REQUEST_TIMEOUT)
                 .await?;

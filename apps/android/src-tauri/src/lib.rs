@@ -12,7 +12,6 @@ use crossagents_link_wasm::protocol::{
     sanitized_relay_string, write_hello_line,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use tauri::{State, Webview, WebviewUrl, WebviewWindowBuilder, ipc::Channel, webview::NewWindowResponse};
 use tokio::io::BufReader;
 
@@ -97,22 +96,82 @@ fn is_allowed_navigation(url: &tauri::Url) -> bool {
         )
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+enum InvitePreviewReply {
+    Ok {
+        ok: bool,
+        host: String,
+        expires: i64,
+        has_relay: bool,
+        relay: Option<String>,
+        custom_relay: bool,
+        lan_addrs: usize,
+    },
+    Err {
+        ok: bool,
+        error: String,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+struct PairedDevice {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct IssuedPairing {
+    device: PairedDevice,
+    token: String,
+}
+
+#[derive(Serialize)]
+struct PairedRecord {
+    device: PairedDevice,
+    token: String,
+    host: String,
+    endpoint: String,
+    relay: String,
+    custom_relay: bool,
+    addrs: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum RedeemInviteReply {
+    Ok {
+        ok: bool,
+        paired: PairedRecord,
+    },
+    Err {
+        ok: bool,
+        error: String,
+        code: &'static str,
+    },
+}
+
 #[tauri::command]
-fn link_decode_invite(webview: Webview, code: String) -> Value {
+fn link_decode_invite(webview: Webview, code: String) -> InvitePreviewReply {
     if ensure_main_webview(&webview).is_err() {
-        return json!({ "ok": false, "error": "This browser page cannot access CrossAgents" });
+        return InvitePreviewReply::Err {
+            ok: false,
+            error: "This browser page cannot access CrossAgents".into(),
+        };
     }
     match decode_invite(&code) {
-        Ok(inv) => json!({
-            "ok": true,
-            "host": inv.host,
-            "expires": inv.expires,
-            "has_relay": inv.relay.is_some(),
-            "relay": sanitized_relay_string(&inv),
-            "custom_relay": inv.custom_relay,
-            "lan_addrs": inv.addrs.len(),
-        }),
-        Err(error) => json!({ "ok": false, "error": error }),
+        Ok(inv) => InvitePreviewReply::Ok {
+            ok: true,
+            host: inv.host,
+            expires: inv.expires,
+            has_relay: inv.relay.is_some(),
+            relay: sanitized_relay_string(&inv),
+            custom_relay: inv.custom_relay,
+            lan_addrs: inv.addrs.len(),
+        },
+        Err(error) => InvitePreviewReply::Err { ok: false, error },
     }
 }
 
@@ -122,26 +181,38 @@ async fn link_redeem_invite(
     code: String,
     device_name: String,
     os: String,
-) -> Result<Value, String> {
+) -> Result<RedeemInviteReply, String> {
     ensure_main_webview(&webview)?;
     let invite = match decode_invite(&code) {
         Ok(inv) => inv,
-        Err(error) => return Ok(json!({ "ok": false, "error": error, "code": "bad_config" })),
+        Err(error) => {
+            return Ok(RedeemInviteReply::Err {
+                ok: false,
+                error,
+                code: "bad_config",
+            });
+        }
     };
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default();
     if invite.expires <= now_secs {
-        return Ok(json!({
-            "ok": false,
-            "error": "这个配对码已经过期，请在主机重新生成一个",
-            "code": "bad_config"
-        }));
+        return Ok(RedeemInviteReply::Err {
+            ok: false,
+            error: "这个配对码已经过期，请在主机重新生成一个".into(),
+            code: "bad_config",
+        });
     }
     let (endpoint_id, preferred_relay, custom_relay) = match parsed_invite_target(&invite) {
         Ok(target) => target,
-        Err(error) => return Ok(json!({ "ok": false, "error": error, "code": "bad_config" })),
+        Err(error) => {
+            return Ok(RedeemInviteReply::Err {
+                ok: false,
+                error,
+                code: "bad_config",
+            });
+        }
     };
     let name = device_name.trim();
     let name = if name.is_empty() { "我的 Android" } else { name };
@@ -152,7 +223,13 @@ async fn link_redeem_invite(
     let (endpoint, conn, active_relay) =
         match dial_hub(endpoint_id, preferred_relay, custom_relay, addrs, None).await {
             Ok(ok) => ok,
-            Err(err) => return Ok(json!({ "ok": false, "error": err.message, "code": err.code })),
+            Err(err) => {
+                return Ok(RedeemInviteReply::Err {
+                    ok: false,
+                    error: err.message,
+                    code: err.code,
+                });
+            }
         };
 
     let outcome = async {
@@ -175,15 +252,20 @@ async fn link_redeem_invite(
         if !reply.ok {
             return Err(reply.error.unwrap_or_else(|| "主机拒绝了该配对码".into()));
         }
-        let mut paired = reply
+        let raw_paired = reply
             .paired
             .ok_or_else(|| "主机配对回复中缺少设备凭据".to_owned())?;
-        paired["host"] = invite.host.clone().into();
-        paired["endpoint"] = invite.endpoint.clone().into();
-        paired["relay"] = active_relay.to_string().into();
-        paired["custom_relay"] = invite.custom_relay.into();
-        paired["addrs"] = invite.addrs.clone().into();
-        Ok::<Value, String>(paired)
+        let issued: IssuedPairing =
+            serde_json::from_value(raw_paired).map_err(|_| "主机配对回复格式无效".to_owned())?;
+        Ok::<PairedRecord, String>(PairedRecord {
+            device: issued.device,
+            token: issued.token,
+            host: invite.host.clone(),
+            endpoint: invite.endpoint.clone(),
+            relay: active_relay.to_string(),
+            custom_relay: invite.custom_relay,
+            addrs: invite.addrs.clone(),
+        })
     }
     .await;
 
@@ -192,8 +274,12 @@ async fn link_redeem_invite(
     });
 
     match outcome {
-        Ok(paired) => Ok(json!({ "ok": true, "paired": paired })),
-        Err(error) => Ok(json!({ "ok": false, "error": error, "code": "transport" })),
+        Ok(paired) => Ok(RedeemInviteReply::Ok { ok: true, paired }),
+        Err(error) => Ok(RedeemInviteReply::Err {
+            ok: false,
+            error,
+            code: "transport",
+        }),
     }
 }
 
@@ -526,5 +612,44 @@ mod tests {
             let url = tauri::Url::parse(blocked).unwrap();
             assert!(!is_allowed_navigation(&url), "expected blocked: {blocked}");
         }
+    }
+
+    #[test]
+    fn invite_and_redeem_replies_preserve_snake_case_wire_fields() {
+        let preview = super::InvitePreviewReply::Ok {
+            ok: true,
+            host: "Mac".into(),
+            expires: 123,
+            has_relay: true,
+            relay: Some("https://relay.example/".into()),
+            custom_relay: true,
+            lan_addrs: 1,
+        };
+        let preview_json = serde_json::to_value(&preview).unwrap();
+        assert_eq!(preview_json["custom_relay"], true);
+        assert_eq!(preview_json["has_relay"], true);
+        assert_eq!(preview_json["lan_addrs"], 1);
+
+        let issued: super::IssuedPairing = serde_json::from_value(serde_json::json!({
+            "device": { "id": "dev-1", "name": "Phone", "level": "write" },
+            "token": "tok-1"
+        }))
+        .unwrap();
+        let reply = super::RedeemInviteReply::Ok {
+            ok: true,
+            paired: super::PairedRecord {
+                device: issued.device,
+                token: issued.token,
+                host: "Mac".into(),
+                endpoint: "ep-1".into(),
+                relay: "https://relay.example/".into(),
+                custom_relay: true,
+                addrs: vec!["192.168.1.2:4433".into()],
+            },
+        };
+        let reply_json = serde_json::to_value(&reply).unwrap();
+        assert_eq!(reply_json["ok"], true);
+        assert_eq!(reply_json["paired"]["custom_relay"], true);
+        assert_eq!(reply_json["paired"]["device"]["id"], "dev-1");
     }
 }

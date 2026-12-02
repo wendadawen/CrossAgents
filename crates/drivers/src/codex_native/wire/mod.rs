@@ -3,9 +3,6 @@
 //!. Everything here is JSON in, JSON or events out, so
 //! unknown fields and notifications are simply ignored.
 
-/// The upstream version this module was checked against.
-pub const VERIFIED_VERSION: &str = "0.158.0";
-
 pub mod method {
     pub const INITIALIZE: &str = "initialize";
     pub const INITIALIZED: &str = "initialized";

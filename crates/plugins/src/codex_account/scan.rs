@@ -8,9 +8,6 @@ use serde_json::Value;
 
 use super::parse_time;
 
-/// A parsed session log and the (mtime, size) it was parsed at.
-pub(super) type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
-
 /// What one session log says.
 pub(super) struct Scanned {
     pub(super) usage: Option<SessionUsage>,
@@ -31,6 +28,15 @@ struct Fields {
 
 impl Fields {
     fn read(&mut self, line: &str) {
+        self.read_line(line, true, |_, _, _| {});
+    }
+
+    fn read_line(
+        &mut self,
+        line: &str,
+        capture_limits: bool,
+        mut on_tokens: impl FnMut(Option<DateTime<Utc>>, Option<&str>, &TokenTotals),
+    ) {
         // Cheap filter: almost every line is conversation content.
         let interesting = line.contains("\"session_meta\"")
             || line.contains("\"turn_context\"")
@@ -55,25 +61,43 @@ impl Fields {
                 }
             }
             (Some("event_msg"), Some("token_count")) => {
+                let at = parse_time(&v["timestamp"]);
                 let t = &payload["info"]["total_token_usage"];
                 if t.is_object() {
-                    self.totals = Some(TokenTotals {
+                    let running = TokenTotals {
                         sessions: 1,
                         input_tokens: t["input_tokens"].as_u64().unwrap_or(0),
                         cached_input_tokens: t["cached_input_tokens"].as_u64().unwrap_or(0),
                         output_tokens: t["output_tokens"].as_u64().unwrap_or(0),
                         reasoning_output_tokens: t["reasoning_output_tokens"].as_u64().unwrap_or(0),
                         credits: 0.0,
-                    });
+                    };
+                    on_tokens(at, self.model.as_deref(), &running);
+                    self.totals = Some(running);
                 }
-                if payload["rate_limits"].is_object()
-                    && let Some(at) = parse_time(&v["timestamp"])
+                if capture_limits
+                    && payload["rate_limits"].is_object()
+                    && let Some(at) = at
                 {
                     self.limits = Some((at, payload["rate_limits"].clone()));
                 }
             }
             _ => {}
         }
+    }
+
+    fn into_usage(self, requests: Vec<RequestUsage>) -> Option<SessionUsage> {
+        Some(SessionUsage {
+            session_id: self.session_id?,
+            started_at: self.started_at?,
+            model: self.model,
+            originator: self.originator,
+            totals: self.totals.unwrap_or(TokenTotals {
+                sessions: 1,
+                ..Default::default()
+            }),
+            requests,
+        })
     }
 }
 
@@ -127,28 +151,8 @@ pub(super) fn scan_file(path: &Path) -> Scanned {
             }
         }
     }
-    let Fields {
-        session_id,
-        started_at,
-        originator,
-        model,
-        totals,
-        limits,
-    } = fields;
-    out.limits = limits;
-    if let (Some(session_id), Some(started_at)) = (session_id, started_at) {
-        out.usage = Some(SessionUsage {
-            session_id,
-            started_at,
-            model,
-            originator,
-            totals: totals.unwrap_or(TokenTotals {
-                sessions: 1,
-                ..Default::default()
-            }),
-            requests: Vec::new(),
-        });
-    }
+    out.limits = fields.limits.take();
+    out.usage = fields.into_usage(Vec::new());
     out
 }
 
@@ -158,12 +162,8 @@ pub(super) fn scan_file(path: &Path) -> Scanned {
 /// reads big logs to the end, so it is only used where every request is wanted.
 pub(super) fn scan_requests(path: &Path) -> Option<SessionUsage> {
     let file = std::fs::File::open(path).ok()?;
-    let mut session_id = None;
-    let mut started_at = None;
-    let mut originator = None;
-    let mut model: Option<String> = None;
+    let mut fields = Fields::default();
     let mut previous = TokenTotals::default();
-    let mut totals: Option<TokenTotals> = None;
     let mut requests = Vec::new();
     // These logs run to hundreds of megabytes, so the line buffer is reused and only the
     // few lines that carry session metadata or a token count are parsed.
@@ -178,86 +178,38 @@ pub(super) fn scan_requests(path: &Path) -> Option<SessionUsage> {
         let Ok(text) = std::str::from_utf8(&line) else {
             continue;
         };
-        let interesting = text.contains("\"session_meta\"")
-            || text.contains("\"turn_context\"")
-            || text.contains("\"token_count\"");
-        if !interesting {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<Value>(text) else {
-            continue;
-        };
-        let payload = &v["payload"];
-        match (v["type"].as_str(), payload["type"].as_str()) {
-            (Some("session_meta"), _) => {
-                session_id = payload["id"].as_str().map(str::to_owned);
-                started_at =
-                    parse_time(&payload["timestamp"]).or_else(|| parse_time(&v["timestamp"]));
-                originator = payload["originator"].as_str().map(str::to_owned);
+        fields.read_line(text, false, |at, current_model, running| {
+            let call = TokenTotals {
+                sessions: 0,
+                input_tokens: running.input_tokens.saturating_sub(previous.input_tokens),
+                cached_input_tokens: running
+                    .cached_input_tokens
+                    .saturating_sub(previous.cached_input_tokens),
+                output_tokens: running.output_tokens.saturating_sub(previous.output_tokens),
+                reasoning_output_tokens: running
+                    .reasoning_output_tokens
+                    .saturating_sub(previous.reasoning_output_tokens),
+                credits: 0.0,
+            };
+            previous = running.clone();
+            // A report that adds nothing repeats an earlier one: not a request of its own.
+            let used = call.input_tokens
+                + call.cached_input_tokens
+                + call.output_tokens
+                + call.reasoning_output_tokens;
+            if used > 0
+                && let Some(at) = at
+            {
+                requests.push(RequestUsage {
+                    at,
+                    model: current_model.map(str::to_owned),
+                    totals: call,
+                });
             }
-            (Some("turn_context"), _) => {
-                if let Some(m) = payload["model"].as_str() {
-                    model = Some(m.to_owned());
-                }
-            }
-            (Some("event_msg"), Some("token_count")) => {
-                let t = &payload["info"]["total_token_usage"];
-                if !t.is_object() {
-                    continue;
-                }
-                let num = |key: &str| t[key].as_u64().unwrap_or(0);
-                let running = TokenTotals {
-                    sessions: 1,
-                    input_tokens: num("input_tokens"),
-                    cached_input_tokens: num("cached_input_tokens"),
-                    output_tokens: num("output_tokens"),
-                    reasoning_output_tokens: num("reasoning_output_tokens"),
-                    credits: 0.0,
-                };
-                let call = TokenTotals {
-                    sessions: 0,
-                    input_tokens: running.input_tokens.saturating_sub(previous.input_tokens),
-                    cached_input_tokens: running
-                        .cached_input_tokens
-                        .saturating_sub(previous.cached_input_tokens),
-                    output_tokens: running.output_tokens.saturating_sub(previous.output_tokens),
-                    reasoning_output_tokens: running
-                        .reasoning_output_tokens
-                        .saturating_sub(previous.reasoning_output_tokens),
-                    credits: 0.0,
-                };
-                previous = running.clone();
-                totals = Some(running);
-                // A report that adds nothing repeats an earlier one: not a request of its own.
-                let used = call.input_tokens
-                    + call.cached_input_tokens
-                    + call.output_tokens
-                    + call.reasoning_output_tokens;
-                if used > 0
-                    && let Some(at) = parse_time(&v["timestamp"])
-                {
-                    requests.push(RequestUsage {
-                        at,
-                        model: model.clone(),
-                        totals: call,
-                    });
-                }
-            }
-            _ => {}
-        }
+        });
     }
     requests.sort_by_key(|r| r.at);
-    Some(SessionUsage {
-        session_id: session_id?,
-        started_at: started_at?,
-        model,
-        originator,
-        totals: totals.unwrap_or(TokenTotals {
-            sessions: 1,
-            ..Default::default()
-        }),
-        requests,
-    })
+    fields.into_usage(requests)
 }
 
 /// Every `rollout-*.jsonl` under `sessions/` and `archived_sessions/`.

@@ -189,10 +189,14 @@ fn build_env_block(spec: &LaunchSpec) -> Vec<u16> {
         env.remove(&remove.to_ascii_uppercase());
     }
     for (k, v) in &spec.env {
-        env.insert(
-            k.to_ascii_uppercase(),
-            (OsString::from(k), OsString::from(v)),
-        );
+        if crate::process::is_proxy_env_key(k) && v.trim().is_empty() {
+            env.remove(&k.to_ascii_uppercase());
+        } else {
+            env.insert(
+                k.to_ascii_uppercase(),
+                (OsString::from(k), OsString::from(v)),
+            );
+        }
     }
     let mut block = Vec::new();
     for (_, (k, v)) in env {

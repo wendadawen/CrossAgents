@@ -431,9 +431,4 @@ impl CodexSession {
                 .emit(SessionEventKind::RateLimits { limits }, Some(&result));
         }
     }
-
-    /// The settings the thread was opened with (cwd, sandbox, approvals, MCP servers).
-    pub fn settings(&self) -> &ThreadSettings {
-        &self.settings
-    }
 }

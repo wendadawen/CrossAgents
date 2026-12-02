@@ -86,11 +86,6 @@ impl QoderNativeDriver {
         }
     }
 
-    /// Keep the configured `models` list rather than replacing it with `--list-models`.
-    pub fn pinned(self, _pinned: bool) -> Self {
-        self
-    }
-
     fn check(&self, spec: &SessionSpec) -> Result<(), CoreError> {
         check_cli_available(&self.inner, self.missing.as_deref(), spec)
     }

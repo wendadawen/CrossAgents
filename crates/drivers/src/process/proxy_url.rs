@@ -22,8 +22,12 @@ pub(crate) struct ProxyUrl {
     pub(crate) auth: Option<String>,
 }
 
-fn parse_proxy_host_port(host_port: &str, default_port: Option<u16>) -> Option<(String, u16)> {
-    if host_port.is_empty() || host_port.bytes().any(|b| b.is_ascii_whitespace()) {
+pub(crate) fn parse_host_port(host_port: &str, default_port: Option<u16>) -> Option<(&str, u16)> {
+    if host_port.is_empty()
+        || host_port
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b < 0x20 || b == 0x7f)
+    {
         return None;
     }
     let (host, port) = match host_port.strip_prefix('[') {
@@ -35,7 +39,7 @@ fn parse_proxy_host_port(host_port: &str, default_port: Option<u16>) -> Option<(
                 None if after.is_empty() => default_port?,
                 None => return None,
             };
-            (host.to_owned(), port)
+            (host, port)
         }
         None => {
             if host_port.matches(':').count() > 1 {
@@ -44,13 +48,13 @@ fn parse_proxy_host_port(host_port: &str, default_port: Option<u16>) -> Option<(
             match host_port.rsplit_once(':') {
                 Some((host, port)) => {
                     let parsed = port.parse::<u16>().ok().filter(|p| *p > 0)?;
-                    (host.to_owned(), parsed)
+                    (host, parsed)
                 }
-                None => (host_port.to_owned(), default_port?),
+                None => (host_port, default_port?),
             }
         }
     };
-    if host.is_empty() || host.bytes().any(|b| b.is_ascii_whitespace()) {
+    if host.is_empty() {
         return None;
     }
     Some((host, port))
@@ -82,22 +86,22 @@ impl ProxyUrl {
         });
         let (auth, host, port) = if let Some((creds, after_at)) = rest.rsplit_once('@') {
             let hp = after_at.split(['/', '?', '#']).next()?;
-            if let Some((h, p)) = parse_proxy_host_port(hp, default_port) {
+            if let Some((h, p)) = parse_host_port(hp, default_port) {
                 let creds = (!creds.is_empty()).then(|| creds.to_owned());
-                (creds, h, p)
+                (creds, h.to_owned(), p)
             } else {
                 // Only valid without auth if no `/` / `?` / `#` precedes `@` in authority.
                 let authority = rest.split(['/', '?', '#']).next()?;
                 if authority.contains('@') {
                     return None;
                 }
-                let (h, p) = parse_proxy_host_port(authority, default_port)?;
-                (None, h, p)
+                let (h, p) = parse_host_port(authority, default_port)?;
+                (None, h.to_owned(), p)
             }
         } else {
             let authority = rest.split(['/', '?', '#']).next()?;
-            let (h, p) = parse_proxy_host_port(authority, default_port)?;
-            (None, h, p)
+            let (h, p) = parse_host_port(authority, default_port)?;
+            (None, h.to_owned(), p)
         };
         let host_part = if host.contains(':') {
             format!("[{host}]")
@@ -149,9 +153,7 @@ static SYSTEM_PROXY: std::sync::LazyLock<std::sync::Mutex<CachedSystemProxy>> =
 pub(super) fn system_proxy() -> Option<String> {
     let now = std::time::Instant::now();
     {
-        let cached = SYSTEM_PROXY
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cached = crate::lock_unpoisoned(&SYSTEM_PROXY);
         if let Some((read_at, value)) = cached.as_ref()
             && now.duration_since(*read_at) < SYSTEM_PROXY_TTL
         {
@@ -159,9 +161,7 @@ pub(super) fn system_proxy() -> Option<String> {
         }
     }
     let value = windows_proxy().or_else(macos_proxy);
-    *SYSTEM_PROXY
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((now, value.clone()));
+    *crate::lock_unpoisoned(&SYSTEM_PROXY) = Some((now, value.clone()));
     value
 }
 

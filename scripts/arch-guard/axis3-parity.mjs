@@ -356,6 +356,57 @@ export function countTsAnyEscapeHatches(cleanSrc) {
   return (cleanSrc.match(TS_ANY_RE) || []).length;
 }
 
+/**
+ * Checks all `#[tauri::command]` signatures across Desktop (`apps/gui/src-tauri/src/`) and
+ * Android (`apps/android/src-tauri/src/`) for raw `serde_json::Value` / `Value` usage.
+ */
+export function checkTauriRawJsonCommands(root = DEFAULT_ROOT, ratchet = {}) {
+  const failures = [];
+  const hits = [];
+  const files = [
+    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+  ];
+
+  for (const f of files) {
+    const clean = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+    const cmdAttrRe = /#\[tauri::command(?:\([^)]*\))?\]/g;
+    let am;
+    while ((am = cmdAttrRe.exec(clean)) !== null) {
+      let pos = am.index + am[0].length;
+      while (pos < clean.length) {
+        while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+        if (clean[pos] === "#" && clean[pos + 1] === "[") {
+          const endAttr = findMatchingDelim(clean, pos + 1, "[", "]", { rust: true });
+          if (endAttr === -1) break;
+          pos = endAttr + 1;
+          continue;
+        }
+        break;
+      }
+      const fnMatch = clean
+        .slice(pos)
+        .match(/^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:<[^>]*>)?\s*\(/);
+      if (!fnMatch) continue;
+      const fnName = fnMatch[1];
+      const openParen = pos + fnMatch[0].length - 1;
+      const closeParen = findMatchingDelim(clean, openParen, "(", ")", { rust: true });
+      if (closeParen === -1) continue;
+      const braceIdx = clean.indexOf("{", closeParen);
+      if (braceIdx === -1) continue;
+      const sig = clean.slice(pos, braceIdx);
+      if (/\b(?:serde_json::)?Value\b/.test(sig)) {
+        hits.push({ file: f, fnName });
+        if (ratchet.axis3?.forbidAllTauriRawJson === true) {
+          failures.push(`Typed boundary: #[tauri::command] '${fnName}' in ${f} must not use raw serde_json::Value`);
+        }
+      }
+    }
+  }
+
+  return { ok: failures.length === 0, failures, count: hits.length, hits };
+}
+
 export function checkAxis3(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
@@ -530,6 +581,12 @@ export function checkAxis3(root, ratchet, guiGraph) {
     }
   }
 
+  const tauriRawJson = checkTauriRawJsonCommands(root, ratchet);
+  failures.push(...tauriRawJson.failures);
+  if (ratchet.axis3?.forbidAllTauriRawJson !== true && tauriRawJson.count > 0) {
+    notes.push(`Tauri raw serde_json::Value commands: ${tauriRawJson.count}`);
+  }
+
   // 3f. Zero Legacy Compatibility Shims (v1 migrations, 3-endpoint fallbacks, single-remote commands/fields)
   const legacyCompat = checkLegacyCompat(root);
   failures.push(...legacyCompat.failures);
@@ -541,6 +598,6 @@ export function checkAxis3(root, ratchet, guiGraph) {
   return {
     failures,
     notes,
-    summary: `hubRoutes=${routeParity.hubRouteCount}, apiCalls=${routeParity.checkedCalls}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, legacyCompat=${legacyCompat.failures.length}, dupRustImports=${dupImports.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
+    summary: `hubRoutes=${routeParity.hubRouteCount}, apiCalls=${routeParity.checkedCalls}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, tauriRawJson=${tauriRawJson.count}, legacyCompat=${legacyCompat.failures.length}, dupRustImports=${dupImports.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
   };
 }

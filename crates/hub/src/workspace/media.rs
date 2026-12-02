@@ -263,19 +263,18 @@ pub(crate) fn locate(root: &Path, attachments_dir: Option<&Path>, input: &str) -
 
 /// Validates leading magic bytes for structured binary media formats to prevent spoofed files.
 fn header_matches(spec: MediaSpec, head: &[u8]) -> bool {
+    use crate::workspace::image::ImageType;
+
     if head.is_empty() {
         return matches!(spec.kind, MediaKind::Text);
     }
     match spec.mime {
-        "image/png" => head.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
-        "image/jpeg" => head.starts_with(&[0xff, 0xd8, 0xff]),
-        "image/gif" => head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a"),
-        "image/webp" => head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP",
-        "image/bmp" => head.starts_with(b"BM"),
-        "image/svg+xml" => {
-            let text = String::from_utf8_lossy(&head[..head.len().min(4096)]);
-            text.to_ascii_lowercase().contains("<svg")
-        }
+        "image/png" => ImageType::Png.matches(head),
+        "image/jpeg" => ImageType::Jpeg.matches(head),
+        "image/gif" => ImageType::Gif.matches(head),
+        "image/webp" => ImageType::WebP.matches(head),
+        "image/bmp" => ImageType::Bmp.matches(head),
+        "image/svg+xml" => ImageType::Svg.matches(head),
         "application/pdf" => head.starts_with(b"%PDF-"),
         "audio/wav" => head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WAVE",
         "audio/ogg" | "audio/opus" | "video/ogg" => head.starts_with(b"OggS"),
@@ -419,6 +418,28 @@ mod tests {
         // Spoofed mp4 rejected.
         std::fs::write(root.join("fake.mp4"), b"not a real video").unwrap();
         assert!(load_chunk(&root.join("fake.mp4"), "fake.mp4", None, None).is_err());
+
+        // HTML/JS polyglot pretending to be an SVG is rejected; valid root <svg> is accepted.
+        std::fs::write(
+            root.join("polyglot.svg"),
+            b"<html><svg><script>alert(1)</script></svg></html>",
+        )
+        .unwrap();
+        assert!(matches!(
+            load_chunk(&root.join("polyglot.svg"), "polyglot.svg", None, None),
+            Err(FileError::BadRequest(_))
+        ));
+        std::fs::write(
+            root.join("valid.svg"),
+            b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        )
+        .unwrap();
+        assert_eq!(
+            load_chunk(&root.join("valid.svg"), "valid.svg", None, None)
+                .unwrap()
+                .mime,
+            "image/svg+xml"
+        );
 
         // PDF & TXT work too.
         std::fs::write(root.join("doc.pdf"), b"%PDF-1.7\n").unwrap();

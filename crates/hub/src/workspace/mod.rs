@@ -1,11 +1,11 @@
 //! Workspace utilities: terminals, browser, attachments, media/images, usage/costs, traces, and snapshots.
 
-pub mod attachments;
-pub mod browser;
-pub mod image;
-pub mod media;
-pub mod snapshot;
-pub mod task_cost;
-pub mod terminal;
+pub(crate) mod attachments;
+pub(crate) mod browser;
+pub(crate) mod image;
+pub(crate) mod media;
+pub(crate) mod snapshot;
+pub(crate) mod task_cost;
+pub(crate) mod terminal;
 pub mod trace;
-pub mod usage;
+pub(crate) mod usage;

@@ -105,6 +105,7 @@ pub(crate) struct Accounts {
     /// Status reads, served at once: a provider read can take seconds (it may start the
     /// vendor's CLI), so only an account's first one is waited for.
     pub(in crate::accounts) statuses: Statuses,
+    pub(in crate::accounts) status_notify: Arc<tokio::sync::Notify>,
     /// Owned by this hub instance, keyed by the full account configuration. A ticket
     /// prevents a pre-login or pre-install response from repopulating invalidated data.
     pub(in crate::accounts) model_reads: Arc<std::sync::Mutex<ModelReads>>,
@@ -169,6 +170,7 @@ impl Accounts {
             logins: Arc::default(),
             observed: std::sync::Mutex::default(),
             statuses: Arc::default(),
+            status_notify: Arc::default(),
             model_reads: Arc::default(),
             refreshing: Arc::default(),
             refresh_attempts: std::sync::Mutex::default(),

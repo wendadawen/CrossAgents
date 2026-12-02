@@ -427,10 +427,7 @@ impl AntigravitySession {
                 .take()
                 .ok_or_else(|| CoreError::Agent("Antigravity CLI is not running".into()))?
         };
-        *self
-            .running
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(live.process.clone());
+        *crate::lock_unpoisoned(&self.running) = Some(live.process.clone());
         if let Err(err) = live.stdin.write_all(message.as_bytes()).await {
             self.emit(SessionEventKind::Error {
                 message: format!("cannot send the turn to Antigravity CLI: {err}"),

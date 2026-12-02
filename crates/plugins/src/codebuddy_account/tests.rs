@@ -73,18 +73,8 @@ fn credits_left_come_from_the_billing_summary() {
     let mut status = AccountStatus {
         logged_in: true,
         auth_mode: Some("personal".into()),
-        email: None,
-        plan: None,
-        subscription_until: None,
-        rate_limits: Vec::new(),
-        limit_reached: false,
-        credits: None,
-        limits: Vec::new(),
-        reset_credits: Vec::new(),
-        source: None,
-        as_of: None,
         note: Some(NO_QUOTA.into()),
-        login_unknown: false,
+        ..crate::account_common::blank_account_status()
     };
     read_summary(&mut status, &summary);
     assert_eq!(status.plan.as_deref(), Some("体验版"));
@@ -137,22 +127,7 @@ fn multipliers_come_from_the_cached_model_list_of_the_user() {
 
 #[test]
 fn login_state_and_models_come_from_initialize() {
-    let blank = || AccountStatus {
-        logged_in: false,
-        auth_mode: None,
-        email: None,
-        plan: None,
-        subscription_until: None,
-        rate_limits: Vec::new(),
-        limit_reached: false,
-        credits: None,
-        limits: Vec::new(),
-        reset_credits: Vec::new(),
-        source: None,
-        as_of: None,
-        note: None,
-        login_unknown: false,
-    };
+    let blank = crate::account_common::blank_account_status;
     let init = json!({
         "account": { "uid": "u", "type": "personal", "token": "secret" },
         "currentModelId": "hy3",

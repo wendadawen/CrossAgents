@@ -1,5 +1,6 @@
 //! Byte endpoints for workspace files.
-use crate::api::{AppError, AppState, MAX_RAW_FILE_BYTES, resolve_run};
+use crate::api::{AppError, AppState, resolve_run, resolve_task};
+use crate::api_bytes::MAX_RAW_FILE_BYTES;
 use axum::{
     Router,
     extract::{Path, Query, State},
@@ -7,7 +8,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use crossagents_core::{CoreError, RunId, TaskId};
 use crossagents_orchestrator::files::{FileError, FilesScope, resolve_in_root};
 use serde::Deserialize;
 use std::{io::Read, path::Path as FsPath, sync::Arc};
@@ -47,27 +47,6 @@ async fn task_raw(
     let run = resolve_run(&state, &key).await?;
     let task = resolve_task(&state, run, &task).await?;
     raw(&state, FilesScope::Task { run, task }, q).await
-}
-async fn resolve_task(state: &AppState, run: RunId, key: &str) -> Result<TaskId, AppError> {
-    if let Ok(id) = key.parse() {
-        return Ok(id);
-    }
-    let key = key.trim().trim_start_matches('#');
-    state
-        .bus
-        .store()
-        .list_tasks(run)
-        .await?
-        .into_iter()
-        .find(|t| t.key == key)
-        .map(|t| t.id)
-        .ok_or_else(|| {
-            CoreError::NotFound {
-                kind: "task",
-                id: key.to_owned(),
-            }
-            .into()
-        })
 }
 async fn raw(state: &AppState, scope: FilesScope<'_>, q: RawQuery) -> Result<Response, AppError> {
     let path = q.path.unwrap_or_default();

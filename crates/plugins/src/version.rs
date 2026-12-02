@@ -93,7 +93,7 @@ impl Version {
 
 /// Whether `version` is at least `minimum`; `None` when either cannot be read (an answer
 /// like `unknown`, or nothing asked yet).
-pub fn is_at_least(version: &str, minimum: &str) -> Option<bool> {
+pub(crate) fn is_at_least(version: &str, minimum: &str) -> Option<bool> {
     Some(Version::parse(version)?.at_least(&Version::parse(minimum)?))
 }
 

@@ -125,36 +125,10 @@ pub(super) fn parse_http_forward_target(
 
 pub(super) fn parse_host_port(raw: &str, default_port: u16) -> Option<(String, u16)> {
     let authority = raw.trim();
-    if authority.is_empty() || authority.bytes().any(|b| b.is_ascii_whitespace()) {
+    if authority.bytes().any(|b| b.is_ascii_whitespace()) {
         return None;
     }
     let authority = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
-    let (host, port) = match authority.strip_prefix('[') {
-        Some(rest) => {
-            let (host, after) = rest.split_once(']')?;
-            let port = match after.strip_prefix(':') {
-                Some(p) => p.parse::<u16>().ok().filter(|p| *p > 0)?,
-                None if after.is_empty() => default_port,
-                None => return None,
-            };
-            (host.to_owned(), port)
-        }
-        None => match authority.rsplit_once(':') {
-            Some((host, port)) if !host.is_empty() => {
-                let parsed = port.parse::<u16>().ok().filter(|p| *p > 0)?;
-                (host.to_owned(), parsed)
-            }
-            Some(_) => return None,
-            None => (authority.to_owned(), default_port),
-        },
-    };
-    if host.is_empty()
-        || port == 0
-        || host
-            .bytes()
-            .any(|b| b.is_ascii_whitespace() || b < 0x20 || b == 0x7f)
-    {
-        return None;
-    }
-    Some((host, port))
+    crate::process::parse_host_port(authority, Some(default_port))
+        .map(|(host, port)| (host.to_owned(), port))
 }

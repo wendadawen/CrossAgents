@@ -6,7 +6,7 @@
 //! - `cn_guard_providers`: providers protected against accidental mainland-China (`CN`) direct
 //!   connections (`claude`, `codex`, `antigravity` by default).
 
-pub mod egress;
+pub(crate) mod egress;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

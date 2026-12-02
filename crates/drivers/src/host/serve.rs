@@ -296,14 +296,12 @@ fn spawn_child(spec: &HostSpec) -> std::io::Result<ChildStdio> {
     command.args(&spec.args).current_dir(&spec.cwd);
     // The host may have been started with another environment than the hub that asks: what
     // it inherited from the person's own tools does not reach the CLI either.
-    for key in crossagents_core::inherited_account_env_keys() {
-        command.env_remove(key);
-    }
+    crate::process::strip_inherited_account_env(&mut command);
     for key in &spec.env_remove {
         command.env_remove(key);
     }
+    crate::process::apply_env_with_proxy_overrides(&mut command, &spec.env);
     command
-        .envs(spec.env.iter().cloned())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

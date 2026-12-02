@@ -18,6 +18,7 @@
 //!
 //! An agent can pick another driver than its plugin's default through its own `driver` field.
 
+pub(crate) mod account_common;
 pub mod antigravity_account;
 pub mod api_discovery;
 pub mod builtin;
@@ -211,7 +212,7 @@ pub(crate) async fn resolve_proxy_for_egress(
 /// Builds a `reqwest::Client` configured for `proxy` (`"direct"`, `http(s)://...`, or `None`).
 /// Fails closed if a proxy is invalid or requires SOCKS (unsupported synchronously in reqwest here;
 /// prefer [`http_client_for_proxy_async`] for SOCKS5 bridge support) instead of falling back direct.
-pub fn http_client_for_proxy(
+pub(crate) fn http_client_for_proxy(
     proxy: Option<&str>,
     timeout: std::time::Duration,
     user_agent: Option<&str>,
@@ -280,8 +281,8 @@ pub async fn http_client_for_proxy_async(
 
 /// What `CliInfo.described_by` says for one of the built-in descriptions, and for an entry
 /// in `config.toml` (a plugin directory's manifest reports its own path).
-pub const BUILT_IN_ORIGIN: &str = "built-in";
-pub const CONFIG_ORIGIN: &str = "config.toml";
+pub(crate) const BUILT_IN_ORIGIN: &str = "built-in";
+pub(crate) const CONFIG_ORIGIN: &str = "config.toml";
 
 /// A plugin entry in `config.toml`. For a built-in plugin it overrides the launch commands
 /// and the default driver; otherwise it defines a new plugin.
@@ -503,10 +504,11 @@ impl Profile {
                 self.config.cli(),
                 self.config.models.clone(),
             )),
-            DriverKind::QoderNative => Arc::new(
-                QoderNativeDriver::new(&self.name, self.config.cli(), self.config.models.clone())
-                    .pinned(self.pinned_models),
-            ),
+            DriverKind::QoderNative => Arc::new(QoderNativeDriver::new(
+                &self.name,
+                self.config.cli(),
+                self.config.models.clone(),
+            )),
         };
         drivers.insert(kind, driver.clone());
         Ok(Resolved { driver, warning })

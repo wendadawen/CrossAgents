@@ -4,7 +4,7 @@
 
 mod events;
 mod session;
-pub mod wire;
+pub(crate) mod wire;
 
 use std::path::PathBuf;
 
@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 
 use crate::process::{check_proxy, resolve_egress, system_proxy_env_for};
 pub use session::AcpSession;
+pub use wire::Implementation;
 
 /// A Profile whose agent speaks ACP.
 pub struct AcpDriver {

@@ -1,9 +1,9 @@
 //! Plugin lifecycle: installed CLIs, model choices, self-checks, version gates, shims, and run history.
 
-pub mod cli_runs;
-pub mod install;
-pub mod models;
-pub mod refresh;
-pub mod self_check;
-pub mod shims;
-pub mod version_gate;
+pub(crate) mod cli_runs;
+pub(crate) mod install;
+pub(crate) mod models;
+pub(crate) mod refresh;
+pub(crate) mod self_check;
+pub(crate) mod shims;
+pub(crate) mod version_gate;

@@ -658,7 +658,7 @@ use super::*;
 
         // Overrides beat any inherited casing, and partial empty keys do not wipe explicit keys.
         let env = vec![
-            ("HTTP_PROXY".to_owned(), String::new()),
+            ("Http_Proxy".to_owned(), String::new()),
             (
                 "https_proxy".to_owned(),
                 "socks5://127.0.0.1:31080".to_owned(),
@@ -668,6 +668,12 @@ use super::*;
             effective_proxy_url(&env).as_deref(),
             Some("socks5://127.0.0.1:31080")
         );
+        // Mixed-case empty override clears earlier value on the same logical key.
+        let cleared = vec![
+            ("Http_Proxy".to_owned(), "http://127.0.0.1:7890".to_owned()),
+            ("HTTP_PROXY".to_owned(), String::new()),
+        ];
+        assert_eq!(effective_proxy(&cleared).map(|p| p.url), None);
 
         // Windows `socks=` scheme fallback.
         let reg = "ProxyEnable REG_DWORD 0x1\nProxyServer REG_SZ socks=127.0.0.1:10808\n";
@@ -691,6 +697,33 @@ use super::*;
         // No PATH at all: just the program's directory.
         let joined = path_with_program_dir(None, rustup);
         assert_eq!(joined, OsStr::new("/Users/demo/.cargo/bin"));
+
+        // Windows-style case-insensitive deduplication vs Unix case-sensitive distinction.
+        let mixed_case = Path::new("/Usr/Bin/cargo");
+        let case_insensitive = super::env::path_with_program_dir_with(
+            Some(OsStr::new("/usr/bin:/bin")),
+            mixed_case,
+            true,
+        );
+        let deduped: Vec<PathBuf> = std::env::split_paths(&case_insensitive).collect();
+        assert_eq!(deduped, vec![PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
+
+        #[cfg(windows)]
+        {
+            let win_program = Path::new(r"C:\Users\Demo\.cargo\bin\cargo.exe");
+            let win_joined = path_with_program_dir(
+                Some(OsStr::new(r"c:\users\demo\.cargo\bin;C:\Windows\System32")),
+                win_program,
+            );
+            let win_dirs: Vec<PathBuf> = std::env::split_paths(&win_joined).collect();
+            assert_eq!(
+                win_dirs,
+                vec![
+                    PathBuf::from(r"c:\users\demo\.cargo\bin"),
+                    PathBuf::from(r"C:\Windows\System32"),
+                ]
+            );
+        }
     }
 
     #[test]

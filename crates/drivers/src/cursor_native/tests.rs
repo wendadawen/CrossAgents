@@ -9,7 +9,7 @@ use std::path::Path;
 #[test]
 fn model_list_names_that_state_a_window_give_it() {
     let w = parse_model_windows(
-        "Available models\n\nauto - Auto (default)\nclaude-opus-5-thinking-high - Claude Opus 5 1M Thinking\ngpt-5.6-sol-high - GPT-5.6 Sol 1M High\ngrok-4.7-high - Grok 4.7  High\ncomposer-2.5 - Composer 2.5\nx-200 - Some 200K Model\n",
+        "Available models\n\nauto - Auto (default)\nclaude-opus-5-thinking-high - Claude Opus 5 1M Thinking\ngpt-5.6-sol-high - GPT-5.6 Sol 1M High\ngrok-4.7-high - Grok 4.7  High\ncomposer-2.5 - Composer 2.5\nx-200 - Some 200K Model\nbad-inf - Some infM Model\nbad-nan - Some NaNM Model\n",
     );
     assert_eq!(w.get("claude-opus-5-thinking-high"), Some(&1_000_000));
     assert_eq!(w.get("gpt-5.6-sol-high"), Some(&1_000_000));
@@ -17,6 +17,8 @@ fn model_list_names_that_state_a_window_give_it() {
     assert_eq!(w.get("grok-4.7-high"), None);
     assert_eq!(w.get("composer-2.5"), None);
     assert_eq!(w.get("auto"), None);
+    assert_eq!(w.get("bad-inf"), None);
+    assert_eq!(w.get("bad-nan"), None);
 }
 
 #[test]

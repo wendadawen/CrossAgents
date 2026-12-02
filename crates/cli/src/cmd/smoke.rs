@@ -20,7 +20,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use clap::Args;
-use crossagents_api_types::{Agent, AgentStatus, EventKind, Transcript};
+use crossagents_api_types::{
+    Agent, AgentStatus, CreateAgentRequest, EventKind, SendMessageRequest, SendMessageResponse,
+    Transcript,
+};
 use crossagents_hub::Paths;
 use futures::StreamExt;
 use serde_json::json;
@@ -195,22 +198,32 @@ async fn exercise(
     let agent: Agent = client
         .post(
             "/v1/agents",
-            &json!({
-                "name": NAME,
-                "plugin": PLUGIN,
-                "model": MODEL,
-                "cwd": work.display().to_string(),
-            }),
+            &CreateAgentRequest {
+                name: Some(NAME.into()),
+                topic: None,
+                plugin: PLUGIN.into(),
+                driver: None,
+                model: Some(MODEL.into()),
+                cwd: work.display().to_string(),
+                config: serde_json::Value::Null,
+                worktree: None,
+            },
         )
         .await
         .context("the hub would not create an agent from the mock plugin")?;
     report.step(format!("agent {} created", agent.name), &mut since);
 
     let token = format!("sandbox smoke {}", std::process::id());
-    let _: serde_json::Value = client
+    let _: SendMessageResponse = client
         .post(
             &format!("/v1/agents/{}/messages", agent.id),
-            &json!({ "text": token }),
+            &SendMessageRequest {
+                text: token.clone(),
+                now: None,
+                steer: None,
+                attachments: None,
+                client_message_id: None,
+            },
         )
         .await
         .context("the hub would not take a message for the agent")?;

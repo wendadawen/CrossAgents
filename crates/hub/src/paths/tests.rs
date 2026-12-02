@@ -390,3 +390,31 @@ fn a_reader_never_sees_a_half_written_hub_file() {
     }
     assert!(reader.join().unwrap() > 0);
 }
+
+#[test]
+fn concurrent_write_atomic_never_collides_or_leaks_temp_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("concurrent.json");
+    let handles: Vec<_> = (0..4)
+        .map(|tid| {
+            let file = file.clone();
+            std::thread::spawn(move || {
+                for iter in 0..40 {
+                    let payload = format!("{{\"tid\":{tid},\"iter\":{iter}}}");
+                    write_atomic(&file, payload.as_bytes()).unwrap();
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let text = std::fs::read_to_string(&file).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(parsed.get("tid").is_some());
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["concurrent.json".to_owned()]);
+}

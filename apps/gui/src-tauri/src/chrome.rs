@@ -24,7 +24,10 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Notify, oneshot};
 
-use crate::{browser::is_internal_host, remote::Remote};
+use crate::{
+    browser::{Action, BrowserActionResult, BrowserConsoleEntry, OkReply, is_internal_host},
+    remote::Remote,
+};
 
 const PORT: u16 = 7422;
 const ALIVE: Duration = Duration::from_secs(20);
@@ -40,12 +43,76 @@ struct Reported {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Tab {
+pub struct Tab {
     tab: String,
     raw_id: u32,
     url: String,
     title: String,
     active: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChromeStatus {
+    connected: bool,
+    extension_dir: PathBuf,
+    port: u16,
+    tabs: Vec<Tab>,
+}
+
+#[derive(Serialize)]
+pub struct ExtensionDirReply {
+    dir: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChromeActionInput {
+    #[serde(default, alias = "hostId")]
+    host_id: Option<String>,
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    tab: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
+    selector: Option<String>,
+    #[serde(default)]
+    max_chars: Option<u32>,
+    #[serde(default, rename = "ref")]
+    reference: Option<u32>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    text_gone: Option<String>,
+    #[serde(default)]
+    submit: Option<bool>,
+    #[serde(default)]
+    clear: Option<bool>,
+    #[serde(default)]
+    value: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    dy: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ChromeActionResult {
+    Console(Vec<BrowserConsoleEntry>),
+    Open {
+        tab: String,
+        url: String,
+        title: String,
+    },
+    Screenshot {
+        image_base64: String,
+        mime: String,
+    },
+    Page(BrowserActionResult),
 }
 
 #[derive(Deserialize)]
@@ -204,9 +271,8 @@ impl Chrome {
             .reconcile_host(active_host);
     }
 
-    fn tab_id(&self, value: &Value) -> Result<u32, String> {
-        let id = value
-            .as_str()
+    fn tab_id(&self, tab: Option<&str>) -> Result<u32, String> {
+        let id = tab
             .and_then(|tab| tab.strip_prefix("chrome:"))
             .and_then(|id| id.parse::<u32>().ok())
             .ok_or("请选择已连接的 Chrome 标签页")?;
@@ -377,35 +443,42 @@ async fn reply(
 }
 
 #[tauri::command]
-pub fn chrome_status(bridge: State<'_, Arc<Chrome>>, remote: State<'_, Remote>) -> Value {
+pub fn chrome_status(bridge: State<'_, Arc<Chrome>>, remote: State<'_, Remote>) -> ChromeStatus {
     let active = remote.active_host_id();
     bridge.reconcile_active_host(active.as_deref());
     let state = bridge.state.lock().unwrap_or_else(|e| e.into_inner());
     let connected = active.is_some() && state.connected();
-    json!({ "connected": connected, "extensionDir": bridge.directory, "port": PORT, "tabs": if connected { &state.tabs[..] } else { &[] } })
+    ChromeStatus {
+        connected,
+        extension_dir: bridge.directory.clone(),
+        port: PORT,
+        tabs: if connected { state.tabs.clone() } else { Vec::new() },
+    }
 }
 
 #[tauri::command]
 pub fn chrome_open_extension(
     app: AppHandle,
     bridge: State<'_, Arc<Chrome>>,
-) -> Result<Value, String> {
+) -> Result<ExtensionDirReply, String> {
     let path = bridge.directory.to_str().ok_or("扩展目录路径无效")?;
     app.opener()
         .open_path(path, None::<&str>)
         .map_err(|err| err.to_string())?;
-    Ok(json!({ "dir": path }))
+    Ok(ExtensionDirReply {
+        dir: path.to_owned(),
+    })
 }
 
-async fn run_chrome_command(
+async fn run_chrome_command<T: serde::de::DeserializeOwned>(
     bridge: &Chrome,
     remote: &Remote,
     expected_host: &str,
     command: Value,
-) -> Result<Value, String> {
+) -> Result<T, String> {
     let result = bridge.command_for_host(expected_host, command).await?;
     authorize_request_host(Some(expected_host), remote.active_host_id().as_deref())?;
-    Ok(result)
+    serde_json::from_value(result).map_err(|_| "Chrome 扩展返回了无效的结果".to_owned())
 }
 
 #[tauri::command]
@@ -413,10 +486,10 @@ pub async fn chrome_activate(
     bridge: State<'_, Arc<Chrome>>,
     remote: State<'_, Remote>,
     tab: String,
-) -> Result<Value, String> {
+) -> Result<OkReply, String> {
     let expected_host = authorize_request_host(None, remote.active_host_id().as_deref())?;
     bridge.reconcile_active_host(Some(&expected_host));
-    let id = bridge.tab_id(&json!(tab))?;
+    let id = bridge.tab_id(Some(&tab))?;
     run_chrome_command(
         &bridge,
         &remote,
@@ -430,25 +503,24 @@ pub async fn chrome_activate(
 pub async fn chrome_action(
     bridge: State<'_, Arc<Chrome>>,
     remote: State<'_, Remote>,
-    input: Value,
-) -> Result<Value, String> {
-    let requested_host = input
-        .get("hostId")
-        .or_else(|| input.get("host_id"))
-        .and_then(Value::as_str);
-    let expected_host =
-        authorize_request_host(requested_host, remote.active_host_id().as_deref())?;
+    input: ChromeActionInput,
+) -> Result<ChromeActionResult, String> {
+    let expected_host = authorize_request_host(
+        input.host_id.as_deref(),
+        remote.active_host_id().as_deref(),
+    )?;
     bridge.reconcile_active_host(Some(&expected_host));
-    let tool = input["tool"].as_str().ok_or("缺少 Chrome 操作")?;
+    let tool = input.tool.as_deref().ok_or("缺少 Chrome 操作")?;
     if tool == "browser_open" {
         let hub_ports = bridge.internal_ports();
-        let url = input["url"]
-            .as_str()
+        let url = input
+            .url
+            .as_deref()
             .filter(|url| browser_url(url, &hub_ports))
             .ok_or("请填写 HTTP 或 HTTPS 地址")?;
-        let id = match input["tab"].as_str() {
+        let id = match input.tab.as_deref() {
             None | Some("chrome" | "chrome:new") => None,
-            _ => Some(bridge.tab_id(&input["tab"])?),
+            other => Some(bridge.tab_id(other)?),
         };
         return run_chrome_command(
             &bridge,
@@ -458,10 +530,11 @@ pub async fn chrome_action(
         )
         .await;
     }
-    let id = bridge.tab_id(&input["tab"])?;
+    let id = bridge.tab_id(input.tab.as_deref())?;
     if tool == "browser_navigate" {
-        let action = input["action"]
-            .as_str()
+        let action = input
+            .action
+            .as_deref()
             .filter(|action| matches!(*action, "back" | "forward" | "reload"))
             .ok_or("无效的导航操作")?;
         return run_chrome_command(
@@ -499,40 +572,46 @@ pub async fn chrome_action(
         )
         .await;
     }
-    let script = match tool {
-        "browser_snapshot" => json!({
-            "action": "snapshot",
-            "selector": input.get("selector"),
-            "max_chars": input.get("max_chars"),
-        }),
-        "browser_click" => json!({ "action": "click", "reference": input["ref"] }),
-        "browser_type" => json!({
-            "action": "type",
-            "reference": input["ref"],
-            "text": input["text"],
-            "submit": input["submit"],
-            "clear": input.get("clear").and_then(Value::as_bool).unwrap_or(true),
-        }),
-        "browser_select" => json!({
-            "action": "select",
-            "reference": input["ref"],
-            "value": input["value"],
-        }),
-        "browser_press" => json!({ "action": "press", "key": input["key"] }),
-        "browser_scroll" => json!({
-            "action": "scroll",
-            "dy": input["dy"],
-            "reference": input.get("ref"),
-        }),
-        "browser_probe" => json!({
-            "action": "probe",
-            "text": input.get("text"),
-            "text_gone": input.get("text_gone"),
-            "selector": input.get("selector"),
-            "url": input.get("url"),
-        }),
+    let page_action = match tool {
+        "browser_snapshot" => Action::Snapshot {
+            selector: input.selector,
+            max_chars: input.max_chars,
+        },
+        "browser_click" => Action::Click {
+            reference: input
+                .reference
+                .ok_or("无效的元素引用编号（ref 必须为正整数）")?,
+        },
+        "browser_type" => Action::Type {
+            reference: input
+                .reference
+                .ok_or("无效的元素引用编号（ref 必须为正整数）")?,
+            text: input.text.unwrap_or_default(),
+            submit: input.submit.unwrap_or(false),
+            clear: input.clear.unwrap_or(true),
+        },
+        "browser_select" => Action::Select {
+            reference: input
+                .reference
+                .ok_or("无效的元素引用编号（ref 必须为正整数）")?,
+            value: input.value.unwrap_or_default(),
+        },
+        "browser_press" => Action::Press {
+            key: input.key.unwrap_or_default(),
+        },
+        "browser_scroll" => Action::Scroll {
+            dy: input.dy.unwrap_or(0.0),
+            reference: input.reference,
+        },
+        "browser_probe" => Action::Probe {
+            text: input.text,
+            text_gone: input.text_gone,
+            selector: input.selector,
+            url: input.url,
+        },
         _ => return Err("这个 Chrome 操作还未接入".into()),
     };
+    let script = serde_json::to_string(&page_action).map_err(|err| err.to_string())?;
     let expression = format!("({})({script})", include_str!("browser_page.js"));
     run_chrome_command(
         &bridge,
@@ -593,5 +672,29 @@ mod tests {
             authorize_request_host(None, Some("host-a")).unwrap(),
             "host-a"
         );
+    }
+
+    #[test]
+    fn chrome_action_input_and_result_preserve_wire_format() {
+        let parsed: ChromeActionInput = serde_json::from_value(json!({
+            "hostId": "host-1",
+            "tool": "browser_click",
+            "tab": "chrome:42",
+            "ref": 7,
+            "extraIgnored": true
+        }))
+        .unwrap();
+        assert_eq!(parsed.host_id.as_deref(), Some("host-1"));
+        assert_eq!(parsed.reference, Some(7));
+
+        for raw in [
+            json!({"tab": "chrome:42", "url": "https://example.com", "title": "Example"}),
+            json!({"image_base64": "Zm9v", "mime": "image/png"}),
+            json!([{"level": "log", "text": "hello", "ts": 123.5}]),
+            json!({"ok": true}),
+        ] {
+            let result: ChromeActionResult = serde_json::from_value(raw.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&result).unwrap(), raw);
+        }
     }
 }

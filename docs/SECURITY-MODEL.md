@@ -36,8 +36,12 @@ The Tauri desktop backend is a pure client that authenticates every Hub (local o
 
 ## Tauri WebView Capability & CSP Posture
 
-- **Content Security Policy (`apps/gui/index.html`)**: Production builds enforce `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'`.
-- **Window & IPC Isolation (`apps/gui/src-tauri/src/main.rs`)**:
-  - `invoke_handler` rejects Tauri IPC calls from any webview whose label is not `"main"`.
+- **Desktop Content Security Policy (`apps/gui/index.html`)**: Production builds enforce `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'` (Desktop Tauri builds add `ipc: http://ipc.localhost` to `connect-src`).
+- **Desktop Window & IPC Isolation (`apps/gui/src-tauri/src/main.rs`)**:
+  - `invoke_handler` rejects Tauri IPC calls from any webview whose label is not `"main"` (isolating built-in browser child webviews).
   - `on_navigation` restricts top-level navigation to `tauri://localhost` / `http://tauri.localhost` (and `http://localhost:1420` in debug builds only).
-  - `on_new_window` denies in-app new windows and opens external `http`/`https` URLs (without embedded userinfo and excluding internal `.localhost` origins) via `tauri-plugin-opener` with `open_js_links_on_click(false)`.
+  - `on_new_window` denies in-app new windows and opens external `http`/`https` URLs (without embedded userinfo and excluding `tauri.localhost`, `ipc.localhost`, and `crossagents-preview.localhost`) via `tauri-plugin-opener` with `open_js_links_on_click(false)`.
+- **Android WebView Origin & IPC Isolation (`apps/android/src-tauri/src/lib.rs`, `apps/android/src-tauri/tauri.conf.json`)**:
+  - Android Tauri serves the bundled `dist-android` frontend from the `https://tauri.localhost` origin; `on_navigation` restricts top-level navigation to `https://tauri.localhost`, `http://tauri.localhost`, and `tauri://localhost` (plus `http://localhost:1420` in debug builds only), and `on_new_window` denies all in-app popups.
+  - `invoke_handler` and per-command `ensure_main_webview` guards reject IPC calls from any webview whose label is not `"main"`.
+  - Android CSP enforces `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https: wss: http: ws:; object-src 'none'; base-uri 'none'; form-action 'none'`.
