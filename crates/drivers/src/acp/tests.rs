@@ -1,10 +1,19 @@
-use crossagents_core::{OutputStream, SessionEventKind, ToolStatus};
-use serde_json::json;
+use std::sync::Arc;
+use std::time::Duration;
 
-use super::events::{choose_permission, parse_detail, parse_update};
+use async_trait::async_trait;
+use crossagents_core::{
+    DriverSession, OutputStream, PermissionDecision, PermissionHandler, PermissionRequest,
+    SessionEventKind, ToolStatus,
+};
+use serde_json::json;
+use tokio::sync::mpsc;
+
+use super::events::{ClientHandler, choose_permission, parse_detail, parse_update};
 use super::session::bypass_mode;
-use super::wire::{PermissionOption, PermissionOutcome, SessionMode};
+use super::wire::{PermissionOption, PermissionOutcome, SessionMode, method};
 use super::*;
+use crate::jsonrpc::RpcHandler;
 
 #[test]
 fn bypass_prefers_allow_always_and_deny_rejects() {
@@ -106,5 +115,137 @@ fn tool_details_from_content_and_raw_io() {
     assert_eq!(detail.output.as_deref(), Some("a.txt"));
     assert!(
         parse_detail(&json!({ "sessionUpdate": "tool_call", "toolCallId": "x" })).is_none()
+    );
+}
+
+#[tokio::test]
+async fn guard_rejects_without_handler_and_delegates_with_handler() {
+    let options: Vec<PermissionOption> = serde_json::from_value(json!([
+        { "optionId": "a1", "name": "Allow", "kind": "allow_once" },
+        { "optionId": "a2", "name": "Always", "kind": "allow_always" },
+        { "optionId": "r1", "name": "Reject", "kind": "reject_once" },
+    ]))
+    .unwrap();
+
+    // Without a PermissionHandler, Guard must fail closed rather than auto-approving.
+    assert_eq!(
+        choose_permission(PermissionPolicy::Guard, &options),
+        PermissionOutcome::Selected {
+            option_id: "r1".into()
+        }
+    );
+
+    struct FixedHandler(PermissionDecision);
+    #[async_trait]
+    impl PermissionHandler for FixedHandler {
+        async fn decide(&self, request: &PermissionRequest) -> PermissionDecision {
+            assert_eq!(request.id, "tc-1");
+            assert_eq!(request.kind, "execute");
+            assert_eq!(request.title, "Run echo");
+            self.0
+        }
+    }
+
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let handler = ClientHandler {
+        events,
+        permission: PermissionPolicy::Guard,
+        permissions: Some(Arc::new(FixedHandler(PermissionDecision::Allow))),
+    };
+    let res = handler
+        .request(
+            method::SESSION_REQUEST_PERMISSION,
+            json!({
+                "sessionId": "s1",
+                "toolCall": { "toolCallId": "tc-1", "kind": "execute", "title": "Run echo" },
+                "options": options,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        res,
+        json!({ "outcome": { "outcome": "selected", "optionId": "a1" } })
+    );
+    let event = rx.try_recv().unwrap();
+    assert!(matches!(
+        event.kind,
+        SessionEventKind::PermissionRequested {
+            decision: PermissionDecision::Allow,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn shutdown_sends_session_close_when_supported_and_awaits_reader_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("acp.log");
+    let init = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}}}"#;
+    let new_session = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-close"}}"#;
+    let close_ok = r#"{"jsonrpc":"2.0","id":3,"result":{}}"#;
+    let (program, args) = if cfg!(windows) {
+        let script = dir.path().join("acp.ps1");
+        std::fs::write(
+            &script,
+            format!(
+                "foreach ($r in @('{init}', '{new_session}', '{close_ok}')) {{\n\
+                   $line = [Console]::In.ReadLine()\n\
+                   Add-Content -Path $env:ACP_TEST_LOG -Value $line\n\
+                   [Console]::Out.WriteLine($r)\n\
+                   [Console]::Out.Flush()\n\
+                 }}\n"
+            ),
+        )
+        .unwrap();
+        (
+            "powershell".to_owned(),
+            vec![
+                "-NoProfile".into(),
+                "-ExecutionPolicy".into(),
+                "Bypass".into(),
+                "-File".into(),
+                script.display().to_string(),
+            ],
+        )
+    } else {
+        let script = dir.path().join("acp.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "for r in '{init}' '{new_session}' '{close_ok}'; do\n\
+                   IFS= read -r line || exit 1\n\
+                   printf '%s\\n' \"$line\" >> \"$ACP_TEST_LOG\"\n\
+                   printf '%s\\n' \"$r\"\n\
+                 done\n"
+            ),
+        )
+        .unwrap();
+        ("sh".to_owned(), vec![script.display().to_string()])
+    };
+    let (events, _rx) = mpsc::unbounded_channel();
+    let session = AcpSession::start(AcpOptions {
+        launch: AcpLaunch {
+            program,
+            args,
+            env: vec![("ACP_TEST_LOG".into(), log.display().to_string())],
+            cwd: dir.path().to_path_buf(),
+        },
+        mcp_servers: vec![],
+        permission: PermissionPolicy::Deny,
+        model: None,
+        instructions: None,
+        events,
+    })
+    .await
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), session.shutdown())
+        .await
+        .expect("shutdown must complete within bounded timeout");
+    let recorded = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        recorded.contains("\"method\":\"session/close\""),
+        "expected session/close in {recorded:?}"
     );
 }

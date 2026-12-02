@@ -335,7 +335,7 @@ impl AccountProvider for CodexAccounts {
         let mut result = Vec::with_capacity(files.len());
         let mut to_scan = Vec::new();
         {
-            let cache = self.scanned.lock().unwrap();
+            let cache = crate::lock_unpoisoned(&self.scanned);
             for path in files {
                 let Ok(meta) = path.metadata() else { continue };
                 let (modified, len) = (
@@ -361,7 +361,7 @@ impl AccountProvider for CodexAccounts {
         })
         .await
         .map_err(|e| CoreError::Storage(format!("cannot scan Codex sessions: {e}")))?;
-        let mut cache = self.scanned.lock().unwrap();
+        let mut cache = crate::lock_unpoisoned(&self.scanned);
         for (path, modified, len, usage) in scanned {
             result.extend(usage.clone());
             cache.insert(path, (modified, len, usage));
@@ -377,7 +377,7 @@ impl AccountProvider for CodexAccounts {
         let mut result = Vec::with_capacity(files.len());
         let mut to_scan = Vec::new();
         {
-            let cache = self.detailed.lock().unwrap();
+            let cache = crate::lock_unpoisoned(&self.detailed);
             for path in files {
                 let Ok(meta) = path.metadata() else { continue };
                 let (modified, len) = (
@@ -403,7 +403,7 @@ impl AccountProvider for CodexAccounts {
         })
         .await
         .map_err(|e| CoreError::Storage(format!("cannot scan Codex sessions: {e}")))?;
-        let mut cache = self.detailed.lock().unwrap();
+        let mut cache = crate::lock_unpoisoned(&self.detailed);
         for (path, modified, len, usage) in scanned {
             result.extend(usage.clone());
             cache.insert(path, (modified, len, usage));

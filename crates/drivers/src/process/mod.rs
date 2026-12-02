@@ -22,7 +22,8 @@ pub(crate) use env::ProxyUrl;
 pub use net_probe::{candidate_echo, check_proxy, proxy_echo};
 pub(crate) use net_probe::{proxy_auth_header, socks5_connect};
 pub use spawn::{
-    find_in_path, find_in_path_in, hide_console, resolve_program, stop_inheriting_std_handles,
+    TimedOutputError, find_in_path, find_in_path_in, hide_console, kill_and_reap,
+    output_with_timeout, resolve_program, stop_inheriting_std_handles,
 };
 
 const STDERR_TAIL: usize = 40;

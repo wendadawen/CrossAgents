@@ -389,7 +389,7 @@ impl AccountProvider for ClaudeAccounts {
         let mut result = Vec::with_capacity(files.len());
         let mut to_scan = Vec::new();
         {
-            let cache = self.scanned.lock().unwrap();
+            let cache = crate::lock_unpoisoned(&self.scanned);
             for path in files {
                 let Ok(meta) = path.metadata() else { continue };
                 let key = (
@@ -413,7 +413,7 @@ impl AccountProvider for ClaudeAccounts {
         })
         .await
         .map_err(|e| CoreError::Storage(format!("cannot scan Claude transcripts: {e}")))?;
-        let mut cache = self.scanned.lock().unwrap();
+        let mut cache = crate::lock_unpoisoned(&self.scanned);
         for (path, (modified, len), usage) in scanned {
             result.extend(usage.clone());
             cache.insert(path, (modified, len, usage));

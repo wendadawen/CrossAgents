@@ -139,12 +139,9 @@ impl CodebuddyAccounts {
             .get("account")
             .is_some_and(|a| a.is_object())
         {
-            self.init_cache
-                .lock()
-                .unwrap()
-                .insert(account.home.clone(), entry.clone());
+            crate::lock_unpoisoned(&self.init_cache).insert(account.home.clone(), entry.clone());
         } else {
-            self.init_cache.lock().unwrap().remove(&account.home);
+            crate::lock_unpoisoned(&self.init_cache).remove(&account.home);
         }
         Ok(entry)
     }
@@ -174,7 +171,9 @@ impl CodebuddyAccounts {
             status.login_unknown = true;
             return (status, Vec::new());
         };
-        let cached = self.init_cache.lock().unwrap().get(&account.home).cloned();
+        let cached = crate::lock_unpoisoned(&self.init_cache)
+            .get(&account.home)
+            .cloned();
         let mut from_cache = cached.is_some();
         let mut entry = match cached {
             Some(entry) => entry,
@@ -209,7 +208,7 @@ impl CodebuddyAccounts {
                     Err(_) if from_cache => {
                         // Token may have rotated or signed out; re-probe the CLI once.
                         from_cache = false;
-                        self.init_cache.lock().unwrap().remove(&account.home);
+                        crate::lock_unpoisoned(&self.init_cache).remove(&account.home);
                         match self.probe_init(account, &command).await {
                             Ok(fresh) => {
                                 entry = fresh;
@@ -338,7 +337,7 @@ impl AccountProvider for CodebuddyAccounts {
         let mut result = Vec::with_capacity(files.len());
         let mut to_scan = Vec::new();
         {
-            let cache = self.scanned.lock().unwrap();
+            let cache = crate::lock_unpoisoned(&self.scanned);
             for path in files {
                 let Ok(meta) = path.metadata() else { continue };
                 let key = (
@@ -362,7 +361,7 @@ impl AccountProvider for CodebuddyAccounts {
         })
         .await
         .map_err(|e| CoreError::Storage(format!("cannot scan CodeBuddy transcripts: {e}")))?;
-        let mut cache = self.scanned.lock().unwrap();
+        let mut cache = crate::lock_unpoisoned(&self.scanned);
         for (path, (modified, len), usage) in scanned {
             result.extend(usage.clone());
             cache.insert(path, (modified, len, usage));
@@ -410,7 +409,7 @@ impl AccountProvider for CodebuddyAccounts {
 
     fn forget_status(&self, account: &Account) {
         self.live.invalidate_home(&account.home);
-        self.init_cache.lock().unwrap().remove(&account.home);
+        crate::lock_unpoisoned(&self.init_cache).remove(&account.home);
     }
 
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {

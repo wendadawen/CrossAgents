@@ -53,6 +53,12 @@ use crossagents_drivers::locate::{Cli, Install, Locator};
 use crossagents_drivers::qoder_native::QoderNativeDriver;
 use serde::{Deserialize, Deserializer};
 
+pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub(crate) fn deserialize_optional_driver_kind<'de, D>(
     deserializer: D,
 ) -> Result<Option<DriverKind>, D::Error>
@@ -63,12 +69,7 @@ where
     let Some(text) = raw else {
         return Ok(None);
     };
-    let trimmed = text.trim();
-    if matches!(trimmed, "gemini-native" | "with-native") {
-        tracing::warn!("ignoring removed driver {trimmed:?} in plugin configuration");
-        return Ok(None);
-    }
-    trimmed
+    text.trim()
         .parse::<DriverKind>()
         .map(Some)
         .map_err(serde::de::Error::custom)
@@ -349,42 +350,58 @@ impl PluginConfig {
         .with_description(self.described_by.clone())
     }
 
-    /// A built-in adjusted by its `config.toml` entry: launch commands, driver, models and
-    /// effort levels.
+    /// A built-in or directory description adjusted by its `config.toml` entry.
     fn overlay(mut self, over: &PluginConfig) -> Self {
-        if !over.command.is_empty() {
-            self.command = over.command.clone();
+        let PluginConfig {
+            command,
+            models,
+            model_env,
+            driver,
+            native_command,
+            efforts,
+            locate,
+            install,
+            min_version,
+            verified,
+            move_cwd,
+            described_by: _,
+        } = over;
+        if !command.is_empty() {
+            self.command = command.clone();
             // An ACP command alone means the entry is about ACP.
-            if over.native_command.is_empty() {
+            if native_command.is_empty() {
                 self.driver = None;
             }
         }
-        if over.driver.is_some() {
-            self.driver = over.driver;
+        if driver.is_some() {
+            self.driver = *driver;
         }
-        if !over.native_command.is_empty() {
-            self.native_command = over.native_command.clone();
+        if !native_command.is_empty() {
+            self.native_command = native_command.clone();
         }
-        if !over.efforts.is_empty() {
-            self.efforts = over.efforts.clone();
+        if !efforts.is_empty() {
+            self.efforts = efforts.clone();
         }
-        if !over.models.is_empty() {
-            self.models = over.models.clone();
+        if !models.is_empty() {
+            self.models = models.clone();
         }
-        if !over.locate.is_empty() {
-            self.locate.merge(&over.locate);
+        if model_env.is_some() {
+            self.model_env = model_env.clone();
         }
-        if !over.install.is_empty() {
-            self.install.merge(&over.install);
+        if !locate.is_empty() {
+            self.locate.merge(locate);
         }
-        if over.move_cwd.is_some() {
-            self.move_cwd = over.move_cwd;
+        if !install.is_empty() {
+            self.install.merge(install);
         }
-        if over.min_version.is_some() {
-            self.min_version = over.min_version.clone();
+        if move_cwd.is_some() {
+            self.move_cwd = *move_cwd;
         }
-        if !over.verified.is_empty() {
-            self.verified = over.verified.clone();
+        if min_version.is_some() {
+            self.min_version = min_version.clone();
+        }
+        if !verified.is_empty() {
+            self.verified = verified.clone();
         }
         self
     }
@@ -419,7 +436,7 @@ impl Profile {
 
     fn resolve(&self, kind: DriverKind) -> Result<Resolved, CoreError> {
         let warning = None;
-        let mut drivers = self.drivers.lock().expect("driver cache poisoned");
+        let mut drivers = lock_unpoisoned(&self.drivers);
         if let Some(driver) = drivers.get(&kind) {
             return Ok(Resolved {
                 driver: driver.clone(),
@@ -485,27 +502,8 @@ pub struct PluginRegistry {
 impl PluginRegistry {
     /// The built-in plugins, adjusted and extended by `config.toml` entries.
     pub fn with_config(configs: &BTreeMap<String, PluginConfig>) -> Self {
-        let mut registry = Self::default();
-        for (name, built_in) in builtin::all() {
-            let mut config = match configs.get(name) {
-                Some(over) => built_in.clone().overlay(over),
-                None => built_in.clone(),
-            };
-            config.described_by = Some(match configs.contains_key(name) {
-                true => CONFIG_ORIGIN.to_owned(),
-                false => BUILT_IN_ORIGIN.to_owned(),
-            });
-            let pinned = configs.get(name).is_some_and(|c| !c.models.is_empty());
-            registry.insert(name, config, pinned);
-        }
-        for (name, config) in configs {
-            if !registry.profiles.contains_key(name) {
-                let mut config = config.clone();
-                config.described_by = Some(CONFIG_ORIGIN.to_owned());
-                let pinned = !config.models.is_empty();
-                registry.insert(name, config, pinned);
-            }
-        }
+        let mut registry = Self::builtins();
+        registry.apply_configs(configs);
         registry
     }
 
@@ -516,16 +514,44 @@ impl PluginRegistry {
         plugins_dir: &Path,
     ) -> (Self, Vec<String>) {
         let (found, warnings) = manifest::load_dir(plugins_dir);
-        let mut registry = Self::with_config(configs);
+        let mut registry = Self::builtins();
         for (name, mut config, path) in found {
-            // Directory plugins replace built-ins unless config.toml says otherwise.
-            if !configs.contains_key(&name) {
-                config.described_by = Some(path.display().to_string());
-                let pinned = !config.models.is_empty();
-                registry.insert(&name, config, pinned);
-            }
+            config.described_by = Some(path.display().to_string());
+            let pinned = !config.models.is_empty();
+            registry.insert(&name, config, pinned);
         }
+        registry.apply_configs(configs);
         (registry, warnings)
+    }
+
+    fn builtins() -> Self {
+        let mut registry = Self::default();
+        for (name, built_in) in builtin::all() {
+            let mut config = built_in.clone();
+            config.described_by = Some(BUILT_IN_ORIGIN.to_owned());
+            registry.insert(name, config, false);
+        }
+        registry
+    }
+
+    fn apply_configs(&mut self, configs: &BTreeMap<String, PluginConfig>) {
+        for (name, over) in configs {
+            let (config, pinned) = match self.profiles.get(name) {
+                Some(base) => {
+                    let mut merged = base.config.clone().overlay(over);
+                    merged.described_by = Some(CONFIG_ORIGIN.to_owned());
+                    let pinned = base.pinned_models || !over.models.is_empty();
+                    (merged, pinned)
+                }
+                None => {
+                    let mut config = over.clone();
+                    config.described_by = Some(CONFIG_ORIGIN.to_owned());
+                    let pinned = !config.models.is_empty();
+                    (config, pinned)
+                }
+            };
+            self.insert(name, config, pinned);
+        }
     }
 
     fn insert(&mut self, name: &str, config: PluginConfig, pinned_models: bool) {

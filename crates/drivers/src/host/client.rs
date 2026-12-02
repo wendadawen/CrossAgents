@@ -23,6 +23,14 @@ const PIPE: usize = 1 << 20;
 
 /// Starts a host for `spec` and connects to it.
 pub(crate) async fn spawn(settings: &Settings, spec: HostSpec) -> Result<Launched, String> {
+    spawn_with_timeout(settings, spec, START_TIMEOUT).await
+}
+
+async fn spawn_with_timeout(
+    settings: &Settings,
+    spec: HostSpec,
+    start_timeout: Duration,
+) -> Result<Launched, String> {
     let dir = &settings.dir;
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let spec_path = dir.join(format!("{}.spec.json", spec.id));
@@ -50,7 +58,7 @@ pub(crate) async fn spawn(settings: &Settings, spec: HostSpec) -> Result<Launche
         format!("cannot start the runtime host: {e}")
     })?;
     let path = record_path(dir, &spec.id);
-    let deadline = Instant::now() + START_TIMEOUT;
+    let deadline = Instant::now() + start_timeout;
     let record = loop {
         if let Ok(bytes) = std::fs::read(&path)
             && let Ok(record) = serde_json::from_slice::<HostRecord>(&bytes)
@@ -62,7 +70,11 @@ pub(crate) async fn spawn(settings: &Settings, spec: HostSpec) -> Result<Launche
             return Err(format!("the runtime host exited at start ({status})"));
         }
         if Instant::now() > deadline {
-            let _ = child.kill();
+            let _ = tokio::time::timeout(
+                Duration::from_secs(5),
+                tokio::task::spawn_blocking(move || kill_std_tree_and_reap(child)),
+            )
+            .await;
             let _ = std::fs::remove_file(&spec_path);
             return Err("the runtime host did not start".into());
         }
@@ -75,6 +87,26 @@ pub(crate) async fn spawn(settings: &Settings, spec: HostSpec) -> Result<Launche
         return Err(error.clone());
     }
     connect(&record).await
+}
+
+fn kill_std_tree_and_reap(mut child: std::process::Child) {
+    let pid = child.id();
+    #[cfg(unix)]
+    crossagents_core::process::kill_group(pid);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(windows)]
@@ -182,21 +214,63 @@ impl Killer for HostKiller {
     }
 }
 
+#[derive(Clone)]
+enum LeaveSignal {
+    Global { generation: u64 },
+    #[cfg(test)]
+    Local(watch::Receiver<bool>),
+}
+
+impl LeaveSignal {
+    async fn until_left(&mut self) {
+        match self {
+            Self::Global { generation } => until_left(*generation).await,
+            #[cfg(test)]
+            Self::Local(rx) => {
+                if rx.wait_for(|&left| left).await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        }
+    }
+
+    fn is_left(&self) -> bool {
+        match self {
+            Self::Global { generation } => left(*generation),
+            #[cfg(test)]
+            Self::Local(rx) => *rx.borrow(),
+        }
+    }
+}
+
 /// Connects to a running host: what it kept comes first, then the live stream.
 pub(crate) async fn connect(record: &HostRecord) -> Result<Launched, String> {
-    let (stream, child_pid) = hello(record).await?;
     let owner = generation();
+    let (launched, _tasks) =
+        connect_with(record, owner, LeaveSignal::Global { generation: owner }).await?;
+    Ok(launched)
+}
+
+async fn connect_with(
+    record: &HostRecord,
+    owner: u64,
+    leave: LeaveSignal,
+) -> Result<(Launched, [tokio::task::JoinHandle<()>; 3]), String> {
+    let (stream, child_pid) = hello(record).await?;
     let (read, mut write) = stream.into_split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
-    tokio::spawn(async move {
-        loop {
-            let line = tokio::select! {
-                line = out_rx.recv() => line,
-                () = until_left(owner) => None,
-            };
-            let Some(line) = line else { return };
-            if write.write_all(line.as_bytes()).await.is_err() {
-                return;
+    let writer_task = tokio::spawn({
+        let mut leave = leave.clone();
+        async move {
+            loop {
+                let line = tokio::select! {
+                    line = out_rx.recv() => line,
+                    () = leave.until_left() => None,
+                };
+                let Some(line) = line else { return };
+                if write.write_all(line.as_bytes()).await.is_err() {
+                    return;
+                }
             }
         }
     });
@@ -204,17 +278,27 @@ pub(crate) async fn connect(record: &HostRecord) -> Result<Launched, String> {
     // The driver's ends: it reads stdout and writes stdin as if the host were its child.
     let (stdout, mut feed) = tokio::io::duplex(PIPE);
     let (drain, stdin) = tokio::io::duplex(PIPE);
-    tokio::spawn({
+    let stdin_task = tokio::spawn({
         let out = out_tx.clone();
+        let mut leave = leave.clone();
         async move {
             let mut lines = BufReader::new(drain).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if out.send(encode(&ToHost::In { line })).is_err() {
-                    return;
+            loop {
+                let next = tokio::select! {
+                    line = lines.next_line() => line,
+                    () = leave.until_left() => return,
+                };
+                match next {
+                    Ok(Some(line)) => {
+                        if out.send(encode(&ToHost::In { line })).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(None) | Err(_) => break,
                 }
             }
             // The driver closed its input. A hub that leaves just lets go.
-            if !left(owner) {
+            if !leave.is_left() {
                 let _ = out.send(encode(&ToHost::CloseStdin));
             }
         }
@@ -224,10 +308,12 @@ pub(crate) async fn connect(record: &HostRecord) -> Result<Launched, String> {
     let (exit_tx, exit_rx) = watch::channel(None);
     let requested = Arc::new(AtomicBool::new(false));
     let path = super::settings().map(|s| record_path(&s.dir, &record.id));
-    tokio::spawn({
+    let (feed_tx, feed_rx) = tokio::sync::oneshot::channel();
+    let reader_task = tokio::spawn({
         let tail = tail.clone();
         let out = out_tx.clone();
         let requested = requested.clone();
+        let mut leave = leave.clone();
         async move {
             let mut reader = BufReader::new(read);
             let mut line = String::new();
@@ -237,11 +323,11 @@ pub(crate) async fn connect(record: &HostRecord) -> Result<Launched, String> {
                 line.clear();
                 let read = tokio::select! {
                     read = reader.read_line(&mut line) => read,
-                    () = until_left(owner) => {
-                        // Stop here: what the agent says next is for the next hub. The
-                        // driver's side stays open so it does not take this for an exit.
-                        let _keep = feed;
-                        std::future::pending::<()>().await;
+                    () = leave.until_left() => {
+                        // Stop here: what the agent says next is for the next hub. Transfer
+                        // `feed` to `ProcessHandle` so the driver's stdout stays open until
+                        // the session drops, while this task and TCP half exit cleanly.
+                        let _ = feed_tx.send(feed);
                         return;
                     }
                 };
@@ -274,8 +360,9 @@ pub(crate) async fn connect(record: &HostRecord) -> Result<Launched, String> {
                     break;
                 }
             }
-            if left(owner) && exited.is_none() {
+            if leave.is_left() && exited.is_none() {
                 // The hub let go; the next one picks the host up.
+                let _ = feed_tx.send(feed);
                 return;
             }
             let exit = exited.unwrap_or_else(|| {
@@ -298,7 +385,7 @@ pub(crate) async fn connect(record: &HostRecord) -> Result<Launched, String> {
         }
     });
 
-    Ok(Launched {
+    let launched = Launched {
         stdin: Box::new(stdin),
         stdout: Box::new(stdout),
         stderr: tail,
@@ -310,6 +397,163 @@ pub(crate) async fn connect(record: &HostRecord) -> Result<Launched, String> {
                 out: out_tx,
                 requested,
             }),
-        ),
-    })
+        )
+        .with_detach_feed(feed_rx),
+    };
+    Ok((launched, [writer_task, stdin_task, reader_task]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn spawn_timeout_kills_process_tree_and_reaps_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let pids_path = dir.path().join("pids.txt");
+        let (program, args) = if cfg!(windows) {
+            let script = dir.path().join("hang.ps1");
+            std::fs::write(
+                &script,
+                format!(
+                    "$child = Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30' -PassThru -WindowStyle Hidden\n\
+                     Set-Content -Path '{}' -Value \"$PID $($child.Id)\"\n\
+                     Start-Sleep -Seconds 30\n",
+                    pids_path.display()
+                ),
+            )
+            .unwrap();
+            (
+                "powershell".to_owned(),
+                vec![
+                    "-NoProfile".to_owned(),
+                    "-ExecutionPolicy".to_owned(),
+                    "Bypass".to_owned(),
+                    "-File".to_owned(),
+                    script.display().to_string(),
+                ],
+            )
+        } else {
+            let script = dir.path().join("hang.sh");
+            std::fs::write(
+                &script,
+                format!(
+                    "sleep 30 &\nchild=$!\nprintf '%s %s\\n' \"$$\" \"$child\" > '{}'\nwait\n",
+                    pids_path.display()
+                ),
+            )
+            .unwrap();
+            ("sh".to_owned(), vec![script.display().to_string()])
+        };
+
+        let settings = Settings {
+            command: std::iter::once(program).chain(args).collect(),
+            dir: dir.path().to_path_buf(),
+        };
+        let spec = HostSpec {
+            id: "timeout-test".into(),
+            owner: "test".into(),
+            label: "timeout-test".into(),
+            program: std::path::PathBuf::from("unused"),
+            args: vec![],
+            cwd: dir.path().to_path_buf(),
+            env: vec![],
+            env_remove: vec![],
+        };
+
+        let err = spawn_with_timeout(&settings, spec, Duration::from_millis(500))
+            .await
+            .err()
+            .expect("spawn must time out");
+        assert_eq!(err, "the runtime host did not start");
+
+        let pids_text = std::fs::read_to_string(&pids_path).unwrap_or_default();
+        let pids: Vec<&str> = pids_text.split_whitespace().collect();
+        assert_eq!(pids.len(), 2, "expected parent and child pids, got: {pids_text:?}");
+
+        #[cfg(unix)]
+        for pid in pids {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", pid])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            assert!(!alive, "pid {pid} must be killed and reaped");
+        }
+    }
+
+    #[tokio::test]
+    async fn leave_signal_exits_tasks_and_closes_tcp_and_pipe_cleanly() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut reader = BufReader::new(read);
+            let mut hello = String::new();
+            reader.read_line(&mut hello).await.unwrap();
+            write
+                .write_all(encode(&FromHost::Hello { child_pid: None }).as_bytes())
+                .await
+                .unwrap();
+            // Wait until the client closes its TCP write half.
+            let mut buf = [0u8; 16];
+            let n = reader.get_mut().read(&mut buf).await.unwrap();
+            assert_eq!(n, 0, "expected client TCP half to close cleanly");
+            drop(write);
+        });
+
+        let record = HostRecord {
+            id: "leave-test".into(),
+            owner: "test".into(),
+            label: "leave-test".into(),
+            host_pid: 0,
+            child_pid: None,
+            port: addr.port(),
+            token: "tok".into(),
+            started_at: chrono::Utc::now(),
+            isolation: "test".into(),
+            exited: false,
+            error: None,
+        };
+        let (leave_tx, leave_rx) = watch::channel(false);
+        let (
+            Launched {
+                mut stdout,
+                process,
+                ..
+            },
+            tasks,
+        ) = connect_with(&record, 1, LeaveSignal::Local(leave_rx))
+            .await
+            .unwrap();
+
+        leave_tx.send(true).unwrap();
+
+        // All three client tasks exit immediately without leaking.
+        tokio::time::timeout(Duration::from_secs(1), async move {
+            for task in tasks {
+                task.await.unwrap();
+            }
+        })
+        .await
+        .expect("all host client tasks must exit on leave");
+
+        // Server sees TCP EOF immediately.
+        tokio::time::timeout(Duration::from_secs(1), server)
+            .await
+            .expect("server must see TCP close")
+            .unwrap();
+
+        // Dropping ProcessHandle drops the transferred duplex feed, closing stdout cleanly.
+        drop(process);
+        let mut buf = [0u8; 8];
+        let n = tokio::time::timeout(Duration::from_secs(1), stdout.read(&mut buf))
+            .await
+            .expect("stdout must close once ProcessHandle is dropped")
+            .unwrap();
+        assert_eq!(n, 0);
+    }
 }

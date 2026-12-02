@@ -281,3 +281,142 @@ fn model_speeds_come_from_service_tiers() {
     assert_eq!(parse_model_speeds(&bare)[0].name, "priority");
     assert!(parse_model_speeds(&serde_json::json!({ "slug": "x" })).is_empty());
 }
+
+fn mock_app_server_command(
+    dir: &std::path::Path,
+    name: &str,
+    delay_ms: u64,
+    log_path: Option<&std::path::Path>,
+) -> Vec<String> {
+    let init_reply = r#"{"jsonrpc":"2.0","id":1,"result":{"userAgent":"mock","codexHome":"."}}"#;
+    if cfg!(windows) {
+        let path = dir.join(format!("{name}.ps1"));
+        let log_stmt = log_path
+            .map(|p| format!("Add-Content -Path '{}' -Value 'start'\n", p.display()))
+            .unwrap_or_default();
+        let sleep_stmt = if delay_ms > 0 {
+            format!("Start-Sleep -Milliseconds {delay_ms}\n")
+        } else {
+            String::new()
+        };
+        let script = format!(
+            "{log_stmt}\
+             $line = [Console]::In.ReadLine()\n\
+             {sleep_stmt}\
+             [Console]::Out.WriteLine('{init_reply}')\n\
+             [Console]::Out.Flush()\n\
+             while ($null -ne [Console]::In.ReadLine()) {{}}\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        vec![
+            "powershell".into(),
+            "-NoProfile".into(),
+            "-ExecutionPolicy".into(),
+            "Bypass".into(),
+            "-File".into(),
+            path.display().to_string(),
+        ]
+    } else {
+        let path = dir.join(format!("{name}.sh"));
+        let log_stmt = log_path
+            .map(|p| format!("printf 'start\\n' >> '{}'\n", p.display()))
+            .unwrap_or_default();
+        let sleep_stmt = if delay_ms > 0 {
+            format!("sleep {:.3}\n", delay_ms as f64 / 1000.0)
+        } else {
+            String::new()
+        };
+        let script = format!(
+            "#!/bin/sh\n\
+             {log_stmt}\
+             IFS= read -r _line || exit 1\n\
+             {sleep_stmt}\
+             printf '%s\\n' '{init_reply}'\n\
+             while IFS= read -r _rest; do :; done\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        vec!["sh".into(), path.display().to_string()]
+    }
+}
+
+fn driver_spec(cwd: &std::path::Path, command: Vec<String>) -> crossagents_core::SessionSpec {
+    let (events, _rx) = mpsc::unbounded_channel();
+    crossagents_core::SessionSpec {
+        agent: crossagents_core::Agent {
+            id: crossagents_core::AgentId::new(),
+            name: "Codex".into(),
+            name_source: Default::default(),
+            plugin: "codex".into(),
+            driver: None,
+            model: None,
+            home: cwd.to_path_buf(),
+            cwd: cwd.to_path_buf(),
+            config: serde_json::json!({}),
+            status: crossagents_core::AgentStatus::Stopped,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            topic: None,
+            archived_at: None,
+        },
+        mcp_servers: vec![],
+        permission: PermissionPolicy::Bypass,
+        permissions: None,
+        command: Some(command),
+        instructions: None,
+        env: vec![(crossagents_core::EGRESS_ENV.into(), "allow_direct".into())],
+        events,
+        context_windows: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn server_for_does_not_block_other_keys_and_singleflights_same_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let driver = std::sync::Arc::new(super::CodexNativeDriver::new(
+        "codex",
+        crate::locate::Cli::at(vec![]),
+        vec![],
+    ));
+
+    let slow_cmd = mock_app_server_command(dir.path(), "slow", 1200, None);
+    let fast_cmd = mock_app_server_command(dir.path(), "fast", 0, None);
+    let slow_spec = driver_spec(dir.path(), slow_cmd);
+    let fast_spec = driver_spec(dir.path(), fast_cmd);
+
+    let slow_task = tokio::spawn({
+        let driver = driver.clone();
+        async move { driver.server_for(&slow_spec).await }
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    // A different key and `process_count` must not wait for `slow_spec`'s handshake.
+    let (fast_server, count) = tokio::time::timeout(Duration::from_millis(700), async {
+        let server = driver.server_for(&fast_spec).await.unwrap();
+        let count = driver.process_count().await;
+        (server, count)
+    })
+    .await
+    .expect("fast key and process_count must not block behind slow key handshake");
+    assert_eq!(count, 1);
+
+    let slow_server = slow_task.await.unwrap().unwrap();
+    assert_eq!(driver.process_count().await, 2);
+
+    // Same key coalesces onto a single spawned process (singleflight).
+    let log = dir.path().join("singleflight.log");
+    let sf_cmd = mock_app_server_command(dir.path(), "sf", 200, Some(&log));
+    let sf_a = driver_spec(dir.path(), sf_cmd.clone());
+    let sf_b = driver_spec(dir.path(), sf_cmd);
+    let (res_a, res_b) = tokio::join!(driver.server_for(&sf_a), driver.server_for(&sf_b));
+    let (srv_a, srv_b) = (res_a.unwrap(), res_b.unwrap());
+    assert!(std::sync::Arc::ptr_eq(&srv_a, &srv_b));
+    let starts = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(starts.lines().count(), 1, "expected 1 spawn, got: {starts:?}");
+
+    fast_server.process.start_kill();
+    slow_server.process.start_kill();
+    srv_a.process.start_kill();
+    let _ = fast_server.process.exit_within(Duration::from_secs(2)).await;
+    let _ = slow_server.process.exit_within(Duration::from_secs(2)).await;
+    let _ = srv_a.process.exit_within(Duration::from_secs(2)).await;
+}

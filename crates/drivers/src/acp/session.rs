@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use crossagents_core::{
-    AttachmentKind, AttachmentSupport, CoreError, DriverSession, McpServerSpec, PermissionPolicy,
-    Prompt, SessionEvent, SessionEventKind, StopReason, TurnOutcome,
+    AttachmentKind, AttachmentSupport, CoreError, DriverSession, McpServerSpec, PermissionHandler,
+    PermissionPolicy, Prompt, SessionEvent, SessionEventKind, StopReason, TurnOutcome,
 };
 use serde_json::Value;
 use tokio::sync::{Mutex, mpsc};
@@ -34,6 +34,8 @@ pub struct AcpSession {
     events: mpsc::UnboundedSender<SessionEvent>,
     /// Set before we kill the process, so its exit is not reported as a failure.
     shutting_down: Arc<AtomicBool>,
+    session_closed: AtomicBool,
+    reader_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// What the agent said it takes at `initialize`.
     attachments: AttachmentSupport,
     can_close: bool,
@@ -47,7 +49,14 @@ fn emit(events: &mpsc::UnboundedSender<SessionEvent>, kind: SessionEventKind) {
 impl AcpSession {
     /// Spawns the agent, performs the ACP handshake and opens a session.
     pub async fn start(opts: AcpOptions) -> Result<Self, CoreError> {
-        Self::start_inner(opts, None).await
+        Self::start_inner(opts, None, None).await
+    }
+
+    pub(crate) async fn start_with_permissions(
+        opts: AcpOptions,
+        permissions: Option<Arc<dyn PermissionHandler>>,
+    ) -> Result<Self, CoreError> {
+        Self::start_inner(opts, permissions, None).await
     }
 
     /// Opens the ACP side of an Antigravity conversation for an image turn.
@@ -55,11 +64,12 @@ impl AcpSession {
         opts: AcpOptions,
         image: ImageTurnOptions,
     ) -> Result<Self, CoreError> {
-        Self::start_inner(opts, Some(image)).await
+        Self::start_inner(opts, None, Some(image)).await
     }
 
     async fn start_inner(
         opts: AcpOptions,
+        permissions: Option<Arc<dyn PermissionHandler>>,
         image: Option<ImageTurnOptions>,
     ) -> Result<Self, CoreError> {
         let AcpOptions {
@@ -91,12 +101,13 @@ impl AcpSession {
         let handler = Arc::new(ClientHandler {
             events: events.clone(),
             permission,
+            permissions,
         });
         let (peer, reader) = RpcPeer::spawn(stdout, stdin, handler);
 
         let shutting_down = Arc::new(AtomicBool::new(false));
         let watch_exit = image.is_none();
-        tokio::spawn({
+        let reader_task = tokio::spawn({
             let events = events.clone();
             let tail = tail.clone();
             let shutting_down = shutting_down.clone();
@@ -206,6 +217,8 @@ impl AcpSession {
             pending_instructions: Mutex::new(instructions),
             events: events.clone(),
             shutting_down,
+            session_closed: AtomicBool::new(false),
+            reader_task: Mutex::new(Some(reader_task)),
             // PDFs would need `embeddedContext` and a resource block, which is not wired;
             // only images are sent as such.
             attachments: AttachmentSupport {
@@ -283,16 +296,6 @@ impl AcpSession {
     }
 
     pub(crate) async fn close_image_turn(&self) {
-        if self.can_close {
-            let _ = tokio::time::timeout(
-                Duration::from_secs(3),
-                self.peer.request::<_, Value>(
-                    method::SESSION_CLOSE,
-                    serde_json::json!({ "sessionId": self.session_id }),
-                ),
-            )
-            .await;
-        }
         self.shutdown().await;
     }
 
@@ -528,8 +531,26 @@ impl DriverSession for AcpSession {
 
     async fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
+        if self.can_close && !self.session_closed.swap(true, Ordering::SeqCst) {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(3),
+                self.peer.request::<_, Value>(
+                    method::SESSION_CLOSE,
+                    serde_json::json!({ "sessionId": self.session_id }),
+                ),
+            )
+            .await;
+        }
         self.process.start_kill();
         let _ = self.process.exit_within(Duration::from_secs(5)).await;
+        if let Some(mut task) = self.reader_task.lock().await.take()
+            && tokio::time::timeout(Duration::from_secs(2), &mut task)
+                .await
+                .is_err()
+        {
+            task.abort();
+            let _ = task.await;
+        }
     }
 }
 

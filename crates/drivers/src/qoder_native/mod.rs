@@ -273,9 +273,8 @@ pub async fn auth_status(command: &[String], env: &[(String, String)]) -> Option
     .await
     .ok()?;
     cmd.args(["status", "-o", "json"]);
-    let output = tokio::time::timeout(QUERY_TIMEOUT, cmd.output())
+    let output = crate::process::output_with_timeout(&mut cmd, QUERY_TIMEOUT)
         .await
-        .ok()?
         .ok()?;
     serde_json::from_slice(&output.stdout).ok()
 }
@@ -296,10 +295,15 @@ pub async fn list_models(
     )
     .await?;
     cmd.arg("--list-models").stderr(Stdio::piped());
-    let output = tokio::time::timeout(QUERY_TIMEOUT, cmd.output())
-        .await
-        .map_err(|_| CoreError::Agent("qodercli --list-models timed out".into()))?
-        .map_err(|e| CoreError::Agent(format!("cannot run {program}: {e}")))?;
+    let output = match crate::process::output_with_timeout(&mut cmd, QUERY_TIMEOUT).await {
+        Ok(output) => output,
+        Err(crate::process::TimedOutputError::TimedOut) => {
+            return Err(CoreError::Agent("qodercli --list-models timed out".into()));
+        }
+        Err(crate::process::TimedOutputError::Io(e)) => {
+            return Err(CoreError::Agent(format!("cannot run {program}: {e}")));
+        }
+    };
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();

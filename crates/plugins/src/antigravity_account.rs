@@ -152,6 +152,7 @@ impl AntigravityAccounts {
                 Ok(exit) => exit,
                 Err(_) => {
                     launched.process.start_kill();
+                    let _ = launched.process.exit_within(Duration::from_secs(2)).await;
                     return Err(format!(
                         "`agy {}` did not answer in {} s",
                         args.join(" "),
@@ -192,16 +193,24 @@ impl AntigravityAccounts {
             crossagents_drivers::process::apply_cli_path(&mut child, &program_path);
             apply_proxy_env(&mut child, resolved_proxy.as_deref());
             prepare_query(&mut child);
-            let output = tokio::time::timeout(CLI_TIMEOUT, child.output())
-                .await
-                .map_err(|_| {
-                    format!(
+            let output = match crossagents_drivers::process::output_with_timeout(
+                &mut child,
+                CLI_TIMEOUT,
+            )
+            .await
+            {
+                Ok(output) => output,
+                Err(crossagents_drivers::process::TimedOutputError::TimedOut) => {
+                    return Err(format!(
                         "`agy {}` did not answer in {} s",
                         args.join(" "),
                         CLI_TIMEOUT.as_secs()
-                    )
-                })?
-                .map_err(|e| format!("cannot run the Antigravity CLI: {e}"))?;
+                    ));
+                }
+                Err(crossagents_drivers::process::TimedOutputError::Io(e)) => {
+                    return Err(format!("cannot run the Antigravity CLI: {e}"));
+                }
+            };
             (
                 String::from_utf8_lossy(&output.stdout).into_owned(),
                 String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -470,7 +479,8 @@ fn login_email_of_line(line: &str) -> Option<String> {
 }
 
 fn account_key(account: &Account) -> String {
-    serde_json::to_string(account).unwrap()
+    serde_json::to_string(account)
+        .unwrap_or_else(|_| format!("{}:{}:{:?}", account.id, account.home.display(), account.proxy))
 }
 
 fn eligibility_note(original: String) -> String {

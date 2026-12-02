@@ -63,6 +63,7 @@ impl Driver for AcpDriver {
             interrupt: true,
             mcp: true,
             usage: true,
+            permission_callback: true,
             // Unknown until a session says: the agent declares `promptCapabilities` at
             // `initialize`.
             attachments: None,
@@ -84,14 +85,17 @@ impl Driver for AcpDriver {
             launch.env.push((var.clone(), model.clone()));
         }
         launch.env.extend(spec.env);
-        let session = AcpSession::start(AcpOptions {
-            launch,
-            mcp_servers: spec.mcp_servers,
-            permission: spec.permission,
-            model: spec.agent.model,
-            instructions: spec.instructions,
-            events: spec.events,
-        })
+        let session = AcpSession::start_with_permissions(
+            AcpOptions {
+                launch,
+                mcp_servers: spec.mcp_servers,
+                permission: spec.permission,
+                model: spec.agent.model,
+                instructions: spec.instructions,
+                events: spec.events,
+            },
+            spec.permissions,
+        )
         .await?;
         Ok(Box::new(session))
     }

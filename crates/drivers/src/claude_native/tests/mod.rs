@@ -56,3 +56,21 @@ fn config_allow_hooks_turns_them_on() {
     assert!(!launch_for(&spec(json!({ "allow_hooks": false }))).allow_hooks);
     assert!(!launch_for(&spec(json!({ "allow_hooks": "yes" }))).allow_hooks);
 }
+
+#[test]
+fn fork_routes_command_through_shim_unwrapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real.exe");
+    let shim = dir.path().join("claude.cmd");
+    std::fs::write(&real, b"").unwrap();
+    std::fs::write(&shim, "\"%~dp0\\real.exe\" %*\r\n").unwrap();
+
+    let locator: crate::locate::Locator = toml::from_str(r#"shim = "batch-exe""#).unwrap();
+    let cli = crate::locate::Cli::new(vec![], locator, Default::default());
+    let mut fork_spec = spec(json!({}));
+    fork_spec.command = Some(vec![shim.display().to_string()]);
+    assert_eq!(
+        super::command_for(&cli, &fork_spec),
+        vec![real.display().to_string()]
+    );
+}

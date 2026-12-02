@@ -1,8 +1,87 @@
 //! Executable lookup, Windows console hiding, and handle inheritance guards.
 
 use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
 
 use tokio::process::Command;
+
+#[derive(Debug)]
+pub enum TimedOutputError {
+    TimedOut,
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for TimedOutputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimedOut => f.write_str("timed out"),
+            Self::Io(err) => err.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for TimedOutputError {}
+
+/// Kills `child` and its process tree, then reaps the child handle.
+pub async fn kill_and_reap(
+    child: &mut tokio::process::Child,
+    tree: &mut crossagents_core::process::Tree,
+) {
+    tree.kill();
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+}
+
+/// Runs `command` in a process tree, killing the tree and reaping the child on timeout.
+pub async fn output_with_timeout(
+    command: &mut Command,
+    timeout: Duration,
+) -> Result<std::process::Output, TimedOutputError> {
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let (mut child, mut tree) =
+        crossagents_core::process::spawn_tree(command).map_err(TimedOutputError::Io)?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let read_stdout = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stdout {
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut s, &mut buf).await;
+        }
+        buf
+    });
+    let read_stderr = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stderr {
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut s, &mut buf).await;
+        }
+        buf
+    });
+    let status = match tokio::time::timeout(timeout, child.wait()).await {
+        Ok(Ok(status)) => status,
+        Ok(Err(err)) => {
+            kill_and_reap(&mut child, &mut tree).await;
+            read_stdout.abort();
+            read_stderr.abort();
+            return Err(TimedOutputError::Io(err));
+        }
+        Err(_) => {
+            kill_and_reap(&mut child, &mut tree).await;
+            read_stdout.abort();
+            read_stderr.abort();
+            return Err(TimedOutputError::TimedOut);
+        }
+    };
+    let (stdout, stderr) = tokio::join!(read_stdout, read_stderr);
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.unwrap_or_default(),
+        stderr: stderr.unwrap_or_default(),
+    })
+}
 
 /// On Windows a bare program name does not find `npx.cmd` and friends; search `PATH`
 /// (and the registry `PATH`, for CLIs installed after the hub started).

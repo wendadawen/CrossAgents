@@ -42,9 +42,7 @@ impl<V: Clone> ProxyAwareTtlCache<V> {
 
     pub(crate) fn get_within(&self, account: &Account, ttl: Duration) -> Option<V> {
         let key = Self::key(account);
-        self.entries
-            .lock()
-            .unwrap()
+        crate::lock_unpoisoned(&self.entries)
             .get(&key)
             .filter(|(at, _)| at.elapsed() < ttl)
             .map(|(_, value)| value.clone())
@@ -55,9 +53,7 @@ impl<V: Clone> ProxyAwareTtlCache<V> {
         F: FnOnce(&V) -> Duration,
     {
         let key = Self::key(account);
-        self.entries
-            .lock()
-            .unwrap()
+        crate::lock_unpoisoned(&self.entries)
             .get(&key)
             .filter(|(at, value)| at.elapsed() < ttl_for(value))
             .map(|(_, value)| value.clone())
@@ -65,35 +61,27 @@ impl<V: Clone> ProxyAwareTtlCache<V> {
 
     pub(crate) fn get_any(&self, account: &Account) -> Option<V> {
         let key = Self::key(account);
-        self.entries
-            .lock()
-            .unwrap()
+        crate::lock_unpoisoned(&self.entries)
             .get(&key)
             .map(|(_, value)| value.clone())
     }
 
     pub(crate) fn contains(&self, account: &Account) -> bool {
         let key = Self::key(account);
-        self.entries.lock().unwrap().contains_key(&key)
+        crate::lock_unpoisoned(&self.entries).contains_key(&key)
     }
 
     pub(crate) fn insert(&self, account: &Account, value: V) {
         let key = Self::key(account);
-        self.entries
-            .lock()
-            .unwrap()
-            .insert(key, (Instant::now(), value));
+        crate::lock_unpoisoned(&self.entries).insert(key, (Instant::now(), value));
     }
 
     pub(crate) fn invalidate_home(&self, home: &Path) {
-        self.entries
-            .lock()
-            .unwrap()
-            .retain(|(cached_home, _), _| cached_home != home);
+        crate::lock_unpoisoned(&self.entries).retain(|(cached_home, _), _| cached_home != home);
     }
 
     pub(crate) fn clear(&self) {
-        self.entries.lock().unwrap().clear();
+        crate::lock_unpoisoned(&self.entries).clear();
     }
 }
 

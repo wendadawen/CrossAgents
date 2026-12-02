@@ -37,6 +37,19 @@ pub(super) struct Live {
     stderr: StderrTail,
 }
 
+/// Clears `running` however a turn returns or is dropped.
+struct RunningGuard<'a>(&'a AntigravitySession);
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        *self
+            .0
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
 pub struct AntigravitySession {
     id: String,
     /// The CLI's conversation id, once it has said it.
@@ -401,6 +414,7 @@ impl AntigravitySession {
             return self.run_image_turn(prompt).await;
         }
         let text = self.prompt_text(prompt);
+        let running_guard = RunningGuard(self);
         if let Err(err) = self.ensure().await {
             self.emit(SessionEventKind::Error {
                 message: err.to_string(),
@@ -416,15 +430,22 @@ impl AntigravitySession {
             "{}\n",
             json!({ "event": "user", "message": { "content": text } })
         );
-        let mut child = self.child.lock().await;
-        let Some(live) = child.as_mut() else {
-            return Err(CoreError::Agent("Antigravity CLI is not running".into()));
+        let mut live = {
+            let mut child = self.child.lock().await;
+            child
+                .take()
+                .ok_or_else(|| CoreError::Agent("Antigravity CLI is not running".into()))?
         };
+        *self
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(live.process.clone());
         if let Err(err) = live.stdin.write_all(message.as_bytes()).await {
             self.emit(SessionEventKind::Error {
                 message: format!("cannot send the turn to Antigravity CLI: {err}"),
             });
-            *child = None;
+            drop(live);
+            drop(running_guard);
             self.emit(SessionEventKind::TurnCompleted {
                 turn_id: None,
                 stop_reason: StopReason::Error,
@@ -488,14 +509,15 @@ impl AntigravitySession {
         let stop_reason = stop.unwrap_or(StopReason::Cancelled);
         // A CLI that ended the run itself (a failed sign-in, say) leaves a dead process
         // behind: the next turn starts a new one, resuming the conversation by id.
-        if ended
-            || self.cancelled.load(Ordering::SeqCst)
-            || live.lines.is_closed()
-            || live.process.exit_info().is_some()
+        if !ended
+            && !self.cancelled.load(Ordering::SeqCst)
+            && !self.closed.load(Ordering::SeqCst)
+            && !live.lines.is_closed()
+            && live.process.exit_info().is_none()
         {
-            *child = None;
+            *self.child.lock().await = Some(live);
         }
-        *self.running.lock().expect("running") = None;
+        drop(running_guard);
         self.emit(SessionEventKind::TurnCompleted {
             turn_id: None,
             stop_reason,
@@ -540,6 +562,34 @@ impl AntigravitySession {
         if let Some(process) = self.running.lock().expect("running").as_ref() {
             process.start_kill();
         }
+    }
+
+    #[cfg(test)]
+    pub(super) async fn install_broken_stdin_for_test(&self) {
+        let (read, write) = tokio::io::duplex(64);
+        drop(read);
+        let (_lines_tx, lines) = mpsc::unbounded_channel();
+        let (exit_tx, exit_rx) = tokio::sync::watch::channel(None);
+        struct NoopKiller(tokio::sync::watch::Sender<Option<crate::launch::ExitInfo>>);
+        impl crate::launch::Killer for NoopKiller {
+            fn kill(&self) {
+                let _ = self
+                    .0
+                    .send(Some(crate::launch::ExitInfo::from_code(None, true)));
+            }
+        }
+        let process = Arc::new(ProcessHandle::new(
+            None,
+            None,
+            exit_rx,
+            Arc::new(NoopKiller(exit_tx)),
+        ));
+        *self.child.lock().await = Some(Live {
+            stdin: Box::new(write),
+            lines,
+            process,
+            stderr: StderrTail::default(),
+        });
     }
 }
 
