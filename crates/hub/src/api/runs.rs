@@ -10,7 +10,7 @@ use crossagents_api_types::{
     UpdateRunPolicyRequest,
 };
 use crossagents_core::{CoreError, EventKind, LandMode, Run, RunConfig, RunId, TaskId};
-use crossagents_orchestrator::{Approval, DeleteRun, NewRun};
+use crossagents_orchestrator::{ApplyInPlaceResult, Approval, DeleteRun, InplaceChanges, NewRun};
 use serde::Deserialize;
 
 use super::transcript::store_uploads;
@@ -38,12 +38,8 @@ pub(super) async fn create_run(
     // the branch it is on.
     let planner_agent = state.store().get_agent(planner).await?;
     let (repo, base_branch) = (planner_agent.home().to_path_buf(), None);
-    let attachments = store_uploads(
-        &state,
-        &planner_agent,
-        req.attachments.unwrap_or_default(),
-    )
-    .await?;
+    let attachments =
+        store_uploads(&state, &planner_agent, req.attachments.unwrap_or_default()).await?;
     let new = NewRun {
         attachments,
         origin_chat_id: None,
@@ -393,7 +389,7 @@ pub(super) async fn finish_run(
 pub(super) async fn apply_run(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ApplyInPlaceResult>> {
     let id = resolve_run(&state, &key).await?;
     Ok(Json(state.orchestrator.apply_in_place(id).await?))
 }
@@ -404,7 +400,7 @@ pub(super) async fn apply_run(
 pub(super) async fn run_integration(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<InplaceChanges>> {
     let id = resolve_run(&state, &key).await?;
     Ok(Json(state.orchestrator.inplace_changes(id).await?))
 }

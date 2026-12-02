@@ -189,7 +189,6 @@ async fn pair_by_code_and_tunnel_until_revoked() {
     let paired = crossagents_link::redeem(&invite, "mac-gui", Some("macos"), None)
         .await
         .unwrap();
-    let paired: CreateDeviceResponse = serde_json::from_value(paired).unwrap();
     assert_eq!(paired.device.name, "mac-gui");
     // A code works once.
     assert!(

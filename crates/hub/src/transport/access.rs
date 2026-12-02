@@ -72,7 +72,7 @@ pub(crate) fn required(method: &Method, pattern: &str) -> Level {
     }
 }
 
-/// Web Push routes (`crate::transport::web_push`): reading the VAPID public key is read;
+/// Web Push routes (`crate::api::push`): reading the VAPID public key is read;
 /// managing push subscriptions and sending a test notification require write; any unknown
 /// `/v1/push/*` route fails closed to admin.
 fn push_level(method: &Method, pattern: &str) -> Option<Level> {
@@ -102,9 +102,7 @@ fn reads_only(pattern: &str) -> bool {
 /// `None` when `grant` may call the route, else why not (for a 403).
 pub(crate) fn refusal(grant: &Grant, method: &Method, pattern: &str) -> Option<String> {
     let needed = required(method, pattern);
-    if *method == Method::POST
-        && pattern == "/v1/shutdown"
-        && matches!(grant, Grant::Device { .. })
+    if *method == Method::POST && pattern == "/v1/shutdown" && matches!(grant, Grant::Device { .. })
     {
         return Some("device credentials cannot shut down the hub; use the local CLI".into());
     }

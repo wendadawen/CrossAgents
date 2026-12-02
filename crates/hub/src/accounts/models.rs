@@ -144,10 +144,7 @@ pub(super) fn cached_fresh_model_ids(
         .map(|r| r.models.clone())
 }
 
-pub(super) fn is_model_read_loading(
-    model_reads: &StdMutex<ModelReads>,
-    account: &Account,
-) -> bool {
+pub(super) fn is_model_read_loading(model_reads: &StdMutex<ModelReads>, account: &Account) -> bool {
     let identity = model_identity(account);
     let reads = crate::lock_unpoisoned(model_reads);
     reads
@@ -179,7 +176,7 @@ pub(super) fn clear_if_logged_out(
     status: &crossagents_core::AccountStatus,
 ) {
     if !status.logged_in && !status.login_unknown {
-        model_reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear(id);
+        crate::lock_unpoisoned(&model_reads).clear(id);
     }
 }
 
@@ -189,31 +186,24 @@ impl Accounts {
     }
 
     pub(super) fn clear_model_reads(&self, id: &str) {
-        self.model_reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear(id);
+        crate::lock_unpoisoned(&self.model_reads).clear(id);
     }
 
     pub(super) fn fresh_cached_model_infos(&self, effective: &Account) -> Option<Vec<ModelInfo>> {
         let identity = model_identity(effective);
-        let reads = self
-            .model_reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let reads = crate::lock_unpoisoned(&self.model_reads);
         reads
             .entries
             .get(&effective.id)
-            .filter(|r| !r.stale && !r.loading && r.identity == identity && r.at.elapsed() < STATUS_TTL)
+            .filter(|r| {
+                !r.stale && !r.loading && r.identity == identity && r.at.elapsed() < STATUS_TTL
+            })
             .map(|r| r.infos.clone())
     }
 
     pub(super) fn any_cached_model_infos(&self, effective: &Account) -> Vec<ModelInfo> {
         let identity = model_identity(effective);
-        let reads = self
-            .model_reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let reads = crate::lock_unpoisoned(&self.model_reads);
         if let Some(read) = reads
             .entries
             .get(&effective.id)
@@ -308,9 +298,7 @@ impl Accounts {
             // No vendor CLI or network query is on GET /plugins' critical path.
             let result =
                 tokio::time::timeout(Duration::from_secs(30), provider.models(&account)).await;
-            let logged_out = statuses
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            let logged_out = crate::lock_unpoisoned(&statuses)
                 .get(&account.id)
                 .is_some_and(|(_, status)| !status.logged_in && !status.login_unknown);
             let update = {
@@ -330,7 +318,11 @@ impl Accounts {
                         let (ids, infos, efforts, speeds) = extract_model_fields(result);
                         // Keep prior non-empty real models if a CLI probe transiently yields
                         // empty while the account has not logged out.
-                        if ids.is_empty() && !read.models.is_empty() && account.api.is_none() && !logged_out {
+                        if ids.is_empty()
+                            && !read.models.is_empty()
+                            && account.api.is_none()
+                            && !logged_out
+                        {
                             None
                         } else {
                             let changed = read.models != ids
@@ -469,10 +461,7 @@ impl Accounts {
         let Ok(accounts) = self.store().list_accounts().await else {
             return BTreeMap::new();
         };
-        let reads = self
-            .model_reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let reads = crate::lock_unpoisoned(&self.model_reads);
         let mut by_model = BTreeMap::new();
         for account in accounts.into_iter().filter(|a| a.provider == plugin) {
             let account = self.with_effective_proxy(&account);
@@ -496,14 +485,20 @@ impl Accounts {
     /// Per-model reasoning effort levels reported by `plugin`'s cached account model lists.
     /// Non-blocking: reads what `offered_models` already cached; first account to report a
     /// model wins.
-    pub(crate) async fn offered_model_efforts(&self, plugin: &str) -> BTreeMap<String, Vec<String>> {
+    pub(crate) async fn offered_model_efforts(
+        &self,
+        plugin: &str,
+    ) -> BTreeMap<String, Vec<String>> {
         self.collect_offered_model_map(plugin, |r| &r.efforts).await
     }
 
     /// Per-model speed tiers reported by `plugin`'s cached account model lists, read the way
     /// [`Self::offered_model_efforts`] reads efforts: first account to report a model wins.
     /// A model with no tier is not in the map.
-    pub(crate) async fn offered_model_speeds(&self, plugin: &str) -> BTreeMap<String, Vec<ModelSpeed>> {
+    pub(crate) async fn offered_model_speeds(
+        &self,
+        plugin: &str,
+    ) -> BTreeMap<String, Vec<ModelSpeed>> {
         self.collect_offered_model_map(plugin, |r| &r.speeds).await
     }
 
@@ -511,7 +506,10 @@ impl Accounts {
     /// `account.proxy` > Hub `default_proxy` > auto/system), plus fail-closed `ProxyOnly` egress
     /// marker whenever an explicit proxy URL is active (otherwise `AllowDirect` after
     /// [`Self::verify_session_exit`] checked CN-direct rules).
-    pub(crate) async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
+    pub(crate) async fn agent_env(
+        &self,
+        agent: &Agent,
+    ) -> Result<Vec<(String, String)>, CoreError> {
         let agent_proxy = agent
             .config
             .get("proxy")
@@ -569,25 +567,25 @@ impl Accounts {
                 return Err(err);
             }
         }
-        let policy = if crossagents_drivers::process::is_explicit_proxy_url(explicit_proxy.as_deref())
-        {
-            match account_obj.as_ref().and_then(|a| a.egress) {
-                Some(EgressPolicy::AllowDirect) => EgressPolicy::AllowDirect,
-                _ => EgressPolicy::ProxyOnly,
-            }
-        } else if explicit_proxy
-            .as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case("direct"))
-        {
-            EgressPolicy::AllowDirect
-        } else if crossagents_drivers::process::effective_proxy_url(&[]).is_some() {
-            account_obj
-                .as_ref()
-                .map(|a| self.egress_for(a))
-                .unwrap_or_else(|| EgressPolicy::default_for_provider(&agent.plugin))
-        } else {
-            EgressPolicy::AllowDirect
-        };
+        let policy =
+            if crossagents_drivers::process::is_explicit_proxy_url(explicit_proxy.as_deref()) {
+                match account_obj.as_ref().and_then(|a| a.egress) {
+                    Some(EgressPolicy::AllowDirect) => EgressPolicy::AllowDirect,
+                    _ => EgressPolicy::ProxyOnly,
+                }
+            } else if explicit_proxy
+                .as_deref()
+                .is_some_and(|p| p.eq_ignore_ascii_case("direct"))
+            {
+                EgressPolicy::AllowDirect
+            } else if crossagents_drivers::process::effective_proxy_url(&[]).is_some() {
+                account_obj
+                    .as_ref()
+                    .map(|a| self.egress_for(a))
+                    .unwrap_or_else(|| EgressPolicy::default_for_provider(&agent.plugin))
+            } else {
+                EgressPolicy::AllowDirect
+            };
         env.push((EGRESS_ENV.to_owned(), policy.as_str().to_owned()));
         Ok(env)
     }
@@ -614,7 +612,11 @@ impl Accounts {
     /// Returns the cached discovered model IDs for `account_id` (falling back to any
     /// manually listed `api.models` before the first live probe finishes). Returns an empty
     /// list when the account is unknown or belongs to another plugin.
-    pub(crate) async fn cached_account_models(&self, plugin: &str, account_id: &str) -> Vec<String> {
+    pub(crate) async fn cached_account_models(
+        &self,
+        plugin: &str,
+        account_id: &str,
+    ) -> Vec<String> {
         let Ok(account) = self.store().get_account(account_id).await else {
             return Vec::new();
         };
@@ -623,10 +625,7 @@ impl Accounts {
         }
         let effective = self.with_effective_proxy(&account);
         let identity = model_identity(&effective);
-        let reads = self
-            .model_reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let reads = crate::lock_unpoisoned(&self.model_reads);
         if let Some(read) = reads
             .entries
             .get(&effective.id)

@@ -39,12 +39,64 @@ pub(crate) fn price_table(home: &Path) -> Prices {
 const PAGE: u32 = 1000;
 
 #[derive(Default)]
+struct UsageBucket {
+    sessions: u32,
+    closed_cost: f64,
+    reported: bool,
+    peak_context: u64,
+    cache_write: u64,
+    requests: Option<u64>,
+    requests_known: bool,
+    requests_lost: bool,
+    estimate: f64,
+    estimate_lost: bool,
+    saw_tokens: bool,
+    missing_session: bool,
+}
+
+impl UsageBucket {
+    fn estimate_known(&self) -> bool {
+        self.saw_tokens && !self.estimate_lost
+    }
+
+    fn fold_into_row(&self, id: AgentId, row: &mut UsageRow, ids: &mut HashSet<AgentId>) {
+        if ids.insert(id) {
+            row.agents += 1;
+        }
+        row.sessions += self.sessions;
+        row.cost_usd += self.closed_cost;
+        row.cost_reported |= self.reported;
+        row.cache_write_input += self.cache_write;
+        row.requests = row
+            .requests
+            .zip(if self.requests_known && !self.missing_session {
+                self.requests
+            } else {
+                None
+            })
+            .map(|(a, b)| a + b);
+        row.estimated_cost_usd = row
+            .estimated_cost_usd
+            .zip(
+                if self.saw_tokens && self.estimate_known() && !self.missing_session {
+                    Some(self.estimate)
+                } else {
+                    None
+                },
+            )
+            .map(|(a, b)| a + b);
+        row.peak_context = row.peak_context.max(self.peak_context);
+    }
+}
+
+#[derive(Default)]
 struct AgentUsage {
     name: String,
     model: Option<String>,
-    run: Option<RunId>,
-    sessions: u32,
-    closed_cost: f64,
+    active_run: Option<RunId>,
+    current_run: Option<RunId>,
+    by_run: HashMap<Option<RunId>, UsageBucket>,
+    session_open: bool,
     session_cost: Option<f64>,
     reported: bool,
     peak_context: u64,
@@ -58,10 +110,22 @@ struct AgentUsage {
     estimate_known: bool,
     saw_tokens: bool,
     session_has_tokens: bool,
-    missing_session: bool,
 }
 
 impl AgentUsage {
+    fn start_session(&mut self) {
+        self.close_session(true);
+        self.session_open = true;
+        self.current_run = self.active_run;
+    }
+
+    fn assign_run(&mut self, run_id: RunId) {
+        self.active_run = Some(run_id);
+        if self.current_run.is_none() {
+            self.current_run = Some(run_id);
+        }
+    }
+
     fn record_requests(&mut self, requests: Option<u64>) {
         match requests {
             Some(count) => {
@@ -79,26 +143,60 @@ impl AgentUsage {
     }
 
     fn close_session(&mut self, ended: bool) {
-        self.closed_cost += self.session_cost.take().unwrap_or(0.0);
-        if self.sessions > 0 && !self.session_has_tokens {
-            self.missing_session = true;
+        let has_data = self.session_open
+            || self.reported
+            || self.saw_tokens
+            || self.peak_context > 0
+            || self.session_cost.is_some();
+        if !has_data {
+            return;
         }
-        if ended && self.sessions > 0 && self.session_has_tokens && self.session_requests.is_none()
-        {
-            self.requests_lost = true;
-            self.requests_known = false;
+        let cost = self.session_cost.take().unwrap_or(0.0);
+        let bucket = self.by_run.entry(self.current_run).or_default();
+        if self.session_open {
+            bucket.sessions += 1;
+            if !self.session_has_tokens {
+                bucket.missing_session = true;
+            }
+            if ended && self.session_has_tokens && self.session_requests.is_none() {
+                self.requests_lost = true;
+                self.requests_known = false;
+            }
         }
-        self.session_has_tokens = false;
-        self.session_requests = None;
+        bucket.closed_cost += cost;
+        bucket.reported |= self.reported;
+        bucket.peak_context = bucket.peak_context.max(self.peak_context);
+        bucket.cache_write += self.cache_write;
+        if self.requests_lost {
+            bucket.requests_lost = true;
+            bucket.requests_known = false;
+        } else if self.requests_known {
+            bucket.requests = Some(bucket.requests.unwrap_or(0) + self.requests.unwrap_or(0));
+            bucket.requests_known = !bucket.requests_lost;
+        }
+        bucket.saw_tokens |= self.saw_tokens;
+        bucket.estimate += self.estimate;
+        if self.saw_tokens && !self.estimate_known {
+            bucket.estimate_lost = true;
+        }
+
+        self.session_open = false;
+        self.reported = false;
+        self.peak_context = 0;
         self.tokens = TokenUsage::default();
+        self.cache_write = 0;
+        self.requests = None;
+        self.requests_known = false;
+        self.requests_lost = false;
+        self.session_requests = None;
+        self.estimate = 0.0;
+        self.estimate_known = false;
+        self.saw_tokens = false;
+        self.session_has_tokens = false;
     }
 }
 
-fn fold_agent_event(
-    agents: &mut HashMap<AgentId, AgentUsage>,
-    prices: &Prices,
-    kind: EventKind,
-) {
+fn fold_agent_event(agents: &mut HashMap<AgentId, AgentUsage>, prices: &Prices, kind: EventKind) {
     match kind {
         EventKind::AgentCreated { agent } => {
             let usage = agents.entry(agent.id).or_default();
@@ -115,9 +213,7 @@ fn fold_agent_event(
             to: AgentStatus::Starting,
             ..
         } => {
-            let usage = agents.entry(id).or_default();
-            usage.close_session(true);
-            usage.sessions += 1;
+            agents.entry(id).or_default().start_session();
         }
         EventKind::AgentModelChanged { id, model, .. } => {
             agents.entry(id).or_default().model = model;
@@ -149,8 +245,7 @@ fn fold_agent_event(
                 }
                 usage.record_requests(tokens.requests);
                 if let Some(price) = usage.model.as_ref().and_then(|m| prices.get(m)) {
-                    usage.estimate += ((input.saturating_sub(cached).saturating_sub(write)
-                        as f64
+                    usage.estimate += ((input.saturating_sub(cached).saturating_sub(write) as f64
                         * price.input)
                         + cached as f64 * price.cached_input
                         + write as f64 * price.cache_write_input
@@ -167,97 +262,69 @@ fn fold_agent_event(
             }
         }
         EventKind::RunCreated { run } => {
-            agents.entry(run.planner).or_default().run = Some(run.id);
+            agents.entry(run.planner).or_default().assign_run(run.id);
         }
         EventKind::TaskStatusChanged {
             run_id,
             assignee: Some(agent),
             ..
         } => {
-            agents.entry(agent).or_default().run = Some(run_id);
+            agents.entry(agent).or_default().assign_run(run_id);
         }
         _ => {}
     }
 }
 
-fn aggregate_agents(
-    agents: &HashMap<AgentId, AgentUsage>,
-    by: UsageGroup,
-) -> (Vec<UsageRow>, f64) {
+fn aggregate_agents(agents: &HashMap<AgentId, AgentUsage>, by: UsageGroup) -> (Vec<UsageRow>, f64) {
     let mut rows: BTreeMap<String, (UsageRow, HashSet<AgentId>)> = BTreeMap::new();
     let mut total = 0.0;
     for (&id, usage) in agents {
-        if usage.sessions == 0 && !usage.reported {
-            continue; // never ran
-        }
-        let key = match by {
-            UsageGroup::Model => usage.model.clone().unwrap_or_else(|| "default".into()),
-            UsageGroup::Run => usage
-                .run
-                .map_or_else(|| "(no run)".into(), |r| r.to_string()),
-            // `by task` takes its rows from the task ledger below; the agent rows are not used.
-            UsageGroup::Task => id.to_string(),
-            UsageGroup::Agent => {
-                if usage.name.is_empty() {
-                    id.to_string()
-                } else {
-                    usage.name.clone()
-                }
+        for (&run, bucket) in &usage.by_run {
+            if bucket.sessions == 0 && !bucket.reported {
+                continue; // never ran
             }
-        };
-        let (row, ids) = rows.entry(key.clone()).or_insert_with(|| {
-            (
-                UsageRow {
-                    key,
-                    agents: 0,
-                    sessions: 0,
-                    cost_usd: 0.0,
-                    cost_reported: false,
-                    estimated_cost_usd: Some(0.0),
-                    cache_write_input: 0,
-                    requests: Some(0),
-                    peak_context: 0,
-                    run_id: None,
-                    tokens: None,
-                    new_input: None,
-                    cached_input: None,
-                    output: None,
-                    rework: None,
-                    minutes: None,
-                    check_seconds: None,
-                    tasks: Vec::new(),
-                    notes: Vec::new(),
-                },
-                HashSet::new(),
-            )
-        });
-        if ids.insert(id) {
-            row.agents += 1;
+            let key = match by {
+                UsageGroup::Model => usage.model.clone().unwrap_or_else(|| "default".into()),
+                UsageGroup::Run => run.map_or_else(|| "(no run)".into(), |r| r.to_string()),
+                // `by task` takes its rows from the task ledger below; the agent rows are not used.
+                UsageGroup::Task => id.to_string(),
+                UsageGroup::Agent => {
+                    if usage.name.is_empty() {
+                        id.to_string()
+                    } else {
+                        usage.name.clone()
+                    }
+                }
+            };
+            let (row, ids) = rows.entry(key.clone()).or_insert_with(|| {
+                (
+                    UsageRow {
+                        key,
+                        agents: 0,
+                        sessions: 0,
+                        cost_usd: 0.0,
+                        cost_reported: false,
+                        estimated_cost_usd: Some(0.0),
+                        cache_write_input: 0,
+                        requests: Some(0),
+                        peak_context: 0,
+                        run_id: None,
+                        tokens: None,
+                        new_input: None,
+                        cached_input: None,
+                        output: None,
+                        rework: None,
+                        minutes: None,
+                        check_seconds: None,
+                        tasks: Vec::new(),
+                        notes: Vec::new(),
+                    },
+                    HashSet::new(),
+                )
+            });
+            bucket.fold_into_row(id, row, ids);
+            total += bucket.closed_cost;
         }
-        row.sessions += usage.sessions;
-        row.cost_usd += usage.closed_cost;
-        row.cost_reported |= usage.reported;
-        row.cache_write_input += usage.cache_write;
-        row.requests = row
-            .requests
-            .zip(if usage.requests_known && !usage.missing_session {
-                usage.requests
-            } else {
-                None
-            })
-            .map(|(a, b)| a + b);
-        row.estimated_cost_usd = row
-            .estimated_cost_usd
-            .zip(
-                if usage.saw_tokens && usage.estimate_known && !usage.missing_session {
-                    Some(usage.estimate)
-                } else {
-                    None
-                },
-            )
-            .map(|(a, b)| a + b);
-        row.peak_context = row.peak_context.max(usage.peak_context);
-        total += usage.closed_cost;
     }
     (rows.into_values().map(|(row, _)| row).collect(), total)
 }
@@ -405,474 +472,5 @@ async fn task_row(
 }
 
 #[cfg(test)]
-mod tests {
-    use chrono::Utc;
-    use crossagents_core::{Agent, AgentStatus};
-    use crossagents_store_sqlite::SqliteStore;
-
-    use super::*;
-
-    fn agent(name: &str, model: &str) -> Agent {
-        Agent {
-            id: AgentId::new(),
-            name_source: crossagents_core::NameSource::Chosen,
-            topic: None,
-            archived_at: None,
-            home: std::path::PathBuf::new(),
-            name: name.into(),
-            plugin: "mock".into(),
-            driver: None,
-            model: Some(model.into()),
-            cwd: ".".into(),
-            config: serde_json::Value::Null,
-            status: AgentStatus::Stopped,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
-        }
-    }
-
-    async fn requests_for_snapshots(snapshots: &[Option<u64>]) -> Option<u64> {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let a = agent("streaming", "model");
-        store
-            .append_event(EventKind::AgentCreated { agent: a.clone() })
-            .await
-            .unwrap();
-        store
-            .append_event(EventKind::AgentStatusChanged {
-                id: a.id,
-                from: AgentStatus::Stopped,
-                to: AgentStatus::Starting,
-            })
-            .await
-            .unwrap();
-        for (i, requests) in snapshots.iter().enumerate() {
-            store
-                .append_event(EventKind::AgentUsage {
-                    id: a.id,
-                    used: 0,
-                    size: 0,
-                    cost_usd: None,
-                    tokens: Some(TokenUsage {
-                        output: i as u64 + 1,
-                        requests: *requests,
-                        ..Default::default()
-                    }),
-                })
-                .await
-                .unwrap();
-        }
-        let home = tempfile::tempdir().unwrap();
-        compute(&store, UsageGroup::Agent, home.path())
-            .await
-            .unwrap()
-            .rows[0]
-            .requests
-    }
-
-    #[tokio::test]
-    async fn streaming_before_first_request_count_is_not_unknown() {
-        assert_eq!(requests_for_snapshots(&[None, Some(1)]).await, Some(1));
-    }
-
-    #[tokio::test]
-    async fn no_request_count_stays_unknown() {
-        assert_eq!(requests_for_snapshots(&[None, None]).await, None);
-    }
-
-    #[tokio::test]
-    async fn pending_request_count_does_not_erase_previous_session() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let a = agent("streaming", "model");
-        store
-            .append_event(EventKind::AgentCreated { agent: a.clone() })
-            .await
-            .unwrap();
-        let start = || EventKind::AgentStatusChanged {
-            id: a.id,
-            from: AgentStatus::Stopped,
-            to: AgentStatus::Starting,
-        };
-        let snapshot = |requests| EventKind::AgentUsage {
-            id: a.id,
-            used: 0,
-            size: 0,
-            cost_usd: None,
-            tokens: Some(TokenUsage {
-                output: 1,
-                requests,
-                ..Default::default()
-            }),
-        };
-        store.append_event(start()).await.unwrap();
-        store.append_event(snapshot(Some(3))).await.unwrap();
-        store.append_event(start()).await.unwrap();
-        store.append_event(snapshot(None)).await.unwrap();
-        let home = tempfile::tempdir().unwrap();
-        let open = compute(&store, UsageGroup::Agent, home.path())
-            .await
-            .unwrap();
-        assert_eq!(open.rows[0].requests, Some(3));
-        store.append_event(start()).await.unwrap();
-        let ended = compute(&store, UsageGroup::Agent, home.path())
-            .await
-            .unwrap();
-        assert_eq!(ended.rows[0].requests, None);
-        store.append_event(snapshot(Some(1))).await.unwrap();
-        let next = compute(&store, UsageGroup::Agent, home.path())
-            .await
-            .unwrap();
-        assert_eq!(next.rows[0].requests, None);
-    }
-
-    #[tokio::test]
-    async fn lost_request_count_stays_unknown_without_double_counting() {
-        assert_eq!(
-            requests_for_snapshots(&[Some(1), None, Some(2)]).await,
-            None
-        );
-        let mut usage = AgentUsage::default();
-        for count in [Some(1), None, Some(2)] {
-            usage.record_requests(count);
-        }
-        assert_eq!(usage.requests, Some(2));
-        assert!(!usage.requests_known);
-    }
-
-    #[test]
-    fn request_baseline_resets_at_session_boundary() {
-        let mut usage = AgentUsage {
-            sessions: 1,
-            session_has_tokens: true,
-            ..Default::default()
-        };
-        usage.record_requests(Some(3));
-        usage.close_session(true);
-        assert!(usage.requests_known);
-        usage.sessions += 1;
-        usage.session_has_tokens = true;
-        usage.record_requests(None);
-        usage.record_requests(Some(1));
-        usage.close_session(false);
-        assert_eq!(usage.requests, Some(4));
-        assert!(usage.requests_known);
-    }
-
-    #[tokio::test]
-    async fn sums_last_cost_per_session() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let planner = agent("boss", "opus");
-        let worker = agent("w1", "haiku");
-        let push = |kind| {
-            let store = &store;
-            async move { store.append_event(kind).await.unwrap() }
-        };
-        for a in [&planner, &worker] {
-            push(EventKind::AgentCreated { agent: a.clone() }).await;
-        }
-        let start = |id| EventKind::AgentStatusChanged {
-            id,
-            from: AgentStatus::Stopped,
-            to: AgentStatus::Starting,
-        };
-        let cost = |id, used, c| EventKind::AgentUsage {
-            id,
-            used,
-            size: 1000,
-            cost_usd: Some(c),
-            tokens: None,
-        };
-        push(start(planner.id)).await;
-        push(cost(planner.id, 100, 0.50)).await;
-        push(cost(planner.id, 300, 1.25)).await; // cumulative within the session
-        push(start(worker.id)).await;
-        push(cost(worker.id, 50, 0.02)).await;
-        push(start(worker.id)).await; // a second session starts from zero
-        push(cost(worker.id, 70, 0.03)).await;
-
-        let dir = tempfile::tempdir().unwrap();
-        let by_agent = compute(&store, UsageGroup::Agent, dir.path()).await.unwrap();
-        let planner_row = by_agent.rows.iter().find(|r| r.key == "boss").unwrap();
-        let worker_row = by_agent.rows.iter().find(|r| r.key == "w1").unwrap();
-        assert!((planner_row.cost_usd - 1.25).abs() < 1e-9);
-        assert!((worker_row.cost_usd - 0.05).abs() < 1e-9);
-        assert_eq!(worker_row.sessions, 2);
-        assert_eq!(planner_row.peak_context, 300);
-        assert!((by_agent.total_cost_usd - 1.30).abs() < 1e-9);
-
-        let by_model = compute(&store, UsageGroup::Model, dir.path())
-            .await
-            .unwrap();
-        let keys: Vec<&str> = by_model.rows.iter().map(|r| r.key.as_str()).collect();
-        assert_eq!(keys, ["haiku", "opus"]);
-    }
-
-    #[tokio::test]
-    async fn estimates_only_with_model_prices_and_counts_session_deltas() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let a = agent("priced", "example/model");
-        store
-            .append_event(EventKind::AgentCreated { agent: a.clone() })
-            .await
-            .unwrap();
-        store
-            .append_event(EventKind::AgentStatusChanged {
-                id: a.id,
-                from: AgentStatus::Stopped,
-                to: AgentStatus::Starting,
-            })
-            .await
-            .unwrap();
-        let counts = TokenUsage {
-            input: 1_000_000,
-            cached_input: 200_000,
-            cache_write_input: 100_000,
-            output: 100_000,
-            total: 1_100_000,
-            requests: Some(2),
-            ..Default::default()
-        };
-        for _ in 0..2 {
-            store
-                .append_event(EventKind::AgentUsage {
-                    id: a.id,
-                    used: 0,
-                    size: 0,
-                    cost_usd: Some(9.0),
-                    tokens: Some(counts.clone()),
-                })
-                .await
-                .unwrap();
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let unknown = compute(&store, UsageGroup::Agent, dir.path())
-            .await
-            .unwrap();
-        assert_eq!(unknown.rows[0].estimated_cost_usd, None);
-        std::fs::write(dir.path().join("prices.toml"), "[\"example/model\"]\ninput = 2.0\ncached_input = 1.0\ncache_write_input = 3.0\noutput = 4.0\n").unwrap();
-        let priced = compute(&store, UsageGroup::Agent, dir.path())
-            .await
-            .unwrap();
-        let row = &priced.rows[0];
-        assert!((row.estimated_cost_usd.unwrap() - 2.3).abs() < 1e-9);
-        assert_eq!(row.cache_write_input, 100_000);
-        assert_eq!(row.requests, Some(2));
-        assert_eq!(row.cost_usd, 9.0);
-    }
-
-    #[tokio::test]
-    async fn agent_and_model_groups_skip_task_ledger_rows() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let a = agent("worker", "sonnet");
-        store
-            .append_event(EventKind::AgentCreated { agent: a.clone() })
-            .await
-            .unwrap();
-        store
-            .append_event(EventKind::AgentStatusChanged {
-                id: a.id,
-                from: AgentStatus::Stopped,
-                to: AgentStatus::Starting,
-            })
-            .await
-            .unwrap();
-        store
-            .append_event(EventKind::AgentUsage {
-                id: a.id,
-                used: 120,
-                size: 1000,
-                cost_usd: Some(0.42),
-                tokens: None,
-            })
-            .await
-            .unwrap();
-        // Even with a TaskStatusChanged event in the log, Agent/Model grouping returns agent
-        // usage rows with empty task lists and without touching task rows.
-        let run_id = RunId::new();
-        store
-            .append_event(EventKind::TaskStatusChanged {
-                run_id,
-                id: TaskId::new(),
-                key: "t1".into(),
-                from: crossagents_core::TaskStatus::Pending,
-                to: crossagents_core::TaskStatus::Running,
-                assignee: Some(a.id),
-            })
-            .await
-            .unwrap();
-
-        let dir = tempfile::tempdir().unwrap();
-        let by_agent = compute(&store, UsageGroup::Agent, dir.path())
-            .await
-            .unwrap();
-        assert_eq!(by_agent.rows.len(), 1);
-        assert_eq!(by_agent.rows[0].key, "worker");
-        assert!(by_agent.rows[0].tasks.is_empty());
-
-        let by_model = compute(&store, UsageGroup::Model, dir.path())
-            .await
-            .unwrap();
-        assert_eq!(by_model.rows.len(), 1);
-        assert_eq!(by_model.rows[0].key, "sonnet");
-        assert!(by_model.rows[0].tasks.is_empty());
-    }
-
-    struct CountingStore {
-        inner: SqliteStore,
-        sweeps: std::sync::atomic::AtomicUsize,
-    }
-
-    impl CountingStore {
-        fn new(inner: SqliteStore) -> Self {
-            Self {
-                inner,
-                sweeps: std::sync::atomic::AtomicUsize::new(0),
-            }
-        }
-
-        fn sweeps(&self) -> usize {
-            self.sweeps.load(std::sync::atomic::Ordering::SeqCst)
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl Store for CountingStore {
-        async fn insert_agent(&self, agent: &Agent) -> Result<(), CoreError> {
-            self.inner.insert_agent(agent).await
-        }
-        async fn get_agent(&self, id: AgentId) -> Result<Agent, CoreError> {
-            self.inner.get_agent(id).await
-        }
-        async fn list_agents(&self) -> Result<Vec<Agent>, CoreError> {
-            self.inner.list_agents().await
-        }
-        async fn delete_agent(&self, id: AgentId) -> Result<(), CoreError> {
-            self.inner.delete_agent(id).await
-        }
-        async fn update_agent_status(&self, id: AgentId, status: AgentStatus) -> Result<(), CoreError> {
-            self.inner.update_agent_status(id, status).await
-        }
-        async fn append_event(&self, kind: EventKind) -> Result<crossagents_core::Event, CoreError> {
-            self.inner.append_event(kind).await
-        }
-        async fn events_since(
-            &self,
-            after: u64,
-            limit: u32,
-        ) -> Result<Vec<crossagents_core::Event>, CoreError> {
-            if after == 0 {
-                self.sweeps.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            }
-            self.inner.events_since(after, limit).await
-        }
-        async fn latest_event_seq(&self) -> Result<u64, CoreError> {
-            self.inner.latest_event_seq().await
-        }
-        async fn insert_run(&self, run: &crossagents_core::Run) -> Result<(), CoreError> {
-            self.inner.insert_run(run).await
-        }
-        async fn get_run(&self, id: RunId) -> Result<crossagents_core::Run, CoreError> {
-            self.inner.get_run(id).await
-        }
-        async fn list_runs(&self) -> Result<Vec<crossagents_core::Run>, CoreError> {
-            self.inner.list_runs().await
-        }
-        async fn update_run(&self, run: &crossagents_core::Run) -> Result<(), CoreError> {
-            self.inner.update_run(run).await
-        }
-        async fn insert_task(&self, task: &crossagents_core::Task) -> Result<(), CoreError> {
-            self.inner.insert_task(task).await
-        }
-        async fn get_task(&self, id: TaskId) -> Result<crossagents_core::Task, CoreError> {
-            self.inner.get_task(id).await
-        }
-        async fn list_tasks(&self, run_id: RunId) -> Result<Vec<crossagents_core::Task>, CoreError> {
-            self.inner.list_tasks(run_id).await
-        }
-        async fn update_task(&self, task: &crossagents_core::Task) -> Result<(), CoreError> {
-            self.inner.update_task(task).await
-        }
-        async fn insert_account(&self, account: &crossagents_core::Account) -> Result<(), CoreError> {
-            self.inner.insert_account(account).await
-        }
-        async fn get_account(&self, id: &str) -> Result<crossagents_core::Account, CoreError> {
-            self.inner.get_account(id).await
-        }
-        async fn list_accounts(&self) -> Result<Vec<crossagents_core::Account>, CoreError> {
-            self.inner.list_accounts().await
-        }
-        async fn delete_account(&self, id: &str) -> Result<(), CoreError> {
-            self.inner.delete_account(id).await
-        }
-    }
-
-    #[tokio::test]
-    async fn compute_for_groups_folds_agent_and_task_ledger_in_single_sweep() {
-        let inner = SqliteStore::open_in_memory().await.unwrap();
-        let a = agent("worker", "sonnet");
-        inner
-            .append_event(EventKind::AgentCreated { agent: a.clone() })
-            .await
-            .unwrap();
-        inner
-            .append_event(EventKind::AgentStatusChanged {
-                id: a.id,
-                from: AgentStatus::Stopped,
-                to: AgentStatus::Starting,
-            })
-            .await
-            .unwrap();
-        let run_id = RunId::new();
-        let task_id = TaskId::new();
-        inner
-            .append_event(EventKind::TaskStatusChanged {
-                run_id,
-                id: task_id,
-                key: "t1".into(),
-                from: crossagents_core::TaskStatus::Pending,
-                to: crossagents_core::TaskStatus::Running,
-                assignee: Some(a.id),
-            })
-            .await
-            .unwrap();
-        inner
-            .append_event(EventKind::TaskStatusChanged {
-                run_id,
-                id: task_id,
-                key: "t1".into(),
-                from: crossagents_core::TaskStatus::Running,
-                to: crossagents_core::TaskStatus::Merged,
-                assignee: Some(a.id),
-            })
-            .await
-            .unwrap();
-        inner
-            .append_event(EventKind::AgentUsage {
-                id: a.id,
-                used: 120,
-                size: 1000,
-                cost_usd: Some(0.5),
-                tokens: None,
-            })
-            .await
-            .unwrap();
-
-        let store = CountingStore::new(inner);
-        let dir = tempfile::tempdir().unwrap();
-
-        let single_run = compute(&store, UsageGroup::Run, dir.path()).await.unwrap();
-        assert_eq!(store.sweeps(), 1);
-        assert_eq!(single_run.rows.len(), 1);
-        assert_eq!(single_run.rows[0].tasks.len(), 1);
-
-        let multi = compute_for_groups(&store, &[UsageGroup::Run, UsageGroup::Agent], dir.path())
-            .await
-            .unwrap();
-        assert_eq!(store.sweeps(), 2);
-        assert_eq!(multi.len(), 2);
-        assert_eq!(multi[0], single_run);
-        assert_eq!(multi[1].by, UsageGroup::Agent);
-        assert_eq!(multi[1].rows.len(), 1);
-        assert!((multi[1].rows[0].cost_usd - 0.5).abs() < 1e-9);
-    }
-}
+#[path = "tests_usage.rs"]
+mod tests;

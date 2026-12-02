@@ -870,7 +870,6 @@ fn folds_lead_rounds_handoffs_and_segments_in_exact_seq_order() {
         repo: std::path::PathBuf::from("/repo"),
         base_branch: "main".into(),
         branch: "crossagents/run".into(),
-        in_place: false,
         mode: RunMode::worktree(),
         note: None,
         plan: Vec::new(),

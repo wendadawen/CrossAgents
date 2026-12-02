@@ -452,7 +452,7 @@ pub(super) async fn session_owners(store: &dyn Store) -> Result<HashMap<String, 
         after = last.seq;
         for event in page {
             match event.kind {
-                EventKind::AgentCreated { agent } => {
+                EventKind::AgentCreated { agent } | EventKind::AgentUpdated { agent } => {
                     agents.insert(agent.id, agent.name);
                 }
                 EventKind::RunCreated { run } => {
@@ -466,7 +466,7 @@ pub(super) async fn session_owners(store: &dyn Store) -> Result<HashMap<String, 
                     runs.insert(agent, run_id);
                 }
                 EventKind::AgentSessionStarted { id, session_id } => {
-                    sessions.push((session_id, id, None));
+                    sessions.push((session_id, id, runs.get(&id).copied()));
                 }
                 _ => {}
             }
@@ -474,15 +474,9 @@ pub(super) async fn session_owners(store: &dyn Store) -> Result<HashMap<String, 
     }
     Ok(sessions
         .into_iter()
-        .filter_map(|(session_id, agent, _)| {
+        .filter_map(|(session_id, agent, run)| {
             let name = agents.get(&agent)?.clone();
-            Some((
-                session_id,
-                Owner {
-                    name,
-                    run: runs.get(&agent).copied(),
-                },
-            ))
+            Some((session_id, Owner { name, run }))
         })
         .collect())
 }
@@ -568,4 +562,89 @@ fn updated_api(
         api.key_hint = crossagents_core::api_key_hint(key);
     }
     Ok((api, key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossagents_core::{Agent, AgentStatus, NameSource, TaskId, TaskStatus};
+    use crossagents_store_sqlite::SqliteStore;
+
+    #[tokio::test]
+    async fn session_owners_preserves_per_session_runs_and_agent_renames() {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        let mut agent = Agent {
+            id: AgentId::new(),
+            name: "worker-old".into(),
+            name_source: NameSource::Chosen,
+            plugin: "codex".into(),
+            driver: None,
+            model: None,
+            home: std::path::PathBuf::from("."),
+            cwd: std::path::PathBuf::from("."),
+            config: serde_json::Value::Null,
+            status: AgentStatus::Stopped,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            topic: None,
+            archived_at: None,
+        };
+        store
+            .append_event(EventKind::AgentCreated {
+                agent: agent.clone(),
+            })
+            .await
+            .unwrap();
+        let run1 = RunId::new();
+        let run2 = RunId::new();
+        store
+            .append_event(EventKind::TaskStatusChanged {
+                run_id: run1,
+                id: TaskId::new(),
+                key: "t1".into(),
+                from: TaskStatus::Pending,
+                to: TaskStatus::Running,
+                assignee: Some(agent.id),
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentSessionStarted {
+                id: agent.id,
+                session_id: "sess-1".into(),
+            })
+            .await
+            .unwrap();
+        agent.name = "worker-new".into();
+        store
+            .append_event(EventKind::AgentUpdated {
+                agent: agent.clone(),
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::TaskStatusChanged {
+                run_id: run2,
+                id: TaskId::new(),
+                key: "t2".into(),
+                from: TaskStatus::Pending,
+                to: TaskStatus::Running,
+                assignee: Some(agent.id),
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentSessionStarted {
+                id: agent.id,
+                session_id: "sess-2".into(),
+            })
+            .await
+            .unwrap();
+
+        let owners = session_owners(&store).await.unwrap();
+        assert_eq!(owners["sess-1"].name, "worker-new");
+        assert_eq!(owners["sess-1"].run, Some(run1));
+        assert_eq!(owners["sess-2"].name, "worker-new");
+        assert_eq!(owners["sess-2"].run, Some(run2));
+    }
 }

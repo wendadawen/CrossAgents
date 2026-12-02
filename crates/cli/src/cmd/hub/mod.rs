@@ -288,7 +288,7 @@ async fn stop(ctx: &Context, agents: bool) -> Result<()> {
     } else {
         "/v1/shutdown"
     };
-    ctx.client()?.post_empty(path).await?;
+    ctx.client()?.post_ack(path).await?;
     // Stopping agents waits for their sessions to close.
     let timeout = if agents {
         STOP_TIMEOUT * 6

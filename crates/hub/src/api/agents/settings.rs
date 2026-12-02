@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use chrono::Utc;
 use crossagents_api_types::{
     AgentCommandsResponse, AgentExecution, AgentExecutionResponse, AgentSettingsRequest,
-    ArchiveAgentRequest, RenameAgentRequest, SetModelRequest, SetTopicRequest,
+    ArchiveAgentRequest, ErrorCode, RenameAgentRequest, SetModelRequest, SetTopicRequest,
 };
 use crossagents_core::{Agent, AgentStatus, EventKind, Task};
 
@@ -159,18 +159,30 @@ pub(in crate::api) async fn set_agent_cwd(
     // Moving a session out of its project: its own chat directory under the hub home,
     // which a session started in a project never had (made as `create_agent` makes it).
     let own_chat_dir = state.home.join("chats").join(existing.id.to_string());
-    if std::path::Path::new(raw) == own_chat_dir {
-        std::fs::create_dir_all(&own_chat_dir).map_err(|e| {
-            AppError::bad_request(format!("creating {}: {e}", own_chat_dir.display()))
-        })?;
-    }
-    let cwd = dunce::canonicalize(raw)
-        .map_err(|e| AppError::bad_request(format!("cwd {raw:?}: {e}")))?;
-    if !cwd.is_dir() {
-        return Err(AppError::bad_request(format!(
-            "cwd {raw:?} is not a directory"
-        )));
-    }
+    let raw_owned = raw.to_owned();
+    let cwd = tokio::task::spawn_blocking(move || -> ApiResult<std::path::PathBuf> {
+        if std::path::Path::new(&raw_owned) == own_chat_dir {
+            std::fs::create_dir_all(&own_chat_dir).map_err(|e| {
+                AppError::bad_request(format!("creating {}: {e}", own_chat_dir.display()))
+            })?;
+        }
+        let cwd = dunce::canonicalize(&raw_owned)
+            .map_err(|e| AppError::bad_request(format!("cwd {raw_owned:?}: {e}")))?;
+        if !cwd.is_dir() {
+            return Err(AppError::bad_request(format!(
+                "cwd {raw_owned:?} is not a directory"
+            )));
+        }
+        Ok(cwd)
+    })
+    .await
+    .map_err(|e| {
+        AppError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            format!("cwd check task failed: {e}"),
+        )
+    })??;
     Ok(Json(state.runtime.place(existing.id, &cwd, false).await?))
 }
 

@@ -71,7 +71,7 @@ impl TestHub {
             resp.text().await.unwrap()
         );
         let agent: crossagents_core::Agent = resp.json().await.unwrap();
-        self.hub.agent_tokens.issue(agent.id).await
+        self.hub.issue_agent_token(agent.id).await
     }
 
     /// Calls a browser tool as the agent; the hub waits for the GUI's answer.

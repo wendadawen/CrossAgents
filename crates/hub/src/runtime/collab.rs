@@ -161,11 +161,12 @@ impl SessionSetup for CollabSetup {
         let agent_env = self.agent_env(agent).await?;
         self.accounts.check_fingerprint(agent, &agent_env).await?;
         let (permission, permissions) = self.permissions(agent).await;
-        let groups = match self.orchestrator.get() {
-            Some(orchestrator) => orchestrator.groups(agent).await,
-            None => crossagents_orchestrator::messaging::groups_of(agent, None),
-        };
-        let instructions = instructions(agent, &groups);
+        let guide = crossagents_orchestrator::agent_guide(
+            self.orchestrator.get().map(Arc::as_ref),
+            agent,
+        )
+        .await;
+        let instructions = instructions(agent, &guide);
         let supports_mcp = self
             .plugins
             .driver(&agent.plugin, agent.driver.as_deref())
@@ -246,11 +247,7 @@ impl SessionSetup for CollabSetup {
 
 /// Who the agent is (name, model, card), then how it works with the hub (its role's guide),
 /// then the project's rules when its own CLI would not read them.
-fn instructions(
-    agent: &Agent,
-    groups: &[crossagents_orchestrator::messaging::Group],
-) -> String {
-    let guide = crossagents_orchestrator::protocol::guide_for(agent, groups);
+fn instructions(agent: &Agent, guide: &str) -> String {
     let mut text = format!("{}\n\n{guide}", agent.identity());
     if let Some(section) = crate::runtime::rules::for_agent(agent) {
         text.push_str("\n\n");

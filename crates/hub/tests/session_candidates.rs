@@ -50,7 +50,6 @@ async fn conflicting_plans_without_run_query_return_candidates() {
         repo: repo.clone(),
         base_branch: "main".into(),
         branch: "run/test".into(),
-        in_place: false,
         mode: crossagents_core::RunMode::worktree(),
         note: None,
         plan: Vec::new(),

@@ -257,68 +257,7 @@ impl CliRuns {
     }
 }
 
-/// Whether a session's error or exit message says the CLI could not be talked to, rather
-/// than that the vendor refused the work (quota, rate limit, network, model). Only judged
-/// for sessions in which the driver never parsed an event of the CLI's own.
-pub(crate) fn protocol_failure(message: &str) -> bool {
-    let lower = message.to_lowercase();
-    const NOT_THE_VERSION: &[&str] = &[
-        "429",
-        "rate limit",
-        "rate_limit",
-        "quota",
-        "usage limit",
-        "credit",
-        "billing",
-        "network",
-        "timed out",
-        "timeout",
-        "connection",
-        "dns",
-        "econn",
-        "proxy",
-        "certificate",
-        "unauthorized",
-        "401",
-        "403",
-        "login",
-        "not logged in",
-        "api key",
-        "api_key",
-        // Missing auth credentials are a user sign-in error, not a protocol break,
-        // even though the CLI exits non-zero.
-        "auth",
-        "credential",
-        "sign in",
-        "sign-in",
-        "model",
-        "overloaded",
-        "503",
-        "502",
-        "killed",
-        "cancel",
-    ];
-    if NOT_THE_VERSION.iter().any(|word| lower.contains(word)) {
-        return false;
-    }
-    const PROTOCOL: &[&str] = &[
-        "before the turn ended",
-        "unknown flag",
-        "unknown option",
-        "unrecognized option",
-        "unrecognized argument",
-        "unexpected argument",
-        "unknown argument",
-        "invalid option",
-        "cannot parse",
-        "could not parse",
-        "failed to parse",
-        "parse error",
-        "unexpected token",
-        "crashed",
-    ];
-    PROTOCOL.iter().any(|word| lower.contains(word))
-}
+pub(crate) use super::error_classify::protocol_failure;
 
 /// Watches one session's events for the evidence: the first event the driver parsed from
 /// the CLI's own output (the handshake) records the version as working; a protocol failure

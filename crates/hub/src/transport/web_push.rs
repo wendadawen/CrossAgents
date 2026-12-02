@@ -9,9 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::State;
-use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
@@ -24,9 +21,6 @@ use web_push_native::p256::elliptic_curve::sec1::ToEncodedPoint;
 use web_push_native::p256::{PublicKey, SecretKey};
 use web_push_native::{Auth, WebPushBuilder};
 
-use crate::transport::access::Grant;
-use crate::api::{ApiResult, AppError, AppState};
-
 const VAPID_SUBJECT: &str = "mailto:crossagents-hub@localhost.invalid";
 const MAX_SUBSCRIPTIONS: usize = 32;
 
@@ -38,41 +32,6 @@ pub(crate) struct PushSubscriptionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
     pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct VapidKeyResponse {
-    pub public_key: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct SubscribeRequest {
-    pub endpoint: String,
-    pub p256dh: String,
-    pub auth: String,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct SubscribeResponse {
-    pub ok: bool,
-    pub count: usize,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct UnsubscribeRequest {
-    pub endpoint: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub(crate) struct TestPushRequest {
-    #[serde(default)]
-    pub endpoint: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct TestPushResponse {
-    pub sent: usize,
-    pub failed: usize,
 }
 
 pub(crate) struct WebPushService {
@@ -97,15 +56,18 @@ impl WebPushService {
         Self::build(home, Some(network))
     }
 
-    fn build(home: &Path, network: Option<Arc<crate::network::NetworkService>>) -> Result<Self, String> {
-        let (key_pair, public_key) = match load_or_create_vapid_key(&home.join("web-push-vapid.key"))
-        {
-            Ok(pair) => pair,
-            Err(err) => {
-                tracing::warn!(error = %err, "web_push: falling back to ephemeral VAPID key");
-                generate_vapid_pair()?
-            }
-        };
+    fn build(
+        home: &Path,
+        network: Option<Arc<crate::network::NetworkService>>,
+    ) -> Result<Self, String> {
+        let (key_pair, public_key) =
+            match load_or_create_vapid_key(&home.join("web-push-vapid.key")) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    tracing::warn!(error = %err, "web_push: falling back to ephemeral VAPID key");
+                    generate_vapid_pair()?
+                }
+            };
         let subs = load_subscriptions(&home.join("web-push-subscriptions.json"));
         Ok(Self {
             home: home.to_path_buf(),
@@ -370,8 +332,8 @@ fn generate_vapid_pair() -> Result<(ES256KeyPair, String), String> {
 }
 
 fn derive_uncompressed_public_key(secret_bytes: &[u8]) -> Result<String, String> {
-    let sk = SecretKey::from_slice(secret_bytes)
-        .map_err(|e| format!("无效的 P-256 私钥字节：{e}"))?;
+    let sk =
+        SecretKey::from_slice(secret_bytes).map_err(|e| format!("无效的 P-256 私钥字节：{e}"))?;
     let point = sk.public_key().to_encoded_point(false);
     Ok(URL_SAFE_NO_PAD.encode(point.as_bytes()))
 }
@@ -417,71 +379,14 @@ fn parse_subscription_keys(
         .parse()
         .map_err(|e| format!("无效的 endpoint URL：{e}"))?;
     let p256dh_bytes = decode_b64_flex(p256dh).map_err(|e| format!("无效的 p256dh：{e}"))?;
-    let pub_key = PublicKey::from_sec1_bytes(&p256dh_bytes)
-        .map_err(|e| format!("无效的 P-256 公钥：{e}"))?;
+    let pub_key =
+        PublicKey::from_sec1_bytes(&p256dh_bytes).map_err(|e| format!("无效的 P-256 公钥：{e}"))?;
     let auth_bytes = decode_b64_flex(auth).map_err(|e| format!("无效的 auth：{e}"))?;
     let auth_arr: [u8; 16] = auth_bytes
         .try_into()
         .map_err(|v: Vec<u8>| format!("auth 密钥长度应为 16 字节，实际 {}", v.len()))?;
     let auth = Auth::from(auth_arr);
     Ok((uri, pub_key, auth))
-}
-
-// ---------------------------------------------------------------------------------------
-// HTTP Routes
-
-pub(crate) fn router() -> Router<Arc<AppState>> {
-    Router::new()
-        .route("/v1/push/vapid-key", get(vapid_key))
-        .route(
-            "/v1/push/subscriptions",
-            post(subscribe).delete(unsubscribe),
-        )
-        .route("/v1/push/test", post(send_test))
-}
-
-async fn vapid_key(State(state): State<Arc<AppState>>) -> Json<VapidKeyResponse> {
-    Json(VapidKeyResponse {
-        public_key: state.web_push.public_key().to_owned(),
-    })
-}
-
-async fn subscribe(
-    State(state): State<Arc<AppState>>,
-    Extension(grant): Extension<Grant>,
-    Json(req): Json<SubscribeRequest>,
-) -> ApiResult<Json<SubscribeResponse>> {
-    let device_id = match grant {
-        Grant::Device { id, .. } => Some(id),
-        _ => None,
-    };
-    let count = state
-        .web_push
-        .subscribe(device_id, req.endpoint, req.p256dh, req.auth)
-        .await
-        .map_err(AppError::bad_request)?;
-    Ok(Json(SubscribeResponse { ok: true, count }))
-}
-
-async fn unsubscribe(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<UnsubscribeRequest>,
-) -> Json<SubscribeResponse> {
-    let count = state.web_push.unsubscribe(&req.endpoint).await;
-    Json(SubscribeResponse { ok: true, count })
-}
-
-async fn send_test(
-    State(state): State<Arc<AppState>>,
-    body: Option<Json<TestPushRequest>>,
-) -> ApiResult<Json<TestPushResponse>> {
-    let ep = body.and_then(|Json(b)| b.endpoint);
-    let (sent, failed) = state
-        .web_push
-        .send_test(ep.as_deref())
-        .await
-        .map_err(AppError::bad_request)?;
-    Ok(Json(TestPushResponse { sent, failed }))
 }
 
 #[cfg(test)]
@@ -494,7 +399,11 @@ mod tests {
         let svc1 = WebPushService::new(dir.path()).unwrap();
         let pub1 = svc1.public_key().to_owned();
         let pub_bytes = URL_SAFE_NO_PAD.decode(&pub1).unwrap();
-        assert_eq!(pub_bytes.len(), 65, "uncompressed SEC1 P-256 key is 65 bytes");
+        assert_eq!(
+            pub_bytes.len(),
+            65,
+            "uncompressed SEC1 P-256 key is 65 bytes"
+        );
         assert_eq!(pub_bytes[0], 0x04);
 
         // Reloading from the same home reuses the persisted VAPID key.
@@ -536,10 +445,7 @@ mod tests {
             .unwrap();
         assert!(auth_header.starts_with("vapid "));
         assert!(auth_header.contains(&pub1));
-        assert_eq!(
-            req.headers().get("content-encoding").unwrap(),
-            "aes128gcm"
-        );
+        assert_eq!(req.headers().get("content-encoding").unwrap(), "aes128gcm");
         assert!(!req.body().is_empty());
 
         svc2.remove_device("dev-iphone").await;

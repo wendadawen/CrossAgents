@@ -160,11 +160,20 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
         if ctx.json {
             return print_json(&run);
         }
-        println!(
-            "started run {} on branch {}",
-            short_tail(&run.id),
-            run.branch
-        );
+        if run.works_in_checkout() {
+            println!(
+                "started run {} on branch {}",
+                short_tail(&run.id),
+                run.branch
+            );
+        } else if run.versioned() {
+            println!("started run {} in your directory", short_tail(&run.id));
+        } else {
+            println!(
+                "started run {} in your directory (not under version control)",
+                short_tail(&run.id)
+            );
+        }
         println!(
             "the lead is on it; follow with `crossagents run show {}`",
             short_tail(&run.id)
@@ -214,7 +223,7 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
         }
         RunCommand::Approve { run } => {
             let detail: RunDetail = client
-                .post(&format!("/v1/runs/{run}/approve"), &serde_json::json!({}))
+                .post_empty(&format!("/v1/runs/{run}/approve"))
                 .await?;
             if ctx.json {
                 return print_json(&detail);
@@ -236,7 +245,7 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
         }
         RunCommand::Cancel { run } => {
             let detail: RunDetail = client
-                .post(&format!("/v1/runs/{run}/cancel"), &serde_json::json!({}))
+                .post_empty(&format!("/v1/runs/{run}/cancel"))
                 .await?;
             if ctx.json {
                 return print_json(&detail);

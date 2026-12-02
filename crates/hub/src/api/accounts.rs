@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use crossagents_api_types::{
     AccountQuota, AccountUsageGroup, AccountUsageResponse, AnswerRequest, CreateAccountRequest,
     EgressFingerprint, ListAccountsResponse, ListQuestionsResponse, LoginStarted, QuotaResponse,
-    SetAccountEgressRequest, UpdateAccountRequest,
+    RearmAccountResponse, SetAccountEgressRequest, UpdateAccountRequest,
 };
 use crossagents_core::{
     Account, AccountStatus, AgentId, AgentStatus, CoreError, EventKind, HumanItem,
@@ -61,9 +61,7 @@ pub(super) async fn dismiss_question(
 }
 
 /// Every account with its status, models and agents, read concurrently.
-pub(super) async fn quota(
-    State(state): State<Arc<AppState>>,
-) -> ApiResult<Json<QuotaResponse>> {
+pub(super) async fn quota(State(state): State<Arc<AppState>>) -> ApiResult<Json<QuotaResponse>> {
     let accounts = state.store().list_accounts().await?;
     let active_accounts: Vec<Account> = accounts
         .into_iter()
@@ -216,8 +214,7 @@ pub(super) async fn update_account_route(
         state.self_check.rename_account(&id, &updated.id);
         if let Ok(agents) = state.store().list_agents().await {
             for mut agent in agents {
-                if agent.config.get("account").and_then(|v| v.as_str())
-                    == Some(updated.id.as_str())
+                if agent.config.get("account").and_then(|v| v.as_str()) == Some(updated.id.as_str())
                 {
                     if agent.status == AgentStatus::Idle {
                         let _ = state.runtime.stop(agent.id).await;
@@ -258,9 +255,7 @@ pub(super) async fn self_check_account(
         )
         .await;
     if !started {
-        return Err(
-            CoreError::Conflict("该账号正在自检中，或对应 CLI 尚未就绪".to_owned()).into(),
-        );
+        return Err(CoreError::Conflict("该账号正在自检中，或对应 CLI 尚未就绪".to_owned()).into());
     }
     Ok(StatusCode::ACCEPTED)
 }
@@ -272,13 +267,15 @@ pub(super) async fn self_check_account(
 pub(super) async fn rearm_account(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<RearmAccountResponse>> {
     state.store().get_account(&id).await?;
     let was_paused = state.accounts.clear_risk(&id).await;
     if was_paused {
         tracing::info!(account = %id, "a person re-armed the account after a risk pause");
     }
-    Ok(Json(serde_json::json!({ "rearmed": was_paused })))
+    Ok(Json(RearmAccountResponse {
+        rearmed: was_paused,
+    }))
 }
 
 pub(super) async fn account_status(

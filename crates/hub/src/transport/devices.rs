@@ -7,7 +7,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-pub struct Devices {
+pub(crate) struct Devices {
     cache: Mutex<Cache>,
     ttl: Duration,
 }
@@ -26,18 +26,18 @@ struct Cached {
     seen: Instant,
     cancel: CancellationToken,
 }
-pub fn hash(token: &str) -> String {
+pub(crate) fn hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 impl Devices {
-    pub fn with_ttl(ttl: Duration) -> Self {
+    pub(crate) fn with_ttl(ttl: Duration) -> Self {
         Self {
             cache: Mutex::default(),
             ttl,
         }
     }
 
-    pub async fn authenticate(
+    pub(crate) async fn authenticate(
         &self,
         store: &dyn Store,
         token: &str,
@@ -153,8 +153,8 @@ impl Devices {
         }
         Ok(device)
     }
-    pub async fn revoke(&self, store: &dyn Store, id: &str) -> Result<(Device, bool), CoreError> {
-        let result = store.revoke_device(id).await?;
+    pub(crate) async fn revoke(&self, store: &dyn Store, id: &str) -> Result<Device, CoreError> {
+        let device = store.revoke_device(id).await?;
         let mut cache = self.cache.lock().await;
         cache.generation += 1;
         cache.entries.retain(|_, entry| {
@@ -165,7 +165,7 @@ impl Devices {
                 true
             }
         });
-        Ok(result)
+        Ok(device)
     }
     pub(crate) async fn cancellation(&self, id: &str) -> Option<CancellationToken> {
         self.cache
@@ -184,23 +184,36 @@ mod tests {
     use chrono::Utc;
     use crossagents_store_sqlite::SqliteStore;
 
-    #[tokio::test]
-    async fn mutations_update_cache_generation_and_revoke_cancels() {
+    const TOKEN: &str = "cad_test_token_123";
+
+    async fn seeded(level: DeviceLevel) -> SqliteStore {
         let store = SqliteStore::open_in_memory().await.unwrap();
         let device = Device {
             id: "dev-1".into(),
             name: "phone".into(),
-            level: DeviceLevel::Read,
+            level,
             created_at: Utc::now(),
             last_seen_at: None,
-            revoked_at: None,
             os: None,
         };
-        let token = "cad_test_token_123";
-        store.insert_device(&device, &hash(token)).await.unwrap();
+        store.insert_device(&device, &hash(TOKEN)).await.unwrap();
+        store
+    }
 
+    async fn last_seen(store: &SqliteStore) -> Option<chrono::DateTime<Utc>> {
+        store.list_devices().await.unwrap()[0].last_seen_at
+    }
+
+    async fn level(cache: &Devices, store: &SqliteStore) -> Option<DeviceLevel> {
+        let (device, _) = cache.authenticate(store, TOKEN).await.unwrap()?;
+        Some(device.level)
+    }
+
+    #[tokio::test]
+    async fn mutations_update_cache_generation_and_revoke_cancels() {
+        let store = seeded(DeviceLevel::Read).await;
         let devices = Devices::default();
-        let (authed, cancel) = devices.authenticate(&store, token).await.unwrap().unwrap();
+        let (authed, cancel) = devices.authenticate(&store, TOKEN).await.unwrap().unwrap();
         assert_eq!(authed.level, DeviceLevel::Read);
         assert!(!cancel.is_cancelled());
 
@@ -210,21 +223,94 @@ mod tests {
             .unwrap();
         assert_eq!(updated.level, DeviceLevel::Write);
         assert_eq!(
-            devices.authenticate(&store, token).await.unwrap().unwrap().0.level,
+            devices
+                .authenticate(&store, TOKEN)
+                .await
+                .unwrap()
+                .unwrap()
+                .0
+                .level,
             DeviceLevel::Write
         );
 
         let renamed = devices.rename(&store, "dev-1", "tablet").await.unwrap();
         assert_eq!(renamed.name, "tablet");
         assert_eq!(
-            devices.authenticate(&store, token).await.unwrap().unwrap().0.name,
+            devices
+                .authenticate(&store, TOKEN)
+                .await
+                .unwrap()
+                .unwrap()
+                .0
+                .name,
             "tablet"
         );
 
-        let (_revoked, changed) = devices.revoke(&store, "dev-1").await.unwrap();
-        assert!(changed);
+        let revoked = devices.revoke(&store, "dev-1").await.unwrap();
+        assert_eq!(revoked.id, "dev-1");
         assert!(cancel.is_cancelled());
         assert!(devices.cancellation("dev-1").await.is_none());
-        assert!(devices.authenticate(&store, token).await.unwrap().is_none());
+        assert!(devices.authenticate(&store, TOKEN).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn only_the_token_hash_is_stored() {
+        let store = seeded(DeviceLevel::Read).await;
+        let digest = hash(TOKEN);
+        assert_eq!(digest.len(), 64);
+        assert_ne!(digest, TOKEN);
+        assert!(store.device_by_hash(&digest).await.unwrap().is_some());
+        assert!(store.device_by_hash(TOKEN).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn last_seen_is_written_at_most_once_per_minute_across_caches() {
+        let store = seeded(DeviceLevel::Read).await;
+        assert!(last_seen(&store).await.is_none());
+        Devices::default()
+            .authenticate(&store, TOKEN)
+            .await
+            .unwrap()
+            .unwrap();
+        let first = last_seen(&store).await.unwrap();
+        // Independent cache (as after a hub restart): storage still enforces the minute limit.
+        Devices::default()
+            .authenticate(&store, TOKEN)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(last_seen(&store).await, Some(first));
+    }
+
+    #[tokio::test]
+    async fn cached_device_is_reloaded_after_expiry() {
+        let store = seeded(DeviceLevel::Read).await;
+        let cache = Devices::with_ttl(Duration::from_millis(20));
+        assert_eq!(level(&cache, &store).await, Some(DeviceLevel::Read));
+        // Behind the cache's back: it only notices once its entry has expired.
+        store
+            .set_device_level("dev-1", DeviceLevel::Admin)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(level(&cache, &store).await, Some(DeviceLevel::Admin));
+        store.revoke_device("dev-1").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(level(&cache, &store).await, None);
+    }
+
+    #[tokio::test]
+    async fn concurrent_first_authentication_and_revoke_never_repopulate_the_cache() {
+        let store = seeded(DeviceLevel::Read).await;
+        let cache = Devices::default();
+        let (auth, revoked) = tokio::join!(
+            cache.authenticate(&store, TOKEN),
+            cache.revoke(&store, "dev-1")
+        );
+        if let Some((_, cancel)) = auth.unwrap() {
+            assert!(cancel.is_cancelled());
+        }
+        revoked.unwrap();
+        assert!(cache.authenticate(&store, TOKEN).await.unwrap().is_none());
     }
 }

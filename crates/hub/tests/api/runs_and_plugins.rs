@@ -206,7 +206,6 @@ async fn run_history_outlives_the_run() {
         repo: PathBuf::from("/repo"),
         base_branch: "main".into(),
         branch: "crossagents/login".into(),
-        in_place: false,
         mode: crossagents_core::RunMode::worktree(),
         note: None,
         plan: Vec::new(),

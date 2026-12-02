@@ -57,7 +57,6 @@ pub mod shims {
         crate::plugins::shims::real(name, skip)
     }
 }
-pub use transport::devices;
 pub use workspace::trace;
 
 /// Acquires a `std::sync::Mutex`, recovering the inner value if poisoned.
@@ -84,8 +83,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::Utc;
-use crossagents_core::{EventBus, EventKind, EventSink, Store};
-use crossagents_orchestrator::{GitWorkspaces, Orchestrator, OrchestratorConfig, ShellVerifier};
+use crossagents_core::{AgentId, EventBus, EventKind, EventSink, Store};
+use crossagents_orchestrator::{Orchestrator, OrchestratorConfig};
 use crossagents_store_sqlite::SqliteStore;
 
 use crate::accounts::Accounts;
@@ -101,7 +100,7 @@ use tokio_util::sync::CancellationToken;
 
 use crossagents_plugins::PluginRegistry;
 pub use paths::{DEFAULT_PORT, HOME_ENV, HUB_HOME_ENV, HubConfig, HubFile, Paths};
-pub use runtime::{AgentTokens, Runtime};
+use runtime::{AgentTokens, Runtime};
 
 /// A hub serving in the background of the current process.
 pub struct RunningHub {
@@ -110,15 +109,19 @@ pub struct RunningHub {
     /// The read-only token.
     pub read_token: String,
     pub bus: Arc<EventBus>,
-    pub runtime: Arc<Runtime>,
     pub orchestrator: Arc<Orchestrator>,
     /// The agents' session tokens (`/v1/me`).
-    pub agent_tokens: Arc<AgentTokens>,
+    agent_tokens: Arc<AgentTokens>,
     shutdown: CancellationToken,
     task: JoinHandle<Result<()>>,
 }
 
 impl RunningHub {
+    /// Issues `agent` a fresh session token for the `/v1/me` API, revoking its previous one.
+    pub async fn issue_agent_token(&self, agent: AgentId) -> String {
+        self.agent_tokens.issue(agent).await
+    }
+
     /// Cancelling this token stops the hub.
     pub fn shutdown_token(&self) -> CancellationToken {
         self.shutdown.clone()
@@ -143,9 +146,11 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
 
     let lock = acquire_lock_waiting(&paths).await?;
     // Data of another format is moved aside before anything reads it: a clean start.
-    let fresh_start = data_format::ensure(&paths.home, || data_format::stop_old_hosts(paths.runtimes()))
-        .await?
-        .map(|moved| moved.notice());
+    let fresh_start = data_format::ensure(&paths.home, || {
+        data_format::stop_old_hosts(paths.runtimes())
+    })
+    .await?
+    .map(|moved| moved.notice());
     // `cargo` in a run worktree is this executable. Failing to
     // place the shims is not fatal: the worktrees then run the real programs directly, which
     // is what happened before them.
@@ -166,7 +171,8 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     // window open. The sink holds the writer, so it lives as long as the bus.
     let mut bus = EventBus::new(store.clone() as Arc<dyn Store>);
     if config.event_log {
-        bus = bus.with_sink(runtime::event_log::EventLog::spawn(paths.logs()) as Arc<dyn EventSink>);
+        bus =
+            bus.with_sink(runtime::event_log::EventLog::spawn(paths.logs()) as Arc<dyn EventSink>);
     }
     // Each turn's round (`agent.round`) is written from the events themselves (rounds.rs).
     let (round_sink, rounds) = runtime::rounds::RoundSink::new();
@@ -318,14 +324,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
             models: model_choice.clone(),
             home: paths.home.clone(),
         }),
-        Arc::new(GitWorkspaces),
-        Arc::new(ShellVerifier {
-            worktrees: Some(paths.home.join("worktrees")),
-            locks: Some(paths.home.join("locks")),
-            shims: shims.clone(),
-            tool_dirs: tool_dirs.clone(),
-            ..ShellVerifier::default()
-        }),
         OrchestratorConfig {
             worktrees: paths.home.join("worktrees"),
             locks: paths.home.join("locks"),
@@ -335,23 +333,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         },
     );
     let _ = setup.orchestrator.set(orchestrator.clone());
-    orchestrator.watch();
-    orchestrator.prune_build_cache();
-    // Retry what an earlier hub could not delete (a Windows lock on a build directory, a
-    // checkout whose lead was mid-turn when the hub stopped).
-    {
-        let orchestrator = orchestrator.clone();
-        tokio::spawn(async move {
-            orchestrator.sweep_worktrees().await;
-            // An apply the last hub was in the middle of, or owed when it stopped, is
-            // finished.
-            orchestrator.recover_inplace_applies().await;
-        });
-    }
-    if let Err(err) = orchestrator.settle_claims().await {
-        tracing::warn!(error = %err, "cannot drop stale claims");
-    }
-    orchestrator.resume().await?;
+    orchestrator.start().await?;
 
     let started_at = Utc::now();
     let hub_file = HubFile {
@@ -392,7 +374,8 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         orchestrator: orchestrator.clone(),
     })
     .start(shutdown.clone());
-    let terminals = workspace::terminal::Terminals::new(config.terminal_shell.clone(), config.terminal_idle);
+    let terminals =
+        workspace::terminal::Terminals::new(config.terminal_shell.clone(), config.terminal_idle);
     crossagents_drivers::launch::set_system_host_observer(terminals.clone());
     terminals.start_reclaiming(shutdown.clone());
     let agent_tokens = tokens.clone();
@@ -422,7 +405,10 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         cli_runs,
         self_check: Arc::new(plugins::self_check::SelfCheck::new()),
         terminals: terminals.clone(),
-        link: Arc::new(transport::link::LinkService::with_network(&paths.home, network.clone())),
+        link: Arc::new(transport::link::LinkService::with_network(
+            &paths.home,
+            network.clone(),
+        )),
         network,
         web_push,
         folds: Default::default(),
@@ -477,7 +463,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         token,
         read_token,
         bus,
-        runtime,
         orchestrator,
         agent_tokens,
         shutdown,

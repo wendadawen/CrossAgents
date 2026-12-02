@@ -227,7 +227,10 @@ pub(super) async fn save_egress_proxy(
     State(state): State<Arc<AppState>>,
     Json(req): Json<SaveEgressProxyRequest>,
 ) -> ApiResult<Json<EgressCandidatesResponse>> {
-    crate::network::egress::save_proxy(&state.home, req)?;
+    let home = state.home.clone();
+    tokio::task::spawn_blocking(move || crate::network::egress::save_proxy(&home, req))
+        .await
+        .map_err(|e| AppError::from(crossagents_core::CoreError::Agent(format!("save proxy task failed: {e}"))))??;
     let _ = state.bus.publish(EventKind::NetworkChanged).await;
     egress_candidates(State(state)).await
 }

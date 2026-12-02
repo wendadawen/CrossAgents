@@ -108,7 +108,6 @@ fn make_run(worker: AgentId, status: RunStatus) -> Run {
         repo: PathBuf::from("."),
         base_branch: "main".into(),
         branch: "ca/test".into(),
-        in_place: false,
         mode: RunMode::worktree(),
         note: None,
         plan: Vec::new(),

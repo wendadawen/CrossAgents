@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -175,16 +176,24 @@ impl Runtime {
         }
     }
 
+    /// The inbox holding queued messages for `id`, whether already live or still starting (`carried`).
+    /// Locks `live` before `carried` to match `install` and `deliver_once`, so an open completing
+    /// concurrently cannot fall between the two checks.
+    async fn active_inbox(&self, id: AgentId) -> Option<Arc<Inbox>> {
+        let live_map = self.inner.live.lock().await;
+        if let Some(live) = live_map.get(&id).filter(|l| !l.inbox.is_closed()) {
+            return Some(live.inbox.clone());
+        }
+        self.inner.carried.lock().await.get(&id).cloned()
+    }
+
     pub(super) async fn has_waiting_digest(&self, id: AgentId) -> bool {
         let Some(message) = self.inner.notice_state.digest_message(id) else {
             return false;
         };
-        if let Some(live) = self.inner.live.lock().await.get(&id)
-            && live.inbox.is_waiting(message)
-        {
-            return true;
-        }
-        false
+        self.active_inbox(id)
+            .await
+            .is_some_and(|inbox| inbox.is_waiting(message))
     }
 
     /// Rows a waiting wake should show: ones it already carries, plus ones nobody has.
@@ -210,12 +219,9 @@ impl Runtime {
     }
 
     async fn message_is_waiting(&self, agent: &Agent, message: MessageId) -> bool {
-        self.inner
-            .live
-            .lock()
+        self.active_inbox(agent.id)
             .await
-            .get(&agent.id)
-            .is_some_and(|live| live.inbox.is_waiting(message))
+            .is_some_and(|inbox| inbox.is_waiting(message))
     }
 
     /// The wake left the queue without being read. Its rows stay, and this counts as one
@@ -283,17 +289,16 @@ impl Runtime {
             return Ok(true);
         }
         let (text, _) = compose_notices(rows);
-        let live = self.inner.live.lock().await.get(&agent.id).cloned();
-        let Some(live) = live else {
+        let Some(inbox) = self.active_inbox(agent.id).await else {
             self.release_withdrawn(agent, message).await;
             return Ok(false);
         };
         let updated = {
             let _turn = crate::lock_unpoisoned(&self.inner.notice_state.turn);
-            if !live.inbox.is_waiting(message) {
+            if !inbox.is_waiting(message) {
                 false
             } else {
-                live.inbox.update(message, &text);
+                inbox.update(message, &text);
                 self.inner
                     .notice_state
                     .set_digest(agent.id, message, versions.clone());
