@@ -236,14 +236,21 @@ impl AcpSession {
             agent_info: init.agent_info,
         };
         if let Some(image) = image {
-            tokio::time::timeout(INIT_TIMEOUT, async {
+            let configured = tokio::time::timeout(INIT_TIMEOUT, async {
                 // The native driver configures bypass at launch and other modes below.
                 this.configure(&session, PermissionPolicy::Deny, model.as_deref())
                     .await;
                 this.configure_image_turn(&session, &image).await
             })
             .await
-            .map_err(|_| CoreError::Agent("Antigravity ACP configuration timed out".into()))??;
+            .map_err(|_| CoreError::Agent("Antigravity ACP configuration timed out".into()));
+            match configured {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) | Err(err) => {
+                    this.shutdown().await;
+                    return Err(err);
+                }
+            }
         } else {
             this.configure(&session, permission, model.as_deref()).await;
         }

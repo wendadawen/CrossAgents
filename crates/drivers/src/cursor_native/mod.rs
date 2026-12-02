@@ -149,9 +149,13 @@ impl Driver for CursorNativeDriver {
         // spawn_tree also hides the console window on Windows.
         let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut create)
             .map_err(|e| CoreError::Agent(format!("Cursor create-chat failed: {e}")))?;
+        enum CreateChatError {
+            Exit(std::process::ExitStatus),
+            Other(CoreError),
+        }
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let stderr = tokio::spawn(async move {
+        let stderr_task = tokio::spawn(async move {
             let mut text = Vec::new();
             if let Some(mut stderr) = stderr {
                 let _ = stderr.read_to_end(&mut text).await;
@@ -174,9 +178,9 @@ impl Driver for CursorNativeDriver {
                         }
                         Ok(None) => break,
                         Err(e) => {
-                            return Err(CoreError::Agent(format!(
+                            return Err(CreateChatError::Other(CoreError::Agent(format!(
                                 "Cursor create-chat returned unreadable output: {e}"
-                            )));
+                            ))));
                         }
                     }
                 }
@@ -186,30 +190,43 @@ impl Driver for CursorNativeDriver {
                 if let Ok(Some(status)) = child.try_wait()
                     && !status.success()
                 {
-                    let stderr = stderr.await.unwrap_or_default();
-                    return Err(CoreError::Agent(format!(
-                        "Cursor create-chat {status}: {stderr}"
-                    )));
+                    return Err(CreateChatError::Exit(status));
                 }
                 return Ok(line);
             }
-            let status = child
-                .wait()
-                .await
-                .map_err(|e| CoreError::Agent(format!("Cursor create-chat failed: {e}")))?;
+            let status = child.wait().await.map_err(|e| {
+                CreateChatError::Other(CoreError::Agent(format!("Cursor create-chat failed: {e}")))
+            })?;
             if !status.success() {
-                let stderr = stderr.await.unwrap_or_default();
-                return Err(CoreError::Agent(format!(
-                    "Cursor create-chat {status}: {stderr}"
-                )));
+                return Err(CreateChatError::Exit(status));
             }
             Ok(String::new())
         })
         .await;
-        tree.kill();
-        let _ = child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
-        let id = created.map_err(|_| CoreError::Agent("Cursor create-chat timed out".into()))??;
+        crate::process::kill_and_reap(&mut child, &mut tree).await;
+        let id = match created {
+            Ok(Ok(id)) => {
+                stderr_task.abort();
+                let _ = stderr_task.await;
+                id
+            }
+            Ok(Err(CreateChatError::Exit(status))) => {
+                let stderr = stderr_task.await.unwrap_or_default();
+                return Err(CoreError::Agent(format!(
+                    "Cursor create-chat {status}: {stderr}"
+                )));
+            }
+            Ok(Err(CreateChatError::Other(err))) => {
+                stderr_task.abort();
+                let _ = stderr_task.await;
+                return Err(err);
+            }
+            Err(_) => {
+                stderr_task.abort();
+                let _ = stderr_task.await;
+                return Err(CoreError::Agent("Cursor create-chat timed out".into()));
+            }
+        };
         let id = id.trim();
         if id.is_empty() || id.split_whitespace().count() != 1 {
             return Err(CoreError::Agent(

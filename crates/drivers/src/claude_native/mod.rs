@@ -7,7 +7,7 @@
 //! uuid, so turns can be named for forks without asking Claude Code. Protocol notes:
 
 
-pub mod dialect;
+pub(crate) mod dialect;
 mod dispatch;
 mod probe;
 mod session;

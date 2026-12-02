@@ -17,7 +17,7 @@ mod transcripts;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use crossagents_core::{
@@ -25,14 +25,17 @@ use crossagents_core::{
     SessionUsage,
 };
 use crossagents_drivers::codebuddy_native;
-use crossagents_drivers::locate::Cli;
 use crossagents_drivers::process::system_proxy_env;
 use serde_json::Value;
 
+use crate::account_common::{
+    CliLookup, ScanEntry, blank_account_status, free_port, project_transcript_files,
+    scan_cached_sessions,
+};
 use parse::{
     apply_enterprise_quota_note, models_of, multipliers, read_initialize, read_summary,
 };
-use transcripts::{scan_transcript, transcript_files};
+use transcripts::scan_transcript;
 
 /// The CLI is asked at most this often per account.
 const LIVE_TTL: Duration = Duration::from_secs(60);
@@ -44,7 +47,6 @@ const BILLING_ORIGINS: [&str; 2] = ["https://www.workbuddy.cn", "https://copilot
 const BILLING_PATH: &str = "/billing/meter/get-user-resource-summary";
 const BILLING_TIMEOUT: Duration = Duration::from_secs(15);
 
-type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
 /// Cached status read alongside the discovered models.
 type LiveEntry = (AccountStatus, Vec<ModelInfo>);
 
@@ -54,13 +56,6 @@ type LiveEntry = (AccountStatus, Vec<ModelInfo>);
 struct InitCache {
     init: Value,
     models: Vec<ModelInfo>,
-}
-
-enum CliLookup {
-    /// Look up the CLI on demand so an install while the hub runs is picked up.
-    Live(Option<Cli>),
-    /// A fixed command (or `None` to simulate an uninstalled CLI) for tests.
-    Fixed(Option<Vec<String>>),
 }
 
 pub struct CodebuddyAccounts {
@@ -74,7 +69,7 @@ pub struct CodebuddyAccounts {
 impl Default for CodebuddyAccounts {
     fn default() -> Self {
         Self {
-            command: CliLookup::Live(crate::builtin::cli("codebuddy")),
+            command: CliLookup::live("codebuddy"),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             init_cache: Mutex::default(),
             scanned: Mutex::default(),
@@ -93,10 +88,7 @@ impl CodebuddyAccounts {
     }
 
     fn command(&self) -> Option<Vec<String>> {
-        match &self.command {
-            CliLookup::Live(cli) => cli.as_ref().and_then(Cli::command),
-            CliLookup::Fixed(command) => command.clone(),
-        }
+        self.command.command()
     }
 
     /// `CODEBUDDY_CONFIG_DIR` for an account, except for the default directory.
@@ -148,22 +140,7 @@ impl CodebuddyAccounts {
     }
 
     async fn read_status(&self, account: &Account) -> (AccountStatus, Vec<ModelInfo>) {
-        let mut status = AccountStatus {
-            logged_in: false,
-            auth_mode: None,
-            email: None,
-            plan: None,
-            subscription_until: None,
-            rate_limits: Vec::new(),
-            limit_reached: false,
-            credits: None,
-            limits: Vec::new(),
-            reset_credits: Vec::new(),
-            source: None,
-            as_of: None,
-            note: None,
-            login_unknown: false,
-        };
+        let mut status = blank_account_status();
         let Some(command) = self.command() else {
             status.note = Some(
                 "the CodeBuddy CLI is not installed (npm install -g @tencent-ai/codebuddy-code)"
@@ -348,41 +325,13 @@ impl AccountProvider for CodebuddyAccounts {
     }
 
     async fn sessions(&self, account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
-        let files = transcript_files(&account.home);
-        let mut result = Vec::with_capacity(files.len());
-        let mut to_scan = Vec::new();
-        {
-            let cache = crate::lock_unpoisoned(&self.scanned);
-            for path in files {
-                let Ok(meta) = path.metadata() else { continue };
-                let key = (
-                    meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                    meta.len(),
-                );
-                match cache.get(&path) {
-                    Some((m, l, usage)) if (*m, *l) == key => result.extend(usage.clone()),
-                    _ => to_scan.push((path, key)),
-                }
-            }
-        }
-        let scanned = tokio::task::spawn_blocking(move || {
-            to_scan
-                .into_iter()
-                .map(|(path, key)| {
-                    let usage = scan_transcript(&path);
-                    (path, key, usage)
-                })
-                .collect::<Vec<_>>()
-        })
+        scan_cached_sessions(
+            project_transcript_files(&account.home),
+            &self.scanned,
+            "CodeBuddy transcripts",
+            scan_transcript,
+        )
         .await
-        .map_err(|e| CoreError::Storage(format!("cannot scan CodeBuddy transcripts: {e}")))?;
-        let mut cache = crate::lock_unpoisoned(&self.scanned);
-        for (path, (modified, len), usage) in scanned {
-            result.extend(usage.clone());
-            cache.insert(path, (modified, len, usage));
-        }
-        result.sort_by_key(|s| std::cmp::Reverse(s.started_at));
-        Ok(result)
     }
 
     /// The models the CLI listed when the status was last read.
@@ -430,12 +379,6 @@ impl AccountProvider for CodebuddyAccounts {
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {
         self.env_for(account)
     }
-}
-
-/// A port of this machine nobody listens on right now.
-fn free_port() -> Option<u16> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
-    Some(listener.local_addr().ok()?.port())
 }
 
 #[cfg(test)]

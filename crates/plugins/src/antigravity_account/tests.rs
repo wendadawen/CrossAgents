@@ -315,18 +315,7 @@ fn parses_real_printmode_command_data_envelope() {
     let mut status = AccountStatus {
         logged_in: true,
         auth_mode: Some("google".into()),
-        email: None,
-        plan: None,
-        subscription_until: None,
-        rate_limits: Vec::new(),
-        limit_reached: false,
-        credits: None,
-        limits: Vec::new(),
-        reset_credits: Vec::new(),
-        source: None,
-        as_of: None,
-        note: None,
-        login_unknown: false,
+        ..crate::account_common::blank_account_status()
     };
     let usage = serde_json::json!({
         "conversation_id": "",

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -23,13 +23,16 @@ use crossagents_core::{
 use crossagents_drivers::claude_native::{self, wire};
 use serde_json::Value;
 
+use crate::account_common::{
+    ScanEntry, blank_account_status, project_transcript_files, scan_cached_sessions,
+};
+
 /// Live figures are asked of Claude Code at most this often per account: its usage
 /// endpoint answers 429 when asked often, and the Claude app asks it too.
 const LIVE_TTL: Duration = Duration::from_secs(300);
 /// How soon to ask again after a read that brought no quota.
 const RETRY_TTL: Duration = Duration::from_secs(60);
 
-type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
 /// Cached status read alongside the discovered models.
 type LiveEntry = (AccountStatus, Vec<ModelInfo>);
 
@@ -93,22 +96,7 @@ impl ClaudeAccounts {
     }
 
     async fn read_live_status(&self, account: &Account) -> (AccountStatus, Vec<ModelInfo>) {
-        let mut status = AccountStatus {
-            logged_in: false,
-            auth_mode: None,
-            email: None,
-            plan: None,
-            subscription_until: None,
-            rate_limits: Vec::new(),
-            limit_reached: false,
-            credits: None,
-            limits: Vec::new(),
-            reset_credits: Vec::new(),
-            source: None,
-            as_of: None,
-            note: None,
-            login_unknown: false,
-        };
+        let mut status = blank_account_status();
         let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
         let program = self.program();
         let Some(auth) = claude_native::auth_status(&program, &env).await else {
@@ -229,19 +217,6 @@ fn model_efforts_of(model: &Value) -> Option<Vec<String>> {
 
 fn has_quota(status: &AccountStatus) -> bool {
     !status.rate_limits.is_empty() || !status.limits.is_empty()
-}
-
-/// Transcripts: `projects/<directory>/<session id>.jsonl`.
-fn transcript_files(home: &Path) -> Vec<PathBuf> {
-    let Ok(projects) = std::fs::read_dir(home.join("projects")) else {
-        return Vec::new();
-    };
-    projects
-        .flatten()
-        .filter_map(|dir| std::fs::read_dir(dir.path()).ok())
-        .flat_map(|files| files.flatten().map(|f| f.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .collect()
 }
 
 /// One reply as the scan gathers it: the line's time, the model it used, and its usage (the
@@ -385,41 +360,13 @@ impl AccountProvider for ClaudeAccounts {
     }
 
     async fn sessions(&self, account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
-        let files = transcript_files(&account.home);
-        let mut result = Vec::with_capacity(files.len());
-        let mut to_scan = Vec::new();
-        {
-            let cache = crate::lock_unpoisoned(&self.scanned);
-            for path in files {
-                let Ok(meta) = path.metadata() else { continue };
-                let key = (
-                    meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                    meta.len(),
-                );
-                match cache.get(&path) {
-                    Some((m, l, usage)) if (*m, *l) == key => result.extend(usage.clone()),
-                    _ => to_scan.push((path, key)),
-                }
-            }
-        }
-        let scanned = tokio::task::spawn_blocking(move || {
-            to_scan
-                .into_iter()
-                .map(|(path, key)| {
-                    let usage = scan_transcript(&path);
-                    (path, key, usage)
-                })
-                .collect::<Vec<_>>()
-        })
+        scan_cached_sessions(
+            project_transcript_files(&account.home),
+            &self.scanned,
+            "Claude transcripts",
+            scan_transcript,
+        )
         .await
-        .map_err(|e| CoreError::Storage(format!("cannot scan Claude transcripts: {e}")))?;
-        let mut cache = crate::lock_unpoisoned(&self.scanned);
-        for (path, (modified, len), usage) in scanned {
-            result.extend(usage.clone());
-            cache.insert(path, (modified, len, usage));
-        }
-        result.sort_by_key(|s| std::cmp::Reverse(s.started_at));
-        Ok(result)
     }
 
     /// The models Claude Code listed when the status was last read (or discovered for a relay).

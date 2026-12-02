@@ -18,9 +18,10 @@ pub use env::{
     strip_inherited_account_env, system_proxy_env, system_proxy_env_for, system_proxy_url,
     without_internal_env,
 };
-pub(crate) use env::{ProxyUrl, resolve_egress};
+pub(crate) use env::{ProxyUrl, normalize_direct_proxy_env, resolve_egress};
 pub use net_probe::{candidate_echo, check_proxy, proxy_echo};
 pub(crate) use net_probe::{proxy_auth_header, socks5_connect};
+pub(crate) use proxy_url::parse_host_port;
 pub use spawn::{
     TimedOutputError, find_in_path, find_in_path_in, hide_console, kill_and_reap,
     output_with_timeout, resolve_program, stop_inheriting_std_handles,

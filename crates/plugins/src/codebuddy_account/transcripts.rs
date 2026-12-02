@@ -1,23 +1,10 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use crossagents_core::{RequestUsage, SessionUsage, TokenTotals};
 use serde_json::Value;
-
-/// Transcripts: `projects/<directory>/<session id>.jsonl`.
-pub(super) fn transcript_files(home: &Path) -> Vec<PathBuf> {
-    let Ok(projects) = std::fs::read_dir(home.join("projects")) else {
-        return Vec::new();
-    };
-    projects
-        .flatten()
-        .filter_map(|dir| std::fs::read_dir(dir.path()).ok())
-        .flat_map(|files| files.flatten().map(|f| f.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-        .collect()
-}
 
 /// Token use of one transcript. Each model call's usage (`providerData.rawUsage`, in the
 /// OpenAI shape, plus the `credit` it cost) is repeated on every line the call produced, so

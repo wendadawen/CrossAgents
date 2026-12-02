@@ -14,7 +14,7 @@ mod scan;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine;
@@ -26,9 +26,10 @@ use crossagents_core::{
 };
 use serde_json::Value;
 
-use scan::{ScanEntry, latest_snapshot, scan_file, scan_requests, session_files};
+use crate::account_common::{ScanEntry, blank_account_status, scan_cached_sessions};
+use scan::{latest_snapshot, scan_file, scan_requests, session_files};
 
-pub const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
+pub(crate) const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 const LIVE_TTL: Duration = Duration::from_secs(60);
 
 pub struct CodexAccounts {
@@ -253,22 +254,7 @@ impl AccountProvider for CodexAccounts {
         if let Some(status) = crate::api_status(account) {
             return status;
         }
-        let mut status = AccountStatus {
-            logged_in: false,
-            auth_mode: None,
-            email: None,
-            plan: None,
-            subscription_until: None,
-            rate_limits: Vec::new(),
-            limit_reached: false,
-            credits: None,
-            limits: Vec::new(),
-            reset_credits: Vec::new(),
-            source: None,
-            as_of: None,
-            note: None,
-            login_unknown: false,
-        };
+        let mut status = blank_account_status();
         let Some(auth) = Auth::read(&account.home) else {
             status.note = Some(format!(
                 "not logged in (no {})",
@@ -339,85 +325,25 @@ impl AccountProvider for CodexAccounts {
     }
 
     async fn sessions(&self, account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
-        let files = session_files(&account.home);
-        let mut result = Vec::with_capacity(files.len());
-        let mut to_scan = Vec::new();
-        {
-            let cache = crate::lock_unpoisoned(&self.scanned);
-            for path in files {
-                let Ok(meta) = path.metadata() else { continue };
-                let (modified, len) = (
-                    meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                    meta.len(),
-                );
-                match cache.get(&path) {
-                    Some((m, l, usage)) if *m == modified && *l == len => {
-                        result.extend(usage.clone());
-                    }
-                    _ => to_scan.push((path, modified, len)),
-                }
-            }
-        }
-        let scanned = tokio::task::spawn_blocking(move || {
-            to_scan
-                .into_iter()
-                .map(|(path, modified, len)| {
-                    let usage = scan_file(&path).usage;
-                    (path, modified, len, usage)
-                })
-                .collect::<Vec<_>>()
-        })
+        scan_cached_sessions(
+            session_files(&account.home),
+            &self.scanned,
+            "Codex sessions",
+            |path| scan_file(path).usage,
+        )
         .await
-        .map_err(|e| CoreError::Storage(format!("cannot scan Codex sessions: {e}")))?;
-        let mut cache = crate::lock_unpoisoned(&self.scanned);
-        for (path, modified, len, usage) in scanned {
-            result.extend(usage.clone());
-            cache.insert(path, (modified, len, usage));
-        }
-        result.sort_by_key(|s| std::cmp::Reverse(s.started_at));
-        Ok(result)
     }
 
     /// The same sessions with each request timed (see [`scan_requests`]). These logs are read
     /// whole, so this has its own cache and leaves [`Self::sessions`] fast.
     async fn usage_sessions(&self, account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
-        let files = session_files(&account.home);
-        let mut result = Vec::with_capacity(files.len());
-        let mut to_scan = Vec::new();
-        {
-            let cache = crate::lock_unpoisoned(&self.detailed);
-            for path in files {
-                let Ok(meta) = path.metadata() else { continue };
-                let (modified, len) = (
-                    meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                    meta.len(),
-                );
-                match cache.get(&path) {
-                    Some((m, l, usage)) if *m == modified && *l == len => {
-                        result.extend(usage.clone());
-                    }
-                    _ => to_scan.push((path, modified, len)),
-                }
-            }
-        }
-        let scanned = tokio::task::spawn_blocking(move || {
-            to_scan
-                .into_iter()
-                .map(|(path, modified, len)| {
-                    let usage = scan_requests(&path);
-                    (path, modified, len, usage)
-                })
-                .collect::<Vec<_>>()
-        })
+        scan_cached_sessions(
+            session_files(&account.home),
+            &self.detailed,
+            "Codex sessions",
+            scan_requests,
+        )
         .await
-        .map_err(|e| CoreError::Storage(format!("cannot scan Codex sessions: {e}")))?;
-        let mut cache = crate::lock_unpoisoned(&self.detailed);
-        for (path, modified, len, usage) in scanned {
-            result.extend(usage.clone());
-            cache.insert(path, (modified, len, usage));
-        }
-        result.sort_by_key(|s| std::cmp::Reverse(s.started_at));
-        Ok(result)
     }
 
     /// The models Codex itself lists for this login (`models_cache.json`, refreshed by

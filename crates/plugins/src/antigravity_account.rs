@@ -29,7 +29,6 @@ use crossagents_core::{
 #[cfg(not(windows))]
 use crossagents_drivers::antigravity_native::prepare_query;
 use crossagents_drivers::antigravity_native::wire::parse_models;
-use crossagents_drivers::locate::Cli;
 #[cfg(not(windows))]
 use crossagents_drivers::process::apply_proxy_env;
 use crossagents_drivers::process::explicit_proxy_env;
@@ -54,12 +53,7 @@ const LOG_FILES_CHECKED: usize = 8;
 const SIGN_IN_NOTE: &str =
     "还没有登录：点「登录」会打开一个本地页面，里面有 Google 授权链接，把授权码粘进去就完成";
 
-enum CliLookup {
-    /// Look up the CLI on demand so an install while the hub runs is picked up.
-    Live(Option<Cli>),
-    /// A fixed command (or `None` to simulate an uninstalled CLI) for tests.
-    Fixed(Option<Vec<String>>),
-}
+use crate::account_common::{CliLookup, blank_account_status, free_port};
 
 pub struct AntigravityAccounts {
     /// How to run the CLI.
@@ -94,7 +88,7 @@ impl AntigravityAccounts {
     /// installed after the hub started is found without restarting the hub.
     pub fn with_login(login: Option<Vec<String>>) -> Self {
         Self {
-            cli: CliLookup::Live(crate::builtin::cli("antigravity")),
+            cli: CliLookup::live("antigravity"),
             login,
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             model_epoch: std::sync::atomic::AtomicU64::new(0),
@@ -104,10 +98,7 @@ impl AntigravityAccounts {
     }
 
     fn command(&self) -> Option<Vec<String>> {
-        match &self.cli {
-            CliLookup::Live(cli) => cli.as_ref().and_then(Cli::command),
-            CliLookup::Fixed(cli) => cli.clone(),
-        }
+        self.cli.command()
     }
 
     fn cache_key(&self, account: &Account) -> String {
@@ -308,17 +299,9 @@ impl AccountProvider for AntigravityAccounts {
             auth_mode: logged_in.then(|| "google".to_owned()),
             // The credential is in the keyring; the CLI's log names the account it signed in as.
             email: account_email(&account.home, logged_in),
-            plan: None,
-            subscription_until: None,
-            rate_limits: Vec::new(),
-            limit_reached: false,
-            credits: None,
-            limits: Vec::new(),
-            reset_credits: Vec::new(),
-            source: None,
-            as_of: None,
             note,
             login_unknown,
+            ..blank_account_status()
         };
         if logged_in {
             let (quota, credits) = tokio::join!(
@@ -636,12 +619,6 @@ fn apply_credits(status: &mut AccountStatus, value: &Value) -> Result<(), String
         balance: Some(balance.to_string()),
     });
     Ok(())
-}
-
-/// A port that was free a moment ago.
-fn free_port() -> Option<u16> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
-    Some(listener.local_addr().ok()?.port())
 }
 
 #[cfg(test)]

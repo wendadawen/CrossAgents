@@ -43,14 +43,10 @@ fn system_proxy_env_with(proxy_only: bool) -> Vec<(String, String)> {
     let Some(proxy) = system_proxy() else {
         return if proxy_only { no_proxy() } else { Vec::new() };
     };
-    let mut env = vec![
-        ("https_proxy".into(), proxy.clone()),
-        ("http_proxy".into(), proxy.clone()),
-        ("all_proxy".into(), proxy.clone()),
-        ("HTTPS_PROXY".into(), proxy.clone()),
-        ("HTTP_PROXY".into(), proxy.clone()),
-        ("ALL_PROXY".into(), proxy),
-    ];
+    let mut env = Vec::with_capacity(PROXY_ENV_KEYS.len() + 2);
+    for key in PROXY_ENV_KEYS {
+        env.push((key.to_owned(), proxy.clone()));
+    }
     env.extend(no_proxy());
     env
 }
@@ -191,7 +187,7 @@ pub fn strip_inherited_account_env(cmd: &mut Command) {
 /// sentinels) into `env_remove` so inherited Hub/shell proxy variables are cleared cleanly.
 pub fn apply_env_with_proxy_overrides(cmd: &mut Command, env: &[(String, String)]) {
     for (key, value) in env {
-        if is_proxy_env_key(key) && value.is_empty() {
+        if is_proxy_env_key(key) && value.trim().is_empty() {
             cmd.env_remove(key);
         } else {
             cmd.env(key, value);
@@ -207,6 +203,15 @@ pub(super) fn is_path_key(key: &str) -> bool {
     }
 }
 
+fn same_path_dir_with(a: &Path, b: &Path, case_insensitive: bool) -> bool {
+    if case_insensitive {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    } else {
+        a == b
+    }
+}
+
 /// Pure PATH builder: prepends `program`'s parent directory (so nvm/fnm/volta shims
 /// resolve their sibling `node` binary first) and appends `extra` dirs without duplicates.
 pub(super) fn merge_path_dirs(
@@ -215,16 +220,12 @@ pub(super) fn merge_path_dirs(
     extra: &[PathBuf],
 ) -> OsString {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    let same = |a: &Path, b: &Path| {
-        if cfg!(windows) {
-            a.to_string_lossy()
-                .eq_ignore_ascii_case(&b.to_string_lossy())
-        } else {
-            a == b
-        }
-    };
     let mut push_dir = |dir: PathBuf| {
-        if !dir.as_os_str().is_empty() && !dirs.iter().any(|have| same(have, &dir)) {
+        if !dir.as_os_str().is_empty()
+            && !dirs
+                .iter()
+                .any(|have| same_path_dir_with(have, &dir, cfg!(windows)))
+        {
             dirs.push(dir);
         }
     };
@@ -263,11 +264,21 @@ pub fn common_tool_dirs() -> Vec<PathBuf> {
 /// found outside `PATH` (rustup's `cargo` runs `rustc` from its own directory) needs its
 /// siblings to be reachable from the child's `PATH` too.
 pub fn path_with_program_dir(inherited: Option<&OsStr>, program: &Path) -> OsString {
+    path_with_program_dir_with(inherited, program, cfg!(windows))
+}
+
+pub(super) fn path_with_program_dir_with(
+    inherited: Option<&OsStr>,
+    program: &Path,
+    case_insensitive: bool,
+) -> OsString {
     let mut dirs: Vec<PathBuf> = inherited
         .map(|raw| std::env::split_paths(raw).collect())
         .unwrap_or_default();
     if let Some(parent) = program.parent().filter(|p| !p.as_os_str().is_empty())
-        && !dirs.iter().any(|have| have == parent)
+        && !dirs
+            .iter()
+            .any(|have| same_path_dir_with(have, parent, case_insensitive))
     {
         dirs.push(parent.to_path_buf());
     }
@@ -309,26 +320,93 @@ pub fn ensure_cli_path_in_env(env: &mut Vec<(String, String)>, program: &Path) {
     env.push(("PATH".to_owned(), merged.to_string_lossy().into_owned()));
 }
 
+const PROXY_CANONICAL_KEYS: [&str; 3] = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"];
+const PROXY_ENV_KEYS: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
+
 /// Whether `key` is one of the proxy environment variables a `"direct"` override clears.
 pub fn is_proxy_env_key(key: &str) -> bool {
-    matches!(
-        key,
-        "HTTPS_PROXY" | "HTTP_PROXY" | "ALL_PROXY" | "https_proxy" | "http_proxy" | "all_proxy"
-    )
+    PROXY_CANONICAL_KEYS
+        .iter()
+        .any(|candidate| key.eq_ignore_ascii_case(candidate))
+}
+
+fn last_proxy_override<'a>(env: &'a [(String, String)], canonical_key: &str) -> Option<&'a str> {
+    env.iter()
+        .rev()
+        .find(|(name, _)| name.eq_ignore_ascii_case(canonical_key))
+        .map(|(_, value)| value.trim())
+}
+
+fn is_direct_proxy_override(env: &[(String, String)]) -> bool {
+    if env
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case("NO_PROXY"))
+        .is_some_and(|(_, val)| val.trim() == "*")
+    {
+        return true;
+    }
+    let mut saw = false;
+    let mut non_empty = false;
+    for key in PROXY_CANONICAL_KEYS {
+        if let Some(val) = last_proxy_override(env, key) {
+            saw = true;
+            if !val.is_empty() {
+                non_empty = true;
+                break;
+            }
+        }
+    }
+    saw && !non_empty
+}
+
+/// Normalizes explicit direct-proxy markers (`NO_PROXY=*` or every present proxy override's
+/// last value being empty, case-insensitively) so inherited/child proxy variables are cleared
+/// regardless of key casing and `NO_PROXY`/`no_proxy` are set to `"*"`.
+pub(crate) fn normalize_direct_proxy_env(
+    env: &mut Vec<(String, String)>,
+    env_remove: &mut Vec<String>,
+) {
+    if !is_direct_proxy_override(env) {
+        return;
+    }
+    let mut push_remove = |key: String| {
+        if !env_remove.contains(&key) {
+            env_remove.push(key);
+        }
+    };
+    for (key, _) in env.iter() {
+        if is_proxy_env_key(key) {
+            push_remove(key.clone());
+        }
+    }
+    for (key, _) in std::env::vars_os() {
+        if let Some(key) = key.to_str()
+            && is_proxy_env_key(key)
+        {
+            push_remove(key.to_owned());
+        }
+    }
+    for key in PROXY_ENV_KEYS {
+        push_remove(key.to_owned());
+    }
+    env.retain(|(key, _)| !is_proxy_env_key(key) && !key.eq_ignore_ascii_case("NO_PROXY"));
+    env.push(("no_proxy".to_owned(), "*".to_owned()));
+    env.push(("NO_PROXY".to_owned(), "*".to_owned()));
 }
 
 /// Whether the hub's own environment already names a proxy for the children to inherit.
 fn names_a_proxy() -> bool {
-    [
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ]
-    .iter()
-    .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
+    PROXY_ENV_KEYS
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
 }
 
 /// Addresses that never go through a proxy: agents talk to the hub on loopback.
@@ -399,52 +477,16 @@ pub fn without_internal_env(env: &[(String, String)]) -> Vec<(String, String)> {
 /// `ALL_PROXY` (children inherit them), then the system proxy. `None` when traffic goes out
 /// directly.
 pub(super) fn effective_proxy(overrides: &[(String, String)]) -> Option<ProxyUrl> {
-    const PROXY_KEYS: [&str; 6] = [
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ];
-
-    if overrides
-        .iter()
-        .rev()
-        .find(|(name, _)| name.eq_ignore_ascii_case("NO_PROXY"))
-        .is_some_and(|(_, value)| value.trim() == "*")
-    {
+    if is_direct_proxy_override(overrides) {
         return None;
     }
-
-    let last_override = |key: &str| -> Option<&str> {
-        overrides
-            .iter()
-            .rev()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.trim())
-    };
-    let mut saw_override_key = false;
-    let mut any_non_empty_override = false;
-    for key in PROXY_KEYS {
-        if let Some(val) = last_override(key) {
-            saw_override_key = true;
-            if !val.is_empty() {
-                any_non_empty_override = true;
-                break;
-            }
-        }
-    }
-    if saw_override_key && !any_non_empty_override {
-        return None;
-    }
-    if let Some(raw) = PROXY_KEYS
+    if let Some(raw) = PROXY_CANONICAL_KEYS
         .iter()
-        .find_map(|key| last_override(key).filter(|val| !val.is_empty()))
+        .find_map(|key| last_proxy_override(overrides, key).filter(|val| !val.is_empty()))
     {
         return ProxyUrl::parse(raw);
     }
-    if let Some(raw) = PROXY_KEYS
+    if let Some(raw) = PROXY_ENV_KEYS
         .iter()
         .find_map(|key| std::env::var(key).ok().filter(|value| !value.trim().is_empty()))
     {

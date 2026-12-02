@@ -167,6 +167,6 @@ fn window_in_name(name: &str) -> Option<u64> {
             _ => return None,
         };
         let n: f64 = word[..word.len() - 1].parse().ok()?;
-        (n > 0.0).then(|| (n * unit).round() as u64)
+        (n.is_finite() && n > 0.0).then(|| (n * unit).round() as u64)
     })
 }

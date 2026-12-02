@@ -87,10 +87,7 @@ pub async fn check_proxy(
         )));
     }
     if reach_directly(host).await {
-        DIRECT_HOSTS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(host.to_owned(), std::time::Instant::now());
+        crate::lock_unpoisoned(&DIRECT_HOSTS).insert(host.to_owned(), std::time::Instant::now());
         return Ok(bypass_env(env, host));
     }
     Err(err)
@@ -118,9 +115,7 @@ pub(super) static DIRECT_HOSTS: std::sync::LazyLock<
 const DIRECT_TTL: Duration = Duration::from_secs(10 * 60);
 
 pub(super) fn goes_direct(host: &str) -> bool {
-    DIRECT_HOSTS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    crate::lock_unpoisoned(&DIRECT_HOSTS)
         .get(host)
         .is_some_and(|found| found.elapsed() < DIRECT_TTL)
 }
@@ -342,25 +337,6 @@ pub(crate) async fn socks5_connect(
 
 const ECHO_TIMEOUT: Duration = Duration::from_secs(6);
 
-fn parse_http_echo_authority(authority: &str) -> Option<(&str, u16)> {
-    if let Some(rest) = authority.strip_prefix('[') {
-        let (host, after) = rest.split_once(']')?;
-        if host.is_empty() {
-            return None;
-        }
-        let port = match after.strip_prefix(':') {
-            Some(p) => p.parse::<u16>().ok().filter(|p| *p > 0)?,
-            None if after.is_empty() => 80u16,
-            None => return None,
-        };
-        return Some((host, port));
-    }
-    match authority.rsplit_once(':') {
-        Some((h, p)) => (!h.is_empty()).then_some((h, p.parse::<u16>().ok().filter(|p| *p > 0)?)),
-        None => (!authority.is_empty()).then_some((authority, 80u16)),
-    }
-}
-
 /// Read an explicitly configured `http://` echo URL through the selected HTTP or SOCKS5 proxy.
 /// Refuses `"direct"`, unsupported schemes, timeouts and malformed replies (returns `None`).
 pub async fn proxy_echo(url: &str, proxy_url: &str) -> Option<String> {
@@ -382,7 +358,7 @@ pub async fn candidate_echo(url: &str, proxy_url: Option<&str>) -> Option<String
     if authority.is_empty() || authority.contains('@') || url.contains(['\r', '\n', '#']) {
         return None;
     }
-    let (target_host, target_port) = parse_http_echo_authority(authority)?;
+    let (target_host, target_port) = super::proxy_url::parse_host_port(authority, Some(80))?;
     match proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
         None => direct_echo(target_host, target_port, authority, path).await,
         Some(raw) if raw.eq_ignore_ascii_case("direct") => {

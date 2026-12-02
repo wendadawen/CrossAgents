@@ -45,7 +45,7 @@ use serde::Deserialize;
 
 use crate::{PluginConfig, deserialize_optional_driver_kind};
 
-pub const MANIFEST: &str = "plugin.toml";
+pub(crate) const MANIFEST: &str = "plugin.toml";
 
 #[derive(Debug, Deserialize)]
 struct Manifest {
@@ -105,7 +105,7 @@ fn default_protocol() -> String {
 
 /// Plugins found in `dir` (with the manifest each came from), plus a warning for every
 /// manifest that could not be used.
-pub fn load_dir(dir: &Path) -> (Vec<(String, PluginConfig, PathBuf)>, Vec<String>) {
+pub(crate) fn load_dir(dir: &Path) -> (Vec<(String, PluginConfig, PathBuf)>, Vec<String>) {
     let mut plugins = Vec::new();
     let mut warnings = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {

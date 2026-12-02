@@ -96,9 +96,7 @@ static SYSTEM_HOST_OBSERVERS: std::sync::Mutex<Vec<std::sync::Weak<dyn SystemHos
     std::sync::Mutex::new(Vec::new());
 
 fn live_observers() -> Vec<Arc<dyn SystemHostObserver>> {
-    let mut observers = SYSTEM_HOST_OBSERVERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut observers = crate::lock_unpoisoned(&SYSTEM_HOST_OBSERVERS);
     observers.retain(|o| o.strong_count() > 0);
     observers
         .iter()
@@ -110,17 +108,12 @@ fn live_observers() -> Vec<Arc<dyn SystemHostObserver>> {
 /// newest one still registered is told. It is held weakly, and leaves with
 /// [`remove_system_host_observer`] or when dropped.
 pub fn set_system_host_observer(observer: Arc<dyn SystemHostObserver>) {
-    SYSTEM_HOST_OBSERVERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(Arc::downgrade(&observer));
+    crate::lock_unpoisoned(&SYSTEM_HOST_OBSERVERS).push(Arc::downgrade(&observer));
 }
 
 /// Takes `observer` (by address) off the list: its hub is stopping.
 pub fn remove_system_host_observer(observer: *const ()) {
-    SYSTEM_HOST_OBSERVERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    crate::lock_unpoisoned(&SYSTEM_HOST_OBSERVERS)
         .retain(|o| o.strong_count() > 0 && o.as_ptr().cast::<()>() != observer);
 }
 
@@ -275,57 +268,7 @@ pub async fn launch(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
     // shell profile) reaches the CLI: those inherited variables are removed first, and what
     // the account sets in `spec.env` is applied after the removal.
     withhold_inherited(&mut spec, crossagents_core::inherited_account_env_keys());
-    // Check direct markers properly: only treat as direct when NO_PROXY == "*" OR every
-    // proxy key's last entry in `spec.env` is empty.
-    let direct_by_empty_keys = {
-        let proxy_keys = [
-            "HTTPS_PROXY",
-            "https_proxy",
-            "HTTP_PROXY",
-            "http_proxy",
-            "ALL_PROXY",
-            "all_proxy",
-        ];
-        let mut saw = false;
-        let mut non_empty = false;
-        for key in proxy_keys {
-            if let Some((_, val)) = spec.env.iter().rev().find(|(k, _)| k == key) {
-                saw = true;
-                if !val.trim().is_empty() {
-                    non_empty = true;
-                    break;
-                }
-            }
-        }
-        saw && !non_empty
-    };
-    if direct_by_empty_keys
-        || spec
-            .env
-            .iter()
-            .rev()
-            .find(|(key, _)| key.eq_ignore_ascii_case("NO_PROXY"))
-            .is_some_and(|(_, val)| val.trim() == "*")
-    {
-        spec.env
-            .retain(|(key, _)| !crate::process::is_proxy_env_key(key));
-        spec.env
-            .retain(|(key, _)| !key.eq_ignore_ascii_case("NO_PROXY"));
-        spec.env.push(("no_proxy".to_owned(), "*".to_owned()));
-        spec.env.push(("NO_PROXY".to_owned(), "*".to_owned()));
-        for key in [
-            "HTTPS_PROXY",
-            "HTTP_PROXY",
-            "ALL_PROXY",
-            "https_proxy",
-            "http_proxy",
-            "all_proxy",
-        ] {
-            if !spec.env_remove.iter().any(|k| k == key) {
-                spec.env_remove.push(key.to_owned());
-            }
-        }
-    }
+    crate::process::normalize_direct_proxy_env(&mut spec.env, &mut spec.env_remove);
     crate::process::ensure_cli_path_in_env(&mut spec.env, &spec.program);
     if let Some(owner) = &spec.owner
         && let Some(settings) = host::settings()
@@ -399,8 +342,8 @@ async fn direct(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
     for key in &spec.env_remove {
         command.env_remove(key);
     }
+    crate::process::apply_env_with_proxy_overrides(&mut command, &spec.env);
     command
-        .envs(spec.env.iter().cloned())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -657,6 +600,101 @@ mod tests {
             lines.next_line().await.unwrap().unwrap_or_default().trim(),
             "yes"
         );
+        process.start_kill();
+        let _ = process.exit_within(Duration::from_secs(20)).await;
+    }
+
+    #[test]
+    fn mixed_case_empty_proxy_override_clears_proxy_and_sets_direct_markers() {
+        assert!(crate::process::is_proxy_env_key("Http_Proxy"));
+        assert!(crate::process::is_proxy_env_key("hTtPs_PrOxY"));
+        assert!(crate::process::is_proxy_env_key("All_Proxy"));
+        assert!(!crate::process::is_proxy_env_key("NO_PROXY"));
+
+        let mut env = vec![
+            ("Http_Proxy".to_owned(), "http://127.0.0.1:7890".to_owned()),
+            ("HTTP_PROXY".to_owned(), String::new()),
+            ("NO_PROXY".to_owned(), "localhost".to_owned()),
+        ];
+        let mut env_remove = Vec::new();
+        crate::process::normalize_direct_proxy_env(&mut env, &mut env_remove);
+        assert!(
+            !env.iter()
+                .any(|(k, _)| crate::process::is_proxy_env_key(k)),
+            "proxy keys must be removed: {env:?}"
+        );
+        assert!(env.contains(&("no_proxy".to_owned(), "*".to_owned())));
+        assert!(env.contains(&("NO_PROXY".to_owned(), "*".to_owned())));
+        for key in [
+            "Http_Proxy",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+            "https_proxy",
+            "http_proxy",
+            "all_proxy",
+        ] {
+            assert!(
+                env_remove.iter().any(|k| k == key),
+                "missing {key} in env_remove: {env_remove:?}"
+            );
+        }
+
+        // Mixed-case partial empty key does not clear a different active proxy key.
+        let mut partial = vec![
+            ("Http_Proxy".to_owned(), String::new()),
+            ("Https_Proxy".to_owned(), "http://127.0.0.1:7890".to_owned()),
+        ];
+        let mut partial_remove = Vec::new();
+        crate::process::normalize_direct_proxy_env(&mut partial, &mut partial_remove);
+        assert!(
+            partial
+                .iter()
+                .any(|(k, v)| k == "Https_Proxy" && v == "http://127.0.0.1:7890")
+        );
+        assert!(partial_remove.is_empty());
+    }
+
+    #[tokio::test]
+    async fn launch_clears_mixed_case_empty_proxy_override() {
+        let (program, args) = if cfg!(windows) {
+            (
+                "powershell",
+                vec![
+                    "-NoProfile".to_owned(),
+                    "-Command".to_owned(),
+                    "[Console]::Out.WriteLine(\"$($env:Http_Proxy)|$($env:NO_PROXY)\")"
+                        .to_owned(),
+                ],
+            )
+        } else {
+            (
+                "sh",
+                vec![
+                    "-c".to_owned(),
+                    "printf '%s|%s\\n' \"${Http_Proxy-unset}\" \"$NO_PROXY\"".to_owned(),
+                ],
+            )
+        };
+        let spec = LaunchSpec {
+            program: crate::process::resolve_program(program),
+            args,
+            cwd: std::env::temp_dir(),
+            env: vec![("Http_Proxy".to_owned(), String::new())],
+            label: "mixed-case-direct".into(),
+            ..LaunchSpec::default()
+        };
+        let Launched {
+            stdout,
+            stdin,
+            process,
+            ..
+        } = launch(spec).await.unwrap();
+        drop(stdin);
+        let mut lines = BufReader::new(stdout).lines();
+        let line = lines.next_line().await.unwrap().unwrap_or_default();
+        let expected = if cfg!(windows) { "|*" } else { "unset|*" };
+        assert_eq!(line.trim(), expected);
         process.start_kill();
         let _ = process.exit_within(Duration::from_secs(20)).await;
     }

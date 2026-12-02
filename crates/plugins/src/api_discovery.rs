@@ -20,7 +20,7 @@ const USER_AGENT: &str = concat!("crossagents/", env!("CARGO_PKG_VERSION"));
 /// - trims whitespace and trailing `/`
 /// - if ending with `/v1` (case-insensitive), queries `{base}/models`
 /// - otherwise queries `{base}/v1/models` first and falls back to `{base}/models` on 404.
-pub fn model_discovery_urls(base_url: &str) -> Vec<String> {
+pub(crate) fn model_discovery_urls(base_url: &str) -> Vec<String> {
     let base = base_url.trim().trim_end_matches('/');
     if base.is_empty() {
         return Vec::new();
@@ -38,7 +38,7 @@ pub fn model_discovery_urls(base_url: &str) -> Vec<String> {
 
 /// Parses OpenAI `{ "data": [{ "id": "..." }] }`, Anthropic `{ "data": [...] }`,
 /// `{ "models": [...] }`, or string/object arrays into deduplicated model IDs.
-pub fn parse_models_payload(value: &Value) -> Vec<String> {
+pub(crate) fn parse_models_payload(value: &Value) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let items = value
@@ -95,7 +95,7 @@ pub fn is_cross_protocol_mismatch(plugin: &str, model_id: &str) -> bool {
 
 /// Merges manually listed `api.models` overrides with server-discovered models,
 /// preserving order and removing duplicates/blank entries.
-pub fn merge_discovered_models(manual: &[String], discovered: &[String]) -> Vec<String> {
+pub(crate) fn merge_discovered_models(manual: &[String], discovered: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for id in manual.iter().chain(discovered.iter()) {
@@ -125,19 +125,9 @@ async fn discovery_http_client(
     .await
 }
 
-/// Auto-discovers available models from an [`AccountApi`] endpoint (without an API key
-/// header unless [`discover_api_models_with_key`] is used), honoring `proxy` and merging
-/// `api.models`.
-pub async fn discover_api_models(
-    api: &AccountApi,
-    proxy: Option<&str>,
-) -> Result<Vec<String>, String> {
-    discover_api_models_with_key(api, None, proxy, None).await
-}
-
 /// Auto-discovers available models from an [`AccountApi`] endpoint with optional API key,
 /// proxy, and egress policy, merging any manually listed `api.models`.
-pub async fn discover_api_models_with_key(
+pub(crate) async fn discover_api_models_with_key(
     api: &AccountApi,
     api_key: Option<&str>,
     proxy: Option<&str>,
@@ -200,18 +190,10 @@ pub(crate) fn api_status(account: &Account) -> Option<AccountStatus> {
     Some(AccountStatus {
         logged_in: key_set,
         auth_mode: Some("api_key".to_owned()),
-        email: None,
-        plan: None,
-        subscription_until: None,
-        rate_limits: Vec::new(),
-        limit_reached: false,
-        credits: None,
-        limits: Vec::new(),
-        reset_credits: Vec::new(),
         source: Some(DataSource::Snapshot),
         as_of: Some(chrono::Utc::now()),
         note: Some(note),
-        login_unknown: false,
+        ..crate::account_common::blank_account_status()
     })
 }
 
