@@ -1,5 +1,6 @@
 import type { Event as HubEvent } from "@bindings/Event";
 import type { Transcript } from "@bindings/Transcript";
+import { withEarlier } from "./conversationMeta.ts";
 import { eventBelongsToAgent, turnsOf } from "./transcriptFold.ts";
 
 /**
@@ -78,4 +79,19 @@ export function transcriptContainsMessage(
       turn.message_id === messageId ||
       turn.items.some((item) => item.type === "steer" && item.message_id === messageId),
   );
+}
+
+/**
+ * Prepends an older page fetched for `asked` (the transcript the request started from) onto
+ * `now`. Gives up (undefined) when the live transcript is no longer that conversation: another
+ * agent, or a head that moved since the request left.
+ */
+export function applyEarlierPage(asked: Transcript, now: Transcript | undefined, older: Transcript): Transcript | undefined {
+  if (!now || now.agent.id !== asked.agent.id || now.entries[0]?.seq !== asked.entries[0]?.seq) return undefined;
+  return {
+    ...now,
+    entries: withEarlier(now.entries, older.entries),
+    has_more: older.has_more ?? false,
+    total_entries: older.total_entries ?? now.total_entries,
+  };
 }

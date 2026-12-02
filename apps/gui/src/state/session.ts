@@ -11,8 +11,9 @@ import { noteDelivery } from "./activity";
 import { api, errorText } from "../api";
 import { onHubReset } from "./hubCacheStore";
 import { onHubEvent, useConnectionStatus, type HubEvent } from "../hubEvents";
-import { keepEarlier, withEarlier } from "../lib/conversationMeta";
+import { keepEarlier } from "../lib/conversationMeta";
 import {
+  applyEarlierPage,
   assertValidTranscript,
   reconcileTranscriptWithBuffer,
   shouldAcceptTranscriptResponse,
@@ -232,14 +233,8 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     const asked = api.transcript(key, all ? { before: firstSeq } : { limit: page, before: firstSeq }).then(
       (rawOlder) => {
         const older = assertValidTranscript(rawOlder);
-        const now = current.current;
-        if (!now || now.entries[0]?.seq !== firstSeq) return [];
-        const next: Transcript = {
-          ...now,
-          entries: withEarlier(now.entries, older.entries),
-          has_more: older.has_more ?? false,
-          total_entries: older.total_entries ?? now.total_entries,
-        };
+        const next = applyEarlierPage(t, current.current, older);
+        if (!next) return [];
         current.current = next;
         setTranscript(next);
         return older.entries;
