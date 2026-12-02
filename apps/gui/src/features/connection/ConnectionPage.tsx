@@ -177,6 +177,11 @@ function LocalHubCard({
               <span className={styles.hostName}>本机后台服务</span>
               <InfoTip text={localHubTip} />
               <span className={`chip small ${badge.cls}`}>{badge.label}</span>
+              {status?.updateAvailable && (
+                <span className="chip small warn" title={`当前运行 v${status.runningVersion ?? "?"}，可升级至 v${status.bundledVersion ?? "?"}`}>
+                  有新版本
+                </span>
+              )}
               {alreadyActive && <span className="chip small accent">当前已连接</span>}
             </div>
             {liveMeta && <div className="setting-hint">{liveMeta}</div>}
@@ -185,6 +190,16 @@ function LocalHubCard({
           <div className={styles.hostActions}>
             {status?.running ? (
               <>
+                {status.updateAvailable && (
+                  <button
+                    type="button"
+                    className="primary small"
+                    disabled={busy}
+                    onClick={() => void run(() => localHub.restart())}
+                  >
+                    重启升级
+                  </button>
+                )}
                 {matched && !alreadyActive ? (
                   <button
                     type="button"

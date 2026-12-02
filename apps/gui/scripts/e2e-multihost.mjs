@@ -370,7 +370,7 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       hub_id: host.hubId,
       version: "0.6.0",
       debug: false,
-      api: "v2",
+      api: "v3",
       pid: 4242,
       home: "/Users/dev/.crossagents",
       started_at: nowIso(),
@@ -676,7 +676,7 @@ const MOBILE_TAURI_INIT_SCRIPT = `(() => {
             return jsonReply(200, {
               version: "0.6.0",
               debug: false,
-              api: "v2",
+              api: "v3",
               pid: 5151,
               home: "/Users/dev/.crossagents",
               started_at: nowIso(),

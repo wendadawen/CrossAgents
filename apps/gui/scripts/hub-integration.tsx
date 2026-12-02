@@ -30,7 +30,7 @@ Object.assign(window, { crossagents: {
   request() { throw new Error("unexpected real API request"); },
 } });
 Object.assign(api, {
-  info: () => infoPending?.promise ?? Promise.resolve({ api: "v2" }),
+  info: () => infoPending?.promise ?? Promise.resolve({ api: "v3" }),
   listPlugins: () => { reads++; return pending?.promise ?? Promise.resolve({ plugins: [name] }); },
   quota: () => { quotaReads++; return Promise.resolve({ accounts: [], providers: [] }); },
 });
@@ -76,7 +76,7 @@ async function run() {
   assert(catalogs[0].data === undefined && resource.data === undefined && resource.loading, "identity clears mounted data while transport stays connected");
   await act(async () => { oldCatalog.resolve({ plugins: ["STALE"] as never[] }); previousData.resolve("STALE"); });
   assert(catalogs[0].data === undefined && resource.data === undefined, "late cross-identity response rejected during version check");
-  await act(async () => infoPending!.resolve({ api: "v2" })); infoPending = undefined; await tick(300);
+  await act(async () => infoPending!.resolve({ api: "v3" })); infoPending = undefined; await tick(300);
   checkCatalog("B"); assert(!resource.loading && resource.data === "B", "mounted resource recovers after identity/version check");
   await act(async () => initialIdentity.resolve(connection("A")));
   checkCatalog("B");
@@ -103,7 +103,7 @@ async function run() {
   await act(async () => status("connected"));
   await act(async () => duringCheck.resolve("STALE"));
   assert(resource.data !== "STALE", "version check rejects previous in-flight resource");
-  name = "checked"; await act(async () => infoPending!.resolve({ api: "v2" })); infoPending = undefined;
+  name = "checked"; await act(async () => infoPending!.resolve({ api: "v3" })); infoPending = undefined;
   await tick(300); assert(!resource.loading && resource.data === "checked", "same-transport version check cannot leave mounted resource loading");
   checks.push("focus coalescing / same-transport version check and loading recovery");
   infoPending = deferred(); await act(async () => status("connected"));

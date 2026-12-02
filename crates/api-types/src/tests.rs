@@ -88,7 +88,7 @@ fn hub_info_lists_its_entries() {
     };
     let json = serde_json::to_value(&info).unwrap();
     assert_eq!(json["hub_id"], "hub-test-1");
-    assert_eq!(json["api"], "v2");
+    assert_eq!(json["api"], "v3");
     assert_eq!(
         json["machine"],
         serde_json::json!({"os": "macos", "hostname": "mini"})
