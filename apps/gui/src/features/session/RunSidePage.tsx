@@ -8,7 +8,7 @@ import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../../api";
 import { patchWorkInCache, upsertAgentInCache, usePlugins } from "../../state/hub";
 import { failureText, resetBody } from "../../lib/continuation";
-import { applyPermission } from "../../views/widgets/permissionPicks";
+import { applyPermission } from "../../state/agents";
 import { createAgentOn, createTeammate } from "../../state/teamAgents";
 import { RunNeedsView, RunSideView } from "./RunSidePanel";
 import { TeamPanelView } from "./TeamPanel";

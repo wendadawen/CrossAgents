@@ -1,0 +1,62 @@
+/* A folded run of steps: what it made, just under the line that names it. */
+
+:global(.step-products) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: var(--space-1) 0 var(--space-1-5) calc(var(--space-4) + 1px);
+}
+
+:global(.sp-shots) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+:global(.sp-shots .thumb) {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  line-height: 0;
+  background: var(--surface-sunk);
+}
+
+:global(.sp-shots .thumb img) {
+  display: block;
+  height: 54px;
+  width: auto;
+  max-width: 160px;
+  object-fit: cover;
+}
+
+:global(.sp-shots .thumb:hover) {
+  border-color: var(--border-strong);
+}
+
+:global(.sp-files) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+:global(.sp-file) {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.sp-file + .sp-file::before) {
+  content: "· ";
+  color: var(--muted);
+}
+
+:global(.sp-more) {
+  color: var(--muted);
+}

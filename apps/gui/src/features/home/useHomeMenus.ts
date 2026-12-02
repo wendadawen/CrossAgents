@@ -8,9 +8,9 @@ import { reasoningChoices, reasoningText } from "../../lib/reasoning";
 import type { Choice } from "../../lib/team";
 import { selectWorkspace } from "../../state/workspace";
 import type { MenuItem } from "../../ui/Menu";
-import { mentionsFor, useMention } from "../../views/widgets/mention";
-import { permissionMenuItems } from "../../views/widgets/permissionPicks";
-import { reasoningFooter } from "../../views/widgets/reasoningRows";
+import { mentionsFor, useMention } from "../../ui/MentionMenu";
+import { permissionMenuItems } from "../../ui/PermissionPicks";
+import { reasoningFooter } from "../../ui/ReasoningRows";
 import { buildPresetMenuItems, buildWorkspaceMenuItems, wsDotClass } from "./homeMenus";
 import type { Lead, WorkspaceOption } from "./model";
 

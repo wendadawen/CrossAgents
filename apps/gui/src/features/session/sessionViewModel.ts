@@ -5,7 +5,7 @@ import { inNextUp } from "../../lib/conversation.ts";
 import { planWaitsForPerson } from "../../lib/policy.ts";
 import { segmentsOf } from "../../lib/segments.ts";
 import { latestErrorOf, turnsOf } from "../../lib/transcriptFold.ts";
-import type { LiveTurn } from "../../views/widgets/liveTurn.tsx";
+import type { LiveTurn } from "./liveTurnModel";
 import { isRunActive } from "../../state/runTree.ts";
 import { homeOf, isChat, wsKey } from "../../lib/projectView.ts";
 import { moderationTurn, selectWorkingTask } from "./model.ts";

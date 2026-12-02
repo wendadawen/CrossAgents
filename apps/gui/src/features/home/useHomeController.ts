@@ -3,7 +3,7 @@ import { useQuota } from "../../lib/quotaStore";
 import { useAgents } from "../../state/agents";
 import { useHubInfo, usePlugins } from "../../state/hub";
 import { useSelectedWorkspace, useWorkspaces } from "../../state/workspace";
-import { sameChoice, useModelChoices } from "../../views/widgets/modelChoices";
+import { sameChoice, useModelChoices } from "../../ui/ModelChoices";
 import {
   firstUsableChoice,
   homeMissingNote,

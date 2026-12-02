@@ -1,5 +1,6 @@
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactNode, RefObject } from "react";
-import { HeldFiles, type Held } from "../../views/widgets/attach";
+import type { Held } from "../../lib/useHeld";
+import { HeldFiles } from "../../ui/Attachments";
 import { Icon, VendorMark } from "../../ui";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
 import { t } from "../../lib/i18n";

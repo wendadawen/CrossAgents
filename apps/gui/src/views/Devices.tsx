@@ -18,7 +18,7 @@ import { useConnectionState } from "../lib/useConnection";
 import { clearRefusals, useOperation } from "../lib/features";
 import { isImeEvent } from "../lib/ime";
 import { full, when } from "../lib/time";
-import { useArmed } from "./widgets/parts";
+import { useArmed } from "../lib/useArmed";
 
 export function DevicesPage() {
   // `device.created` / `device.updated` / `device.revoked` arrive for what another window (or

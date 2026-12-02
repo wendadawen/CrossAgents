@@ -3,7 +3,7 @@
 // and its images are gone. Pure apart from the storage calls, which take the store as an
 // argument, so the budget and the shape are tested without a page (draft.test.ts).
 
-import type { Held } from "../views/widgets/attach";
+import type { Held } from "./useHeld";
 import { registerHostScoped, scopedStorageKey } from "./hostScope.ts";
 
 /** Where a draft belongs: the home composer, or one agent's conversation. */

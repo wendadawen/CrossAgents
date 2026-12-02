@@ -3,8 +3,8 @@ import { isModerationError } from "../../lib/moderation";
 import { beyondFirstLine, firstLine } from "../../lib/text";
 import { actionOf } from "../../lib/workGroups";
 import { Icon, OneLine } from "../../ui";
-import { AgentText } from "../../views/SessionMessage";
-import { SteerItem } from "../../views/SessionSteer";
+import { AgentText } from "./SessionMessage";
+import { SteerItem } from "./SessionSteer";
 import { ActionCard } from "./ActionCard";
 
 export function TurnItem({ item, streaming = false }: { item: TranscriptItem; streaming?: boolean }) {

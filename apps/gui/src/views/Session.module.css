@@ -25,7 +25,7 @@
 /* @ in a composer (src/mention.tsx): the menu opens above the box, from its left edge. */
 :global(.mention-menu) { left: 0; min-width: min(280px, calc(100vw - var(--space-4))); max-width: min(320px, calc(100vw - var(--space-4))); max-height: min(320px, 42dvh); }
 /* / in a composer (src/slash.tsx): the same menu, each row starting with the command's name. */
-:global(.slash-menu) { min-width: min(300px, calc(100vw - var(--space-4))); max-width: min(320px, calc(100vw - var(--space-4))); max-height: min(320px, 42dvh); overflow-y: auto; }
+:global(.slash-menu) { min-width: min(300px, calc(100vw - var(--space-4))); max-width: min(320px, calc(100vw - var(--space-4))); max-height: min(320px, 42dvh); overflow-y: auto; overscroll-behavior: contain; }
 :global(.slash-kind) { font-size: var(--text-2xs); color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 1px var(--space-1); }
 :global(.slash-note) { padding: var(--space-1-5) var(--space-2-5); color: var(--muted); font-size: var(--text-xs); }
 :global(.slash-menu .menu-label) { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }

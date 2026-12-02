@@ -93,7 +93,7 @@ test("remoteBridge syncs device.updated metadata and handles POST outcome_unknow
 
 test("mobile focus guards suppress unwanted keyboard popups on touchscreens", () => {
   const menuTsx = readGui("ui/Menu.tsx");
-  const composerTsx = readGui("views/SessionComposer.tsx");
+  const composerTsx = readGui("features/session/SessionComposer.tsx");
   const homeTsx = readGui("features/home/HomeComposer.tsx");
   assert.equal(menuTsx.includes("!touch"), true);
   assert.equal(composerTsx.includes("if (!touch && !plan)"), true);
@@ -142,9 +142,9 @@ test("network UI uses zero proxy jargon and lives inside unified ServicesSetting
 });
 
 test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/quote", () => {
-  const ctxTsx = readGui("views/widgets/contextusage.tsx");
+  const ctxTsx = readGui("features/session/ContextUsageButton.tsx");
   const sessionTsx = readGui("features/session/SessionPage.tsx");
-  const msgTsx = readGui("views/SessionMessage.tsx");
+  const msgTsx = readGui("features/session/SessionMessage.tsx");
 
   assert.equal(ctxTsx.includes("ctx-pop-topbar"), true);
   assert.equal(/variant === "rail" \? "ctx-pop-rail" : "topbar"/.test(ctxTsx), false);
@@ -397,7 +397,7 @@ test("Conversation sidebar uses compact Cursor-style single-line rows with fade 
 });
 
 test("SessionComposer keeps shortcut hints in hover tooltip without jumping bottom hint row", () => {
-  const composerTsx = readGui("views/SessionComposer.tsx");
+  const composerTsx = readGui("features/session/SessionComposer.tsx");
   const pagesCss = readGui("styles/pages.css");
 
   assert.equal(composerTsx.includes('className="composer-hint"'), false);
@@ -442,7 +442,7 @@ test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and
   assert.equal(workTsx.includes("[data-round="), true);
   assert.equal(workTsx.includes("getElementById(`round-${roundId}`)"), false);
 
-  const taskDetailTsx = readGui("views/run/TaskDetail.tsx");
+  const taskDetailTsx = readGui("features/tools/TaskDetail.tsx");
   assert.equal(taskDetailTsx.includes("<summary>执行结果</summary>"), true);
 
   for (const f of walkFiles(srcDir)) {
@@ -451,7 +451,7 @@ test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and
     assert.equal(/\?{4,}/.test(text), false, `${f} must not contain ???? placeholder copy`);
   }
 
-  const planDockTsx = readGui("views/composer/PlanDock.tsx");
+  const planDockTsx = readGui("features/session/PlanDock.tsx");
   assert.equal(planDockTsx.includes("e.target !== e.currentTarget"), false);
   assert.equal(planDockTsx.includes("input, textarea, select"), true);
 

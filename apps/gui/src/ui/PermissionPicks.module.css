@@ -1,0 +1,19 @@
+.picks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-top: var(--space-0-5);
+}
+
+.deniedHint {
+  margin-top: 0;
+}
+
+.choice {
+  align-items: flex-start;
+}
+
+.choiceDisabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

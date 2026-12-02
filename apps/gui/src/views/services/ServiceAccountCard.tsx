@@ -5,7 +5,7 @@ import { api, errorText } from "../../api";
 import { parseModelList, relayHint } from "../../lib/accounts";
 import { vendorName } from "../../lib/brands";
 import { planLabel } from "../../lib/quota";
-import { useArmed } from "../widgets/parts";
+import { useArmed } from "../../lib/useArmed";
 import { ErrorBox, Field } from "../../ui";
 import { MoreMenu, type MoreItem } from "../../ui/Menu";
 import { checkIsRecent, lastCheckTip } from "../../ui/selfCheck";

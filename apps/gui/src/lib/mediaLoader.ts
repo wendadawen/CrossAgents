@@ -184,6 +184,10 @@ export function triggerDownload(url: string, filename: string) {
   document.body.removeChild(a);
 }
 
+export async function loadAttachmentImage(agent: string, id: string): Promise<{ mime: string; data: string }> {
+  return api.attachment(agent, id);
+}
+
 export function mediaErrorText(err: unknown): string {
   return errorText(err);
 }

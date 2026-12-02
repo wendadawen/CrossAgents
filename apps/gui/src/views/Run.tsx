@@ -7,13 +7,9 @@ import { full as time, when as ago } from "../lib/time";
 import { Prose } from "../ui/Prose";
 import { RunChanges } from "./widgets/review";
 import { ErrorBox } from "../ui";
-import "./widgets/RunWidgets.module.css";
+import "../ui/RunWidgets.module.css";
 import { worksInCheckout } from "../lib/runMode.ts";
 
-export { useRun } from "./run/useRun";
-export { PlanTasks, SpecView } from "./run/PlanTasks";
-export { usePlanApproval } from "./run/usePlanApproval";
-export { TaskDetail } from "./run/TaskDetail";
 
 /**
  * The end of a run: while the lead wraps up (every task ended), or once it is done. A result

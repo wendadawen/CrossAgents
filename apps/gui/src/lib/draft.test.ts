@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Held } from "../views/widgets/attach";
+import type { Held } from "./useHeld";
 import { MAX_DRAFT_BYTES, forget, hasUnkept, isEmpty, keyOf, read, trim, unpack, write, type Store, type Where } from "./draft.ts";
 
 const HOME: Where = { kind: "home" };

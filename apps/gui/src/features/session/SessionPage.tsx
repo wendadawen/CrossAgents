@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Run } from "@bindings/Run";
-import { CiteContext } from "../../views/SessionMessage";
+import { CiteContext } from "./SessionMessage";
 import { TeamPanel } from "./RunSidePage";
 import { SessionBody } from "./SessionBody";
 import { SessionDock } from "./SessionDock";
@@ -192,6 +192,7 @@ export function SessionPage({
               onPlanDone={data.reload}
               onUnarchive={data.actions.unarchiveAgent}
               onFocusComposer={shell.focusComposer}
+              onNewChat={data.actions.selectWorkspace}
             />
           </section>
         </SideSlot.Provider>

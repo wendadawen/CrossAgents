@@ -289,13 +289,13 @@ test("terminalRunNote localizes cancelled runs and surfaces failure notes withou
 test("session/rail UX guards: stop in MoreMenu, subtracted rail, merged team permissions, zero profile UI", () => {
   const here = fileURLToPath(new URL(".", import.meta.url));
   const read = (rel: string) => readFileSync(join(here, rel), "utf8");
-  const composer = read("../../views/SessionComposer.tsx");
+  const composer = read("./SessionComposer.tsx");
   const moreMenu = read("./SessionMoreMenu.tsx");
   const header = read("./SessionHeader.tsx");
   const runSide = read("./RunSidePanel.tsx");
   const roundSettings = read("./RoundSettings.tsx");
   const teamPanel = read("./TeamPanel.tsx");
-  const ctx = read("../../views/widgets/contextusage.tsx");
+  const ctx = read("./ContextUsageButton.tsx");
 
   assert.equal(composer.includes('aria-label="停止回复"'), true);
   assert.equal(composer.includes("打断 AI 当前这轮输出，保留会话与排队消息（Esc）"), true);
