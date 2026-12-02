@@ -422,3 +422,34 @@ async fn search_does_not_leave_the_root() {
         Err(FileError::Outside(_))
     ));
 }
+
+#[tokio::test]
+async fn list_dir_reports_symlinks_and_survives_dangling_symlinks() {
+    let dir = temp();
+    std::fs::write(dir.path().join("real.txt"), "hello\n").unwrap();
+    std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+    let link_dir = dir.path().join("link_dir");
+    let dangling = dir.path().join("broken_link");
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(dir.path().join("sub"), &link_dir).is_ok()
+        && std::os::unix::fs::symlink(dir.path().join("missing"), &dangling).is_ok();
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_dir(dir.path().join("sub"), &link_dir).is_ok()
+        && std::os::windows::fs::symlink_file(dir.path().join("missing"), &dangling).is_ok();
+    #[cfg(not(any(unix, windows)))]
+    let made = false;
+    if !made {
+        return;
+    }
+
+    let entries = list_dir(dir.path(), "", false).await.unwrap();
+    let find = |name: &str| -> Kind { entries.iter().find(|e| e.name == name).unwrap().kind };
+    let size = |name: &str| -> Option<u64> { entries.iter().find(|e| e.name == name).unwrap().size };
+    assert_eq!(find("sub"), Kind::Dir);
+    assert_eq!(find("real.txt"), Kind::File);
+    assert_eq!(size("real.txt"), Some(6));
+    assert_eq!(find("link_dir"), Kind::Symlink);
+    assert_eq!(size("link_dir"), None);
+    assert_eq!(find("broken_link"), Kind::Symlink);
+    assert_eq!(size("broken_link"), None);
+}

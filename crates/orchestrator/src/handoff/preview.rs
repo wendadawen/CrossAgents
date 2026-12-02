@@ -202,12 +202,14 @@ impl Orchestrator {
 
     /// Context tokens `agent` last reported in use (`agent.usage`), if it ever did.
     pub(crate) fn context_of(&self, agent: AgentId) -> Option<u64> {
-        self.contexts.lock().unwrap().get(&agent).copied()
+        crate::engine::lock_unpoisoned(&self.contexts)
+            .get(&agent)
+            .copied()
     }
 
     pub(crate) fn record_context(&self, agent: AgentId, used: u64) {
         if used > 0 {
-            self.contexts.lock().unwrap().insert(agent, used);
+            crate::engine::lock_unpoisoned(&self.contexts).insert(agent, used);
         }
     }
 }

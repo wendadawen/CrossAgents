@@ -102,12 +102,18 @@ impl Orchestrator {
 
     /// Puts `agent` on the run's team if it is not there. An empty team stood for the default
     /// worker alone, so that worker is written down first.
-    async fn join_team(
+    pub(crate) async fn join_team(
         &self,
         run_id: crossagents_core::RunId,
         agent: &Agent,
     ) -> Result<(), CoreError> {
-        let work_id = {
+        let work_id = self.store.get_run(run_id).await?.work_id;
+        let _work_guard = if let Some(id) = work_id {
+            Some(self.lock_card(&format!("work:{id}")).await)
+        } else {
+            None
+        };
+        {
             let _guard = self.lock(run_id).await;
             let mut run = self.store.get_run(run_id).await?;
             if !run.config.team.contains(&agent.id) {
@@ -118,8 +124,7 @@ impl Orchestrator {
                 run.updated_at = Utc::now();
                 self.store.update_run(&run).await?;
             }
-            run.work_id
-        };
+        }
         // The group's team follows, so the next round starts with the same people.
         if let Some(id) = work_id {
             let mut work = self.store.get_work(id).await?;
@@ -128,6 +133,17 @@ impl Orchestrator {
                 work.updated_at = Utc::now();
                 self.store.update_work(&work).await?;
             }
+        }
+        Ok(())
+    }
+
+    fn check_recruit_name(&self, name: Option<&str>) -> Result<(), CoreError> {
+        if let Some(name) = name
+            && crossagents_core::names::is_vendor_word(name, &self.host.denied_name_words())
+        {
+            return Err(CoreError::Conflict(format!(
+                "not recruited: \"{name}\" is a vendor or model word, and names are for people; choose another name, or leave name out to get one (the model goes in model, not in the name)"
+            )));
         }
         Ok(())
     }
@@ -154,6 +170,7 @@ impl Orchestrator {
                 "not recruited: the name {name} is taken; choose another, or leave name out to get one"
             )));
         }
+        self.check_recruit_name(a.name.as_deref())?;
         let recruited = all_agents
             .iter()
             .filter(|ag| spawned_by(ag).as_deref() == Some(run.id.to_string().as_str()))
@@ -306,13 +323,7 @@ impl Orchestrator {
                 allowed.join(", ")
             )));
         }
-        if let Some(name) = &a.name
-            && crossagents_core::names::is_vendor_word(name, &self.host.denied_name_words())
-        {
-            return Err(CoreError::Conflict(format!(
-                "not recruited: \"{name}\" is a vendor or model word, and names are for people; choose another name, or leave name out to get one (the model goes in model, not in the name)"
-            )));
-        }
+        self.check_recruit_name(a.name.as_deref())?;
         let mut config = serde_json::Map::new();
         if plugin == caller.plugin
             && let Some(account) = caller.config.get("account")
@@ -392,7 +403,7 @@ impl Orchestrator {
             return Ok(json!({ "retired": true, "repeated": true }));
         }
         // A conversation's teammate is archived with its transcript and leaves the team.
-        if let Some(mut work) = self.work_led_by(caller.id).await?
+        if let Some(work) = self.work_led_by(caller.id).await?
             && work.team.contains(&agent.id)
             && !matches!(self.run_of(caller.id).await?, Some((r, _)) if !r.status.is_terminal())
         {
@@ -400,6 +411,8 @@ impl Orchestrator {
                 return Ok(json!({ "retired": true, "repeated": true }));
             }
             self.host.archive_agent(agent.id).await?;
+            let _work_guard = self.lock_card(&format!("work:{}", work.id)).await;
+            let mut work = self.store.get_work(work.id).await?;
             work.team.retain(|id| *id != agent.id);
             work.updated_at = Utc::now();
             self.store.update_work(&work).await?;
@@ -426,6 +439,11 @@ impl Orchestrator {
         }
         // Archived, not deleted: its conversation stays.
         self.host.archive_agent(agent.id).await?;
+        let _work_guard = if let Some(id) = run.work_id {
+            Some(self.lock_card(&format!("work:{id}")).await)
+        } else {
+            None
+        };
         let _guard = self.lock(run.id).await;
         let mut run = self.store.get_run(run.id).await?;
         run.config.team.retain(|id| *id != agent.id);
@@ -433,6 +451,7 @@ impl Orchestrator {
         if let Some(id) = run.work_id {
             let mut work = self.store.get_work(id).await?;
             work.team.retain(|member| *member != agent.id);
+            work.updated_at = Utc::now();
             self.store.update_work(&work).await?;
         }
         Ok(json!({ "retired": true }))

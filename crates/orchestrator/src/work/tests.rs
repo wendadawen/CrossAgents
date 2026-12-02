@@ -18,13 +18,6 @@ use crate::host::AgentHost;
 use crate::verify::Verifier;
 use crate::workspace::{Synced, WorkspaceProvider};
 
-impl Orchestrator {
-    pub(crate) fn round_wait_limit(&self) -> std::time::Duration {
-        *self.round_wait_limit.lock().unwrap()
-    }
-}
-
-
 #[derive(Default)]
 struct TeamTestHost;
 
@@ -380,4 +373,44 @@ async fn set_work_team_returns_immediately_even_when_run_lock_is_held() {
     })
     .await
     .expect("background task should sync run config and dispatch once lock is released");
+}
+
+#[tokio::test]
+async fn concurrent_team_updates_serialize_on_work_lock_and_preserve_members() {
+    let (_home, store, _ws, orchestrator, work, run, _task, ann, bob) =
+        setup_team_fixture(false).await;
+    let c = make_agent("Cara", &work.repo);
+    let d = make_agent("Dan", &work.repo);
+    for a in [&c, &d] {
+        store.insert_agent(a).await.unwrap();
+    }
+
+    let guard = orchestrator.lock_card(&format!("work:{}", work.id)).await;
+    let o1 = orchestrator.clone();
+    let o2 = orchestrator.clone();
+    let o3 = orchestrator.clone();
+    let work_id = work.id;
+    let run_id = run.id;
+    let c_clone = c.clone();
+    let h1 = tokio::spawn(async move { o1.add_to_work_team(work_id, bob.id).await });
+    let h2 = tokio::spawn(async move { o2.join_team(run_id, &c_clone).await });
+    let h3 = tokio::spawn(async move { o3.add_to_work_team(work_id, d.id).await });
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(store.get_work(work.id).await.unwrap().team, vec![ann.id]);
+    drop(guard);
+
+    h1.await.unwrap().unwrap();
+    h2.await.unwrap().unwrap();
+    h3.await.unwrap().unwrap();
+
+    let updated_work = store.get_work(work.id).await.unwrap();
+    for id in [ann.id, bob.id, c.id, d.id] {
+        assert!(updated_work.team.contains(&id), "missing {id} from work.team");
+    }
+    let updated_run = store.get_run(run.id).await.unwrap();
+    for id in [ann.id, bob.id, c.id, d.id] {
+        assert!(updated_run.config.team.contains(&id), "missing {id} from run.config.team");
+    }
 }

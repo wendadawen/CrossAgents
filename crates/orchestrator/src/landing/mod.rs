@@ -83,16 +83,18 @@ impl Orchestrator {
             })
             .take(28)
             .collect();
-        let key = (1..)
-            .map(|n| {
-                if n == 1 {
-                    stem.clone()
-                } else {
-                    format!("{stem}-{n}")
-                }
-            })
-            .find(|k| !tasks.iter().any(|t| &t.key == k))
-            .expect("some key is free");
+        let mut n = 1usize;
+        let key = loop {
+            let candidate = if n == 1 {
+                stem.clone()
+            } else {
+                format!("{stem}-{n}")
+            };
+            if !tasks.iter().any(|t| t.key == candidate) {
+                break candidate;
+            }
+            n += 1;
+        };
         let base = baseline;
         let goal = format!(
             "{base} gained commits after this run started, and they conflict with the run's \
@@ -224,9 +226,8 @@ impl Orchestrator {
         summary: Option<String>,
         cancel_open: bool,
     ) -> Result<Run, CoreError> {
-        let was_open = !self.store.get_run(id).await?.status.is_terminal();
-        let run = self.finish_locked(id, summary, cancel_open).await?;
-        if was_open && run.status.is_terminal() {
+        let (run, finished) = self.finish_locked(id, summary, cancel_open).await?;
+        if finished && run.status.is_terminal() {
             self.remove_finished_targets(&run).await;
             if run.landed.is_some() {
                 self.cleanup_after_land(id).await;
@@ -245,7 +246,7 @@ impl Orchestrator {
         id: RunId,
         summary: Option<String>,
         cancel_open: bool,
-    ) -> Result<Run, CoreError> {
+    ) -> Result<(Run, bool), CoreError> {
         let open = self
             .store
             .list_tasks(id)
@@ -260,14 +261,22 @@ impl Orchestrator {
         }
         let mut run = self.store.get_run(id).await?;
         if run.status.is_terminal() {
-            return Ok(run);
+            return Ok((run, false));
         }
         if open > 0 {
-            for mut task in self.store.list_tasks(id).await? {
-                if task.status.is_terminal() {
+            for task_row in self.store.list_tasks(id).await? {
+                if task_row.status.is_terminal() {
                     continue;
                 }
                 let _guard = self.lock(id).await;
+                let latest_run = self.store.get_run(id).await?;
+                if latest_run.status.is_terminal() {
+                    return Ok((latest_run, false));
+                }
+                let mut task = self.store.get_task(task_row.id).await?;
+                if task.status.is_terminal() {
+                    continue;
+                }
                 crossagents_core::Handoff::end(
                     &mut task.handoffs,
                     task.assignee,
@@ -276,7 +285,7 @@ impl Orchestrator {
                 let released = self
                     .release_agents_for(&mut task, Some(TaskStatus::Cancelled))
                     .await;
-                self.cleanup_worktree(&run, &task, false, released.is_empty())
+                self.cleanup_worktree(&latest_run, &task, false, released.is_empty())
                     .await;
                 task.report.failure = Some("cancelled when the run finished".into());
                 self.transition(&mut task, TaskStatus::Cancelled).await?;
@@ -284,6 +293,9 @@ impl Orchestrator {
         }
         let _guard = self.lock(id).await;
         run = self.store.get_run(id).await?;
+        if run.status.is_terminal() {
+            return Ok((run, false));
+        }
         run.summary = summary.clone();
         // Ended by the person (or with no message from the lead): keep the lead's edits.
         self.commit_lead(&run, &format!("crossagents: {}", run.title))
@@ -369,7 +381,7 @@ impl Orchestrator {
         };
         self.store.put_human_item(&note).await?;
         self.publish(EventKind::HumanAsked { item: note }).await;
-        Ok(run)
+        Ok((run, true))
     }
 
     /// Ended runs whose checkout `lead` lives in.

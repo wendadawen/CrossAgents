@@ -307,11 +307,12 @@ impl Orchestrator {
                 "reason": crate::dirlock::busy(&holder, &run.repo),
             }));
         }
-        let outcome = apply::apply(
+        let outcome = apply::apply_with(
             &run.repo,
             &snapshot.commit,
             &head,
             &self.inplace_apply_path(run),
+            self.verifier.as_ref(),
         )
         .await?;
         match &outcome {

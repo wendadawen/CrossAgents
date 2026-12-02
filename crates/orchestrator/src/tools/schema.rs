@@ -23,29 +23,27 @@ pub(super) fn object(properties: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": properties, "required": required })
 }
 
+/// A task by `task_id`, plus `extra` fields (all required).
 pub(super) fn task_id_schema(extra: Value) -> Value {
-    let mut properties =
-        json!({ "task_id": { "type": "string", "description": "The task_id from your brief." } });
-    let mut required = vec![json!("task_id")];
-    if let Value::Object(fields) = extra {
-        for (name, schema) in fields {
-            required.push(json!(name));
-            properties[&name] = schema;
-        }
-    }
-    json!({ "type": "object", "properties": properties, "required": required })
+    task_ref_schema("task_id", "The task_id from your brief.", extra, true)
 }
 
-/// A task by key (`auth`, `#auth`) or id, plus `extra` fields (all required).
+/// A task by key (`auth`, `#auth`) or id, plus optional `extra` fields.
 pub(super) fn task_schema(extra: Value) -> Value {
-    let mut properties = json!({ "task": { "type": "string", "description": "Task key (e.g. \"auth\") or task id." } });
-    let mut required = vec![json!("task")];
+    task_ref_schema("task", "Task key (e.g. \"auth\") or task id.", extra, false)
+}
+
+fn task_ref_schema(key: &str, description: &str, extra: Value, require_extra: bool) -> Value {
+    let mut properties = json!({ key: { "type": "string", "description": description } });
+    let mut required = vec![json!(key)];
     if let Value::Object(fields) = extra {
         for (name, schema) in fields {
+            if require_extra {
+                required.push(json!(name));
+            }
             properties[&name] = schema;
         }
     }
-    required.dedup();
     json!({ "type": "object", "properties": properties, "required": required })
 }
 

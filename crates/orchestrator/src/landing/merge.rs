@@ -348,10 +348,11 @@ impl Orchestrator {
             if parent.landed.is_some() {
                 continue;
             }
-            parent.landed = Some(Landing {
+            let carried_landing = Landing {
                 by: format!("随第 {} 轮落地", number(id)),
                 ..landing.clone()
-            });
+            };
+            parent.landed = Some(carried_landing.clone());
             if parent
                 .note
                 .as_deref()
@@ -364,7 +365,7 @@ impl Orchestrator {
             self.record_history(&parent).await;
             self.publish(EventKind::RunLanded {
                 id: parent.id,
-                landing: parent.landed.clone().unwrap(),
+                landing: carried_landing,
             })
             .await;
             self.tell_origin_later(&parent).await;

@@ -276,7 +276,7 @@ impl Orchestrator {
                     "name": a.name,
                     "id": a.id,
                     "status": a.status,
-                    "activity": self.running.lock().unwrap().activity.of(a.id, Utc::now()),
+                    "activity": crate::engine::lock_unpoisoned(&self.running).activity.of(a.id, Utc::now()),
                     "plugin": a.plugin,
                     "model": a.model,
                     "unguarded": crate::approval::unguarded(&a, run.as_ref().map(|r| &r.config.policy)),
@@ -349,7 +349,7 @@ impl Orchestrator {
         Ok(json!({
             "name": agent.name,
             "status": agent.status,
-            "activity": self.running.lock().unwrap().activity.of(agent.id, Utc::now()),
+            "activity": crate::engine::lock_unpoisoned(&self.running).activity.of(agent.id, Utc::now()),
             "plugin": agent.plugin,
             "driver": agent.driver,
             "model": agent.model,

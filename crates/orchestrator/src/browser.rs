@@ -11,7 +11,7 @@
 //! read as a page that says that.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossagents_core::{Agent, BrowserAgent, CoreError, EventBus, EventKind, Viewers};
@@ -74,16 +74,6 @@ enum State {
     Claimed,
 }
 
-impl State {
-    #[cfg(test)]
-    fn word(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Claimed => "claimed",
-        }
-    }
-}
-
 /// One waiting request: the table the claim and result routes read.
 struct Entry {
     id: String,
@@ -116,7 +106,7 @@ impl Default for Browser {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    crate::engine::lock_unpoisoned(mutex)
 }
 
 fn no_such(id: &str) -> CoreError {
@@ -227,26 +217,6 @@ impl Browser {
         let _ = reply.send(answer);
         Ok(())
     }
-
-    /// For tests and logs: what the table holds, as `{id, tool, state, claimed_by}`.
-    #[cfg(test)]
-    fn snapshot(&self) -> Vec<Value> {
-        let mut rows: Vec<Value> = lock(&self.requests)
-            .values()
-            .map(|e| {
-                json!({
-                    "id": e.id,
-                    "tool": e.tool,
-                    "input": e.input,
-                    "agent": e.agent,
-                    "state": e.state.word(),
-                    "claimed_by": e.claimed_by,
-                })
-            })
-            .collect();
-        rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-        rows
-    }
 }
 
 /// Removes a request however its wait ends.
@@ -347,6 +317,35 @@ mod tests {
     use tokio::sync::broadcast;
 
     use super::*;
+
+    impl State {
+        fn word(self) -> &'static str {
+            match self {
+                Self::Pending => "pending",
+                Self::Claimed => "claimed",
+            }
+        }
+    }
+
+    impl Browser {
+        fn snapshot(&self) -> Vec<Value> {
+            let mut rows: Vec<Value> = lock(&self.requests)
+                .values()
+                .map(|e| {
+                    json!({
+                        "id": e.id,
+                        "tool": e.tool,
+                        "input": e.input,
+                        "agent": e.agent,
+                        "state": e.state.word(),
+                        "claimed_by": e.claimed_by,
+                    })
+                })
+                .collect();
+            rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+            rows
+        }
+    }
 
     async fn bus() -> Arc<EventBus> {
         let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());

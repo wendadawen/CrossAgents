@@ -342,8 +342,7 @@ pub async fn list_dir(dir: &Path, rel: &str, all: bool) -> Result<Vec<Entry>, Fi
         }
         // Symlink metadata: an entry that is a link is listed as one, whatever it points at
         // (reading through it is what the resolver refuses when it leads out).
-        let meta = item
-            .metadata()
+        let meta = std::fs::symlink_metadata(item.path())
             .map_err(|e| FileError::Failed(format!("cannot read {name}: {e}")))?;
         let kind = if meta.is_symlink() {
             Kind::Symlink

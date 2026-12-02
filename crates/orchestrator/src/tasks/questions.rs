@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 use crate::brief;
 use crate::engine::Orchestrator;
 use crate::tools::args;
-use crate::verify::{ShellVerifier, all_passed, run_command};
+use crate::verify::all_passed;
 
-use super::{READ_LIMIT, RUN_DEFAULT, RUN_MAX, RUN_OUTPUT, clip, inside};
+use super::{READ_LIMIT, RUN_DEFAULT, RUN_MAX, clip, inside};
 
 impl Orchestrator {
     pub(crate) async fn ask(
@@ -136,6 +136,9 @@ impl Orchestrator {
                 }
                 task.report.question = None;
                 task.report.question_message = None;
+                if let Some(worker) = task.assignee {
+                    crate::attempts::begin(&mut task, Some(worker), None);
+                }
                 let _ = self.transition(&mut task, TaskStatus::Running).await;
                 return;
             }
@@ -229,15 +232,18 @@ impl Orchestrator {
             .map_or(RUN_DEFAULT, Duration::from_secs)
             .min(RUN_MAX);
         let started = Instant::now();
-        let verifier = ShellVerifier {
-            timeout: limit,
-            max_output: RUN_OUTPUT,
-            worktrees: Some(self.config.worktrees.clone()),
-            locks: Some(self.config.locks.clone()),
-            shims: self.config.shims.clone(),
-            tool_dirs: self.config.tool_dirs.clone(),
-        };
-        let result = run_command(&dir, &a.command, &verifier).await;
+        let result = self
+            .verifier
+            .check_within(&dir, std::slice::from_ref(&a.command), limit)
+            .await
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| crossagents_core::CheckResult {
+                command: a.command.clone(),
+                exit_code: None,
+                passed: false,
+                output: "empty command".into(),
+            });
         let duration_ms = started.elapsed().as_millis() as u64;
         self.publish(EventKind::TaskCommand {
             run_id: run.id,

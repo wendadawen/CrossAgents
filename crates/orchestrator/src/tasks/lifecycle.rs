@@ -504,6 +504,10 @@ impl Orchestrator {
         let a: A = args(input)?;
         let _guard = self.lock(run.id).await;
         let mut task = self.store.get_task(task.id).await?;
+        Self::require_assignee(&task, caller)?;
+        if task.status.is_terminal() {
+            return Err(CoreError::Conflict(format!("#{} has ended", task.key)));
+        }
         task.progress = Some(a.text.clone());
         // Reporting progress shows the worker is alive.
         if task.status == TaskStatus::Stalled {

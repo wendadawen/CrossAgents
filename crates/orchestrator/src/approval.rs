@@ -214,9 +214,9 @@ impl Orchestrator {
             created_at: Utc::now(),
         };
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.approvals.lock().unwrap().insert(item.id.clone(), tx);
+        crate::engine::lock_unpoisoned(&self.approvals).insert(item.id.clone(), tx);
         if self.store.put_human_item(&item).await.is_err() {
-            self.approvals.lock().unwrap().remove(&item.id);
+            crate::engine::lock_unpoisoned(&self.approvals).remove(&item.id);
             return false;
         }
         self.publish(crossagents_core::EventKind::HumanAsked { item })
@@ -241,7 +241,7 @@ impl Orchestrator {
 
     /// The person (or the timeout) decided approval `id`. `false` if nobody waits for it.
     pub(crate) fn approval_decided(&self, id: &str, answer: Option<&str>) -> bool {
-        match self.approvals.lock().unwrap().remove(id) {
+        match crate::engine::lock_unpoisoned(&self.approvals).remove(id) {
             Some(tx) => {
                 let _ = tx.send(answer == Some(ALLOW));
                 true
