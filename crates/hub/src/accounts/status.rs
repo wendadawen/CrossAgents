@@ -12,9 +12,7 @@ use super::models::{
     cached_fresh_model_ids, clear_if_logged_out, is_model_read_loading, set_claude_default_model,
 };
 use super::risk::record_risk_signal;
-use super::{
-    Accounts, OVERVIEW_PROBE_WAIT, Observation, STATUS_TTL, Statuses,
-};
+use super::{Accounts, OVERVIEW_PROBE_WAIT, Observation, STATUS_TTL, Statuses};
 
 impl Accounts {
     /// Records the quota an agent saw. Returns the account it belongs to when the figures
@@ -359,11 +357,8 @@ impl Accounts {
                 ..Fit::unknown()
             };
         }
-        let unknown = {
-            let statuses = crate::lock_unpoisoned(&self.statuses);
-            let observed = crate::lock_unpoisoned(&self.observed);
-            !statuses.contains_key(id) && !observed.contains_key(id)
-        };
+        let unknown = !crate::lock_unpoisoned(&self.statuses).contains_key(id)
+            && !crate::lock_unpoisoned(&self.observed).contains_key(id);
         if unknown {
             // The blocking read goes in the cache, so the `fit` below starts no other.
             let _ = self.status(id).await;
@@ -415,7 +410,11 @@ impl Accounts {
             }
             drop(guard);
             if changed {
-                let _ = bus.publish(EventKind::AccountQuotaUpdated { id: account.id.clone() }).await;
+                let _ = bus
+                    .publish(EventKind::AccountQuotaUpdated {
+                        id: account.id.clone(),
+                    })
+                    .await;
             }
             // Claude's initialize list is explicitly default-first; aliases such as
             // `default` do not identify a model and must not exclude other groups.

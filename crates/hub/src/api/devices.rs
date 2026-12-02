@@ -48,7 +48,6 @@ pub(crate) async fn issue_device(
         level,
         created_at: Utc::now(),
         last_seen_at: None,
-        revoked_at: None,
         os,
     };
     let token = format!(
@@ -121,9 +120,10 @@ pub(super) async fn create_link_invite(
     let level = body
         .and_then(|Json(req)| req.level)
         .unwrap_or(crossagents_core::DeviceLevel::Write);
+    let hub_name = effective_hub_name(state.home.clone()).await;
     let invite = state
         .link
-        .invite(effective_hub_name(&state.home), level)
+        .invite(hub_name, level)
         .await
         .map_err(|err| {
             AppError::new(
@@ -216,15 +216,14 @@ pub(super) async fn revoke_device(
     {
         return Err(CoreError::Conflict("不能吊销当前正在使用的设备".into()).into());
     }
-    let (device, newly_revoked) = state.devices.revoke(state.store().as_ref(), &id).await?;
+    let device = state.devices.revoke(state.store().as_ref(), &id).await?;
     tracing::info!(device = %device.name, level = ?device.level, "device revoked");
-    if newly_revoked
-        && let Err(error) = state
-            .bus
-            .publish(EventKind::DeviceRevoked {
-                device: device.clone(),
-            })
-            .await
+    if let Err(error) = state
+        .bus
+        .publish(EventKind::DeviceRevoked {
+            device: device.clone(),
+        })
+        .await
     {
         tracing::error!(device = %device.name, %error, "failed to publish device revoked event");
     }

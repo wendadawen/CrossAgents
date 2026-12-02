@@ -8,10 +8,7 @@ use super::{Accounts, AgentStopper, Observation, RiskRecords, account_of};
 impl Accounts {
     /// Marks the account as out of quota now (an agent on it was refused).
     pub(crate) fn mark_reached(&self, id: &str, why: &str) {
-        let mut observed = self
-            .observed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut observed = crate::lock_unpoisoned(&self.observed);
         let mut limits = observed
             .get(id)
             .map(|o| o.limits.clone())
@@ -31,9 +28,7 @@ impl Accounts {
 
     /// Why the account is paused for risk, if it is: the note a person reads.
     pub(crate) fn risk_reason(&self, id: &str) -> Option<String> {
-        self.risk
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        crate::lock_unpoisoned(&self.risk)
             .get(id)
             .filter(|health| health.is_paused())
             .and_then(|health| health.pause_reason.clone())
@@ -41,9 +36,7 @@ impl Accounts {
 
     /// Whether the account paused itself on a risk signal.
     pub(crate) fn is_at_risk(&self, id: &str) -> bool {
-        self.risk
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        crate::lock_unpoisoned(&self.risk)
             .get(id)
             .is_some_and(crossagents_core::Health::is_paused)
     }
@@ -51,11 +44,7 @@ impl Accounts {
     /// Why a session on the account is held until a person confirms the exit country
     /// change, if one is pending: the reason the GUI shows.
     pub(crate) fn egress_block(&self, id: &str) -> Option<String> {
-        self.egress_blocks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .cloned()
+        crate::lock_unpoisoned(&self.egress_blocks).get(id).cloned()
     }
 
     /// Records one risk signal for the account and pauses it when
@@ -75,20 +64,11 @@ impl Accounts {
     /// the person sees after re-arming is the account as it is now. Returns whether it was
     /// paused.
     pub(crate) async fn clear_risk(&self, id: &str) -> bool {
-        let was = self
-            .risk
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        let was = crate::lock_unpoisoned(&self.risk)
             .remove(id)
             .is_some_and(|h| h.is_paused());
-        self.statuses
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id);
-        self.refresh_attempts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id);
+        crate::lock_unpoisoned(&self.statuses).remove(id);
+        crate::lock_unpoisoned(&self.refresh_attempts).remove(id);
         let _ = self
             .bus
             .publish(EventKind::AccountQuotaUpdated { id: id.to_owned() })
@@ -107,9 +87,7 @@ pub(super) async fn record_risk_signal(
     signal: crossagents_orchestrator::risk::Signal,
 ) -> Option<String> {
     let tripped = {
-        let mut risk = risk
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut risk = crate::lock_unpoisoned(&risk);
         let health = risk.entry(id.to_owned()).or_default();
         crossagents_orchestrator::risk::record(health, Utc::now(), signal)
     };
@@ -129,9 +107,7 @@ async fn pause_and_stop(
     why: &str,
 ) {
     {
-        let mut risk = risk
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut risk = crate::lock_unpoisoned(&risk);
         let health = risk.entry(id.to_owned()).or_default();
         health.pause(Utc::now(), why.to_owned());
     }

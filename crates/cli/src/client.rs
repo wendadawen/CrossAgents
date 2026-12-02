@@ -74,7 +74,14 @@ impl Client {
         resp.json().await.context("invalid response from hub")
     }
 
-    pub async fn post_empty(&self, path: &str) -> Result<()> {
+    /// A body-less POST whose answer is read as `T`.
+    pub async fn post_empty<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        let resp = self.send(self.request(Method::POST, path)).await?;
+        resp.json().await.context("invalid response from hub")
+    }
+
+    /// A body-less POST whose answer is not used.
+    pub async fn post_ack(&self, path: &str) -> Result<()> {
         self.send(self.request(Method::POST, path)).await?;
         Ok(())
     }

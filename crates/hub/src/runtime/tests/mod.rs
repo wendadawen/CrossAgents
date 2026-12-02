@@ -108,7 +108,8 @@ async fn learned_failure_refuses_until_a_successful_turn() {
         "id": AgentId::new(), "name": "Hazel", "plugin": "codebuddy", "driver": null,
         "model": "deepseek-v4.1-flash-sg", "home": ".", "cwd": ".", "config": {"account": "site"},
         "status": "idle", "created_at": chrono::Utc::now()
-    })).unwrap();
+    }))
+    .unwrap();
     learn_model_result(&bus, Some(&agent), StopReason::Error, Some(INCIDENT)).await;
     let reason = crossagents_orchestrator::approval::unusable_for(store.as_ref(), &agent, None)
         .await
@@ -343,6 +344,20 @@ pub(super) fn external(name: &str) -> Agent {
 }
 
 async fn harness(name: &str) -> (Arc<crossagents_store_sqlite::SqliteStore>, Runtime, Agent) {
+    harness_of(name, "external").await
+}
+
+/// The agent runs in the hub (its plugin is `local`), not in someone else's process.
+async fn harness_hosted(
+    name: &str,
+) -> (Arc<crossagents_store_sqlite::SqliteStore>, Runtime, Agent) {
+    harness_of(name, "local").await
+}
+
+async fn harness_of(
+    name: &str,
+    plugin: &str,
+) -> (Arc<crossagents_store_sqlite::SqliteStore>, Runtime, Agent) {
     let store = Arc::new(
         crossagents_store_sqlite::SqliteStore::open_in_memory()
             .await
@@ -352,7 +367,8 @@ async fn harness(name: &str) -> (Arc<crossagents_store_sqlite::SqliteStore>, Run
         Arc::new(EventBus::new(store.clone())),
         PluginRegistry::default(),
     );
-    let agent = external(name);
+    let mut agent = external(name);
+    agent.plugin = plugin.into();
     store.insert_agent(&agent).await.unwrap();
     (store, runtime, agent)
 }
@@ -398,10 +414,8 @@ async fn the_same_topic_replaces_the_line_and_keeps_first_at() {
 #[tokio::test]
 async fn an_archived_agent_is_not_delivered_and_keeps_the_row() {
     let (store, runtime, agent) = harness("lea").await;
-    crossagents_store_sqlite::sqlx::query("UPDATE agents SET archived_at = ?1 WHERE id = ?2")
-        .bind(Utc::now().to_rfc3339())
-        .bind(agent.id.to_string())
-        .execute(store.pool())
+    store
+        .set_agent_archived(agent.id, Some(Utc::now()))
         .await
         .unwrap();
     runtime
@@ -472,15 +486,9 @@ impl DriverSession for HoldSession {
 
 /// An in-hub agent whose turn is blocked, so a later message stays waiting.
 async fn busy_agent(
-    store: &crossagents_store_sqlite::SqliteStore,
     runtime: &Runtime,
     agent: &Agent,
 ) -> (mpsc::UnboundedSender<SessionEvent>, Arc<HoldSession>) {
-    crossagents_store_sqlite::sqlx::query("UPDATE agents SET plugin = 'local' WHERE id = ?1")
-        .bind(agent.id.to_string())
-        .execute(store.pool())
-        .await
-        .unwrap();
     let (events_tx, events_rx) = mpsc::unbounded_channel();
     let (control_tx, control_rx) = mpsc::unbounded_channel();
     let session = Arc::new(HoldSession {
@@ -563,8 +571,8 @@ fn carried_is_free(rows: &[PendingNotice]) {
 
 #[tokio::test]
 async fn withdrawing_a_persons_message_releases_the_notices_it_carried() {
-    let (store, runtime, agent) = harness("niel").await;
-    let (_events, _session) = busy_agent(&store, &runtime, &agent).await;
+    let (store, runtime, agent) = harness_hosted("niel").await;
+    let (_events, _session) = busy_agent(&runtime, &agent).await;
     let message = person_carries_a_notice(&store, &runtime, &agent).await;
     runtime.withdraw(agent.id, message).await.unwrap();
     let rows = store.list_pending_notices(Some(agent.id)).await.unwrap();
@@ -577,8 +585,8 @@ async fn withdrawing_a_persons_message_releases_the_notices_it_carried() {
 
 #[tokio::test]
 async fn a_session_exit_releases_notices_a_waiting_message_carried() {
-    let (store, runtime, agent) = harness("orin").await;
-    let (events, _session) = busy_agent(&store, &runtime, &agent).await;
+    let (store, runtime, agent) = harness_hosted("orin").await;
+    let (events, _session) = busy_agent(&runtime, &agent).await;
     let message = person_carries_a_notice(&store, &runtime, &agent).await;
     events
         .send(
@@ -615,7 +623,7 @@ async fn a_session_exit_releases_notices_a_waiting_message_carried() {
     carried_is_free(&rows);
     // The process is gone. A new session is what the next start would open, so the
     // poll can hand the wake over.
-    let (_events, _again) = busy_agent(&store, &runtime, &agent).await;
+    let (_events, _again) = busy_agent(&runtime, &agent).await;
     runtime.poll_notice_wakes().await.unwrap();
     let wakes = notice_texts(&store.events_since(0, 40).await.unwrap());
     assert_eq!(wakes.len(), 1, "{wakes:?}");
@@ -676,4 +684,3 @@ async fn release_stranded_keeps_a_turn_this_hub_takes_over() {
     assert!(dropped_row.carried_by.is_none());
     assert_eq!(dropped_row.wake_tries, 0);
 }
-

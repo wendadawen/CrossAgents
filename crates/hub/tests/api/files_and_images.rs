@@ -233,7 +233,7 @@ async fn commit_graph_and_commit_diff() {
         created.text().await.unwrap()
     );
     let run: Run = created.json().await.unwrap();
-    assert!(!run.in_place);
+    assert!(run.works_in_checkout());
 
     let graph: CommitGraph = t
         .get(&format!("/v1/runs/{}/graph", run.id))

@@ -360,10 +360,7 @@ impl Accounts {
     /// itself stores, then a per-provider override, then `[accounts] egress_default`, then
     /// the provider default.
     pub(super) fn egress_for(&self, account: &Account) -> EgressPolicy {
-        let settings = self
-            .egress
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let settings = crate::read_unpoisoned(&self.egress);
         settings
             .by_account
             .get(&account.id)

@@ -203,14 +203,8 @@ impl Accounts {
     }
 
     pub(crate) async fn invalidate_for_network_change(&self) {
-        self.statuses
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-        self.model_reads
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .invalidate_all();
+        crate::lock_unpoisoned(&self.statuses).clear();
+        crate::lock_unpoisoned(&self.model_reads).invalidate_all();
         if let Ok(accounts) = self.store().list_accounts().await {
             for raw in accounts {
                 if let Ok(provider) = self.provider(&raw.provider) {
@@ -250,9 +244,7 @@ impl Accounts {
     }
 
     pub(crate) fn cached_status(&self, id: &str) -> Option<AccountStatus> {
-        self.statuses
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        crate::lock_unpoisoned(&self.statuses)
             .get(id)
             .map(|(_, status)| status.clone())
     }
@@ -351,11 +343,7 @@ impl Accounts {
             EventKind::PluginChanged { name } => {
                 {
                     let _gate = self.discovery_events.gate.lock().await;
-                    if self
-                        .discovery_events
-                        .ignored_plugin_changed_seqs
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    if crate::lock_unpoisoned(&self.discovery_events.ignored_plugin_changed_seqs)
                         .remove(&event.seq)
                     {
                         return;
@@ -379,10 +367,7 @@ impl Accounts {
 }
 
 fn record_ignored_plugin_changed_seq(discovery: &DiscoveryEventState, seq: u64) {
-    let mut seqs = discovery
-        .ignored_plugin_changed_seqs
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut seqs = crate::lock_unpoisoned(&discovery.ignored_plugin_changed_seqs);
     if seqs.len() >= 256 {
         let cutoff = seq.saturating_sub(256);
         seqs.retain(|&s| s >= cutoff);

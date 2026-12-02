@@ -10,11 +10,9 @@ use std::time::Duration;
 
 use chrono::Utc;
 use crossagents_core::{
-    AgentId, AgentStatus, CoreError, Event, EventBus, EventKind, MessageSource, NoticeClass,
-    StopReason, TaskStatus, WatchOn, WatchTarget,
+    AgentId, CoreError, EventBus, EventKind, NoticeClass, TaskStatus,
 };
-use crossagents_orchestrator::breaker;
-use crossagents_orchestrator::watch::{Trigger, WAIT_MAX_DAYS, account_trigger, save_rule};
+use crossagents_orchestrator::watch::WAIT_MAX_DAYS;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 
@@ -52,12 +50,7 @@ impl Notices {
                     tracing::warn!(error = %err, "cannot wake on pending notices");
                 }
                 // A waiting rule that ran out wakes its owner once and closes.
-                if let Err(err) = clock.orchestrator.expire_watches().await {
-                    tracing::warn!(error = %err, "cannot expire watches");
-                }
-                if let Err(err) = clock.orchestrator.expire_questions().await {
-                    tracing::warn!(error = %err, "cannot time out questions");
-                }
+                clock.orchestrator.expire_due().await;
                 if ticks.is_multiple_of(CONTINUE_EVERY) {
                     clock.orchestrator.continue_runs().await;
                 }
@@ -72,37 +65,7 @@ impl Notices {
                     _ = shutdown.cancelled() => break,
                 };
                 match received {
-                    Ok(event) => {
-                        // A worker refused for quota hands its task on.
-                        if let EventKind::AgentRateLimits { id, limits } = &event.kind
-                            && let Some(why) = &limits.reached
-                        {
-                            let orchestrator = matcher.orchestrator.clone();
-                            let (id, why) = (*id, why.clone());
-                            tokio::spawn(async move {
-                                if let Err(err) = orchestrator.rate_limited(id, &why).await {
-                                    tracing::warn!(%id, error = %err, "cannot hand on a rate-limited task");
-                                }
-                            });
-                        }
-                        // A person taking part ends any chain of wakeups with nobody in between.
-                        if let EventKind::AgentInput {
-                            id,
-                            from: Some(MessageSource::Human),
-                            ..
-                        } = &event.kind
-                            && let Err(err) = matcher.orchestrator.reset_rule_chains(*id).await
-                        {
-                            tracing::warn!(%id, error = %err, "cannot reset wakeup chains");
-                        }
-                        if let Err(err) = matcher.on_event(&event).await {
-                            tracing::warn!(error = %err, "cannot match watches");
-                        }
-                        // A task or run that ended closes the rules that follow it.
-                        if let Err(err) = matcher.orchestrator.close_rules_for_event(&event).await {
-                            tracing::warn!(error = %err, "cannot close the rules of an ended task or run");
-                        }
-                    }
+                    Ok(event) => matcher.orchestrator.handle_watch_event(&event).await,
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => break,
                 }
@@ -148,79 +111,14 @@ impl Notices {
         Ok(())
     }
 
-    async fn on_event(&self, event: &Event) -> Result<(), CoreError> {
-        let name = match event.kind.agent_id() {
-            Some(id) => self
-                .bus
-                .store()
-                .get_agent(id)
-                .await
-                .map(|a| a.name)
-                .unwrap_or_else(|_| id.to_string()),
-            None => String::new(),
-        };
-        let Some((target, what, line)) = describe(event, &name) else {
-            return Ok(());
-        };
-        let store = self.bus.store();
-        let orchestrator = self.orchestrator.clone();
-        let now = Utc::now();
-        for watch in store.list_watches(None).await? {
-            if watch.target != target || !watch.wants(what) {
-                continue;
-            }
-            // Nobody needs news about their own turn or their own change.
-            if event.kind.agent_id() == Some(watch.owner) {
-                continue;
-            }
-            if watch.health.is_paused() {
-                continue;
-            }
-            let mut watch = watch;
-            // A chain with nobody in between, or a burst within an hour, stops the rule before
-            // it wakes anyone again.
-            if let Trigger::Pause(reason) = account_trigger(&mut watch, now) {
-                save_rule(store.as_ref(), &watch).await?;
-                orchestrator.warn_rule_paused(&watch, &reason).await?;
-                continue;
-            }
-            // The count is durable before anyone is woken: a crash cannot forget that this
-            // rule passed its chain again.
-            save_rule(store.as_ref(), &watch).await?;
-            self.bus
-                .publish(EventKind::WatchTriggered {
-                    owner: watch.owner,
-                    watch_id: watch.id.clone(),
-                    line: line.clone(),
-                })
-                .await?;
-            // One line per watch: newer news on it replaces older in the digest, and a wakeup
-            // already queued is updated in place instead of starting another turn.
-            let delivered = self
-                .tell(watch.owner, &format!("watch:{}", watch.id), &line)
-                .await;
-            // The breaker counts every run of the rule, delivered or not.
-            let tripped = breaker::record(&mut watch.health, now, delivered);
-            save_rule(store.as_ref(), &watch).await?;
-            if let Some(reason) = tripped {
-                orchestrator.warn_rule_paused(&watch, &reason).await?;
-            }
-        }
-        Ok(())
-    }
-
     /// Adds a line to the owner's digest; `false` when it could not be delivered.
-    async fn tell(&self, owner: AgentId, topic: &str, line: &str) -> bool {
-        match self
+    async fn tell(&self, owner: AgentId, topic: &str, line: &str) {
+        if let Err(err) = self
             .runtime
             .notify(owner, topic, line, NoticeClass::Decide)
             .await
         {
-            Ok(()) => true,
-            Err(err) => {
-                tracing::warn!(%owner, error = %err, "cannot deliver a notice");
-                false
-            }
+            tracing::warn!(%owner, error = %err, "cannot deliver a notice");
         }
     }
 }
@@ -230,56 +128,4 @@ fn ended(status: TaskStatus) -> bool {
         status,
         TaskStatus::Merged | TaskStatus::Failed | TaskStatus::Cancelled
     )
-}
-
-/// What an event means to watchers: the target, the kind of change, and one line about it.
-fn describe(event: &Event, agent: &str) -> Option<(WatchTarget, WatchOn, String)> {
-    match &event.kind {
-        EventKind::TaskStatusChanged { id, key, to, .. } => {
-            let what = match to {
-                TaskStatus::Merged | TaskStatus::Passed => WatchOn::Done,
-                TaskStatus::Failed | TaskStatus::Cancelled => WatchOn::Failed,
-                TaskStatus::WaitingAnswer => WatchOn::Asked,
-                _ => WatchOn::Any,
-            };
-            let to = serde_json::to_value(to).ok()?;
-            Some((
-                WatchTarget::Task { task_id: *id },
-                what,
-                format!("Task #{key} is now {}.", to.as_str().unwrap_or("?")),
-            ))
-        }
-        EventKind::AgentTurnCompleted {
-            id, stop_reason, ..
-        } => {
-            let what = match stop_reason {
-                StopReason::EndTurn => WatchOn::Done,
-                StopReason::Error => WatchOn::Failed,
-                _ => WatchOn::Any,
-            };
-            let reason = serde_json::to_value(stop_reason).ok()?;
-            Some((
-                WatchTarget::Agent { agent_id: *id },
-                what,
-                format!(
-                    "{agent} finished a turn ({}).",
-                    reason.as_str().unwrap_or("?")
-                ),
-            ))
-        }
-        EventKind::AgentStatusChanged { id, to, .. } => {
-            let what = match to {
-                AgentStatus::Idle => WatchOn::Idle,
-                AgentStatus::Error => WatchOn::Failed,
-                _ => return None,
-            };
-            let to = serde_json::to_value(to).ok()?;
-            Some((
-                WatchTarget::Agent { agent_id: *id },
-                what,
-                format!("{agent} is now {}.", to.as_str().unwrap_or("?")),
-            ))
-        }
-        _ => None,
-    }
 }

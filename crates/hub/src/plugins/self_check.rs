@@ -21,7 +21,8 @@ use tokio::sync::mpsc;
 
 use crate::accounts::Accounts;
 use crate::lock_unpoisoned;
-use crate::plugins::cli_runs::{CliRuns, SelfCheckRecord, protocol_failure};
+use crate::plugins::cli_runs::{CliRuns, SelfCheckRecord};
+use crate::plugins::error_classify::{classify_self_check_error, output_error_reason};
 
 /// How long the one turn may take before the check gives up and marks a failure/timeout.
 const TURN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -527,71 +528,6 @@ async fn check(
     record
 }
 
-fn classify_self_check_error(message: &str) -> &'static str {
-    let lower = message.to_lowercase();
-    if lower.contains("直连保护")
-        || lower.contains("国内 ip")
-        || lower.contains("国内ip")
-    {
-        return "network_error";
-    }
-    const AUTH_WORDS: &[&str] = &[
-        "not logged in",
-        "please log in",
-        "please set an auth",
-        "authentication",
-        "unauthorized",
-        "invalid api key",
-        "api key",
-        "api_key",
-        "credential",
-        "sign in",
-        "sign-in",
-        "/login",
-        "401",
-        "403",
-        "login",
-    ];
-    if AUTH_WORDS.iter().any(|w| lower.contains(w)) {
-        return "auth_required";
-    }
-    const QUOTA_WORDS: &[&str] = &[
-        "429",
-        "rate limit",
-        "rate_limit",
-        "quota",
-        "usage limit",
-        "credit balance",
-        "billing",
-        "insufficient",
-    ];
-    if QUOTA_WORDS.iter().any(|w| lower.contains(w)) {
-        return "quota_error";
-    }
-    const NET_WORDS: &[&str] = &[
-        "network",
-        "timed out",
-        "timeout",
-        "超时",
-        "connection",
-        "dns",
-        "econn",
-        "proxy",
-        "certificate",
-        "tls",
-        "502",
-        "503",
-        "overloaded",
-    ];
-    if NET_WORDS.iter().any(|w| lower.contains(w)) {
-        return "network_error";
-    }
-    if protocol_failure(message) {
-        return "protocol_failed";
-    }
-    "failed"
-}
-
 /// The note a self-check on a relay account carries: the model request goes to the relay (its
 /// host is named, nothing else of the address), so the exit the check measured is the proxy's
 /// own, not the one the relay's upstream sees. `None` for an account with a login of its own.
@@ -607,29 +543,6 @@ fn relay_warning(account: &Account) -> Option<String> {
         "模型请求发往中转账号的 {place}：{local}中转程序的上游出口不受 CrossAgents 代理控制，\
          本次自检测到的出口 IP 只是代理本身的，不代表模型请求的实际出口。"
     ))
-}
-
-fn output_error_reason(text: &str) -> Option<&str> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let lower = trimmed.to_lowercase();
-    const OUTPUT_ERRORS: &[&str] = &[
-        "not logged in",
-        "please log in",
-        "please run /login",
-        "please set an auth",
-        "authentication required",
-        "invalid api key",
-        "credit balance is too low",
-        "exceeded your current quota",
-        "you have hit your usage limit",
-    ];
-    OUTPUT_ERRORS
-        .iter()
-        .any(|w| lower.contains(w))
-        .then_some(trimmed)
 }
 
 #[cfg(test)]

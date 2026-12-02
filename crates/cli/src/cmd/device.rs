@@ -1,24 +1,44 @@
 //! Device credential management.
 use super::Context;
 use crate::output::{print_json, print_table};
-use anyhow::{Result, bail};
-use clap::Subcommand;
+use anyhow::{Result, anyhow};
+use clap::{Subcommand, ValueEnum};
 use crossagents_api_types::{
-    CreateDeviceRequest, CreateDeviceResponse, Device, ListDevicesResponse, SetDeviceLevelRequest,
+    CreateDeviceRequest, CreateDeviceResponse, Device, DeviceLevel, ListDevicesResponse,
+    SetDeviceLevelRequest,
 };
+
+/// A permission level as typed on the command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LevelArg {
+    Read,
+    Write,
+    Admin,
+}
+
+impl From<LevelArg> for DeviceLevel {
+    fn from(level: LevelArg) -> Self {
+        match level {
+            LevelArg::Read => Self::Read,
+            LevelArg::Write => Self::Write,
+            LevelArg::Admin => Self::Admin,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum DeviceCommand {
     Add {
         name: String,
-        #[arg(long, default_value="write", value_parser=["read","write","admin"])]
-        level: String,
+        #[arg(long, value_enum, default_value_t = LevelArg::Write)]
+        level: LevelArg,
     },
     List,
     /// Change an active device's permission level (`read`, `write`, `admin`).
     Level {
         id: String,
-        #[arg(value_parser=["read","write","admin"])]
-        level: String,
+        #[arg(value_enum)]
+        level: LevelArg,
     },
     Revoke {
         id: String,
@@ -30,7 +50,7 @@ pub async fn run(ctx: &Context, cmd: DeviceCommand) -> Result<()> {
         DeviceCommand::Add { name, level } => {
             let req = CreateDeviceRequest {
                 name,
-                level: Some(serde_json::from_value(level.into())?),
+                level: Some(level.into()),
                 os: None,
             };
             let created: CreateDeviceResponse = client.post("/v1/devices", &req).await?;
@@ -51,22 +71,15 @@ pub async fn run(ctx: &Context, cmd: DeviceCommand) -> Result<()> {
             let rows = list
                 .devices
                 .iter()
-                .map(|d| {
-                    vec![
-                        d.id.clone(),
-                        d.name.clone(),
-                        format!("{:?}", d.level).to_lowercase(),
-                        d.revoked_at.map(|t| t.to_rfc3339()).unwrap_or_default(),
-                    ]
-                })
+                .map(|d| vec![d.id.clone(), d.name.clone(), d.level.word().to_string()])
                 .collect::<Vec<_>>();
-            print_table(&["ID", "NAME", "LEVEL", "REVOKED"], &rows);
+            print_table(&["ID", "NAME", "LEVEL"], &rows);
         }
         DeviceCommand::Level { id, level } => {
             let list: ListDevicesResponse = client.get("/v1/devices").await?;
             let device = resolve_device(&list.devices, &id)?;
             let req = SetDeviceLevelRequest {
-                level: serde_json::from_value(level.into())?,
+                level: level.into(),
             };
             let updated: Device = client
                 .post(&format!("/v1/devices/{}/level", device.id), &req)
@@ -78,7 +91,7 @@ pub async fn run(ctx: &Context, cmd: DeviceCommand) -> Result<()> {
                 "updated device {} ({}) to {}",
                 updated.name,
                 updated.id,
-                format!("{:?}", updated.level).to_lowercase()
+                updated.level.word()
             );
         }
         DeviceCommand::Revoke { id } => {
@@ -100,14 +113,10 @@ fn resolve_device<'a>(devices: &'a [Device], id: &str) -> Result<&'a Device> {
     if let Some(d) = devices.iter().find(|d| d.id == id) {
         return Ok(d);
     }
-    let matching = devices.iter().filter(|d| d.name == id).collect::<Vec<_>>();
-    if let Some(d) = matching.iter().find(|d| d.revoked_at.is_none()) {
-        Ok(d)
-    } else if matching.len() == 1 {
-        Ok(matching[0])
-    } else {
-        bail!("device {id:?} not found or ambiguous; use its id");
-    }
+    devices
+        .iter()
+        .find(|d| d.name == id)
+        .ok_or_else(|| anyhow!("device {id:?} not found; use its id"))
 }
 #[cfg(test)]
 mod tests {
@@ -120,19 +129,12 @@ mod tests {
             Cli::try_parse_from(["crossagents", "device", "add", "laptop", "--json"]).unwrap();
         assert!(cli.json);
         assert!(
-            matches!(cli.command, Command::Device(DeviceCommand::Add { level, .. }) if level == "write")
+            matches!(cli.command, Command::Device(DeviceCommand::Add { level, .. }) if level == LevelArg::Write)
         );
         for level in ["read", "write", "admin"] {
             assert!(
-                Cli::try_parse_from([
-                    "crossagents",
-                    "device",
-                    "add",
-                    "x",
-                    "--level",
-                    level,
-                ])
-                .is_ok()
+                Cli::try_parse_from(["crossagents", "device", "add", "x", "--level", level,])
+                    .is_ok()
             );
         }
         for args in [

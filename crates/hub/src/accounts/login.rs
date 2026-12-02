@@ -38,7 +38,11 @@ struct LoginSlotGuard {
 }
 
 impl LoginSlotGuard {
-    fn new(logins: Arc<Mutex<HashMap<String, LoginProcess>>>, id: String, pid: Option<u32>) -> Self {
+    fn new(
+        logins: Arc<Mutex<HashMap<String, LoginProcess>>>,
+        id: String,
+        pid: Option<u32>,
+    ) -> Self {
         Self {
             logins,
             id,
@@ -126,7 +130,9 @@ impl Accounts {
         let resolved_proxy = match account.proxy.as_deref() {
             Some(p) => Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(p).await?),
             None => match crossagents_drivers::process::effective_proxy_url(&[]) {
-                Some(sys) => Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys).await?),
+                Some(sys) => {
+                    Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys).await?)
+                }
                 None => None,
             },
         };
@@ -195,7 +201,15 @@ impl Accounts {
         // account to watch.
         if login.opens_browser {
             return self
-                .serve_login(account, provider.clone(), pid, guard, lines_rx, None, display)
+                .serve_login(
+                    account,
+                    provider.clone(),
+                    pid,
+                    guard,
+                    lines_rx,
+                    None,
+                    display,
+                )
                 .await;
         }
 
@@ -312,7 +326,9 @@ impl Accounts {
             let exit_status = {
                 let mut logins = self.logins.lock().await;
                 let Some(login) = logins.get_mut(&id).filter(|l| l.child.id() == pid) else {
-                    return Err(CoreError::Conflict("登录已被取消或被新的登录请求替换".into()));
+                    return Err(CoreError::Conflict(
+                        "登录已被取消或被新的登录请求替换".into(),
+                    ));
                 };
                 login.child.try_wait().ok().flatten()
             };
@@ -339,12 +355,11 @@ impl Accounts {
             .get(&id)
             .is_some_and(|l| l.child.id() == pid)
         {
-            return Err(CoreError::Conflict("登录已被取消或被新的登录请求替换".into()));
+            return Err(CoreError::Conflict(
+                "登录已被取消或被新的登录请求替换".into(),
+            ));
         }
-        let was_logged_in = self
-            .statuses
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        let was_logged_in = crate::lock_unpoisoned(&self.statuses)
             .get(&id)
             .is_some_and(|(_, status)| status.logged_in);
         self.bus
@@ -450,9 +465,7 @@ fn keep_tail(mut lines: mpsc::UnboundedReceiver<String>) -> Tail {
     let kept = tail.clone();
     tokio::spawn(async move {
         while let Some(line) = lines.recv().await {
-            let mut kept = kept
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut kept = crate::lock_unpoisoned(&kept);
             if kept.len() == 5 {
                 kept.pop_front();
             }
@@ -464,9 +477,7 @@ fn keep_tail(mut lines: mpsc::UnboundedReceiver<String>) -> Tail {
 
 /// `:\n<last lines>`, or nothing when the tool said nothing.
 fn tail_text(tail: &Tail) -> String {
-    let tail = tail
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let tail = crate::lock_unpoisoned(&tail);
     if tail.is_empty() {
         String::new()
     } else {

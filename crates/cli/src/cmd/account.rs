@@ -207,7 +207,7 @@ async fn manual_login(client: &Client, id: &str, steps: &[String]) -> Result<boo
 pub async fn login(client: &Client, id: &str) -> Result<bool> {
     let events = client.live_events().await?;
     let started: LoginStarted = client
-        .post(&format!("/v1/accounts/{id}/login"), &serde_json::json!({}))
+        .post_empty(&format!("/v1/accounts/{id}/login"))
         .await?;
     if let Some(steps) = &started.manual {
         return manual_login(client, id, steps).await;

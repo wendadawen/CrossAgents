@@ -216,7 +216,13 @@ pub(super) async fn agent_files_image(
         .files_root(FilesScope::Agent(&agent))
         .await?;
     crate::paths::refuse_remote(&root, input)?;
-    let abs = crate::workspace::image::locate(&root, input)?;
+    let root_for_locate = root;
+    let input_for_locate = input.to_owned();
+    let abs = tokio::task::spawn_blocking(move || {
+        crate::workspace::image::locate(&root_for_locate, &input_for_locate)
+    })
+    .await
+    .map_err(|e| AppError::from(CoreError::Agent(format!("image locate failed: {e}"))))??;
     let (kind, bytes) = crate::workspace::image::load(&abs, input).await?;
     Ok(Json(ImageContent {
         path: abs.display().to_string(),
@@ -259,10 +265,10 @@ pub(super) async fn agent_files_media(
     let normalized = crate::workspace::media::normalize_input_path(&input);
     crate::paths::refuse_remote(&root, &normalized)?;
     let attachments_dir = state.home.join("attachments").join(agent.id.to_string());
-    let abs = crate::workspace::media::locate(&root, Some(&attachments_dir), &input)?;
     let offset = q.offset;
     let limit = q.limit;
     let content = tokio::task::spawn_blocking(move || {
+        let abs = crate::workspace::media::locate(&root, Some(&attachments_dir), &input)?;
         crate::workspace::media::load_chunk(&abs, &input, offset, limit)
     })
     .await

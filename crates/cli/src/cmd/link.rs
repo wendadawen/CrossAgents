@@ -56,7 +56,7 @@ pub async fn run(ctx: &Context, cmd: LinkCommand) -> Result<()> {
         }
         LinkCommand::Invite => {
             let invite: LinkInvite = client
-                .post("/v1/link/invites", &serde_json::json!({}))
+                .post_empty("/v1/link/invites")
                 .await?;
             if ctx.json {
                 return print_json(&invite);

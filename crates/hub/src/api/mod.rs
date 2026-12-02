@@ -29,6 +29,7 @@ mod files;
 mod git_graph;
 mod network;
 mod plugins;
+mod push;
 mod runs;
 mod system;
 mod terminal;
@@ -269,7 +270,7 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
         .merge(terminal::router())
         .merge(crate::workspace::browser::router())
         .merge(bytes::router())
-        .merge(crate::transport::web_push::router())
+        .merge(push::router())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             error::require_token,

@@ -118,7 +118,7 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
         }
         AgentCommand::Start { id } => {
             let agent: Agent = client
-                .post(&format!("/v1/agents/{id}/start"), &serde_json::json!({}))
+                .post_empty(&format!("/v1/agents/{id}/start"))
                 .await?;
             if ctx.json {
                 return print_json(&agent);
@@ -127,7 +127,7 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
         }
         AgentCommand::Stop { id } => {
             client
-                .post_empty(&format!("/v1/agents/{id}/stop"))
+                .post_ack(&format!("/v1/agents/{id}/stop"))
                 .await?;
             if !ctx.json {
                 println!("stopped {id}");
@@ -135,7 +135,7 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
         }
         AgentCommand::Cancel { id } => {
             client
-                .post_empty(&format!("/v1/agents/{id}/cancel"))
+                .post_ack(&format!("/v1/agents/{id}/cancel"))
                 .await?;
             if !ctx.json {
                 println!("cancelled the current turn of {id}");

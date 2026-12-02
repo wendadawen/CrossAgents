@@ -344,9 +344,14 @@ pub(super) async fn store_uploads(
     crate::workspace::attachments::check_support(&uploads, support, &agent.name, driver).map_err(
         |refused| AppError::bad_request(refused.0).with_reason(QueuedReason::AttachmentRefused),
     )?;
-    crate::workspace::attachments::store(&state.home, agent.id, uploads).map_err(|refused| {
-        AppError::bad_request(refused.0).with_reason(QueuedReason::AttachmentRefused)
-    })
+    let home = state.home.clone();
+    let agent_id = agent.id;
+    tokio::task::spawn_blocking(move || crate::workspace::attachments::store(&home, agent_id, uploads))
+        .await
+        .map_err(|e| AppError::from(CoreError::Agent(format!("attachment store failed: {e}"))))?
+        .map_err(|refused| {
+            AppError::bad_request(refused.0).with_reason(QueuedReason::AttachmentRefused)
+        })
 }
 
 #[derive(Debug, Deserialize, Default)]

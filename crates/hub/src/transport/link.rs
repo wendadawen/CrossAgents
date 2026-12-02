@@ -14,7 +14,7 @@ use std::sync::{Arc, Weak};
 use chrono::{DateTime, Duration, Utc};
 use crossagents_api_types::{LinkInvite, LinkState, LinkStatus};
 use crossagents_core::{DeviceLevel, DeviceOs};
-use crossagents_link::{Gate, Invite, Network, Refusal};
+use crossagents_link::{Gate, Invite, Network, PairedCredentials, PairedDevice, Refusal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
@@ -153,12 +153,7 @@ impl LinkService {
         self.start_with_gate(gate, hub, config).await
     }
 
-    async fn start_with_gate(
-        &self,
-        gate: Arc<dyn Gate>,
-        hub: SocketAddr,
-        config: &Config,
-    ) -> bool {
+    async fn start_with_gate(&self, gate: Arc<dyn Gate>, hub: SocketAddr, config: &Config) -> bool {
         let my_gen = {
             let mut inner = self.inner.lock().await;
             inner.generation += 1;
@@ -291,7 +286,11 @@ impl LinkService {
     }
 
     /// A new one-time pairing code. Refused while the entrance is not running.
-    pub(crate) async fn invite(&self, host: String, level: DeviceLevel) -> anyhow::Result<LinkInvite> {
+    pub(crate) async fn invite(
+        &self,
+        host: String,
+        level: DeviceLevel,
+    ) -> anyhow::Result<LinkInvite> {
         let endpoint = {
             let inner = self.inner.lock().await;
             let Some(running) = &inner.running else {
@@ -440,7 +439,7 @@ impl Gate for HubGate {
         secret: &str,
         name: &str,
         os: Option<&str>,
-    ) -> Result<serde_json::Value, Refusal> {
+    ) -> Result<PairedCredentials, Refusal> {
         let state = self.state()?;
         let Some(level) = state.link.take(secret).await else {
             return Err(Refusal::new(
@@ -448,16 +447,24 @@ impl Gate for HubGate {
                 "这个配对码已经用过、过期，或主机的 hub 重启过：在主机上重新生成一个",
             ));
         };
-        let created = crate::api::issue_device(
-            &state,
-            name,
-            level,
-            os.and_then(DeviceOs::parse_reported),
-        )
-        .await
-        .map_err(|err| Refusal::new("bad_request", err.to_string()))?;
+        let created =
+            crate::api::issue_device(&state, name, level, os.and_then(DeviceOs::parse_reported))
+                .await
+                .map_err(|err| Refusal::new("bad_request", err.to_string()))?;
         tracing::info!(device = %created.device.name, "link: device paired by code");
-        serde_json::to_value(&created).map_err(|err| Refusal::new("unavailable", err.to_string()))
+        let device = &created.device;
+        Ok(PairedCredentials {
+            device: PairedDevice {
+                id: device.id.clone(),
+                name: device.name.clone(),
+                level: device.level.word().to_owned(),
+                created_at: device
+                    .created_at
+                    .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+                os: device.os.map(|os| os.word().to_owned()),
+            },
+            token: created.token,
+        })
     }
 }
 
@@ -479,18 +486,25 @@ mod tests {
     async fn codes_are_taken_once_and_expire() {
         let dir = tempfile::tempdir().unwrap();
         let link = LinkService::new(dir.path());
-        assert!(link.invite("x".into(), DeviceLevel::Write).await.is_err(), "not running");
-        link.invites
-            .lock()
-            .await
-            .insert(digest("live"), (Utc::now() + Duration::minutes(1), DeviceLevel::Admin));
-        link.invites
-            .lock()
-            .await
-            .insert(digest("old"), (Utc::now() - Duration::minutes(1), DeviceLevel::Write));
+        assert!(
+            link.invite("x".into(), DeviceLevel::Write).await.is_err(),
+            "not running"
+        );
+        link.invites.lock().await.insert(
+            digest("live"),
+            (Utc::now() + Duration::minutes(1), DeviceLevel::Admin),
+        );
+        link.invites.lock().await.insert(
+            digest("old"),
+            (Utc::now() - Duration::minutes(1), DeviceLevel::Write),
+        );
         assert_eq!(link.take("live").await, Some(DeviceLevel::Admin));
         assert_eq!(link.take("live").await, None, "a code works once");
-        assert_eq!(link.take("old").await, None, "an expired code does not work");
+        assert_eq!(
+            link.take("old").await,
+            None,
+            "an expired code does not work"
+        );
         assert_eq!(link.take("never").await, None);
         assert_eq!(link.status().await.state, LinkState::Off);
     }
@@ -508,7 +522,7 @@ mod tests {
             _secret: &str,
             _name: &str,
             _os: Option<&str>,
-        ) -> Result<serde_json::Value, Refusal> {
+        ) -> Result<PairedCredentials, Refusal> {
             Err(Refusal::new("expired", "unused"))
         }
     }

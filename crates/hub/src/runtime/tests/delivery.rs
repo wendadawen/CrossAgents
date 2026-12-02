@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, CoreError, DeliveryState, DeliveryStatus, Driver, DriverSession,
-    EventBus, EventKind, MessageId, MessageSource, SessionSpec, StopReason, Store,
+    EventBus, EventKind, MessageId, MessageSource, NoticeClass, SessionSpec, StopReason, Store,
 };
 use crossagents_plugins::PluginRegistry;
 use tokio::sync::{Notify, mpsc};
@@ -252,63 +252,63 @@ async fn set_model_stores_the_speed_and_forwards_it_to_the_live_session() {
     );
 }
 
+struct GatedDriver {
+    release_open: Arc<Notify>,
+    open_entered: Arc<Notify>,
+    prompts: Arc<std::sync::Mutex<Vec<String>>>,
+    open_result: std::sync::Mutex<Option<Result<(), String>>>,
+}
+
+struct RecordingPromptSession {
+    prompts: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl DriverSession for RecordingPromptSession {
+    fn session_id(&self) -> &str {
+        "gated-1"
+    }
+    async fn prompt(&self, text: &str) -> Result<crossagents_core::TurnOutcome, CoreError> {
+        self.prompts.lock().unwrap().push(text.to_owned());
+        Ok(crossagents_core::TurnOutcome {
+            stop_reason: StopReason::EndTurn,
+            turn_id: None,
+        })
+    }
+    async fn interrupt(&self) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn shutdown(&self) {}
+}
+
+#[async_trait]
+impl Driver for GatedDriver {
+    fn name(&self) -> &str {
+        "claude"
+    }
+    fn kind(&self) -> crossagents_core::DriverKind {
+        crossagents_core::DriverKind::ClaudeNative
+    }
+    fn capabilities(&self) -> crossagents_core::Capabilities {
+        Default::default()
+    }
+    fn models(&self) -> Vec<String> {
+        Vec::new()
+    }
+    async fn open(&self, _spec: SessionSpec) -> Result<Box<dyn DriverSession>, CoreError> {
+        self.open_entered.notify_one();
+        self.release_open.notified().await;
+        if let Some(Err(msg)) = self.open_result.lock().unwrap().take() {
+            return Err(CoreError::Agent(msg));
+        }
+        Ok(Box::new(RecordingPromptSession {
+            prompts: self.prompts.clone(),
+        }))
+    }
+}
+
 #[tokio::test]
 async fn send_returns_immediately_while_session_open_is_slow() {
-    struct GatedDriver {
-        release_open: Arc<Notify>,
-        open_entered: Arc<Notify>,
-        prompts: Arc<std::sync::Mutex<Vec<String>>>,
-        open_result: std::sync::Mutex<Option<Result<(), String>>>,
-    }
-
-    struct RecordingPromptSession {
-        prompts: Arc<std::sync::Mutex<Vec<String>>>,
-    }
-
-    #[async_trait]
-    impl DriverSession for RecordingPromptSession {
-        fn session_id(&self) -> &str {
-            "gated-1"
-        }
-        async fn prompt(&self, text: &str) -> Result<crossagents_core::TurnOutcome, CoreError> {
-            self.prompts.lock().unwrap().push(text.to_owned());
-            Ok(crossagents_core::TurnOutcome {
-                stop_reason: StopReason::EndTurn,
-                turn_id: None,
-            })
-        }
-        async fn interrupt(&self) -> Result<(), CoreError> {
-            Ok(())
-        }
-        async fn shutdown(&self) {}
-    }
-
-    #[async_trait]
-    impl Driver for GatedDriver {
-        fn name(&self) -> &str {
-            "claude"
-        }
-        fn kind(&self) -> crossagents_core::DriverKind {
-            crossagents_core::DriverKind::ClaudeNative
-        }
-        fn capabilities(&self) -> crossagents_core::Capabilities {
-            Default::default()
-        }
-        fn models(&self) -> Vec<String> {
-            Vec::new()
-        }
-        async fn open(&self, _spec: SessionSpec) -> Result<Box<dyn DriverSession>, CoreError> {
-            self.open_entered.notify_one();
-            self.release_open.notified().await;
-            if let Some(Err(msg)) = self.open_result.lock().unwrap().take() {
-                return Err(CoreError::Agent(msg));
-            }
-            Ok(Box::new(RecordingPromptSession {
-                prompts: self.prompts.clone(),
-            }))
-        }
-    }
-
     let store = Arc::new(
         crossagents_store_sqlite::SqliteStore::open_in_memory()
             .await
@@ -508,4 +508,92 @@ async fn send_startup_failure_publishes_error_and_withdraws_pending_messages() {
         );
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
+}
+
+#[tokio::test]
+async fn carried_notice_wake_is_not_marked_stale_while_open_is_in_flight() {
+    let store = Arc::new(
+        crossagents_store_sqlite::SqliteStore::open_in_memory()
+            .await
+            .unwrap(),
+    );
+    let release_open = Arc::new(Notify::new());
+    let open_entered = Arc::new(Notify::new());
+    let prompts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let driver = Arc::new(GatedDriver {
+        release_open: release_open.clone(),
+        open_entered: open_entered.clone(),
+        prompts: prompts.clone(),
+        open_result: std::sync::Mutex::new(Some(Ok(()))),
+    });
+    let runtime = Runtime::new(
+        Arc::new(EventBus::new(store.clone())),
+        PluginRegistry::with_config(&BTreeMap::new()),
+    )
+    .with_test_driver(driver);
+    let mut agent = external("slow-wake");
+    agent.plugin = "claude".into();
+    store.insert_agent(&agent).await.unwrap();
+    let key = agent.id;
+
+    // Immediate notice queues a wake into `carried` and starts `open()` in the background.
+    runtime
+        .notify(key, "need", "decide first", NoticeClass::Decide)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_millis(500), open_entered.notified())
+        .await
+        .expect("background ensure_started entered open()");
+
+    assert!(
+        runtime.has_waiting_digest(key).await,
+        "carried wake must still count as waiting while open() is running"
+    );
+
+    // A notice-loop tick must not withdraw/re-queue the carried wake or bump wake_tries.
+    runtime.poll_notice_wakes().await.unwrap();
+    runtime
+        .notify(key, "note", "update while starting", NoticeClass::Batch)
+        .await
+        .unwrap();
+
+    let events = store.events_since(0, 50).await.unwrap();
+    let inputs = events
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::AgentInput { .. }))
+        .count();
+    let withdrawn = events
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::AgentInputWithdrawn { .. }))
+        .count();
+    let updated = events
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::AgentInputUpdated { .. }))
+        .count();
+    assert_eq!(inputs, 1, "must not queue duplicate wake while open() runs");
+    assert_eq!(withdrawn, 0, "must not withdraw carried wake as stale");
+    assert_eq!(updated, 1, "new notice must amend the carried wake in place");
+    let rows = store.list_pending_notices(Some(key)).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.wake_tries == 0));
+
+    // Unblocking `open()` executes the single updated wake prompt once.
+    release_open.notify_one();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        if prompts.lock().unwrap().len() == 1
+            && store.get_agent(key).await.unwrap().status == AgentStatus::Idle
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "carried wake did not finish: {:?}",
+            *prompts.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    let prompt = &prompts.lock().unwrap()[0];
+    assert!(prompt.contains("decide first"));
+    assert!(prompt.contains("update while starting"));
 }

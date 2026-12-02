@@ -62,7 +62,7 @@ pub(crate) fn compute_hub_summary(
             && !approval_run_ids.contains(&run.id);
         let awaits_merge = run.status == RunStatus::Completed
             && run.landed.is_none()
-            && !run.in_place
+            && run.works_in_checkout()
             && !run.nothing_to_land;
         if awaits_plan || awaits_merge {
             waiting_runs += 1;
@@ -114,7 +114,7 @@ fn read_or_init_machine_config(home: &std::path::Path) -> MachineConfig {
 
 /// The hub's stable `hub_id` and configured display name from `<home>/machine.json`
 /// (falling back to OS hostname when `name` is empty).
-pub(crate) fn effective_hub_identity(home: &std::path::Path) -> (String, String) {
+fn effective_hub_identity_sync(home: &std::path::Path) -> (String, String) {
     let cfg = read_or_init_machine_config(home);
     let custom = cfg.name.trim();
     let name = if custom.is_empty() {
@@ -125,9 +125,15 @@ pub(crate) fn effective_hub_identity(home: &std::path::Path) -> (String, String)
     (cfg.id, name)
 }
 
+pub(crate) async fn effective_hub_identity(home: std::path::PathBuf) -> (String, String) {
+    tokio::task::spawn_blocking(move || effective_hub_identity_sync(&home))
+        .await
+        .unwrap_or_default()
+}
+
 /// The hub's configured display name from `<home>/machine.json`, falling back to OS hostname.
-pub(crate) fn effective_hub_name(home: &std::path::Path) -> String {
-    effective_hub_identity(home).1
+pub(crate) async fn effective_hub_name(home: std::path::PathBuf) -> String {
+    effective_hub_identity(home).await.1
 }
 
 async fn build_hub_info(state: &AppState) -> HubInfo {
@@ -152,7 +158,7 @@ async fn build_hub_info(state: &AppState) -> HubInfo {
             None
         }
     };
-    let (hub_id, hub_name) = effective_hub_identity(&state.home);
+    let (hub_id, hub_name) = effective_hub_identity(state.home.clone()).await;
     HubInfo {
         hub_id,
         version: crate::VERSION.into(),
@@ -185,29 +191,41 @@ pub(super) async fn set_hub_name(
         return Err(AppError::bad_request("主机名称不能包含控制字符"));
     }
     let name: String = trimmed.chars().take(64).collect();
-    let mut cfg = read_or_init_machine_config(&state.home);
-    cfg.name = name;
-    let path = state.home.join("machine.json");
-    let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| {
+    let home = state.home.clone();
+    let hub_id = tokio::task::spawn_blocking(move || -> Result<String, AppError> {
+        let mut cfg = read_or_init_machine_config(&home);
+        cfg.name = name;
+        let path = home.join("machine.json");
+        let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| {
+            AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                e.to_string(),
+            )
+        })?;
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        crate::paths::write_atomic(&path, &bytes).map_err(|e| {
+            AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                e.to_string(),
+            )
+        })?;
+        Ok(cfg.id)
+    })
+    .await
+    .map_err(|e| {
         AppError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             ErrorCode::Internal,
-            e.to_string(),
+            format!("machine config task failed: {e}"),
         )
-    })?;
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    crate::paths::write_atomic(&path, &bytes).map_err(|e| {
-        AppError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::Internal,
-            e.to_string(),
-        )
-    })?;
+    })??;
     let _ = state
         .bus
-        .publish(EventKind::NodeChanged { id: cfg.id })
+        .publish(EventKind::HubChanged { id: hub_id })
         .await;
     Ok(Json(build_hub_info(&state).await))
 }
@@ -330,6 +348,7 @@ mod tests {
     use chrono::Utc;
     use crossagents_core::{
         AgentId, LandMode, Landing, NameSource, RunConfig, RunId, RunMode, RunPolicy, TaskId,
+        WorkspaceVcs,
     };
 
     use super::*;
@@ -404,7 +423,6 @@ mod tests {
             repo: PathBuf::from("."),
             base_branch: "main".into(),
             branch: "ca/run".into(),
-            in_place: false,
             mode: RunMode::worktree(),
             note: None,
             plan: Vec::new(),
@@ -458,10 +476,7 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(
-            compute_hub_summary(&[q], &[], &[]).waiting_count,
-            1
-        );
+        assert_eq!(compute_hub_summary(&[q], &[], &[]).waiting_count, 1);
     }
 
     #[test]
@@ -530,15 +545,15 @@ mod tests {
             at: Utc::now(),
         });
 
-        let mut in_place = mk_run(RunStatus::Completed);
-        in_place.in_place = true;
+        let mut in_place_run = mk_run(RunStatus::Completed);
+        in_place_run.mode = RunMode::in_place(WorkspaceVcs::None);
 
         let mut nothing = mk_run(RunStatus::Completed);
         nothing.nothing_to_land = true;
 
         assert_eq!(compute_hub_summary(&[], &[awaits], &[]).waiting_count, 1);
         assert_eq!(
-            compute_hub_summary(&[], &[landed, in_place, nothing], &[]).waiting_count,
+            compute_hub_summary(&[], &[landed, in_place_run, nothing], &[]).waiting_count,
             0
         );
     }
@@ -552,10 +567,7 @@ mod tests {
             mk_agent(AgentStatus::Idle, false),
         ];
         let one_run = vec![mk_run(RunStatus::Running)];
-        assert_eq!(
-            compute_hub_summary(&[], &one_run, &agents).running_count,
-            2
-        );
+        assert_eq!(compute_hub_summary(&[], &one_run, &agents).running_count, 2);
 
         let three_runs = vec![
             mk_run(RunStatus::Planning),

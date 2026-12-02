@@ -266,98 +266,106 @@ pub(super) async fn create_agent(
     }
     // No directory: a chat outside any project gets its own under the hub home (by id: the
     // name can change).
-    let dir = if req.cwd.trim().is_empty() {
-        let dir = state.home.join("chats").join(id.to_string());
-        std::fs::create_dir_all(&dir).map_err(|e| {
-            AppError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::Internal,
-                format!("creating {}: {e}", dir.display()),
-            )
-        })?;
-        dir
-    } else if req.worktree == Some(true) {
-        let base = dunce::canonicalize(&req.cwd)
-            .map_err(|e| AppError::bad_request(format!("cwd {:?}: {e}", req.cwd)))?;
-        if !base.is_dir() {
-            return Err(AppError::bad_request(format!(
-                "cwd {:?} is not a directory",
-                req.cwd
-            )));
-        }
-        let short = id.to_string().chars().take(8).collect::<String>();
-        let branch = format!("ca/chat-{short}");
-        let wt_root = state.home.join("worktrees");
-        let wt_dir = wt_root.join(format!("chat-{short}"));
-        let base_clone = base.clone();
-        let wt_clone = wt_dir.clone();
-        let branch_clone = branch.clone();
-        let repo_root = tokio::task::spawn_blocking(move || -> Result<String, String> {
-            use crossagents_core::process::{NoWindow, git_program};
-            let mut rev_cmd = std::process::Command::new(git_program());
-            rev_cmd.args([
-                "-C",
-                &base_clone.to_string_lossy(),
-                "rev-parse",
-                "--show-toplevel",
-            ]);
-            rev_cmd.no_window();
-            let rev = rev_cmd
-                .output()
-                .map_err(|e| format!("running git: {e}"))?;
-            if !rev.status.success() {
-                return Err("该目录不是 Git 仓库，无法创建独立 worktree".into());
+    let home = state.home.clone();
+    let req_cwd = req.cwd.clone();
+    let worktree = req.worktree == Some(true);
+    let short = id.to_string().chars().take(8).collect::<String>();
+    let (cwd, worktree_meta) = tokio::task::spawn_blocking(
+        move || -> Result<(std::path::PathBuf, Option<(String, String)>), AppError> {
+            let mut worktree_meta = None;
+            let dir = if req_cwd.trim().is_empty() {
+                let dir = home.join("chats").join(id.to_string());
+                std::fs::create_dir_all(&dir).map_err(|e| {
+                    AppError::new(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        ErrorCode::Internal,
+                        format!("creating {}: {e}", dir.display()),
+                    )
+                })?;
+                dir
+            } else if worktree {
+                let base = dunce::canonicalize(&req_cwd)
+                    .map_err(|e| AppError::bad_request(format!("cwd {:?}: {e}", req_cwd)))?;
+                if !base.is_dir() {
+                    return Err(AppError::bad_request(format!(
+                        "cwd {:?} is not a directory",
+                        req_cwd
+                    )));
+                }
+                let branch = format!("ca/chat-{short}");
+                let wt_dir = home.join("worktrees").join(format!("chat-{short}"));
+                use crossagents_core::process::{NoWindow, git_program};
+                let mut rev_cmd = std::process::Command::new(git_program());
+                rev_cmd.args([
+                    "-C",
+                    &base.to_string_lossy(),
+                    "rev-parse",
+                    "--show-toplevel",
+                ]);
+                rev_cmd.no_window();
+                let rev = rev_cmd
+                    .output()
+                    .map_err(|e| AppError::bad_request(format!("running git: {e}")))?;
+                if !rev.status.success() {
+                    return Err(AppError::bad_request(
+                        "该目录不是 Git 仓库，无法创建独立 worktree",
+                    ));
+                }
+                let top = String::from_utf8_lossy(&rev.stdout).trim().to_owned();
+                if let Some(parent) = wt_dir.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| AppError::bad_request(format!("creating worktree dir: {e}")))?;
+                }
+                let mut add_cmd = std::process::Command::new(git_program());
+                add_cmd.args([
+                    "-C",
+                    &top,
+                    "worktree",
+                    "add",
+                    "-b",
+                    &branch,
+                    &wt_dir.to_string_lossy(),
+                    "HEAD",
+                ]);
+                add_cmd.no_window();
+                let add = add_cmd
+                    .output()
+                    .map_err(|e| AppError::bad_request(format!("running git worktree add: {e}")))?;
+                if !add.status.success() {
+                    let stderr = String::from_utf8_lossy(&add.stderr).trim().to_owned();
+                    return Err(AppError::bad_request(format!(
+                        "创建 Git worktree 失败：{stderr}"
+                    )));
+                }
+                worktree_meta = Some((top, branch));
+                wt_dir
+            } else {
+                std::path::PathBuf::from(&req_cwd)
+            };
+            let cwd = dunce::canonicalize(&dir)
+                .map_err(|e| AppError::bad_request(format!("cwd {:?}: {e}", req_cwd)))?;
+            if !cwd.is_dir() {
+                return Err(AppError::bad_request(format!(
+                    "cwd {:?} is not a directory",
+                    req_cwd
+                )));
             }
-            let top = String::from_utf8_lossy(&rev.stdout).trim().to_owned();
-            if let Some(parent) = wt_clone.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("creating worktree dir: {e}"))?;
-            }
-            let mut add_cmd = std::process::Command::new(git_program());
-            add_cmd.args([
-                "-C",
-                &top,
-                "worktree",
-                "add",
-                "-b",
-                &branch_clone,
-                &wt_clone.to_string_lossy(),
-                "HEAD",
-            ]);
-            add_cmd.no_window();
-            let add = add_cmd
-                .output()
-                .map_err(|e| format!("running git worktree add: {e}"))?;
-            if !add.status.success() {
-                let stderr = String::from_utf8_lossy(&add.stderr).trim().to_owned();
-                return Err(format!("创建 Git worktree 失败：{stderr}"));
-            }
-            Ok(top)
-        })
-        .await
-        .map_err(|e| {
-            AppError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::Internal,
-                format!("worktree task: {e}"),
-            )
-        })?
-        .map_err(AppError::bad_request)?;
-        if let Some(obj) = config.as_object_mut() {
-            obj.insert("worktree_repo".into(), serde_json::Value::String(repo_root));
-            obj.insert("worktree_branch".into(), serde_json::Value::String(branch));
-        }
-        wt_dir
-    } else {
-        req.cwd.clone().into()
-    };
-    let cwd = dunce::canonicalize(&dir)
-        .map_err(|e| AppError::bad_request(format!("cwd {:?}: {e}", req.cwd)))?;
-    if !cwd.is_dir() {
-        return Err(AppError::bad_request(format!(
-            "cwd {:?} is not a directory",
-            req.cwd
-        )));
+            Ok((cwd, worktree_meta))
+        },
+    )
+    .await
+    .map_err(|e| {
+        AppError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            format!("prepare cwd task: {e}"),
+        )
+    })??;
+    if let Some((repo_root, branch)) = worktree_meta
+        && let Some(obj) = config.as_object_mut()
+    {
+        obj.insert("worktree_repo".into(), serde_json::Value::String(repo_root));
+        obj.insert("worktree_branch".into(), serde_json::Value::String(branch));
     }
     let topic = req
         .topic

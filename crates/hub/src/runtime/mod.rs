@@ -53,7 +53,7 @@ pub(crate) use lifecycle::{SessionExtras, SessionSetup};
 /// Tokens identifying agents to the `/v1/me` API. One per live session. Kept in a file
 /// when given one: the tools of an agent taken over by the next hub keep their token.
 #[derive(Default)]
-pub struct AgentTokens {
+pub(crate) struct AgentTokens {
     by_token: RwLock<HashMap<String, AgentId>>,
     write_lock: Mutex<()>,
     file: Option<PathBuf>,
@@ -86,7 +86,7 @@ impl AgentTokens {
     }
 
     /// Issues a fresh token for `agent`, revoking its previous one.
-    pub async fn issue(&self, agent: AgentId) -> String {
+    pub(crate) async fn issue(&self, agent: AgentId) -> String {
         let token = format!(
             "ca-agent-{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -117,7 +117,7 @@ impl AgentTokens {
 
 type LiveMap = Arc<Mutex<HashMap<AgentId, Arc<Live>>>>;
 
-pub struct Runtime {
+pub(crate) struct Runtime {
     inner: Arc<RuntimeInner>,
 }
 
