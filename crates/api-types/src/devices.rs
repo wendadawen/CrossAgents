@@ -136,7 +136,7 @@ pub struct LinkInvite {
     pub level: Option<DeviceLevel>,
 }
 
-pub const API_VERSION: &str = "v2";
+pub const API_VERSION: &str = "v3";
 
 /// Entry points this hub has: the GUI hides what a hub does not list
 /// (`apps/gui/src/lib/features.ts`). Names are stable ids.

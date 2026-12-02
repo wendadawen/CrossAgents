@@ -182,6 +182,7 @@ pub(crate) struct HubActivitySummaryPayload {
 #[serde(default)]
 pub(crate) struct HubInfoPayload {
     pub hub_id: Option<String>,
+    pub version: Option<String>,
     pub machine: Option<HubMachinePayload>,
     pub summary: Option<HubActivitySummaryPayload>,
 }

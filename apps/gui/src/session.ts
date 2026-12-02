@@ -13,6 +13,7 @@ import { onHubReset } from "./hubCacheStore";
 import { onHubEvent, useConnectionStatus, type HubEvent } from "./hubEvents";
 import { keepEarlier, withEarlier } from "./lib/conversation";
 import {
+  assertValidTranscript,
   reconcileTranscriptWithBuffer,
   shouldAcceptTranscriptResponse,
   transcriptContainsMessage,
@@ -58,8 +59,10 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
 
   const reload = () => {
     const mine = ++generation.current;
-    api.transcript(key, page ? { limit: page } : undefined).then(
-      (fetched) => {
+    api
+      .transcript(key, page ? { limit: page } : undefined)
+      .then((raw) => {
+        const fetched = assertValidTranscript(raw);
         const merged = page ? keepEarlier(current.current, fetched) : fetched;
         const reconciled = reconcileTranscriptWithBuffer(merged, pending.current, applyEvent);
         if (
@@ -86,8 +89,8 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
         errorRef.current = undefined;
         setTranscript(reconciled);
         setError(undefined);
-      },
-      (err) => {
+      })
+      .catch((err) => {
         if (mine === generation.current) {
           applied.current = mine;
         }
@@ -96,8 +99,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
           errorRef.current = msg;
           setError(msg);
         }
-      },
-    );
+      });
   };
 
   const scheduleGapCatchup = () => {
@@ -200,7 +202,8 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     if (!page || !t?.has_more || firstSeq === undefined) return Promise.resolve([]);
     if (earlier.current) return earlier.current;
     const asked = api.transcript(key, all ? { before: firstSeq } : { limit: page, before: firstSeq }).then(
-      (older) => {
+      (rawOlder) => {
+        const older = assertValidTranscript(rawOlder);
         const now = current.current;
         if (!now || now.entries[0]?.seq !== firstSeq) return [];
         const next: Transcript = {

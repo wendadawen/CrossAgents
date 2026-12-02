@@ -1,5 +1,5 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { api } from "./api";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, errorText } from "./api";
 import { useHubData } from "./hub";
 import { useVersionMismatch, type VersionMismatch } from "./hubEvents";
 import { closeBottom, closeTools, openTool, routeTool, useLayout } from "./panes";
@@ -39,13 +39,48 @@ import {
 
 /** In place of every page while the hub speaks another API version: nothing else is safe to show. */
 function VersionMismatchView({ hub, gui }: VersionMismatch) {
+  const localHub = window.crossagents?.localHub;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const restartLocalHub = async () => {
+    if (!localHub || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await localHub.restart();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="version-mismatch" role="alert">
-      <h2>hub 与 GUI 版本不匹配</h2>
+      <h2>Hub 与客户端版本不匹配</h2>
       <p>
-        hub 的接口版本是 <code>{hub}</code>，这个 GUI 用的是 <code>{gui}</code>。为免读错或写坏数据，GUI 不会连接这个 hub。
+        当前 Hub 接口版本为 <code>{hub}</code>，本客户端要求 <code>{gui}</code>。为避免数据读写异常，客户端已暂停连接。
       </p>
-      <p>请把 hub 和 GUI 更新到同一版本，再重启 hub（<code>crossagents hub start</code>）。hub 重启后这里会自动重新连接。</p>
+      {localHub ? (
+        <>
+          <p style={{ marginTop: 14 }}>
+            <button type="button" className="primary" disabled={busy} onClick={() => void restartLocalHub()}>
+              {busy ? "正在重启并升级本机 Hub…" : "重启并升级本机 Hub"}
+            </button>
+          </p>
+          {error && (
+            <p className="error-bar" style={{ marginTop: 10 }}>
+              {error}
+            </p>
+          )}
+          <p style={{ color: "var(--muted)", fontSize: 12.5 }}>
+            若当前连接的是远程主机，请在该主机升级并重启 Hub（<code>crossagents hub start</code>），完成后这里会自动重连。
+          </p>
+        </>
+      ) : (
+        <p>请将目标主机的 Hub 与本客户端更新到同一版本并重启 Hub（<code>crossagents hub start</code>），完成后这里会自动重连。</p>
+      )}
     </div>
   );
 }
