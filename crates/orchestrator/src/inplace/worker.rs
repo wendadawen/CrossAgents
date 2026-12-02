@@ -82,7 +82,7 @@ impl Orchestrator {
     }
 
     /// The directory the run's checks are about: the integration working copy when workers
-    /// gathered results there, else the person's own directory (P2).
+    /// gathered results there, else the person's own directory.
     pub(crate) async fn inplace_checks_dir(&self, run: &Run) -> Option<PathBuf> {
         if !run.leads_in_place() || !run.versioned() {
             return None;

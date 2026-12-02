@@ -128,7 +128,7 @@ pub enum EventKind {
     /// A device's permission level or metadata was updated.
     #[serde(rename = "device.updated")]
     DeviceUpdated { device: crate::Device },
-    /// A remote execution node connected, updated its registration, or disconnected.
+    /// The hub's metadata changed (emitted on hub rename).
     #[serde(rename = "node.changed")]
     NodeChanged { id: String },
     #[serde(rename = "hub.started")]
@@ -137,7 +137,7 @@ pub enum EventKind {
     HubStopping,
     #[serde(rename = "agent.created")]
     AgentCreated { agent: Agent },
-    /// The agent's profile changed; `agent` is the new record.
+    /// An agent's record changed; `agent` is the new record.
     #[serde(rename = "agent.updated")]
     AgentUpdated { agent: Agent },
     #[serde(rename = "agent.removed")]

@@ -144,6 +144,8 @@ struct RuntimeInner {
     generation: AtomicU64,
     /// Where each session's CLI version is recorded as working or broken.
     cli_runs: Option<Arc<crate::plugins::cli_runs::CliRuns>>,
+    #[cfg(test)]
+    test_driver: Option<Arc<dyn crossagents_core::Driver>>,
 }
 
 /// Messages to an agent's event forwarder, kept in order with the session's own events.
@@ -210,8 +212,20 @@ impl Runtime {
                 clients: Mutex::default(),
                 generation: AtomicU64::new(0),
                 cli_runs: None,
+                #[cfg(test)]
+                test_driver: None,
             }),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_test_driver(mut self, driver: Arc<dyn crossagents_core::Driver>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.test_driver = Some(driver);
+        } else {
+            panic!("with_test_driver must be called before sharing Runtime");
+        }
+        self
     }
 
     fn clone_handle(&self) -> Self {
@@ -225,6 +239,13 @@ impl Runtime {
         &self,
         agent: &Agent,
     ) -> Result<crossagents_plugins::Resolved, CoreError> {
+        #[cfg(test)]
+        if let Some(driver) = &self.inner.test_driver {
+            return Ok(crossagents_plugins::Resolved {
+                driver: driver.clone(),
+                warning: None,
+            });
+        }
         self.inner
             .plugins
             .driver(&agent.plugin, agent.driver.as_deref())
@@ -232,9 +253,8 @@ impl Runtime {
 
     /// Returns the driver kind for `agent`.
     pub(crate) async fn driver_kind(&self, agent: &Agent) -> Option<crossagents_core::DriverKind> {
-        self.inner
-            .plugins
-            .driver(&agent.plugin, agent.driver.as_deref())
+        self.resolve_driver(agent)
+            .await
             .ok()
             .map(|r| r.driver.kind())
     }

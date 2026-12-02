@@ -1,4 +1,4 @@
-//! Who an agent is now, instead of its deprecated role: what it is doing (its claim).
+//! What an agent is doing now, derived from its active claim.
 
 use std::collections::HashMap;
 

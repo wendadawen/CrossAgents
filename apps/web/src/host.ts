@@ -8,7 +8,7 @@ import {
 } from "../../../packages/core/src/host.ts";
 
 export interface WebHostOptions {
-  readonly transport?: Extract<TransportMode, "webrtc-wasm" | "direct-https">;
+  readonly transport?: Extract<TransportMode, "iroh-wasm" | "direct-https">;
   readonly capabilities?: Partial<HostCapabilities>;
   readonly storage?: StoragePort;
   readonly writeClipboard?: (text: string) => Promise<void>;
@@ -47,13 +47,13 @@ function webStorage(): StoragePort {
 }
 
 /**
- * Thin web/PWA `PlatformHost` adapter (WebRTC/WASM transport, Web Push notifications,
+ * Thin web/PWA `PlatformHost` adapter (`iroh-wasm` transport, Web Push notifications,
  * `visualViewport` keyboard adaptation).
  */
 export function createWebHost(options: WebHostOptions = {}): PlatformHost {
   return {
     kind: "web",
-    transport: options.transport ?? "webrtc-wasm",
+    transport: options.transport ?? "iroh-wasm",
     capabilities: defaultCapabilitiesFor("web", options.capabilities),
     storage: options.storage ?? webStorage(),
     clipboard: {

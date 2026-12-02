@@ -52,8 +52,7 @@ impl AgentClaim {
     }
 }
 
-/// What an agent is doing now, from its claim (`GET /v1/agents` `now`): who it is to the
-/// person, instead of the deprecated role.
+/// What an agent is doing now, derived from its active claim (`GET /v1/agents` `now`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NowKind {

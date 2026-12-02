@@ -12,7 +12,6 @@ export type EmptyModelReason = "no_login" | "all_models_closed" | "no_cli" | nul
 
 export type ModelPickerOptions = {
   quotaLoaded: boolean;
-  isRemoteNode?: boolean;
 };
 
 export type ModelPickerProjection = {
@@ -81,22 +80,16 @@ function hasUsableCli(plugin: PluginInfo): boolean {
 }
 
 /**
- * Whether `plugin` is runnable on this execution target:
- * - Remote node: CLI is installed & valid and the node reports offered models (`p.models.length > 0`).
- * - Local/centre: CLI is installed & valid, and when `quotaLoaded` is true, at least one usable
- *   logged-in account exists for the vendor.
+ * Whether `plugin` is runnable on this hub: CLI is installed & valid, and when `quotaLoaded`
+ * is true, at least one usable logged-in account exists for the vendor.
  */
 export function isPluginRunnable(
   plugin: PluginInfo,
   accounts: readonly AccountQuota[],
-  isRemoteNode = false,
   quotaLoaded = true,
 ): boolean {
   if (plugin.name === "external") return false;
   if (!hasUsableCli(plugin)) return false;
-  if (isRemoteNode) {
-    return plugin.models.length > 0 || (plugin.selection.mode === "none" && plugin.all_models.length > 0);
-  }
   if (quotaLoaded) {
     return accounts.some((a) => a.account.provider === plugin.name && isAccountUsable(a));
   }
@@ -147,22 +140,17 @@ export function projectSelectableModels(
   accounts: readonly AccountQuota[],
   options: ModelPickerOptions,
 ): ModelPickerProjection {
-  const isRemoteNode = Boolean(options.isRemoteNode);
   const quotaLoaded = options.quotaLoaded;
   const pluginByName = new Map(plugins.map((p) => [p.name, p]));
 
   const usableAccountsOf = (plugin: string): AccountQuota[] => {
-    if (isRemoteNode) return [];
     return accounts.filter((a) => a.account.provider === plugin && isAccountUsable(a));
   };
 
   const modelsFor = (pluginName: string, accountId?: string): string[] => {
     const p = pluginByName.get(pluginName);
-    if (!p || !isPluginRunnable(p, accounts, isRemoteNode, quotaLoaded)) return [];
+    if (!p || !isPluginRunnable(p, accounts, quotaLoaded)) return [];
     if (p.selection.mode === "none") return [];
-    if (isRemoteNode) {
-      return applyModelPolicy(p.all_models, p.selection);
-    }
     if (accountId) {
       if (quotaLoaded) {
         const acc = usableAccountsOf(pluginName).find((a) => a.account.id === accountId);
@@ -194,7 +182,6 @@ export function projectSelectableModels(
     const p = usableByName.get(choice.plugin);
     if (!p) return false;
     if (choice.account) {
-      if (isRemoteNode) return false;
       if (quotaLoaded && !usableAccountsOf(choice.plugin).some((a) => a.account.id === choice.account)) {
         return false;
       }
@@ -207,7 +194,7 @@ export function projectSelectableModels(
     const first = usablePlugins[0];
     if (!first) return undefined;
     const usable = usableAccountsOf(first.name);
-    if (!isRemoteNode && usable.length > 1) {
+    if (usable.length > 1) {
       const preferred = preferredAccount(usable);
       const ordered = preferred ? [preferred, ...usable.filter((a) => a !== preferred)] : usable;
       for (const acc of ordered) {
@@ -224,17 +211,15 @@ export function projectSelectableModels(
     if (usablePlugins.length > 0) return null;
     const relevant = plugins.filter((p) => p.name !== "external");
     const hasClosedRunnable = relevant.some((p) => {
-      if (!isPluginRunnable(p, accounts, isRemoteNode, quotaLoaded)) return false;
+      if (!isPluginRunnable(p, accounts, quotaLoaded)) return false;
       if (p.selection.mode === "none") return true;
-      const catalog = isRemoteNode
-        ? p.all_models
-        : quotaLoaded
-          ? uniqueModelsAcrossAccounts(p, usableAccountsOf(p.name))
-          : catalogModels(p, accounts);
+      const catalog = quotaLoaded
+        ? uniqueModelsAcrossAccounts(p, usableAccountsOf(p.name))
+        : catalogModels(p, accounts);
       return catalog.length > 0 && applyModelPolicy(catalog, p.selection).length === 0;
     });
     if (hasClosedRunnable) return "all_models_closed";
-    if (!isRemoteNode && quotaLoaded && relevant.some((p) => hasUsableCli(p))) {
+    if (quotaLoaded && relevant.some((p) => hasUsableCli(p))) {
       return "no_login";
     }
     return "no_cli";

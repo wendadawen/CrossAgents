@@ -64,9 +64,6 @@ pub struct AntigravityAccounts {
     cli: CliLookup,
     /// How to start the login helper (`<crossagents> agy-login`), when the hub has one.
     login: Option<Vec<String>>,
-    /// No preset fallback models: unused, kept only for test constructor compatibility.
-    #[allow(dead_code)]
-    models: Vec<String>,
     live: crate::status_cache::ProxyAwareTtlCache<AccountStatus>,
     model_epoch: std::sync::atomic::AtomicU64,
     model_cache: tokio::sync::Mutex<Option<(Instant, String, Vec<ModelInfo>)>>,
@@ -79,11 +76,10 @@ impl Default for AntigravityAccounts {
 }
 
 impl AntigravityAccounts {
-    pub fn new(cli: Option<Vec<String>>, login: Option<Vec<String>>, models: Vec<String>) -> Self {
+    pub fn new(cli: Option<Vec<String>>, login: Option<Vec<String>>) -> Self {
         Self {
             cli: CliLookup::Fixed(cli),
             login,
-            models,
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             model_epoch: std::sync::atomic::AtomicU64::new(0),
             model_cache: tokio::sync::Mutex::default(),
@@ -96,9 +92,6 @@ impl AntigravityAccounts {
         Self {
             cli: CliLookup::Live(crate::builtin::cli("antigravity")),
             login,
-            models: crate::builtin::config("antigravity")
-                .map(|config| config.models.clone())
-                .unwrap_or_default(),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             model_epoch: std::sync::atomic::AtomicU64::new(0),
             model_cache: tokio::sync::Mutex::default(),
@@ -647,7 +640,6 @@ else {{ await new Promise(r => setTimeout(r, 800)); console.log('{{}}'); }}
         let provider = AntigravityAccounts::new(
             Some(vec!["node".into(), script.display().to_string()]),
             None,
-            Vec::new(),
         );
         let started = Instant::now();
         let models = provider.models(&account(dir.path())).await;
@@ -687,7 +679,7 @@ else process.exit(1);
     async fn a_signed_out_cli_says_so_and_offers_the_login() {
         let (cli, _dir) = fake_cli("Error: Please sign in to view available models.");
         let home = tempfile::tempdir().unwrap();
-        let accounts = AntigravityAccounts::new(Some(cli), None, Vec::new());
+        let accounts = AntigravityAccounts::new(Some(cli), None);
         let status = accounts.status(&account(home.path())).await;
         assert!(!status.logged_in);
         assert!(status.auth_mode.is_none());
@@ -703,7 +695,7 @@ else process.exit(1);
              auto\n",
         );
         let home = tempfile::tempdir().unwrap();
-        let accounts = AntigravityAccounts::new(Some(cli), None, Vec::new());
+        let accounts = AntigravityAccounts::new(Some(cli), None);
         let status = accounts.status(&account(home.path())).await;
         assert!(status.logged_in);
         assert_eq!(status.auth_mode.as_deref(), Some("google"));
@@ -730,7 +722,7 @@ else process.exit(1);
     #[tokio::test]
     async fn a_cli_that_is_not_installed_is_not_a_signed_in_account() {
         let home = tempfile::tempdir().unwrap();
-        let accounts = AntigravityAccounts::new(None, None, vec!["gemini-3.8-flash".into()]);
+        let accounts = AntigravityAccounts::new(None, None);
         let status = accounts.status(&account(home.path())).await;
         assert!(!status.logged_in);
         assert_eq!(status.note.as_deref(), Some(NOT_INSTALLED));
@@ -745,7 +737,6 @@ else process.exit(1);
         let accounts = AntigravityAccounts::new(
             Some(vec!["agy".into()]),
             Some(vec!["crossagents".into(), "agy-login".into()]),
-            Vec::new(),
         );
         let login = accounts.login_command(&account(home.path()));
         assert_eq!(login.command[..2], ["crossagents", "agy-login"]);
@@ -780,7 +771,7 @@ else process.exit(1);
     #[tokio::test]
     async fn a_network_error_is_not_a_login() {
         let (cli, _dir) = fake_cli("Error: network unavailable");
-        let accounts = AntigravityAccounts::new(Some(cli), None, Vec::new());
+        let accounts = AntigravityAccounts::new(Some(cli), None);
         let home = tempfile::tempdir().unwrap();
         let status = accounts.status(&account(home.path())).await;
         assert!(!status.logged_in);
@@ -798,7 +789,6 @@ else { console.log(JSON.stringify({status:'ERROR',error:'Eligibility check faile
         let accounts = AntigravityAccounts::new(
             Some(vec!["node".into(), script.display().to_string()]),
             None,
-            Vec::new(),
         );
         let status = accounts.status(&account(dir.path())).await;
         assert!(status.logged_in);
@@ -846,7 +836,6 @@ console.log('gemini-3.8-flash-high');
         let provider = AntigravityAccounts::new(
             Some(vec!["node".into(), script.display().to_string()]),
             None,
-            Vec::new(),
         );
         let mut first = account(dir.path());
         tokio::join!(provider.models(&first), provider.models(&first));
@@ -861,7 +850,7 @@ console.log('gemini-3.8-flash-high');
 
     #[tokio::test]
     async fn quota_groups_preserve_unknowns_and_only_all_depleted_means_exhausted() {
-        let accounts = AntigravityAccounts::new(None, None, Vec::new());
+        let accounts = AntigravityAccounts::new(None, None);
         let home = tempfile::tempdir().unwrap();
         let mut status = accounts.status(&account(home.path())).await;
         apply_quota(&mut status, &serde_json::json!({"groups":[
@@ -902,7 +891,6 @@ console.log('gemini-3.8-flash-high');
         let accounts = AntigravityAccounts {
             cli: CliLookup::Live(Some(cli)),
             login: Some(vec!["crossagents".into(), "agy-login".into()]),
-            models: Vec::new(),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             model_epoch: std::sync::atomic::AtomicU64::new(0),
             model_cache: tokio::sync::Mutex::default(),
@@ -1115,7 +1103,6 @@ console.log('gemini-3.8-flash-high');
         let provider = AntigravityAccounts::new(
             Some(vec!["node".into(), "/nonexistent/agy.mjs".into()]),
             None,
-            Vec::new(),
         );
         let status = provider.status(&account(home.path())).await;
         assert!(!status.logged_in);

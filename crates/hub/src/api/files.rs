@@ -238,7 +238,7 @@ pub(super) struct MediaQuery {
 
 /// `GET /v1/agents/{key}/files/media?path=&offset=&limit=`: serves images, audio
 /// (mp3/wav/m4a/ogg/flac), video (mp4/webm/mov), PDFs, text files, and common documents
-/// referenced in an agent reply, with chunked streaming support for mobile WebRTC/iroh and
+/// referenced in an agent reply, with chunked streaming support for mobile iroh and
 /// remote desktop clients.
 pub(super) async fn agent_files_media(
     State(state): State<Arc<AppState>>,

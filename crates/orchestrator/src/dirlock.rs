@@ -1,7 +1,7 @@
 //! One run at a time per checkout.
 //!
 //! A run whose lead works in the person's own directory writes there: the lead's own shell,
-//! the hub's checks, and (from P3) what workers' results are applied back as. No lock of the
+//! the hub's checks, and what workers' results are applied back as. No lock of the
 //! hub's can stop a shell, so what it keeps out is another *run* in the same checkout, and
 //! landing into it. The occupancy is read off the runs themselves — an open run that has its
 //! lead working in place holds it — so a hub that restarts still knows, and a run that

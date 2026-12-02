@@ -1,6 +1,6 @@
 # CrossAgents Architecture
 
-CrossAgents is a multi-vendor coding agent orchestrator built as a 12-crate Rust workspace paired with a multi-platform TypeScript/React monorepo (`packages/{protocol,core,ui}` + `apps/{desktop,mobile,web,gui,android}`).
+CrossAgents is a multi-vendor coding agent orchestrator built as a 10-crate Rust workspace paired with a multi-platform TypeScript/React monorepo (`packages/{protocol,core}` + `apps/{desktop,mobile,web,gui,android}`).
 
 ## Workspace Crate & Package Boundaries
 
@@ -12,53 +12,48 @@ CrossAgents is a multi-vendor coding agent orchestrator built as a 12-crate Rust
 | `crossagents-drivers` (`crates/drivers`) | Native and ACP CLI drivers, `launch` + `runtime-host` daemon management, `apply_cli_path` augmentation, `socks5_bridge` egress gateway | `crossagents-core` |
 | `crossagents-plugins` (`crates/plugins`) | Built-in and directory/TOML plugin registry (`agents/`), vendor account status/quota/model readers with `ProxyAwareTtlCache` | `crossagents-core`, `crossagents-drivers` |
 | `crossagents-orchestrator` (`crates/orchestrator`) | Multi-agent run pipeline, task worktrees, claims, verification gates, handoffs, landing/apply | `crossagents-core` |
-| `crossagents-node-proto` (`crates/node-proto`) | Wire frames (`ToHub`, `ToNode`, `WireSpec`, `WireEvent`) for node execution | `crossagents-core` |
-| `crossagents-node` (`crates/node`) | Unified execution node (`NodeService`, `RemoteDriver`, `RemoteSession`) used for both local and remote machines | `crossagents-core`, `crossagents-node-proto` |
 | `crossagents-link` (`crates/link`) | Hole-punched QUIC transport over `iroh` (`serve` on hub, `forward` on client) with invite redemption and token gating | `iroh` (zero internal workspace dependencies) |
-| `crossagents-hub` (`crates/hub`) | Stateful daemon organized into 8 domains (`accounts/`, `api/`, `network/`, `nodes/`, `plugins/`, `runtime/`, `transport/`, `workspace/`) | All domain/infra crates above |
-| `crossagents-cli` (`crates/cli`) | `crossagents` binary: CLI client, `hub run` / `hub start`, `mcp` server, `node run`, `runtime-host`, tool shims | Workspace crates |
+| `crossagents-hub` (`crates/hub`) | Stateful daemon organized into 7 domains (`accounts/`, `api/`, `network/`, `plugins/`, `runtime/`, `transport/`, `workspace/`) | All domain/infra crates above |
+| `crossagents-cli` (`crates/cli`) | `crossagents` binary: CLI client, `hub run` / `hub start`, `mcp` server, `runtime-host`, tool shims | Workspace crates |
 | `crossagents-mock-agent` (`crates/mock-agent`) | Scriptable mock agent (`stream-json`, `app-server`, `acp`) and hub integration test suite | `crossagents-hub`, `crossagents-api-types` |
-| `@crossagents/protocol` (`packages/protocol`) | Pure TypeScript API/route contract (`PROTOCOL_PREFIX`, `SUPPORTED_RPC_METHODS`, `HubRouteSpec`) and generated `packages/protocol/bindings/` | Generated `bindings/` only (zero React, DOM, Tauri, `apps/*`, `core`, `ui`) |
-| `@crossagents/core` (`packages/core`) | Pure TypeScript domain & `PlatformHost` port contract (`host.ts`, `createMemoryHost()`, 4-layer `modelPicker.ts`) | `@crossagents/protocol` only (zero React, DOM globals, Tauri, `apps/*`, `ui`) |
-| `@crossagents/ui` (`packages/ui`) | Shared React shell slot contract (`ShellSlotsProps`, `ShellSlotBoundary`) | `react`, `@crossagents/core` (zero Tauri, zero `apps/*`) |
-| `apps/desktop` (`apps/desktop/src/host.ts`) | Thin Tauri desktop `PlatformHost` adapter (local hub, direct/iroh tunnel, native paths, desktop notices, window/titlebar) | `@crossagents/core` (no cross-imports to `apps/mobile` or `apps/web`) |
+| `@crossagents/protocol` (`packages/protocol`) | Pure TypeScript API/route contract (`PROTOCOL_PREFIX`, `SUPPORTED_RPC_METHODS`, `HubRouteSpec`) and generated `packages/protocol/bindings/` | Generated `bindings/` only (zero React, DOM, Tauri, `apps/*`, `core`) |
+| `@crossagents/core` (`packages/core`) | Pure TypeScript domain & `PlatformHost` port contract (`host.ts`, `createMemoryHost()`, 4-layer `modelPicker.ts`) | `@crossagents/protocol` only (zero React, DOM globals, Tauri, `apps/*`) |
+| `apps/desktop` (`apps/desktop/src/host.ts`) | Thin Tauri desktop `PlatformHost` adapter (local hub switch, direct/iroh tunnel, native paths, desktop notices, window/titlebar) | `@crossagents/core` (no cross-imports to `apps/mobile` or `apps/web`) |
 | `apps/mobile` (`apps/mobile/src/host.ts`) | Thin Android mobile `PlatformHost` adapter (WebView/native bridge pairing, safe-area/back-gesture/keyboard, remote hub transport) | `@crossagents/core` (no cross-imports to `apps/desktop` or `apps/web`) |
-| `apps/web` (`apps/web/src/host.ts`) | Thin Web/PWA `PlatformHost` adapter (WebRTC/WASM transport, Web Push, `visualViewport` keyboard adaptation) | `@crossagents/core` (no cross-imports to `apps/desktop` or `apps/mobile`) |
-| `apps/gui` | Shared React + Vite + TypeScript client UI (`dist`, `dist-tauri`, `dist-android`, `dist-pwa`), selecting `activeHost` via `src/platform/host.ts` | `@crossagents/{protocol,core,ui}`, `apps/{desktop,mobile,web}` |
+| `apps/web` (`apps/web/src/host.ts`) | Thin Web/PWA `PlatformHost` adapter (`iroh-wasm` transport, Web Push, `visualViewport` keyboard adaptation) | `@crossagents/core` (no cross-imports to `apps/desktop` or `apps/mobile`) |
+| `apps/gui` | Shared React + Vite + TypeScript client UI (`dist`, `dist-tauri`, `dist-android`, `dist-pwa`), selecting `activeHost` via `src/platform/host.ts` | `@crossagents/{protocol,core}`, `apps/{desktop,mobile,web}` |
 | `apps/android` | Android Tauri wrapper bundling the `android` Vite target and `wasm` link crate | `apps/gui` frontend |
 
 ## Hub Domain Layout (`crates/hub/src/`)
 
-`crates/hub/src/` is decomposed into 8 focused domains alongside `lib.rs`, `paths.rs`, `data_format.rs`, and `shadow.rs`:
+`crates/hub/src/` is decomposed into 7 focused domains alongside `lib.rs`, `paths.rs`, `data_format.rs`, and `shadow.rs`:
 
-1. **`api/`**: `axum` REST/SSE routes bound to `127.0.0.1` (`agents.rs`, `runs.rs`, `works.rs`, `files.rs`, `git_graph.rs`, `accounts.rs`, `network.rs`, `nodes.rs`, `plugins.rs`, `devices.rs`, `terminal.rs`, `transcript.rs`, `events.rs`, `background.rs`, `bytes.rs`, `system.rs`).
+1. **`api/`**: `axum` REST/SSE routes bound to `127.0.0.1` (`agents.rs`, `runs.rs`, `works.rs`, `files.rs`, `git_graph.rs`, `accounts.rs`, `network.rs`, `plugins.rs`, `devices.rs`, `terminal.rs`, `transcript.rs`, `events.rs`, `background.rs`, `bytes.rs`, `system.rs`, `error.rs`).
 2. **`runtime/`**: Session lifecycle, inbox/delivery queuing, streaming, rules, resume, collab/rounds, and notifications.
 3. **`accounts/`**: Multi-account CRUD, login, model catalogs, status/quota polling, risk/judge rules, and per-account egress policies.
 4. **`network/`**: Hub-wide proxy configuration (`mod.rs`) and candidate discovery (`egress.rs`).
-5. **`nodes/`**: Built-in local execution node (`builtin.rs`) and remote node registry/routing (`remote.rs`).
-6. **`plugins/`**: CLI probing, model refresh, install/upgrade, version gates, self-check, and tool shims.
-7. **`transport/`**: `iroh` link server (`link.rs`), WebRTC DataChannel signaling (`webrtc.rs`), device tokens (`devices.rs`, `identity.rs`), Web Push (`web_push.rs`), and route access control (`access.rs`, `guard.rs`).
-8. **`workspace/`**: Terminal PTYs, built-in browser relay, attachments/media/images, snapshot/trace, and cost/usage metering.
+5. **`plugins/`**: CLI probing, model refresh, install/upgrade, version gates, self-check, and tool shims.
+6. **`transport/`**: `iroh` link server (`link.rs`), device tokens (`devices.rs`, `identity.rs`), Web Push (`web_push.rs`), and route access control (`access.rs`, `guard.rs`).
+7. **`workspace/`**: Terminal PTYs, built-in browser relay, attachments/media/images, snapshot/trace, and cost/usage metering.
 
-## Hub Topology: REST, SSE, and Remote Links
+## Hub Topology: Pure Clients, REST/SSE, and Remote Links
 
 ```
-Desktop / Browser / CLI ──(HTTP Bearer + SSE /v1/events)──▶ Hub (127.0.0.1:<port>)
-                                                               │
-Remote Client ──(iroh QUIC or WebRTC DataChannel)──────────────┤
-                                                               ▼
-Remote Node   ◀──(NodeService frames over link/transport)── Runtime & Orchestrator
-                                                               │
-                                                               ▼
-                                                    Drivers + runtime-host + Vendor CLIs
+Desktop / Mobile / Web Pure Clients ──(HTTP Bearer + SSE /v1/events, or iroh QUIC / iroh-wasm)──▶ Hub (127.0.0.1:<port>)
+                                                                                                         │
+CLI (`crossagents`) ──────────────────(HTTP Bearer + SSE /v1/events)─────────────────────────────────────┤
+                                                                                                         ▼
+                                                                                              Runtime & Orchestrator
+                                                                                                         │
+                                                                                                         ▼
+                                                                                          Drivers + runtime-host + Vendor CLIs
 ```
 
-- **Local API (`crates/hub/src/api/`)**: `axum` server bound to loopback (`127.0.0.1`). Clients authenticate with Bearer tokens (hub master/read tokens, device tokens, or scoped agent tokens). Live state updates stream over Server-Sent Events at `/v1/events`.
+- **Local API (`crates/hub/src/api/`)**: `axum` server bound to loopback (`127.0.0.1`). Clients authenticate with Bearer tokens (hub master/read tokens for local CLI administration, `Grant::Device` tokens for pure clients, or scoped `Grant::Agent` tokens). Live state updates stream over Server-Sent Events at `/v1/events`.
+- **Pure-Client Desktop Architecture**: Desktop (`apps/gui/src-tauri`), Mobile (`apps/android`), and Web (`apps/web`) all operate as uniform pure clients authenticated via OS-keyring / paired `Grant::Device` tokens. Optional local Hub start/stop/connect controls on Desktop live in an isolated leaf module (`apps/gui/src-tauri/src/local_hub_switch.rs`) that mints a standard `Grant::Device` credential into the shared host pool rather than reading disk master tokens during normal API requests.
 - **Data Format Versioning (`crates/hub/src/data_format.rs`)**: `<home>/data-format` records `DATA_FORMAT` (`2`). On startup, if existing data lacks the matching marker, the hub stops background agents, moves incompatible data to `<home>-backup-<YYYYMMDD-HHMMSS>`, and initializes fresh state while preserving `bin`, `hub.lock`, `config.toml`, `network.json`, and `egress-proxies.json`.
 - **Remote Tunneling & P2P**:
-  - `crossagents-link` runs an `iroh` endpoint (`<home>/link.key` + `<home>/link.json`) that punches NATs or falls back to relays. Every stream begins with a JSON `Hello` (`tunnel` with a device token or `redeem` with a one-time pairing code) verified by `Gate` before bridging bytes to the hub's loopback port.
-  - Browser/mobile clients can negotiate a WebRTC DataChannel via `POST /v1/link/webrtc/offer` (`crates/hub/src/transport/webrtc.rs`), which proxies API calls through the same hub access-control checks.
-- **Execution Nodes**: The hub delegates agent execution through `crossagents-node` (`NodeService`), so local sessions (via the built-in node) and remote `crossagents node run` daemons share one protocol and reconnect-replay mechanism.
+  - `crossagents-link` runs an `iroh` endpoint (`<home>/link.key` + `<home>/link.json`) that punches NATs or falls back to relays. Native clients connect over `iroh` QUIC and Web/PWA clients connect via `iroh-wasm`; every stream begins with a JSON `Hello` (`tunnel` with a `Grant::Device` token or `redeem` with a one-time pairing code) verified by `Gate` before bridging bytes to the hub's loopback port.
 
 ## Unified Proxy and Egress Control Plane
 
@@ -77,27 +72,27 @@ Network routing is centralized across the hub, drivers, and remote links:
 
 ## Multi-Platform Frontend Architecture (`packages/*` + `apps/*`)
 
-Shared logic and UI contracts live in framework-free or host-agnostic packages, while target specifics stay inside thin host adapters:
+Shared logic and host contracts live in framework-free packages, while target specifics stay inside thin host adapters:
 
 - **`packages/protocol`**: Canonical REST route contracts (`HubRouteSpec`, `ApiMethod`, `SUPPORTED_RPC_METHODS`, `PROTOCOL_PREFIX`) and generated `packages/protocol/bindings/` type exports.
 - **`packages/core`**: Pure domain modules (`modelPicker.ts`) and the `PlatformHost` port abstraction (`host.ts`: `HostKind`, `HostCapabilities`, `TransportMode`, `StoragePort`, `ClipboardPort`, `OpenExternalPort`, `NotifyPort`, `createMemoryHost()`).
-- **`packages/ui`**: Shared shell slot contract (`ShellSlotsProps`, `ShellSlotBoundary`) ensuring Desktop, Mobile, and Web render the same feature trees through unified slots.
 - **`apps/{desktop,mobile,web}/src/host.ts`**: Thin target-specific `PlatformHost` adapters wired into `apps/gui/src/platform/host.ts` (`resolvePlatformHost(target)`, `activeHost`) and re-exported by `apps/gui/src/platform/index.ts`.
 - **`apps/gui/src/`**:
   - `styles/tokens.css`: Single source of truth for typography, colors (light and dark themes via `:root` / `[data-theme]`), 5 font sizes (`12`/`13`/`14`/`16`/`20`), spacing scale (`4`/`8`/`12`/`16`/`24`/`32`/`48`), and radii (`6`/`10`/`16`/pill).
   - `platform/`: Breakpoint (`720` and `1180` `@container app` queries), touch/viewport, and `PlatformHost` selection (`tauri` vs `android` vs `web`/`pwa`).
-  - `api.ts`, `hub.ts`, `session.ts`, `workspace.ts`, `nodes.ts`, `outbox.ts`: Data access and transport layer (no UI components).
+  - `api.ts`, `hub.ts`, `session.ts`, `workspace.ts`, `outbox.ts`, `remote/`: Data access, multi-host pool, and transport layer (no UI components).
   - `app/` & `features/<area>/<Name>Page.tsx`: App shell, routing, and page composition (the only UI layer permitted to fetch data).
   - `ui/`: Reusable presentational components driven strictly by props and CSS Modules (`.module.css`).
 
-## 7-Axis CI Anti-Rot Guard (`scripts/arch-guard.mjs`)
+## 8-Axis CI Anti-Rot Guard (`scripts/arch-guard.mjs`)
 
 Every PR and `main` push enforces architectural invariants via `node scripts/arch-guard.mjs` (plus `apps/gui/scripts/ui-metrics.mjs`, `architectureGuards.test.ts`, and `repoHygieneGuards.test.ts`):
 
-1. **Axis 1 (Boundaries & Coupling)**: Rust 12-crate DAG (`crossagents-core` and `crossagents-link` isolated), TS Tarjan SCC cycles, public barrel encapsulation, **multi-platform monorepo layer boundaries** (`packages/{protocol,core,ui}` + `apps/{desktop,mobile,web}`), `crates/hub/src/{api,runtime,accounts}` `pub(super)` encapsulation, and TS fan-out/fan-in budgets.
+1. **Axis 1 (Boundaries & Coupling)**: Rust 10-crate DAG (`crossagents-core` and `crossagents-link` isolated, plus resurrection guard against deleted subordinate-node crates), TS Tarjan SCC cycles, public barrel encapsulation, **multi-platform monorepo layer boundaries** (`packages/{protocol,core}` + `apps/{desktop,mobile,web}`), `crates/hub/src/` 7-domain `pub(super)` encapsulation, and TS fan-out/fan-in budgets.
 2. **Axis 2 (Size & Export Budgets)**: Down-only ratchets on Rust (> 650 LOC) and TS (> 500 LOC) file sizes and TS export counts (> 12).
-3. **Axis 3 (Parity, Types & Dead Code)**: 4-way route/verb parity (`hub-routes.json` vs `webrtc.rs`), TS type escape hatch ratchets (`any`, `@ts-ignore`, `@ts-expect-error`, `as unknown as`), and TS orphan file detection.
-4. **Axis 4 (Runtime & Concurrency)**: No naked `reqwest::Client::new()`, production `.unwrap()` ratchets, no `.reset()`/`.resetAll()` in event callbacks, `floating.ts` `window.innerHeight` guard, and Cargo Clippy deny lints.
+3. **Axis 3 (Parity, Types, IPC & Dead Code)**: Axum (`crates/hub/src/`) ↔ `apps/gui/src/api.ts` route/verb parity, TS → Rust Tauri IPC command/parameter contract checks, zero legacy compatibility shims, TS type escape hatch ratchets (`any`, `@ts-ignore`, `@ts-expect-error`, `as unknown as`), and TS/CSS orphan file detection.
+4. **Axis 4 (Runtime, Concurrency & React-19)**: No naked `reqwest::Client::new()`, production `.unwrap()` ratchets, no `.reset()`/`.resetAll()` in event callbacks, React 19 `useSyncExternalStore` subscribe stability, `floating.ts` `window.innerHeight` guard, and Cargo Clippy deny lints.
 5. **Axis 5 (Data & Migration Safety)**: Immutable SQLite migration SHA-256 locks and `WHERE json_extract` ratchet.
-6. **Axis 6 (Cross-Platform UI & CSP)**: No legacy `phone.css`/`mobile.css`, strict CSP in `apps/gui/index.html`, and no persistent `will-change: transform` in `AppShell.module.css`.
+6. **Axis 6 (Cross-Platform UI, CSP & Copy)**: No legacy `phone.css`/`mobile.css`, strict CSP in `apps/gui/index.html`, no persistent `will-change: transform` in `AppShell.module.css`, and banned legacy subordinate-node copy guard.
 7. **Axis 7 (Test Pyramid & Hygiene)**: `crates/mock-agent/tests` file/LOC ceiling, tracked binary size limit, and top-level root allowlist guard (`scripts/arch-ratchet.json`).
+8. **Axis 8 (Baseline Test Pyramid & CI Wiring)**: Presence of required contract and real-Hub E2E test suites (`hub_purify.rs`, `remote/tests.rs`, `apps/android/src-tauri/src/pool.rs`, `hostScope.test.ts`, `slotMachine.test.ts`, `remoteBridge.test.ts`, `e2e-multihost.mjs`, `e2e-real-hub.mjs`, `arch-guard.test.mjs`), `apps/gui/package.json` test/E2E script wiring, and `.github/workflows/ci.yml` full-crate & multi-platform CI coverage.

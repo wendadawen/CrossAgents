@@ -16,7 +16,7 @@ pub enum MediaKind {
 
 /// `GET /v1/agents/{key}/files/media?path=&offset=&limit=`: any supported media or document
 /// referenced in a reply (image, audio, video, PDF, text, file), served as base64 chunks so
-/// desktop bridges, remote tunnels, and mobile WebRTC/iroh clients can play or preview it
+/// desktop bridges, remote tunnels, and mobile iroh clients can play or preview it
 /// directly without local filesystem access.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

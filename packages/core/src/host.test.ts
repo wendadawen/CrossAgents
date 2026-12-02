@@ -57,7 +57,7 @@ test("createMemoryHost provides deterministic headless ports without DOM", async
   });
 
   assert.equal(host.kind, "web");
-  assert.equal(host.transport, "webrtc-wasm");
+  assert.equal(host.transport, "iroh-wasm");
   assert.equal(host.storage.get("theme"), "dark");
 
   host.storage.set("draft", "hello");

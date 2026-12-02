@@ -26,7 +26,7 @@ CrossAgents connects to vendor coding CLIs through `crates/drivers` and manages 
 - **`launch` and `runtime-host` (`crates/drivers/src/launch.rs`, `crates/drivers/src/host/`)**:
   - Sessions that may outlive hub restarts (those carrying an `owner` spec) run inside a detached `crossagents runtime-host` process rather than as direct hub children, enabling session adoption after a hub restart.
   - Direct children on Windows are placed inside a Windows Job Object owned by the hub so child trees terminate cleanly with the hub.
-- **`PATH` Augmentation (`crates/drivers/src/process.rs`)**:
+- **`PATH` Augmentation (`crates/drivers/src/process/`)**:
   - Desktop/daemon environments often start with a minimal `PATH`. `apply_cli_path`, `apply_cli_path_with_env`, and `ensure_cli_path_in_env` augment `PATH` with discovered CLI/toolchain locations across `locate`, `install`, `launch`, `host::serve`, and `accounts` probes.
 
 ## Account Management & Isolation
@@ -59,4 +59,4 @@ Before launching any account-scoped CLI process (`launch`, login flows, status/q
 - The secret key is stored only on the hub host in `<account_home>/.crossagents-api-key` (`API_KEY_FILE`) with `0600` Unix permissions and never appears in REST responses, SSE events, logs, or `packages/protocol/bindings/`. Only `key_hint` (the last 4 characters when key length ≥ 8) is exposed.
 - **Claude**: Sets `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` while keeping `CLAUDE_CONFIG_DIR` pointed at the account directory.
 - **Codex**: Passes `CROSSAGENTS_RELAY_BASE_URL` and `CROSSAGENTS_RELAY_KEY`; the Codex driver translates these into `-c model_providers.crossagents_relay.*` referencing `env_key` so the secret never enters `argv`.
-- **Status & Models**: Relay accounts report `logged_in: true` (`auth_mode: "api_key"`) with no plan or rate-limit windows; when `models` is non-empty, it defines the selectable models for agents on that account. Remote nodes receive the same relay endpoint and key environment when running sessions.
+- **Status & Models**: Relay accounts report `logged_in: true` (`auth_mode: "api_key"`) with no plan or rate-limit windows; when `models` is non-empty, it defines the selectable models for agents on that account.

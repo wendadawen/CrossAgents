@@ -3,7 +3,7 @@
 
 export type HostKind = "desktop" | "mobile" | "web";
 
-export type TransportMode = "local-hub" | "iroh-quic" | "direct-https" | "webrtc-wasm";
+export type TransportMode = "local-hub" | "iroh-quic" | "direct-https" | "iroh-wasm";
 
 export interface HostCapabilities {
   readonly localHub: boolean;
@@ -16,7 +16,6 @@ export interface HostCapabilities {
   readonly notify: boolean;
   readonly openPath: boolean;
   readonly openExternal: boolean;
-  readonly pickFolder: boolean;
   readonly clipboard: boolean;
   readonly windowCommands: boolean;
   readonly titlebarDrag: boolean;
@@ -72,7 +71,6 @@ const DESKTOP_CAPABILITIES: HostCapabilities = {
   notify: true,
   openPath: true,
   openExternal: true,
-  pickFolder: true,
   clipboard: true,
   windowCommands: true,
   titlebarDrag: true,
@@ -93,7 +91,6 @@ const MOBILE_CAPABILITIES: HostCapabilities = {
   notify: true,
   openPath: false,
   openExternal: true,
-  pickFolder: false,
   clipboard: true,
   windowCommands: false,
   titlebarDrag: false,
@@ -114,7 +111,6 @@ const WEB_CAPABILITIES: HostCapabilities = {
   notify: true,
   openPath: false,
   openExternal: true,
-  pickFolder: false,
   clipboard: true,
   windowCommands: false,
   titlebarDrag: false,
@@ -133,7 +129,7 @@ const CAPABILITIES_BY_KIND: Record<HostKind, HostCapabilities> = {
 const DEFAULT_TRANSPORT_BY_KIND: Record<HostKind, TransportMode> = {
   desktop: "local-hub",
   mobile: "iroh-quic",
-  web: "webrtc-wasm",
+  web: "iroh-wasm",
 };
 
 /** Canonical capability defaults for each target shell kind, with optional overrides. */

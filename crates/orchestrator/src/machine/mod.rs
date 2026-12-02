@@ -213,7 +213,7 @@ fn printed(program: &str, text: &str) -> Option<String> {
 /// where every name is a stub for an app the Store would install.
 fn store_alias(path: &Path) -> bool {
     // Either separator, whatever the host: `Path::parent` splits on `\\` only on Windows,
-    // and a Windows path is still judged the same when read elsewhere (a remote node).
+    // and a Windows path is still judged the same when inspected on non-Windows hosts.
     let path = path
         .to_string_lossy()
         .replace('\\', "/")

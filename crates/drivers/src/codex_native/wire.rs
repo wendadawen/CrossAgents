@@ -62,7 +62,7 @@ const MCP_APPROVAL_MODE: &str = "approve";
 
 pub fn initialize_params() -> Value {
     json!({
-        // Becomes the rollout's `originator`, which M5 uses to attribute usage.
+        // Becomes the rollout's `originator`, used to attribute usage.
         "clientInfo": { "name": "crossagents", "title": "CrossAgents", "version": env!("CARGO_PKG_VERSION") },
         "capabilities": { "experimentalApi": false, "requestAttestation": false },
     })

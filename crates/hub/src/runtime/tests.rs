@@ -159,19 +159,6 @@ impl Driver for WindowDriver {
     }
 }
 
-struct WrapWith<D>(Arc<D>);
-
-impl<D: Driver + 'static> crossagents_plugins::DriverWrap for WrapWith<D> {
-    fn wrap(
-        &self,
-        _plugin: &str,
-        _kind: crossagents_core::DriverKind,
-        _local: Arc<dyn Driver>,
-    ) -> Arc<dyn Driver> {
-        self.0.clone()
-    }
-}
-
 struct KnownSetup;
 
 #[async_trait]
@@ -199,8 +186,9 @@ async fn a_session_starts_with_the_known_windows_and_the_reported_one_is_filed_b
     });
     let runtime = Runtime::new(
         Arc::new(EventBus::new(store.clone())),
-        PluginRegistry::with_config(&BTreeMap::new()).with_wrap(Arc::new(WrapWith(driver.clone()))),
+        PluginRegistry::with_config(&BTreeMap::new()),
     )
+    .with_test_driver(driver.clone())
     .with_setup(Arc::new(KnownSetup));
     let mut agent = external("wendy");
     agent.plugin = "claude".into();
@@ -994,8 +982,9 @@ async fn send_returns_immediately_while_session_open_is_slow() {
     });
     let runtime = Runtime::new(
         Arc::new(EventBus::new(store.clone())),
-        PluginRegistry::with_config(&BTreeMap::new()).with_wrap(Arc::new(WrapWith(driver))),
-    );
+        PluginRegistry::with_config(&BTreeMap::new()),
+    )
+    .with_test_driver(driver);
     let mut agent = external("slow-start");
     agent.plugin = "claude".into();
     store.insert_agent(&agent).await.unwrap();

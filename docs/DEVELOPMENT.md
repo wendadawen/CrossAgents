@@ -17,7 +17,7 @@ npm ci
 
 ### CLI and Hub
 
-The `crossagents` binary in `crates/cli` serves CLI commands, `hub run` / `hub start`, `mcp`, `node run`, and `runtime-host`:
+The `crossagents` binary in `crates/cli` serves CLI commands, `hub run` / `hub start`, `mcp`, and `runtime-host`:
 
 ```bash
 cargo build -p crossagents-cli
@@ -77,7 +77,7 @@ cargo test -p <crate> --lib <test_name> -- --test-threads=2
 
 ### Avoiding macOS Gatekeeper / Subprocess Saturation in `mock-agent`
 
-`crates/mock-agent` contains ~48 integration test binaries (`crates/mock-agent/tests/*.rs`), each spawning `crossagents-mock-agent`, `crossagents mcp`, `runtime-host`, and `git` subprocesses.
+`crates/mock-agent` contains 14 integration test binaries (`crates/mock-agent/tests/*.rs`), each spawning `crossagents-mock-agent`, `crossagents mcp`, `runtime-host`, and `git` subprocesses.
 
 - **Do not run `cargo test --workspace` or the full `crossagents-mock-agent` integration suite locally on macOS.** Compiling and executing dozens of fresh test binaries concurrently triggers heavy macOS Gatekeeper/XProtect scanning and subprocess contention.
 - Instead, verify compilation with `cargo check -p crossagents-mock-agent --tests` and run only targeted integration tests when needed:

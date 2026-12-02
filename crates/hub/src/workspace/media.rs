@@ -6,7 +6,7 @@
 //! Security boundary: files must resolve inside the agent's working directory, the system temp
 //! directory, or the agent's attachment store (after resolving `..` and symlinks), and be at
 //! most [`MAX_MEDIA_BYTES`]. Supports `?offset=&limit=` chunked reads so large audio/video
-//! files stream reliably over WebRTC DataChannels and iroh relays.
+//! files stream reliably over iroh relays and remote tunnels.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};

@@ -31,12 +31,12 @@ The Tauri desktop backend is a pure client that authenticates every Hub (local o
 ## Secret Handling and Egress Guardrails
 
 - **API / Relay Keys**: `write_api_key` (`crates/core/src/account.rs`) writes `<account_home>/.crossagents-api-key` atomically via a temporary sibling file opened with `0600` permissions on Unix. Keys never appear in `Account` serialization, API responses, SSE events, `packages/protocol/bindings/`, or CLI `argv`.
-- **Proxy Credential Redaction**: `redact_proxy_url` (`crates/drivers/src/process.rs`) masks embedded credentials (`http://user:***@host:port`) in logs, UI labels, and error strings. `crates/drivers/src/socks5_bridge.rs` keeps upstream SOCKS5 and authenticated HTTP proxy credentials inside hub/bridge memory and exposes only a per-bridge random-credential loopback HTTP URL to child CLIs.
-- **Fail-Closed CN Guard (`crates/hub/src/network.rs`)**: Before starting sessions or self-checks for protected providers (`claude`, `codex`, `antigravity` by default), `NetworkService::enforce_cn_guard` probes the active route's public exit IP. It blocks launch if the exit country resolves to mainland China (`CN`) or if an explicit proxy URL fails verification (unreachable port, bad credentials, or dead upstream), preventing accidental direct-IP exposure.
+- **Proxy Credential Redaction**: `redact_proxy_url` (`crates/drivers/src/process/env.rs`) masks embedded credentials (`http://user:***@host:port`) in logs, UI labels, and error strings. `crates/drivers/src/socks5_bridge.rs` keeps upstream SOCKS5 and authenticated HTTP proxy credentials inside hub/bridge memory and exposes only a per-bridge random-credential loopback HTTP URL to child CLIs.
+- **Fail-Closed CN Guard (`crates/hub/src/network/mod.rs`)**: Before starting sessions or self-checks for protected providers (`claude`, `codex`, `antigravity` by default), `NetworkService::enforce_cn_guard` probes the active route's public exit IP. It blocks launch if the exit country resolves to mainland China (`CN`) or if an explicit proxy URL fails verification (unreachable port, bad credentials, or dead upstream), preventing accidental direct-IP exposure.
 
 ## Tauri WebView Capability & CSP Posture
 
-- **Content Security Policy (`apps/gui/index.html`)**: Production builds enforce `default-src 'self'; script-src 'self' crossagents-ext:; style-src 'self' crossagents-ext: 'unsafe-inline'; img-src 'self' crossagents-ext: data:; font-src 'self' crossagents-ext: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'`.
+- **Content Security Policy (`apps/gui/index.html`)**: Production builds enforce `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'`.
 - **Window & IPC Isolation (`apps/gui/src-tauri/src/main.rs`)**:
   - `invoke_handler` rejects Tauri IPC calls from any webview whose label is not `"main"`.
   - `on_navigation` restricts top-level navigation to `tauri://localhost` / `http://tauri.localhost` (and `http://localhost:1420` in debug builds only).
