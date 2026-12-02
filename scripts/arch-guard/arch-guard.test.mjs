@@ -3,11 +3,22 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkGuiLayerEdges, checkHubPubLeaks, checkOrchPubLeaks } from "./axis1-boundaries.mjs";
-import { checkTauriRawJsonCommands, countTsAnyEscapeHatches } from "./axis3-parity.mjs";
+import {
+  checkCratePubLeaks,
+  checkGuiLayerEdges,
+  checkHubPubLeaks,
+  checkHubTransportLayering,
+  checkSqlxEncapsulation,
+} from "./axis1-boundaries.mjs";
+import {
+  checkLegacyCompat,
+  checkTauriRawJsonCommands,
+  checkWireTyping,
+  countTsAnyEscapeHatches,
+} from "./axis3-parity.mjs";
 import { checkRustProdExpects, checkRustProdUnwraps } from "./axis4-runtime.mjs";
 import { checkAxis6, checkLegacyTerminology } from "./axis5-8-guards.mjs";
-import { buildGuiGraph } from "./graph.mjs";
+import { buildGuiGraph, resolveTsImport } from "./graph.mjs";
 
 function makeTempRepo(files) {
   const root = mkdtempSync(join(tmpdir(), "arch-guard-unit-"));
@@ -82,9 +93,8 @@ test("checkRustProdUnwraps reports crates/cli/src and crates/mock-agent/src and 
   }
 });
 
-test("checkOrchPubLeaks counts bare pub items in crates/orchestrator/src and enforces ratchet when set", () => {
-  const root = makeTempRepo({
-    "crates/orchestrator/src/engine/mod.rs": `
+test("checkCratePubLeaks counts bare pub items per crate and enforces the ratchet only when max is set", () => {
+  const leaky = `
       // pub fn commented() {}
       pub fn leaked_fn() {}
       pub struct LeakedStruct;
@@ -93,19 +103,154 @@ test("checkOrchPubLeaks counts bare pub items in crates/orchestrator/src and enf
       mod tests {
         pub fn test_helper() {}
       }
-    `,
+    `;
+  const root = makeTempRepo({
+    "crates/orchestrator/src/engine/mod.rs": leaky,
+    "crates/drivers/src/lib.rs": leaky,
+    "crates/plugins/src/lib.rs": "pub fn one() {}\n",
   });
   try {
-    const reportOnly = checkOrchPubLeaks(root, {});
+    const reportOnly = checkCratePubLeaks(root, "crates/orchestrator/src", "Orchestrator", undefined);
     assert.equal(reportOnly.ok, true);
     assert.equal(reportOnly.count, 2);
 
-    const enforced = checkOrchPubLeaks(root, { axis1: { orchPubLeaks: 0 } });
+    const enforced = checkCratePubLeaks(root, "crates/orchestrator/src", "Orchestrator", 0);
     assert.equal(enforced.ok, false);
     assert.equal(enforced.failures.length, 1);
+
+    const drivers = checkCratePubLeaks(root, "crates/drivers/src", "Drivers", 1);
+    assert.equal(drivers.count, 2);
+    assert.equal(drivers.ok, false);
+    assert.ok(drivers.failures[0].includes("Drivers bare pub leaks"));
+
+    const plugins = checkCratePubLeaks(root, "crates/plugins/src", "Plugins", 1);
+    assert.equal(plugins.count, 1);
+    assert.equal(plugins.ok, true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("checkLegacyCompat bans renamed/deleted hub symbols but ignores comments, tests, SQL migrations and arch-guard", () => {
+  const root = makeTempRepo({
+    "crates/core/src/event.rs": `
+      // EventKind::NodeChanged and "node.changed" in a comment are fine
+      pub fn bad() -> EventKind { EventKind::NodeChanged }
+      pub const WIRE: &str = "node.changed";
+    `,
+    "crates/core/src/run.rs": "pub fn f(r: &Run) -> bool { r.in_place }\npub struct R { pub in_place: bool }\n",
+    "crates/core/src/device.rs": "pub fn f(d: &Device) -> bool { d.revoked_at.is_some() }\n",
+    "crates/core/src/ok.rs": `
+      pub fn fine() -> EventKind { EventKind::HubChanged }
+      pub fn sorted_in_place() {}
+      #[cfg(test)]
+      mod tests { fn t(r: &Run) -> bool { r.in_place } }
+    `,
+    "crates/store-sqlite/migrations/0004_drop.sql": "UPDATE events SET kind = 'hub.changed' WHERE kind = 'node.changed';\nALTER TABLE devices DROP COLUMN revoked_at;\n",
+    "scripts/arch-guard/axis3-parity.mjs": "const a = 'node.changed'; // EventKind::NodeChanged revoked_at: in_place:\n",
+    "apps/gui/src/ok.ts": "export const kind = \"hub.changed\";\n",
+    "apps/gui/src/bad.ts": "export const kind = \"node.changed\"; export const x = run.in_place; export const y = d.revoked_at;\n",
+  });
+  try {
+    const { ok, failures } = checkLegacyCompat(root);
+    assert.equal(ok, false);
+    const hit = (label, file) => failures.some((f) => f.includes(label) && f.includes(file));
+    assert.ok(hit("NodeChanged", "crates/core/src/event.rs"));
+    assert.ok(hit('"node.changed"', "crates/core/src/event.rs"));
+    assert.ok(hit("Run::in_place", "crates/core/src/run.rs"));
+    assert.ok(hit("Device::revoked_at", "crates/core/src/device.rs"));
+    assert.ok(hit('"node.changed"', "apps/gui/src/bad.ts"));
+    assert.ok(hit("Run::in_place", "apps/gui/src/bad.ts"));
+    assert.ok(hit("Device::revoked_at", "apps/gui/src/bad.ts"));
+    assert.equal(failures.length, 7, failures.join("\n"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkWireTyping bans Json<Value> in hub api (except system.rs) and serde_json::Value in link proto", () => {
+  const root = makeTempRepo({
+    "crates/hub/src/api/runs.rs": "pub fn h() -> ApiResult<Json<serde_json::Value>> { todo() }\n",
+    "crates/hub/src/api/accounts.rs": "use serde_json::Value;\npub fn h() -> ApiResult<Json<Value>> { todo() }\n",
+    "crates/hub/src/api/system.rs": "pub fn call_tool(b: Option<Json<serde_json::Value>>) {}\n",
+    "crates/hub/src/api/typed.rs": "// Json<Value> in a comment\npub fn h() -> ApiResult<Json<Typed>> { todo() }\n",
+    "crates/link/src/proto.rs": "pub struct Reply { pub paired: Option<serde_json::Value> }\n",
+  });
+  try {
+    const { ok, failures } = checkWireTyping(root);
+    assert.equal(ok, false);
+    assert.equal(failures.length, 3, failures.join("\n"));
+    assert.ok(failures.some((f) => f.includes("api/runs.rs")));
+    assert.ok(failures.some((f) => f.includes("api/accounts.rs")));
+    assert.ok(failures.some((f) => f.includes("link/src/proto.rs")));
+    assert.ok(!failures.some((f) => f.includes("system.rs") || f.includes("typed.rs")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  const clean = makeTempRepo({
+    "crates/link/src/proto.rs": "pub struct Reply { pub paired: Option<PairedCredentials> }\n",
+  });
+  try {
+    assert.equal(checkWireTyping(clean).ok, true);
+  } finally {
+    rmSync(clean, { recursive: true, force: true });
+  }
+});
+
+test("checkHubTransportLayering forbids transport from importing api or building a Router", () => {
+  const root = makeTempRepo({
+    "crates/hub/src/transport/link.rs": "use crate::api::AppState;\n",
+    "crates/hub/src/transport/grouped.rs": "use crate::{api, runtime};\n",
+    "crates/hub/src/transport/push.rs": "use axum::Router;\npub fn r() -> Router<()> { Router::new() }\n",
+    "crates/hub/src/transport/fine.rs": "use crate::runtime::Runtime;\n// use crate::api::AppState;\n",
+    "crates/hub/src/api/mod.rs": "use crate::transport::link::x;\nuse axum::Router;\n",
+  });
+  try {
+    const { ok, failures } = checkHubTransportLayering(root);
+    assert.equal(ok, false);
+    assert.ok(failures.some((f) => f.includes("transport/link.rs") && f.includes("crate::api")));
+    assert.ok(failures.some((f) => f.includes("transport/grouped.rs")));
+    assert.ok(failures.some((f) => f.includes("transport/push.rs") && f.includes("Router")));
+    assert.ok(!failures.some((f) => f.includes("fine.rs") || f.includes("api/mod.rs")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkSqlxEncapsulation bans sqlx re-export and .pool() outside store-sqlite production code", () => {
+  const root = makeTempRepo({
+    "crates/hub/src/runtime/leak.rs": "fn f(s: &Store) { crossagents_store_sqlite::sqlx::query(\"x\").execute(s.pool()); }\n",
+    "apps/gui/src-tauri/src/leak.rs": "fn f(s: &Store) { let _ = s.pool(); }\n",
+    "crates/store-sqlite/src/lib.rs": "impl Store { pub fn pool(&self) {} fn g(&self) { self.pool(); } }\n",
+    "crates/hub/src/runtime/tests/mod.rs": "fn t(s: &Store) { s.pool(); }\n",
+    "crates/hub/tests/devices.rs": "fn t(s: &Store) { s.pool(); }\n",
+    "crates/hub/src/runtime/clean.rs": "#[cfg(test)]\nmod tests { fn t(s: &Store) { s.pool(); } }\n",
+  });
+  try {
+    const { ok, failures } = checkSqlxEncapsulation(root);
+    assert.equal(ok, false);
+    assert.ok(failures.some((f) => f.includes("runtime/leak.rs") && f.includes("sqlx")));
+    assert.ok(failures.some((f) => f.includes("runtime/leak.rs") && f.includes(".pool()")));
+    assert.ok(failures.some((f) => f.includes("src-tauri/src/leak.rs") && f.includes(".pool()")));
+    assert.equal(failures.length, 3, failures.join("\n"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("resolveTsImport resolves .d.ts declaration files and their index files", () => {
+  const files = new Set([
+    "apps/gui/src/bridge.d.ts",
+    "apps/gui/src/types/index.d.ts",
+    "apps/gui/src/lib/util.ts",
+    "apps/gui/src/lib/util.d.ts",
+  ]);
+  assert.equal(resolveTsImport(files, "apps/gui/src/dev/Mock.ts", "../bridge"), "apps/gui/src/bridge.d.ts");
+  assert.equal(resolveTsImport(files, "apps/gui/src/dev/Mock.ts", "../types"), "apps/gui/src/types/index.d.ts");
+  assert.equal(resolveTsImport(files, "apps/gui/src/dev/Mock.ts", "../lib/util"), "apps/gui/src/lib/util.ts");
+  assert.equal(resolveTsImport(files, "apps/gui/src/dev/Mock.ts", "../missing"), null);
+  assert.equal(resolveTsImport(files, "apps/gui/src/dev/Mock.ts", "react"), null);
 });
 
 test("countTsAnyEscapeHatches detects all TS any escape-hatch forms", () => {

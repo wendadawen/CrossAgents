@@ -226,3 +226,12 @@ fn update_state_and_mirror_view_preserve_wire_shapes() {
     assert_eq!(json["customUrl"], "");
     assert!(json["builtinMirrors"].is_array());
 }
+
+#[test]
+fn mirror_mode_rejects_unknown_variants_instead_of_coercing_to_auto() {
+    assert_eq!(serde_json::from_str::<MirrorMode>(r#""auto""#).unwrap(), MirrorMode::Auto);
+    assert_eq!(serde_json::from_str::<MirrorMode>(r#""direct""#).unwrap(), MirrorMode::Direct);
+    assert_eq!(serde_json::from_str::<MirrorMode>(r#""custom""#).unwrap(), MirrorMode::Custom);
+    assert!(serde_json::from_str::<MirrorMode>(r#""bogus""#).is_err());
+    assert!(serde_json::from_str::<MirrorMode>(r#""""#).is_err());
+}

@@ -14,7 +14,7 @@ use tauri_plugin_notification::NotificationExt;
 
 use crate::{
     Hub,
-    remote::{Remote, client_headers},
+    remote::{Remote, client_headers, extract_error_message},
 };
 
 #[tauri::command]
@@ -377,11 +377,8 @@ pub(crate) async fn resolve_path(
         if status == reqwest::StatusCode::UNAUTHORIZED {
             remote.unauthorized(hub);
         }
-        let error: serde_json::Value = response.json().await.unwrap_or_default();
-        return Err(error["error"]["message"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("Hub 返回 {status}")));
+        let body = response.text().await.unwrap_or_default();
+        return Err(extract_error_message(&body).unwrap_or_else(|| format!("Hub 返回 {status}")));
     }
     let resolved = response
         .json::<ResolvedPaths>()

@@ -25,7 +25,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Notify, oneshot};
 
 use crate::{
-    browser::{Action, BrowserActionResult, BrowserConsoleEntry, OkReply, is_internal_host},
+    browser::{Action, BrowserActionResult, OkReply, is_internal_host},
     remote::Remote,
 };
 
@@ -102,7 +102,6 @@ pub struct ChromeActionInput {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ChromeActionResult {
-    Console(Vec<BrowserConsoleEntry>),
     Open {
         tab: String,
         url: String,

@@ -1,6 +1,7 @@
 //! Mobile/WASM `iroh` helpers and async framing built on the canonical wire protocol in
 //! `crossagents_link::proto` (`ALPN = crossagents/link/1`).
 
+pub use crossagents_link::PairedCredentials;
 pub use crossagents_link::proto::{
     ALPN, CODE_PREFIX, DEFAULT_N0_RELAYS_NO_DOT, FALLBACK_WAVE_SIZE, Hello, Invite,
     InviteCodecError, LineFrameError, MAX_LINE, QUIC_HANDSHAKE_TIMEOUT, QUIC_KEEP_ALIVE,
@@ -9,9 +10,34 @@ pub use crossagents_link::proto::{
 };
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{EndpointAddr, EndpointId, RelayUrl};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use url::Url;
+
+/// What the app keeps after a redeem: the hub's `{ device, token }` plus how to reach it again.
+#[derive(Debug, Clone, Serialize)]
+pub struct PairedRecord {
+    #[serde(flatten)]
+    pub credentials: PairedCredentials,
+    pub host: String,
+    pub endpoint: String,
+    pub relay: String,
+    pub custom_relay: bool,
+    pub addrs: Vec<String>,
+}
+
+impl PairedRecord {
+    pub fn new(credentials: PairedCredentials, invite: &Invite, relay: String) -> Self {
+        Self {
+            credentials,
+            host: invite.host.clone(),
+            endpoint: invite.endpoint.clone(),
+            relay,
+            custom_relay: invite.custom_relay,
+            addrs: invite.addrs.clone(),
+        }
+    }
+}
 
 pub fn decode_invite(code: &str) -> Result<Invite, String> {
     let invite = Invite::decode_payload(code).map_err(|err| match err {

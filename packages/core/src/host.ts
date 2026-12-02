@@ -27,11 +27,11 @@ export interface StoragePort {
   remove(key: string): void;
 }
 
-export interface ClipboardPort {
+interface ClipboardPort {
   writeText(text: string): Promise<void>;
 }
 
-export interface OpenExternalPort {
+interface OpenExternalPort {
   openUrl(url: string): Promise<void>;
   openPath?(scope: string, path: string, withApp?: string, line?: number): Promise<{ copy: boolean }>;
   listOpenApps?(): Promise<{ id: string; label: string }[]>;
@@ -43,7 +43,7 @@ export interface NoticePayload {
   readonly agentId?: string;
 }
 
-export interface NotifyPort {
+interface NotifyPort {
   send(notice: NoticePayload): Promise<void> | void;
 }
 
@@ -125,7 +125,7 @@ export function defaultCapabilitiesFor(
   return { ...CAPABILITIES_BY_KIND[kind], ...overrides };
 }
 
-export interface BrowserHostOptions {
+interface BrowserHostOptions {
   readonly kind: HostKind;
   readonly transport?: TransportMode;
   readonly capabilities?: Partial<HostCapabilities>;
@@ -203,14 +203,14 @@ export function createBrowserHost(options: BrowserHostOptions): PlatformHost {
   };
 }
 
-export interface MemoryHost extends PlatformHost {
+interface MemoryHost extends PlatformHost {
   readonly writtenClipboard: string[];
   readonly openedUrls: string[];
   readonly openedPaths: Array<{ readonly scope: string; readonly path: string }>;
   readonly notifications: NoticePayload[];
 }
 
-export interface MemoryHostOptions {
+interface MemoryHostOptions {
   readonly kind?: HostKind;
   readonly transport?: TransportMode;
   readonly capabilities?: Partial<HostCapabilities>;

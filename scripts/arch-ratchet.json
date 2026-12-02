@@ -26,6 +26,8 @@
       "network": 0
     },
     "orchPubLeaks": 134,
+    "driversPubLeaks": 380,
+    "pluginsPubLeaks": 45,
     "tsMaxFanOut": 12,
     "tsFanOutOver12": {},
     "tsMaxFeatureFanIn": 2,
