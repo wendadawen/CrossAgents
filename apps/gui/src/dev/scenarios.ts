@@ -3,7 +3,7 @@ import type { Work } from "@bindings/Work";
 import { agent, ago, clone, devices, emptyHub, fileDiff, NOTES_REPO, planned, REPO, run, say, task, team, think, tool, transcript, turn, uid } from "./fixtures";
 import { MockBridge, type Step } from "./MockBridge";
 import type { MockState } from "./mockState";
-import { calmScene, listScene } from "./v5List.mock";
+import { calmScene, listScene } from "./listScenes.mock";
 
 export type Scenario = {
   key: string;
@@ -12,7 +12,7 @@ export type Scenario = {
   build: () => { state: MockState; script: Step[]; route: string };
 };
 
-export const V5_UI_SCENARIO = "v5-ui";
+export const UI_GALLERY_SCENARIO = "ui-gallery";
 export const DEFAULT_SCENARIO = "running";
 
 function oauthRun(status: "running" | "awaiting_approval" | "completed") {
@@ -50,7 +50,7 @@ function oauthRun(status: "running" | "awaiting_approval" | "completed") {
 
 function soloSession(withDiagram = false) {
   const state = emptyHub();
-  const nova = agent({ name: "Nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "idle", cwd: NOTES_REPO, topic: withDiagram ? "NTC 管线" : "CLI --json 参数排查" });
+  const nova = agent({ name: "Nova", plugin: "claude", model: "claude-sonnet-4-5", status: "idle", cwd: NOTES_REPO, topic: withDiagram ? "NTC 管线" : "CLI --json 参数排查" });
   const body = withDiagram
     ? [
         "提示词模板要原样写进文件：",
@@ -116,7 +116,7 @@ function settingsScene() {
   state.notes = [
     { scope: "team", run_id: null, key: "ui-rules", text: "## 界面约定\n\n保持简洁。", author: ada.id, updated_at: ago(15) },
   ];
-  state.hub = { logs: ["INFO hub: listening on 127.0.0.1:7878", "INFO plugins: claude, codex"] };
+  state.localHub = { installed: true, running: true, url: "http://127.0.0.1:7878", hubId: "mock-hub-local", hostname: "dev-workstation" };
   return { state, script: [] as Step[], route: "#/settings/services" };
 }
 
@@ -131,15 +131,15 @@ export const SCENARIOS: Scenario[] = [
   { key: "diagram", label: "回复里的图与代码块", hint: "Mermaid 流程图与嵌套代码块", build: () => soloSession(true) },
   { key: "model-search", label: "模型搜索", hint: "模型别名搜索与键盘选择", build: modelSearchScene },
   {
-    key: "v5-offline",
-    label: "v5 断开和有更新",
+    key: "offline",
+    label: "断开和有更新",
     hint: "顶部断开横幅与版本更新提示",
     build: () => {
       const scene = oauthRun("running");
       return { ...scene, state: { ...scene.state, remote: { phase: "offline", detail: "与主机连接中断" }, update: { state: "available", current: __BUILD__.version, version: "9.9.9", size: 48_000_000, checked_at: new Date().toISOString() } } };
     },
   },
-  { key: "v5-list", label: "v5 对话列表", hint: "顶部「等你」卡片与分组列表", build: listScene },
-  { key: "v5-list-calm", label: "v5 对话列表（无待办）", hint: "没有待办时的干净对话列表", build: calmScene },
-  { key: V5_UI_SCENARIO, label: "v5 基础组件", hint: "ui/ 原语状态总览", build: () => oauthRun("running") },
+  { key: "list", label: "对话列表", hint: "顶部「等你」卡片与分组列表", build: listScene },
+  { key: "list-calm", label: "对话列表（无待办）", hint: "没有待办时的干净对话列表", build: calmScene },
+  { key: UI_GALLERY_SCENARIO, label: "基础组件", hint: "ui/ 原语状态总览", build: () => oauthRun("running") },
 ];

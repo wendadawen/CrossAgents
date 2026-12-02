@@ -293,7 +293,7 @@ function ConnectionContent({
         pairingOpen={showPairing}
         canTogglePairing={hosts.length > 0}
         onTogglePairing={() => setPairingOpen((open) => !open)}
-        onSwitchHost={(hostId) => void act(() => switchHost(hostId, "#/settings/connection")).catch(() => {})}
+        onSwitchHost={(hostId) => void act(() => switchHost(hostId, "#/settings/hosts")).catch(() => {})}
         onReconnectHost={(hostId) => void act(() => reconnectHost(hostId)).catch(() => {})}
         onForgetHost={(hostId) => void act(() => forgetHost(hostId)).catch(() => {})}
         pairingPanel={
@@ -321,7 +321,7 @@ function ConnectionContent({
           connectedHubIds={connectedHubIds}
           activeHostId={activeHostId}
           hosts={hosts}
-          onSwitchHost={(hostId) => void act(() => switchHost(hostId, "#/settings/connection")).catch(() => {})}
+          onSwitchHost={(hostId) => void act(() => switchHost(hostId, "#/settings/hosts")).catch(() => {})}
         />
       )}
 

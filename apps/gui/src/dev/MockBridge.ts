@@ -11,7 +11,7 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
 import type { Transcript } from "@bindings/Transcript";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
-import type { CrossAgentsBridge, HubResponse, HubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
+import type { CrossAgentsBridge, HubResponse, LocalHubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import { turnStat } from "../lib/diff";
 import { FEATURES, operationOf } from "../lib/features";
 import type { AgentRelations } from "../lib/relations";
@@ -47,7 +47,7 @@ export class MockBridge implements CrossAgentsBridge {
   remoteClient?: RemoteClientBridge;
   private update: UpdateState = { state: "latest", current: __BUILD__.version, checked_at: new Date().toISOString() };
   private updateListeners = new Set<(state: UpdateState) => void>();
-  private hubState: HubStatus;
+  private localHubState: LocalHubStatus;
   private linkSince = Date.now();
   private linkRelay?: string;
   private linkInvites = 0;
@@ -56,9 +56,8 @@ export class MockBridge implements CrossAgentsBridge {
 
   constructor(readonly state: MockState, private script: Step[] = []) {
     this.connection = createMockConnection(state.connection ?? {});
-    this.hubState = state.hub?.status ?? {
-      running: true, pid: 4242, running_version: __BUILD__.version, shipped_version: __BUILD__.version, ui_version: __BUILD__.version,
-      update_available: false, older_than_ui: false, started_at: new Date(Date.now() - 3 * 3600_000).toISOString(), uptime_secs: 11220, manually_stopped: false,
+    this.localHubState = state.localHub ?? {
+      installed: true, running: true, url: "http://127.0.0.1:4789", hubId: "mock-hub-local", hostname: HUB_MACHINE.hostname,
     };
     this.browser = createMockBrowser({ delay: state.browserDelay });
     if (state.update) this.update = state.update;
@@ -94,12 +93,11 @@ export class MockBridge implements CrossAgentsBridge {
   };
   private setUpdate(state: UpdateState) { this.update = state; this.updateListeners.forEach((l) => l(state)); }
 
-  readonly hub = {
-    status: async () => this.hubState,
-    start: async () => (this.hubState = { ...this.hubState, running: true, manually_stopped: false, pid: 4242, running_version: this.hubState.ui_version, started_at: new Date().toISOString(), uptime_secs: 0, update_available: false, older_than_ui: false }),
-    stop: async () => (this.hubState = { ...this.hubState, running: false, manually_stopped: true, pid: null, running_version: null, started_at: null, uptime_secs: null }),
-    restart: async () => this.hub.start(),
-    logs: async (lines = 200) => ({ file: "hub.log", lines: (this.state.hub?.logs ?? []).slice(-lines) }),
+  readonly localHub = {
+    status: async () => this.localHubState,
+    start: async () => (this.localHubState = { ...this.localHubState, installed: true, running: true, url: this.localHubState.url ?? "http://127.0.0.1:4789" }),
+    stop: async () => (this.localHubState = { ...this.localHubState, running: false }),
+    connect: async () => this.connection.get(),
   };
 
   startEvents() {
@@ -107,8 +105,7 @@ export class MockBridge implements CrossAgentsBridge {
     this.started = true;
     this.statuses.forEach((l) => l("connecting"));
     setTimeout(() => {
-      const s = this.state.connection?.bundledHub === false ? "offline: 这个安装包不带 hub" : "connected";
-      this.statuses.forEach((l) => l(s));
+      this.statuses.forEach((l) => l("connected"));
       for (const step of this.script) this.timers.push(setTimeout(() => this.play(step), step.at));
     }, 80);
   }
@@ -309,7 +306,7 @@ export class MockBridge implements CrossAgentsBridge {
         const name = req.name || MOCK_NAMES.find((n) => !s.agents.some((a) => a.name.toLowerCase() === n.toLowerCase())) || `Nova ${s.agents.length}`;
         const id = uid(); const cwd = req.cwd || `/Users/dev/.crossagents/chats/${id}`;
         const now = new Date().toISOString();
-        const created: Agent = { id, ...req, role: req.role ?? "worker", name, name_source: req.name ? "chosen" : "generated", topic: req.topic ?? null, archived_at: null, home: cwd, cwd, status: "stopped", node: null, created_at: now, updated_at: now };
+        const created: Agent = { id, ...req, name, name_source: req.name ? "chosen" : "generated", topic: req.topic ?? null, archived_at: null, home: cwd, cwd, status: "stopped", created_at: now, updated_at: now };
         s.agents.push(created); s.transcripts.set(id, transcript(created, [], 0)); this.emit({ type: "agent.created", data: { agent: created } });
         return json(201, created);
       }

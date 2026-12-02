@@ -10,8 +10,8 @@ import { createRoot } from "react-dom/client";
 import { startTheme } from "../lib/theme";
 import { MockBridge } from "./MockBridge";
 import { MockPanel } from "./MockPanel";
-import { DEFAULT_SCENARIO, SCENARIOS, V5_UI_SCENARIO } from "./scenarios";
-import { V5UiGallery } from "./V5UiGallery";
+import { DEFAULT_SCENARIO, SCENARIOS, UI_GALLERY_SCENARIO } from "./scenarios";
+import { UiGallery } from "./UiGallery";
 import "./mock.css";
 
 const LAST = "crossagents.mock.scenario";
@@ -67,9 +67,9 @@ export function install(): boolean {
     return false;
   }
 
-  if (scenario.key === V5_UI_SCENARIO) {
+  if (scenario.key === UI_GALLERY_SCENARIO) {
     startTheme();
-    createRoot(document.getElementById("root")!).render(<V5UiGallery />);
+    createRoot(document.getElementById("root")!).render(<UiGallery />);
     if (!embedded) panel(scenario.key, false);
     return false;
   }

@@ -239,17 +239,20 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       status: "idle",
       created_at: nowIso(),
       updated_at: nowIso(),
-      profile: { avatar: null, color: "indigo" },
     };
   }
 
   const hostData = {
-    local: {
-      id: "local",
-      kind: "local",
+    "host-pro": {
+      id: "host-pro",
+      hubId: "hub-pro-uuid",
       hostname: "MacBook-Pro",
-      alias: "",
       os: "macos",
+      via: "direct",
+      path: "direct",
+      deviceId: "dev-pro-1",
+      deviceName: "MacBook Pro",
+      pairedAt: nowIso(),
       status: "connected",
       waitingCount: 0,
       runningCount: 0,
@@ -285,12 +288,12 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
     },
     "host-air": {
       id: "host-air",
-      kind: "remote",
+      hubId: "hub-air-uuid",
       hostname: "MacBook-Air",
-      alias: "",
       os: "macos",
+      via: "link",
       deviceId: "dev-air-1",
-      deviceName: "MacBook Pro 桌面端",
+      deviceName: "MacBook Pro",
       pairedAt: nowIso(),
       status: "connected",
       path: "direct",
@@ -304,7 +307,7 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       devices: [
         {
           id: "dev-air-1",
-          name: "MacBook Pro 桌面端",
+          name: "MacBook Pro",
           kind: "client",
           level: "admin",
           created_at: nowIso(),
@@ -315,8 +318,9 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
     },
   };
 
-  let hostOrder = ["local", "host-air"];
-  let activeHostId = "local";
+  let hostOrder = ["host-pro", "host-air"];
+  let activeHostId = "host-pro";
+  let clientName = "MacBook Pro";
   let revokedNotice = undefined;
   let activeEventsChannel = null;
 
@@ -326,24 +330,25 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       .filter(Boolean)
       .map((h) => ({
         id: h.id,
-        kind: h.kind,
-        name: h.alias || h.hostname,
+        hubId: h.hubId,
+        name: h.hostname,
         rawHost: h.hostname,
-        ...(h.alias ? { alias: h.alias } : {}),
         os: h.os,
         status: h.status,
         ...(h.path ? { path: h.path } : {}),
         ...(h.rttMs !== undefined ? { rttMs: h.rttMs } : {}),
         waitingCount: h.waitingCount,
         runningCount: h.runningCount,
-        ...(h.kind === "remote" ? { via: "link", deviceId: h.deviceId, deviceName: h.deviceName, pairedAt: h.pairedAt } : {}),
+        via: h.via,
+        deviceId: h.deviceId,
+        deviceName: clientName,
+        pairedAt: h.pairedAt,
       }));
-    const active = hostData[activeHostId] || hostData.local;
+    const active = hostData[activeHostId] || hostData["host-pro"];
     return {
-      bundledHub: true,
-      activeHostId: active.id,
+      activeHostId: active ? active.id : "",
       hosts,
-      defaultDeviceName: "MacBook Pro",
+      clientName,
       ...(revokedNotice ? { revokedNotice } : {}),
     };
   }
@@ -362,29 +367,33 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
     return { status, body: JSON.stringify(payload) };
   }
 
+  function infoPayload(host) {
+    return {
+      hub_id: host.hubId,
+      version: "0.6.0",
+      debug: false,
+      api: "v2",
+      pid: 4242,
+      home: "/Users/dev/.crossagents",
+      started_at: nowIso(),
+      features: ["link", "devices", "terminal", "browser"],
+      machine: { os: host.os, hostname: host.hostname },
+      summary: { waiting_count: host.waitingCount, running_count: host.runningCount },
+    };
+  }
+
   function handleHubRequest(method, rawPath, rawBody) {
     const path = String(rawPath || "").split("?")[0];
-    const host = hostData[activeHostId] || hostData.local;
+    const host = hostData[activeHostId] || hostData["host-pro"];
     if (method === "GET" && path === "/v1/info") {
-      return jsonReply(200, {
-        version: "0.5.0",
-        debug: false,
-        api: "v2",
-        pid: 4242,
-        home: "/Users/dev/.crossagents",
-        started_at: nowIso(),
-        features: ["link", "devices", "terminal", "browser"],
-        machine: { os: host.os, hostname: host.hostname },
-        summary: { waiting_count: host.waitingCount, running_count: host.runningCount },
-      });
+      return jsonReply(200, infoPayload(host));
     }
     if (method === "POST" && path === "/v1/hub/name") {
       const parsed = rawBody ? JSON.parse(rawBody) : {};
-      const nextName = String(parsed.name || "").trim() || (host.id === "local" ? "MacBook-Pro" : "MacBook-Air");
+      const nextName = String(parsed.name || "").trim() || (host.id === "host-pro" ? "MacBook-Pro" : "MacBook-Air");
       host.hostname = nextName;
-      host.alias = "";
-      pushHubEvent({ type: "hub.renamed", data: { hostname: nextName } });
-      return jsonReply(200, { hostname: nextName, custom: Boolean(parsed.name?.trim()) });
+      pushHubEvent({ type: "node.changed", data: { id: host.hubId } });
+      return jsonReply(200, infoPayload(host));
     }
     if (method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: host.agents });
     if (method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: [] });
@@ -435,22 +444,45 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
         case "connection_rename_host": {
           const target = hostData[args.hostId];
           if (target) {
-            const trimmed = String(args.alias || "").trim();
+            const trimmed = String(args.name || "").trim();
             target.hostname = trimmed || target.hostname;
-            target.alias = "";
           }
+          return buildConnectionState();
+        }
+        case "connection_set_client_name": {
+          const trimmed = String(args.name || "").trim();
+          if (trimmed) clientName = trimmed;
           return buildConnectionState();
         }
         case "connection_forget_host": {
           const id = args.hostId;
           hostOrder = hostOrder.filter((x) => x !== id);
-          if (activeHostId === id) activeHostId = "local";
+          if (activeHostId === id) activeHostId = hostOrder[0] || "";
           return buildConnectionState();
         }
         case "connection_dismiss_revoked_notice":
           revokedNotice = undefined;
           return buildConnectionState();
         case "connection_reconnect_host":
+          return buildConnectionState();
+        case "local_hub_status":
+          return {
+            installed: true,
+            running: true,
+            url: "http://127.0.0.1:4789",
+            hubId: "hub-pro-uuid",
+            hostname: hostData["host-pro"].hostname,
+          };
+        case "local_hub_start":
+        case "local_hub_stop":
+          return {
+            installed: true,
+            running: command === "local_hub_start",
+            url: "http://127.0.0.1:4789",
+            hubId: "hub-pro-uuid",
+            hostname: hostData["host-pro"].hostname,
+          };
+        case "local_hub_connect":
           return buildConnectionState();
         case "hub_request":
           return handleHubRequest(args.method, args.path, args.body);
@@ -460,23 +492,10 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
             args.frames.onmessage({ type: "connected" });
           }, 10);
           return new Promise(() => {});
-        case "hub_status":
-          return {
-            running: true,
-            pid: 4242,
-            running_version: "0.5.0",
-            shipped_version: "0.5.0",
-            ui_version: "0.5.0",
-            update_available: false,
-            older_than_ui: false,
-            started_at: nowIso(),
-            uptime_secs: 600,
-            manually_stopped: false,
-          };
         case "updates_get":
-          return { state: "idle", current: "0.5.0" };
+          return { state: "idle", current: "0.6.0" };
         case "updates_watch":
-          args.events?.onmessage?.({ state: "idle", current: "0.5.0" });
+          args.events?.onmessage?.({ state: "idle", current: "0.6.0" });
           return undefined;
         case "updates_get_mirror":
           return { mode: "auto", customUrl: "" };
@@ -501,9 +520,9 @@ const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
   window.__E2E__ = {
     revokeRemoteHost(hostId) {
       const target = hostData[hostId];
-      const name = target ? (target.alias || target.hostname) : hostId;
+      const name = target ? target.hostname : hostId;
       hostOrder = hostOrder.filter((id) => id !== hostId);
-      if (activeHostId === hostId) activeHostId = "local";
+      if (activeHostId === hostId) activeHostId = hostOrder[0] || "";
       revokedNotice = "主机「" + name + "」的设备授权已被吊销，已自动移除";
       // Trigger immediate refresh on desktop bridge so UI updates immediately without waiting for poll
       void window.crossagents?.connection?.get();
@@ -753,7 +772,7 @@ async function runDesktopTests(desktopUrl) {
     })()`);
     assert.equal(railInit.visible, true, "HostRail should have non-zero bounding box");
     assert.deepEqual(railInit.waitBadges, [], "Open notice must NOT produce a phantom waiting badge on HostRail");
-    await saveShot(page, "ca-v51-01-desktop-rail.png");
+    await saveShot(page, "ca-e2e-01-desktop-rail.png");
 
     // Actually click collapse button
     await page.evaluate(`document.querySelector('button[aria-label="收起主机栏"]').click()`);
@@ -768,7 +787,7 @@ async function runDesktopTests(desktopUrl) {
       })()`,
       "Expand HostRail trigger visible with non-zero bounding box",
     );
-    await saveShot(page, "ca-v51-02-rail-collapsed.png");
+    await saveShot(page, "ca-e2e-02-rail-collapsed.png");
 
     // Actually click expand button
     await page.evaluate(`document.querySelector('button[aria-label="展开主机栏"]').click()`);
@@ -785,14 +804,14 @@ async function runDesktopTests(desktopUrl) {
     console.log("[PASS] E2E Test 1 — HostRail collapse/expand reversibility & waitingCount=0 with open notice");
 
     // -------------------------------------------------------------------------
-    // Test 2 — Bidirectional Rename Sync Across Pages (Bug 3)
+    // Test 2 — Bidirectional Rename Sync Across Pages
     // -------------------------------------------------------------------------
-    await page.evaluate(`location.hash = "#/settings/devices"`);
+    await page.evaluate(`location.hash = "#/settings/device"`);
     await waitUntil(page, '!!document.querySelector(\'[data-role="hub"]\')', "Devices hub row rendered");
     const devicesBefore = await page.evaluate(`document.querySelector('[data-role="hub"]').innerText`);
     assert.ok(devicesBefore.includes("MacBook-Pro"), `Devices should show MacBook-Pro, got: ${devicesBefore}`);
     assert.ok(devicesBefore.includes("当前主机"), `Devices should show 当前主机 chip, got: ${devicesBefore}`);
-    assertNoLegacyCopy(await page.evaluate("document.body.innerText"), "#/settings/devices");
+    assertNoLegacyCopy(await page.evaluate("document.body.innerText"), "#/settings/device");
 
     // Click 改名 on hub row, type "Studio-Alpha", submit
     await page.evaluate(`(() => {
@@ -812,29 +831,29 @@ async function runDesktopTests(desktopUrl) {
     await page.evaluate(`document.querySelector('[data-role="hub"] button[type="submit"]').click()`);
     await waitUntil(page, 'document.querySelector(\'[data-role="hub"]\')?.innerText.includes("Studio-Alpha")', "Devices hub row renamed to Studio-Alpha");
 
-    // Navigate to #/settings/connection -> verify BOTH HostPoolCard & HostSwitcher show "Studio-Alpha"
-    await page.evaluate(`location.hash = "#/settings/connection"`);
-    await waitUntil(page, '!!document.querySelector(\'[data-section="hosts"] [data-host-id="local"]\')', "HostPoolCard rendered");
+    // Navigate to #/settings/hosts -> verify BOTH HostPoolCard & HostSwitcher show "Studio-Alpha"
+    await page.evaluate(`location.hash = "#/settings/hosts"`);
+    await waitUntil(page, '!!document.querySelector(\'[data-section="hosts"] [data-host-id="host-pro"]\')', "HostPoolCard rendered");
     await waitUntil(
       page,
       `(() => {
-        const poolRow = document.querySelector('[data-section="hosts"] [data-host-id="local"]')?.innerText || '';
+        const poolRow = document.querySelector('[data-section="hosts"] [data-host-id="host-pro"]')?.innerText || '';
         const switcher = document.querySelector('button[aria-label*="切换主机"]')?.innerText || '';
         return poolRow.includes('Studio-Alpha') && switcher.includes('Studio-Alpha');
       })()`,
       "Both HostPoolCard and HostSwitcher synced to Studio-Alpha",
     );
     const connTexts = await page.evaluate(`({
-      poolRow: document.querySelector('[data-section="hosts"] [data-host-id="local"]').innerText,
+      poolRow: document.querySelector('[data-section="hosts"] [data-host-id="host-pro"]').innerText,
       switcher: document.querySelector('button[aria-label*="切换主机"]').innerText,
     })`);
     assert.equal(connTexts.poolRow.includes("MacBook-Pro"), false, `Stale hostname in HostPoolCard: ${connTexts.poolRow}`);
     assert.equal(connTexts.switcher.includes("MacBook-Pro"), false, `Stale hostname in HostSwitcher: ${connTexts.switcher}`);
-    await saveShot(page, "ca-v51-03-rename-sync.png");
+    await saveShot(page, "ca-e2e-03-rename-sync.png");
     console.log("[PASS] E2E Test 2 — Bidirectional rename sync (Devices -> HostPoolCard & HostSwitcher)");
 
     // -------------------------------------------------------------------------
-    // Test 3 — Multi-Host Scope Isolation (Bugs 6-9)
+    // Test 3 — Multi-Host Scope Isolation
     // -------------------------------------------------------------------------
     // Click MacBook-Air tile in HostRail
     await page.evaluate(`(() => {
@@ -850,9 +869,9 @@ async function runDesktopTests(desktopUrl) {
       })()`,
       "Switched cleanly to Host B conversations with zero Host A leak",
     );
-    await saveShot(page, "ca-v51-04-host-switch.png");
+    await saveShot(page, "ca-e2e-04-host-switch.png");
 
-    // Switch back to local (Studio-Alpha) and verify restoration with zero Host B leak
+    // Switch back to Studio-Alpha and verify restoration with zero Host B leak
     await page.evaluate(`(() => {
       const tile = [...document.querySelectorAll('nav[aria-label="主机栏"] button')].find((b) => (b.getAttribute('aria-label') || '').includes('Studio-Alpha'));
       if (!tile) throw new Error('Missing Studio-Alpha HostRail tile');
@@ -869,9 +888,9 @@ async function runDesktopTests(desktopUrl) {
     console.log("[PASS] E2E Test 3 — Multi-host scope isolation across host switches");
 
     // -------------------------------------------------------------------------
-    // Test 4 — Desktop Revocation Auto-Cleanup & Banner (Bug 5)
+    // Test 4 — Desktop Revocation Auto-Cleanup & Banner
     // -------------------------------------------------------------------------
-    await page.evaluate(`location.hash = "#/settings/connection"`);
+    await page.evaluate(`location.hash = "#/settings/hosts"`);
     await waitUntil(page, '!!document.querySelector(\'[data-section="hosts"] [data-host-id="host-air"]\')', "MacBook-Air listed before revocation");
     await page.evaluate(`window.__E2E__.revokeRemoteHost("host-air")`);
 
@@ -886,7 +905,7 @@ async function runDesktopTests(desktopUrl) {
       })()`,
       "Revoked remote host removed from HostPoolCard & HostRail, and revocation banner shown",
     );
-    await saveShot(page, "ca-v51-05-revoked-banner.png");
+    await saveShot(page, "ca-e2e-05-revoked-banner.png");
 
     // Actually click the banner close button
     await page.evaluate(`document.querySelector('[role="alert"] button[aria-label="关闭提示"]').click()`);
@@ -898,20 +917,21 @@ async function runDesktopTests(desktopUrl) {
     console.log("[PASS] E2E Test 4 — Desktop revocation auto-cleanup, active fallback, and dismissible banner");
 
     // -------------------------------------------------------------------------
-    // Test 5 — Zero Legacy "中心" / "远端执行节点" / "满血" Across Pages (Bug 0)
+    // Test 5 — Zero Legacy Copy & 4 Canonical Settings Pages
     // -------------------------------------------------------------------------
     for (const [hash, readyExpr] of [
       ["#/", '!!document.querySelector(".home-composer")'],
-      ["#/settings/connection", '!!document.querySelector(\'[data-section="hosts"]\')'],
-      ["#/settings/devices", '!!document.querySelector(\'[data-role="hub"]\')'],
+      ["#/settings/hosts", '!!document.querySelector(\'[data-section="hosts"]\')'],
+      ["#/settings/device", '!!document.querySelector(\'[data-role="hub"]\')'],
       ["#/settings/services", '!!document.querySelector(".services-page")'],
+      ["#/settings/preferences", 'document.body.innerText.includes("主题") || document.body.innerText.includes("外观")'],
     ]) {
       await page.evaluate(`location.hash = ${JSON.stringify(hash)}`);
       await waitUntil(page, readyExpr, `page ${hash} ready`);
       const bodyText = await page.evaluate("document.body.innerText");
       assertNoLegacyCopy(bodyText, hash);
     }
-    console.log('[PASS] E2E Test 5 — Zero legacy "中心" / "远端执行节点" / "满血" across Home/Connection/Devices/Services');
+    console.log('[PASS] E2E Test 5 — Zero legacy copy across Home and all 4 canonical Settings pages');
 
     assert.deepEqual(consoleErrors, [], `Unexpected Desktop console errors: ${consoleErrors.join(" | ")}`);
   } finally {
@@ -972,7 +992,7 @@ async function runMobileTest(androidUrl) {
       menuCheck.alpha >= 0.95,
       `Mobile model picker menu must be opaque (alpha >= 0.95), got ${menuCheck.bg} (alpha=${menuCheck.alpha})`,
     );
-    await saveShot(page, "ca-v51-06-mobile-picker.png");
+    await saveShot(page, "ca-e2e-06-mobile-picker.png");
 
     // Trigger full revocation of all hosts -> verify clean return to PairingGate with notice & wiped store
     await page.evaluate(`window.__E2E_MOBILE__.revokeAll()`);
@@ -989,8 +1009,9 @@ async function runMobileTest(androidUrl) {
       `PairingGate must show revocation alert for MacBook-Pro, got: ${gateCheck.alert}`,
     );
     assert.equal(gateCheck.hubsCount, 0, `Revoked host must be wiped from storage, got count=${gateCheck.hubsCount}`);
+    assert.equal(gateCheck.bodyText.includes("这台设备的名字"), false, "PairingGate must not show device-name input");
     assertNoLegacyCopy(gateCheck.bodyText, "mobile PairingGate");
-    await saveShot(page, "ca-v51-07-mobile-pairing-gate.png");
+    await saveShot(page, "ca-e2e-07-mobile-pairing-gate.png");
 
     console.log("[PASS] E2E Test 6 — Mobile 390x844 opaque model picker, clean composer, and full revocation -> PairingGate");
   } finally {

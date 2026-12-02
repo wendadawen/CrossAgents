@@ -4,10 +4,9 @@ import type { ConnectionState, RemoteClientSnapshot } from "../../bridge";
 import type { HostSummary } from "../../hostTypes";
 import { connectionPill } from "../../lib/connection.ts";
 
-function makeDesktopRemoteState(overrides: Partial<HostSummary>): ConnectionState {
-  const remoteHost: HostSummary = {
+function makeDesktopState(overrides: Partial<HostSummary>): ConnectionState {
+  const host: HostSummary = {
     id: "d1",
-    kind: "remote",
     name: "centre.example",
     rawHost: "centre.example",
     status: "connected",
@@ -21,63 +20,48 @@ function makeDesktopRemoteState(overrides: Partial<HostSummary>): ConnectionStat
     ...overrides,
   };
   return {
-    bundledHub: true,
-    activeHostId: remoteHost.id,
-    hosts: [
-      {
-        id: "local",
-        kind: "local",
-        name: "pc-gui",
-        rawHost: "pc-gui",
-        status: "connected",
-        path: "local",
-        waitingCount: 0,
-        runningCount: 0,
-      },
-      remoteHost,
-    ],
-    defaultDeviceName: "pc-gui",
+    activeHostId: host.id,
+    hosts: [host],
+    clientName: "pc-gui",
   };
 }
 
-test("connectionPill covers local, P2P 直连, 经中继, 连接中 and 离线 across desktop and mobile", () => {
-  assert.equal(connectionPill(undefined, undefined).label, "本机");
+test("connectionPill covers unpaired, direct, P2P 直连, 经中继, 连接中 and 离线 across desktop and mobile", () => {
+  assert.equal(connectionPill(undefined, undefined).label, "未连接");
   assert.equal(
     connectionPill(
       {
-        bundledHub: true,
-        activeHostId: "local",
-        hosts: [{ id: "local", kind: "local", name: "pc", rawHost: "pc", status: "connected", path: "local", waitingCount: 0, runningCount: 0 }],
-        defaultDeviceName: "pc",
+        activeHostId: "h1",
+        hosts: [{ id: "h1", name: "pc", rawHost: "pc", status: "connected", path: "direct", via: "direct", waitingCount: 0, runningCount: 0 }],
+        clientName: "pc",
       },
       undefined,
     ).label,
-    "本机",
+    "直连",
   );
   assert.equal(
     connectionPill(
       {
-        bundledHub: false,
-        activeHostId: "local",
-        hosts: [{ id: "local", kind: "local", name: "pc", rawHost: "pc", status: "offline", path: "local", waitingCount: 0, runningCount: 0 }],
-        defaultDeviceName: "pc",
+        activeHostId: "h1",
+        hosts: [{ id: "h1", name: "pc", rawHost: "pc", status: "offline", via: "direct", waitingCount: 0, runningCount: 0 }],
+        clientName: "pc",
       },
       undefined,
     ).label,
     "离线",
   );
 
-  const tauriP2p = connectionPill(makeDesktopRemoteState({ status: "connected", path: "direct" }), undefined);
+  const tauriP2p = connectionPill(makeDesktopState({ status: "connected", path: "direct", via: "link" }), undefined);
   assert.deepEqual([tauriP2p.label, tauriP2p.tone], ["P2P 直连", "ok"]);
 
-  const tauriRelay = connectionPill(makeDesktopRemoteState({ status: "connected", path: "relay" }), undefined);
+  const tauriRelay = connectionPill(makeDesktopState({ status: "connected", path: "relay", via: "link" }), undefined);
   assert.deepEqual([tauriRelay.label, tauriRelay.tone], ["经中继", "warn"]);
 
-  const tauriConnecting = connectionPill(makeDesktopRemoteState({ status: "connecting", reason: "正在打洞" }), undefined);
+  const tauriConnecting = connectionPill(makeDesktopState({ status: "connecting", reason: "正在打洞" }), undefined);
   assert.deepEqual([tauriConnecting.label, tauriConnecting.tone], ["连接中", "warn"]);
   assert.match(tauriConnecting.title, /正在打洞/);
 
-  const tauriOffline = connectionPill(makeDesktopRemoteState({ status: "offline", reason: "已断开" }), undefined);
+  const tauriOffline = connectionPill(makeDesktopState({ status: "offline", reason: "已断开" }), undefined);
   assert.deepEqual([tauriOffline.label, tauriOffline.tone], ["离线", "danger"]);
 
   const baseSnap: RemoteClientSnapshot = {

@@ -76,9 +76,9 @@ test("Guard 2: unified egress control plane handles HTTP + SOCKS5, runtime-host 
   assert.equal(hubLink.includes("socks5_bridge::resolve_cli_proxy"), true);
   assert.equal(hubLink.includes("reload_for_network"), true);
 
-  const linkLib = readRepo("crates/link/src/lib.rs");
-  assert.equal(linkLib.includes('eq_ignore_ascii_case("direct")'), true);
-  assert.equal(linkLib.includes("redact_proxy_in_err"), true);
+  const linkRuntime = readRepo("crates/link/src/runtime.rs");
+  assert.equal(linkRuntime.includes('eq_ignore_ascii_case("direct")'), true);
+  assert.equal(linkRuntime.includes("redact_proxy_in_err"), true);
 
   const hubInstall = readRepo("crates/hub/src/plugins/install.rs");
   assert.equal(hubInstall.includes("run_with_proxy"), true);

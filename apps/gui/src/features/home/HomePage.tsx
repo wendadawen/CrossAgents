@@ -123,7 +123,6 @@ export function HomePage() {
   useAutoHeight(ref, 320, [request]);
 
   async function agentFor(
-    role: "planner" | "worker",
     choice: Choice,
     dir: string,
     agentEffort?: string,
@@ -132,9 +131,9 @@ export function HomePage() {
     agentSpeed?: string,
   ): Promise<Agent> {
     const { plugin, model, account } = choice;
-    const found = reuse && everyone.find((a) => a.role === role && a.plugin === plugin && a.model === model && accountOf(a) === account && wsKey(a.cwd) === wsKey(dir));
+    const found = reuse && everyone.find((a) => a.plugin === plugin && a.model === model && accountOf(a) === account && wsKey(a.cwd) === wsKey(dir));
     if (found) return withReasoning(found, agentEffort, agentSpeed);
-    const created = await createAgentOn(role, choice, dir, agentEffort, permission, agentSpeed);
+    const created = await createAgentOn(choice, dir, agentEffort, permission, agentSpeed);
     upsertAgentInCache(created);
     return created;
   }
@@ -190,9 +189,9 @@ export function HomePage() {
     setBusy(true);
     setError(undefined);
     try {
-      const planner = await agentFor("planner", lead, cwd, effort, false, undefined, speed);
+      const planner = await agentFor(lead, cwd, effort, false, undefined, speed);
       const mates: Agent[] = [];
-      for (const m of team) mates.push(await agentFor("worker", m, cwd, m.effort || undefined, false, workPerm ?? null, m.speed || undefined));
+      for (const m of team) mates.push(await agentFor(m, cwd, m.effort || undefined, false, workPerm ?? null, m.speed || undefined));
       const run = await api.createRun(
         buildCreateRunPayload({
           request,

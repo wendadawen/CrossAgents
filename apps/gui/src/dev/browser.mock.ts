@@ -66,7 +66,7 @@ export function createMockBrowser(opts: { delay?: number } = {}): MockBrowser {
     },
     async screenshot(wcId) { await wait(); tabOf(wcId); return { base64: SHOT, mime: "image/png" }; },
     async console(wcId) { await wait(); const { tab } = tabOf(wcId); return (logs.get(tab) ?? []).slice(); },
-    async fileUrl(absPath) { return `crossagents-file://mock/${encodeURIComponent(absPath.split(/[\\/]/).filter(Boolean).pop() || "index.html")}`; },
+    async scopedFileUrl(_scope, path) { return `crossagents-file://mock/${encodeURIComponent(path.split(/[\\/]/).filter(Boolean).pop() || "index.html")}`; },
     async bookmarks() { return { source: null, entries: [{ kind: "url", id: "1", name: "Example Docs", url: "https://docs.example.com/" }] }; },
     async openExternal() { return { ok: true }; },
     async chromeStatus() { return { connected: false, port: 7421, extensionDir: "/tmp/chrome-extension", tabs: [] }; },

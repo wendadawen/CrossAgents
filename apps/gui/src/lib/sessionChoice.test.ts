@@ -9,10 +9,8 @@ test("a new chat is made as the same agent request as before", () => {
     plugin: "claude",
     driver: null,
     model: "claude-opus-4-1",
-    role: "worker",
     cwd: "",
     config: {},
-    profile: { avatar: null, color: null },
   });
   assert.deepEqual(newChatRequest({ plugin: "claude", model: "claude-opus-4-1", account: "claude-max" }, "hi", "C:/work/shop", "high").config, {
     account: "claude-max",

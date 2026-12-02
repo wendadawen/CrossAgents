@@ -2,32 +2,31 @@
 
 ## Device Pairing and Permission Levels
 
-CrossAgents enforces least-privilege access across local clients, paired remote clients, execution nodes, and agents.
+CrossAgents enforces least-privilege access uniformly across all pure clients (desktop, mobile, web) and agents.
 
-### Credential Grants (`crates/core/src/device.rs`, `crates/hub/src/access.rs`)
+### Credential Grants (`crates/core/src/device.rs`, `crates/hub/src/transport/access.rs`)
 
 - **Device Levels (`DeviceLevel`)**:
-  - `read`: Read-only access to status, listings, transcripts, diffs, files, search, and non-mutating `POST` operations (`/v1/.../files/resolve`, `/v1/link/webrtc/offer`).
+  - `read`: Read-only access to status, listings, transcripts, diffs, files, search, and non-mutating `POST` operations (`/v1/.../files/resolve`, `/v1/devices/self/name`).
   - `write`: Mutating conversation, run, question, and reminder operations.
-  - `admin`: Required for credentials and lifecycle-critical endpoints: device management, hub rename/shutdown, `link` toggling and invite generation, terminal routes (`/v1/terminals*`, including reads because terminal output may contain secrets), account mutations/login/egress, network/proxy configuration, plugin install/upgrade/refresh/self-check, agent settings overrides, and remote node mutating `POST` routes.
-- **Scoped Non-Human Tokens**:
-  - **Node tokens** (`DeviceKind::Node`) can only use the node protocol channel and are rejected (`403`) on HTTP person routes.
-  - **Agent session tokens** (`Grant::Agent`) can only access `/v1/me*` endpoints.
+  - `admin`: Required for credentials and lifecycle-critical endpoints: device management (`POST /v1/devices`, `POST /v1/devices/{id}/level`, `DELETE /v1/devices/{id}`), hub rename (`POST /v1/hub/name`), `link` toggling and invite generation, terminal routes (`/v1/terminals*`, including reads because terminal output may contain secrets), account mutations/login/egress, network/proxy configuration, plugin install/upgrade/refresh/self-check, and agent settings overrides.
+- **Process Lifecycle & Scoped Non-Human Tokens**:
+  - **Paired Client Tokens (`Grant::Device`)** are refused (`403`) on `POST /v1/shutdown` even at `admin` level — stopping the Hub process is restricted to the local CLI master credential (`Grant::Level(Admin)`).
+  - **Agent Session Tokens (`Grant::Agent`)** can only access `/v1/me*` endpoints.
 
-### Remote Pairing (`crates/hub/src/link.rs`, `crates/link/src/lib.rs`)
+### Remote Pairing (`crates/hub/src/transport/link.rs`, `crates/link/src/proto.rs`)
 
 - Built-in hole punching (`iroh`) is disabled by default (`<home>/link.json`).
 - Pairing generates an in-memory one-time invite whose SHA-256 secret hash is stored with a 30-minute TTL (`INVITE_TTL_MINUTES = 30`, max `16` pending invites); invites do not persist across hub restarts.
 - `crossagents-link`'s `Gate` validates either an active invite (`redeem`) or a previously issued device bearer token (`tunnel`) on the stream's opening JSON `Hello` line before forwarding any byte to the hub's loopback port.
 
-## Desktop Route Allowlist (`apps/gui/shared/hub-routes.json`)
+## Pure-Client Desktop Proxy (`apps/gui/src-tauri/src/main.rs`)
 
-The Tauri desktop backend proxies REST calls from the WebView to the hub through `hub_request` (`apps/gui/src-tauri/src/main.rs`), enforcing two checks:
+The Tauri desktop backend is a pure client that authenticates every Hub (local or remote) with an OS-keyring `Grant::Device` bearer token:
 
-1. The path must start with `/v1/`, preserve the hub's origin, and contain no URL fragment.
-2. `(method, path)` must match an entry in [`apps/gui/shared/hub-routes.json`](../apps/gui/shared/hub-routes.json), which is compiled into `apps/gui/src-tauri/src/routes.rs`.
-
-Routes outside the allowlist (such as `/v1/shutdown`, raw `/v1/events`, `/v1/agents/*/token`, and `/v1/terminals/*/output`) are rejected by the Tauri host; streaming channels use dedicated, audited Tauri commands.
+1. `hub_request` enforces that paths start with `/v1/`, preserve the active hub's origin, contain no URL fragment, and exclude streaming endpoints (`/v1/events`, `/v1/terminals/*/output`, which use dedicated audited Tauri streaming commands).
+2. Endpoint authorization is enforced centrally by the Hub (`crates/hub/src/transport/access.rs`) rather than duplicated in a static desktop route allowlist.
+3. Optional local Hub start/stop/connect controls live in an isolated leaf module (`apps/gui/src-tauri/src/local_hub_switch.rs`); connecting issues a standard `Grant::Device` credential stored in the uniform host pool so normal API traffic never reads disk master tokens.
 
 ## Secret Handling and Egress Guardrails
 

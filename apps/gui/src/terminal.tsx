@@ -262,7 +262,7 @@ export const terminalsAvailable = () => !!getBridge()?.terminalStart;
 export async function newTerminal(dock: DockTarget = "bottom") {
   if (!scope || !terminalsAvailable()) return;
   try {
-    const info = await api.createTerminal({ cwd: scope.cwd, project: scope.project, cols: 100, rows: 30, node: null });
+    const info = await api.createTerminal({ cwd: scope.cwd, project: scope.project, cols: 100, rows: 30 });
     const term = adopt(info);
     term.focusOnShow = true;
     placeTab(termTab(info.id), dock);

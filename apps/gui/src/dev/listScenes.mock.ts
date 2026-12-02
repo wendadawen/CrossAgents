@@ -14,9 +14,9 @@ const DAY = 60 * 24;
 type Scene = { state: MockState; script: Step[]; route: string };
 
 const chat = (name: string, topic: string, minutesAgo: number) =>
-  agent({ name, plugin: "claude", model: "claude-sonnet-4-5", role: "worker", cwd: `${HOME}/.crossagents/chats/${name.toLowerCase()}`, topic, createdMinutesAgo: minutesAgo });
+  agent({ name, plugin: "claude", model: "claude-sonnet-4-5", cwd: `${HOME}/.crossagents/chats/${name.toLowerCase()}`, topic, createdMinutesAgo: minutesAgo });
 const inProject = (name: string, topic: string, project: string, minutesAgo: number, extra: Partial<Parameters<typeof agent>[0]> = {}) =>
-  agent({ name, plugin: "claude", model: "claude-opus-4-1", role: "worker", cwd: project, topic, createdMinutesAgo: minutesAgo, ...extra });
+  agent({ name, plugin: "claude", model: "claude-opus-4-1", cwd: project, topic, createdMinutesAgo: minutesAgo, ...extra });
 const human = (init: Partial<HumanItem> & Pick<HumanItem, "id" | "from" | "text">): HumanItem => ({
   kind: "question", run_id: null, task_id: null, detail: null, options: [], default: null, timeout_at: null,
   status: "open", answer: null, answered_at: null, action: null, created_at: ago(5), ...init,
@@ -41,7 +41,7 @@ export function listScene(): Scene {
   const { state } = base();
   const theo = inProject("Theo", "登录改成扫码配对", CROSS, 2 * DAY);
   const mira = inProject("Mira", "升级 Tauri 到 2.3", CROSS, 6 * 60);
-  const lin = agent({ name: "Lin", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", cwd: CROSS, createdMinutesAgo: 2 * DAY });
+  const lin = agent({ name: "Lin", plugin: "claude", model: "claude-sonnet-4-5", cwd: CROSS, createdMinutesAgo: 2 * DAY });
   const linRun = clone(lin, "qr", "running", CROSS);
   state.agents.push(theo, mira, lin, linRun);
   const work: Work = { id: uid(), title: "登录改成扫码配对", repo: CROSS, lead: theo.id, team: [lin.id], created_at: ago(2 * DAY), updated_at: ago(3) };

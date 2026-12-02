@@ -141,7 +141,7 @@ export function HostSwitcher() {
 
   const openManageHosts = () => {
     close(false);
-    navigate("settings", "connection");
+    navigate("settings", "hosts");
   };
 
   const activeTone = hostStatusTone(activeHost);

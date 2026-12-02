@@ -58,7 +58,7 @@ export function TeamPanel({
         const made =
           picked === undefined
             ? await createTeammate(member, memberRepo, likeAgent)
-            : await createAgentOn("worker", member, memberRepo, member.effort || undefined, picked, member.speed || undefined);
+            : await createAgentOn(member, memberRepo, member.effort || undefined, picked, member.speed || undefined);
         upsertAgentInCache(made);
         return made;
       }}

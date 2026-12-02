@@ -1,6 +1,5 @@
 import type { EgressCandidate } from "@bindings/EgressCandidate";
 import type { ExitProbeInfo } from "@bindings/ExitProbeInfo";
-import { formatEgressLabel, type HubPerspective } from "./perspective.ts";
 
 export const CN_GUARD_CANDIDATE_PROVIDERS = [
   "claude",
@@ -81,12 +80,10 @@ function looksLikeAddress(text: string): boolean {
  */
 export function proxyName(
   candidate: Pick<EgressCandidate, "label" | "source" | "value">,
-  perspective: HubPerspective = { remote: false },
 ): string {
   const fallback = SOURCE_NAMES[candidate.source] ?? "代理";
   const bare = candidate.label.replace(/\s*[(（][^()（）]*[)）]\s*$/, "").trim();
-  const name = !bare || looksLikeAddress(bare) ? fallback : bare;
-  return formatEgressLabel(name, candidate.source, perspective);
+  return !bare || looksLikeAddress(bare) ? fallback : bare;
 }
 
 /** The name for a configured proxy value that is not among the candidates. */
@@ -124,11 +121,8 @@ export function shortProxyAddress(proxy?: string | null): string {
 }
 
 /** One picker line in words: `HK · 名称 · 85ms`. No IP, no address. */
-export function formatProxyOptionLabel(
-  candidate: EgressCandidate,
-  perspective: HubPerspective = { remote: false },
-): string {
-  const name = proxyName(candidate, perspective);
+export function formatProxyOptionLabel(candidate: EgressCandidate): string {
+  const name = proxyName(candidate);
   const region = candidate.country ? `${candidate.country.toUpperCase()} · ` : "";
   const rtt = candidate.latency_ms != null ? ` · ${candidate.latency_ms}ms` : candidate.ip ? "" : " · 不通";
   return `${region}${name}${rtt}`;
@@ -137,12 +131,11 @@ export function formatProxyOptionLabel(
 export function formatProxyChoiceLabel(
   proxy?: string | null,
   candidates: readonly EgressCandidate[] = [],
-  perspective: HubPerspective = { remote: false },
 ): string {
   const trimmed = proxy?.trim();
   if (!trimmed) return "跟随默认";
   if (trimmed.toLowerCase() === "direct") return "无代理";
   const hit = candidates.find((c) => c.value.toLowerCase() === trimmed.toLowerCase());
-  if (hit) return proxyName(hit, perspective);
+  if (hit) return proxyName(hit);
   return proxyValueName(trimmed);
 }

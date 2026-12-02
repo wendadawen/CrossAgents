@@ -1,9 +1,8 @@
 // Navigation, load/attach waiters, workspace HTML opening, and Chrome bridge toolbar state.
 
 import { useEffect, useState } from "react";
-import { api, errorText, scopeKey, scopePath, type FileScope } from "../../api";
+import { errorText, scopePath, type FileScope } from "../../api";
 import type { BookmarkEntry, ChromeBridgeStatus } from "../../bridge";
-import { resolvePath } from "../../fileResolve";
 import { getBrowserBridge, isHashOnlyChange } from "../../lib/browserControl";
 import type { DockId } from "../../lib/docks";
 import { rememberWeb } from "../../paneStore";
@@ -21,31 +20,12 @@ const LOAD_TIMEOUT_MS = 20_000;
 const ATTACH_TIMEOUT_MS = 10_000;
 const SPA_PROBE_MS = 450;
 
-const workspaceRoots = new Map<string, string>();
-
-async function rootOf(scope: FileScope): Promise<string> {
-  const key = scopeKey(scope);
-  const known = workspaceRoots.get(key);
-  if (known) return known;
-  const tree = await api.filesTree(scope, "", false);
-  workspaceRoots.set(key, tree.root);
-  return tree.root;
-}
-
-/** Opens a local `.html` file in a browser tab, rejecting when unavailable or outside the workspace. */
+/** Opens a workspace `.html` file in a browser tab via the Hub-scoped preview bridge. */
 export async function openBrowserFile(scope: FileScope, path: string, dock?: DockId) {
   const browser = getBrowserBridge();
-  if (!browser) throw new Error("这个窗口没有内置浏览器");
-  if (browser.scopedFileUrl) {
-    const url = await browser.scopedFileUrl(scopePath(scope), path);
-    openBrowserTab({ url, dock, title: path.split(/[\\/]/).pop() });
-    return;
-  }
-  const rel = await resolvePath(scope, path);
-  if (!rel) throw new Error("文件不存在，或不在这个工作区内");
-  const root = (await rootOf(scope)).replace(/[\\/]+$/, "");
-  const url = await browser.fileUrl(`${root}/${rel}`);
-  openBrowserTab({ url, dock, title: rel.split("/").pop() });
+  if (!browser?.scopedFileUrl) throw new Error("这个窗口没有内置浏览器");
+  const url = await browser.scopedFileUrl(scopePath(scope), path);
+  openBrowserTab({ url, dock, title: path.split(/[\\/]/).pop() });
 }
 
 export function navigatePage(page: Page, text: string) {

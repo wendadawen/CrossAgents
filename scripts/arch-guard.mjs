@@ -497,10 +497,10 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   // 1d. Multi-Platform Monorepo Layer Boundaries (packages/{protocol,core,ui} + apps/{desktop,mobile,web})
   const multiPlatformViolations = checkMultiPlatformBoundaries(root, failures);
 
-  // 1e. Rust pub(super) Encapsulation check in crates/hub/src/{api,runtime,accounts}
+  // 1e. Rust pub(super) Encapsulation check across ALL 7 crates/hub/src/ domain subdirectories
   const pubDeclRe = /^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|static)\b/gm;
   const pubSummary = {};
-  for (const dom of ["api", "runtime", "accounts"]) {
+  for (const dom of ["api", "runtime", "accounts", "transport", "workspace", "plugins", "network"]) {
     const files = walkFiles(root, `crates/hub/src/${dom}`, (p) => p.endsWith(".rs") && !p.endsWith("/mod.rs") && !isRustTestFile(p));
     let count = 0;
     for (const f of files) {
@@ -978,6 +978,14 @@ export function checkLegacyCompat(root = DEFAULT_ROOT) {
     { label: "legacy IPC command connection_use", re: /\bconnection_use\b/ },
     { label: "legacy IPC command connection_reconnect", re: /\bconnection_reconnect\b/ },
     { label: "legacy IPC command connection_forget", re: /\bconnection_forget\b/ },
+    { label: "deleted local host coupling LOCAL_HOST_ID", re: /\bLOCAL_HOST_ID\b/ },
+    { label: "deleted local alias shim local_alias", re: /\blocal_alias\b/ },
+    { label: "deleted name-vs-id shim isAgent()", re: /\bisAgent\s*\(/ },
+    { label: "deleted name-vs-id shim matchesAgentRef", re: /\bmatchesAgentRef\b/ },
+    { label: "deleted local alias helper renameHubRecord", re: /\brenameHubRecord\b/ },
+    { label: "deleted dual-split helper openBeside", re: /\bopenBeside\b/ },
+    { label: "deleted profile type AgentProfile", re: /\bAgentProfile\b/ },
+    { label: "deleted node enum DeviceKind::Node", re: /\bDeviceKind::Node\b/ },
   ];
 
   const prodRust = walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
@@ -1082,33 +1090,149 @@ export function checkLegacyTerminology(src, file = "<input>", { isRust = false }
   return violations;
 }
 
+/**
+ * Axis 3a helper: parses registered Axum routes across `crates/hub/src/` and verifies
+ * every static `(METHOD, /v1/...)` call in `apps/gui/src/api.ts` maps to a real Hub route.
+ */
+export function checkApiRouteParity(root = DEFAULT_ROOT) {
+  const failures = [];
+  const normalizePath = (raw) =>
+    raw
+      .replace(/\$\{[^}]*\?[^}]*\}/g, "")
+      .split("?")[0]
+      .replace(/\$\{[^}]+\}/g, "{}")
+      .replace(/\{[^}]+\}/g, "{}")
+      .replace(/\/+/g, "/")
+      .replace(/\/$/, "");
+
+  const hubRoutes = new Set();
+  const hubFiles = walkFiles(root, "crates/hub/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  for (const f of hubFiles) {
+    const clean = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+    const routeRe = /\.route\s*\(\s*"(\/v1\/[^"]*)"\s*,/g;
+    let m;
+    while ((m = routeRe.exec(clean)) !== null) {
+      const path = normalizePath(m[1]);
+      const openIdx = clean.indexOf("(", m.index);
+      const closeIdx = findMatchingDelim(clean, openIdx, "(", ")", { rust: true });
+      if (closeIdx === -1) continue;
+      const body = clean.slice(m.index + m[0].length, closeIdx);
+      for (const method of ["get", "post", "put", "patch", "delete"]) {
+        if (new RegExp(`(?:^|[^a-zA-Z0-9_])${method}\\s*\\(`).test(body)) {
+          hubRoutes.add(`${method.toUpperCase()} ${path}`);
+        }
+      }
+    }
+  }
+
+  const readPathLiteral = (src, startIdx) => {
+    const q = src[startIdx];
+    if (q === '"' || q === "'") {
+      let i = startIdx + 1;
+      while (i < src.length && src[i] !== q) {
+        if (src[i] === "\\") i += 2;
+        else i++;
+      }
+      return src.slice(startIdx + 1, i);
+    }
+    if (q !== "`") return null;
+    let out = "";
+    let i = startIdx + 1;
+    while (i < src.length && src[i] !== "`") {
+      if (src[i] === "\\" && i + 1 < src.length) {
+        out += src.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (src[i] === "$" && src[i + 1] === "{") {
+        const end = findMatchingDelim(src, i + 1, "{", "}");
+        if (end === -1) break;
+        const inner = src.slice(i + 2, end).trim();
+        if (inner === "scopePath(scope)") out += "${scopePath(scope)}";
+        else if (inner.includes("?")) out += "";
+        else out += "{}";
+        i = end + 1;
+        continue;
+      }
+      out += src[i++];
+    }
+    return out;
+  };
+
+  const apiPath = resolve(root, "apps/gui/src/api.ts");
+  let checkedCalls = 0;
+  if (existsSync(apiPath) && hubRoutes.size > 0) {
+    const clean = stripComments(readFileSync(apiPath, "utf8"), { backticks: false });
+    const reqRe = /\brequest\s*(?:<[^>]*>)?\s*\(\s*"(GET|POST|PUT|PATCH|DELETE)"\s*,\s*/g;
+    let m;
+    while ((m = reqRe.exec(clean)) !== null) {
+      const method = m[1];
+      const rawExpr = readPathLiteral(clean, m.index + m[0].length);
+      if (!rawExpr) continue;
+      const expanded = rawExpr.startsWith("${scopePath(scope)}")
+        ? [
+            `/v1/agents/{}${rawExpr.slice("${scopePath(scope)}".length)}`,
+            `/v1/runs/{}${rawExpr.slice("${scopePath(scope)}".length)}`,
+            `/v1/runs/{}/tasks/{}${rawExpr.slice("${scopePath(scope)}".length)}`,
+          ]
+        : [rawExpr];
+      for (const candidate of expanded) {
+        const norm = normalizePath(candidate);
+        if (!norm.startsWith("/v1/")) continue;
+        checkedCalls++;
+        const key = `${method} ${norm}`;
+        if (!hubRoutes.has(key)) {
+          failures.push(`API route parity: apps/gui/src/api.ts calls '${key}', which is not registered in crates/hub/src/`);
+        }
+      }
+    }
+  }
+
+  return { ok: failures.length === 0, failures, hubRouteCount: hubRoutes.size, checkedCalls };
+}
+
 function checkAxis3(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
 
-  // 3a. API Route & Deleted Endpoint Parity
-  const webrtcFiles = ["crates/hub/src/transport/webrtc.rs", "apps/gui/src/remote/webrtc.ts", "apps/gui/src/remote/transport/hybridTransport.ts"];
-  for (const wf of webrtcFiles) {
-    if (existsSync(resolve(root, wf))) {
-      failures.push(`Route parity: deleted WebRTC dual data plane file '${wf}' must not return`);
-    }
-  }
-  const routesPath = resolve(root, "apps/gui/shared/hub-routes.json");
-  const routes = existsSync(routesPath) ? JSON.parse(readFileSync(routesPath, "utf8")) : [];
-  for (const r of routes) {
-    if (!r.path.startsWith("^/v1/")) {
-      failures.push(`Route parity: hub-routes.json path '${r.path}' must start with '^/v1/'`);
+  // 3a. API Route Parity & Deleted Artifact / Endpoint Resurrection Guards
+  const deletedArtifacts = [
+    "crates/hub/src/transport/webrtc.rs",
+    "apps/gui/src/remote/webrtc.ts",
+    "apps/gui/src/remote/transport/hybridTransport.ts",
+    "apps/gui/shared/hub-routes.json",
+    "apps/gui/src-tauri/src/startup.rs",
+    "apps/gui/src-tauri/src/routes.rs",
+    "apps/gui/src/lib/perspective.ts",
+    "apps/gui/src/lib/usePerspective.ts",
+    "apps/gui/src/lib/hubControl.ts",
+    "apps/gui/src/views/Git.tsx",
+    "apps/gui/src/features/session/SingleSessionInspector.tsx",
+    "apps/gui/src/features/session/ProfileDialog.tsx",
+    "apps/gui/src/views/ProfileEditor.tsx",
+    "apps/gui/src/strips.tsx",
+    "packages/protocol/bindings/AgentProfile.ts",
+    "packages/protocol/bindings/Role.ts",
+    "packages/protocol/bindings/ModelSwitch.ts",
+  ];
+  for (const df of deletedArtifacts) {
+    if (existsSync(resolve(root, df))) {
+      failures.push(`Deleted artifact guard: removed file '${df}' must not return`);
     }
   }
 
-  const forbiddenRoutes = [/\/v1\/extensions\b/, /\/v1\/avatars\b/, /\/v1\/agents\/[^/]+\/chat\b/, /\/v1\/nodes\b/, /\/v1\/link\/webrtc\b/];
-  for (const r of routes) {
-    for (const re of forbiddenRoutes) {
-      if (re.test(r.path)) {
-        failures.push(`Route parity: deleted endpoint '${r.path}' returned in hub-routes.json`);
-      }
-    }
-  }
+  const routeParity = checkApiRouteParity(root);
+  failures.push(...routeParity.failures);
+
+  const forbiddenRoutes = [
+    /\/v1\/extensions\b/,
+    /\/v1\/avatars\b/,
+    /\/v1\/agents\/[^/]+\/chat\b/,
+    /\/v1\/agents\/[^/]+\/profile\b/,
+    /\/v1\/devices\/\{[^}]+\}\/name\b/,
+    /\/v1\/nodes\b/,
+    /\/v1\/link\/webrtc\b/,
+  ];
   const routeCheckFiles = [
     "apps/gui/src/api.ts",
     ...walkFiles(root, "crates/hub/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
@@ -1223,7 +1347,7 @@ function checkAxis3(root, ratchet, guiGraph) {
   return {
     failures,
     notes,
-    summary: `routes=${routes.length}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, legacyCompat=${legacyCompat.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
+    summary: `hubRoutes=${routeParity.hubRouteCount}, apiCalls=${routeParity.checkedCalls}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, legacyCompat=${legacyCompat.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
   };
 }
 

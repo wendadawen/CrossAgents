@@ -17,34 +17,35 @@
     "hubPubLeaks": {
       "api": 0,
       "runtime": 0,
-      "accounts": 0
+      "accounts": 0,
+      "transport": 43,
+      "workspace": 67,
+      "plugins": 57,
+      "network": 6
     },
     "tsMaxFanOut": 12,
     "tsFanOutOver12": {
-      "apps/gui/src/App.tsx": 32,
-      "apps/gui/src/ToolColumn.tsx": 18,
+      "apps/gui/src/App.tsx": 29,
+      "apps/gui/src/ToolColumn.tsx": 17,
       "apps/gui/src/features/conversation-list/ConversationListPage.tsx": 19,
-      "apps/gui/src/features/home/HomePage.tsx": 32,
+      "apps/gui/src/features/home/HomePage.tsx": 31,
       "apps/gui/src/parts.tsx": 13,
-      "apps/gui/src/views/Run.tsx": 13,
       "apps/gui/src/views/SessionComposer.tsx": 26,
-      "apps/gui/src/views/Settings.tsx": 19,
       "apps/gui/src/views/Work.tsx": 17
     },
     "tsMaxFeatureFanIn": 2,
     "tsFeatureFanInOver2": {
-      "apps/gui/src/features/browser/index.ts": 4,
-      "apps/gui/src/features/settings/index.ts": 3
+      "apps/gui/src/features/browser/index.ts": 4
     }
   },
   "axis2": {
     "rustMaxLoc": 650,
     "rustOversizedFiles": {
-      "apps/gui/src-tauri/src/updates.rs": 1059,
+      "apps/gui/src-tauri/src/updates.rs": 1058,
       "crates/cli/src/cmd/hub.rs": 679,
       "crates/core/src/event.rs": 828,
       "crates/core/src/exec/mod.rs": 696,
-      "crates/core/src/model.rs": 1074,
+      "crates/core/src/model.rs": 1003,
       "crates/drivers/src/acp/mod.rs": 922,
       "crates/drivers/src/antigravity_native/mod.rs": 1149,
       "crates/drivers/src/claude_native/mod.rs": 1574,
@@ -54,22 +55,21 @@
       "crates/drivers/src/cursor_native/mod.rs": 709,
       "crates/drivers/src/process/env.rs": 717,
       "crates/drivers/src/socks5_bridge.rs": 686,
-      "crates/hub/src/accounts/status.rs": 726,
-      "crates/hub/src/api/agents.rs": 796,
+      "crates/hub/src/accounts/status.rs": 711,
+      "crates/hub/src/api/agents.rs": 766,
       "crates/hub/src/paths.rs": 686,
       "crates/hub/src/runtime/lifecycle.rs": 1046,
       "crates/hub/src/runtime/stream.rs": 757,
-      "crates/hub/src/workspace/terminal.rs": 821,
-      "crates/link/src/lib.rs": 753,
+      "crates/hub/src/workspace/terminal.rs": 813,
       "crates/orchestrator/src/apply/mod.rs": 867,
       "crates/orchestrator/src/files.rs": 993,
       "crates/orchestrator/src/gitview.rs": 694,
       "crates/orchestrator/src/handoff.rs": 986,
       "crates/orchestrator/src/landing.rs": 1126,
-      "crates/orchestrator/src/messaging.rs": 787,
+      "crates/orchestrator/src/messaging.rs": 768,
       "crates/orchestrator/src/review.rs": 1078,
-      "crates/orchestrator/src/tasks.rs": 778,
-      "crates/orchestrator/src/tools.rs": 1291,
+      "crates/orchestrator/src/tasks.rs": 771,
+      "crates/orchestrator/src/tools.rs": 1290,
       "crates/orchestrator/src/workspace.rs": 859,
       "crates/plugins/src/codebuddy_account.rs": 721,
       "crates/plugins/src/codex_account.rs": 789,
@@ -77,18 +77,17 @@
     },
     "tsMaxLoc": 500,
     "tsOversizedFiles": {
-      "apps/gui/src/api.ts": 543
+      "apps/gui/src/api.ts": 541
     },
     "tsMaxExports": 12,
     "tsExportsOver12": {
       "apps/gui/src/activity.ts": 19,
-      "apps/gui/src/bridge.d.ts": 27,
+      "apps/gui/src/bridge.d.ts": 26,
       "apps/gui/src/dev/fixtures.ts": 24,
       "apps/gui/src/features/browser/model.ts": 23,
       "apps/gui/src/features/browser/store.ts": 24,
       "apps/gui/src/features/conversation-list/model.ts": 13,
       "apps/gui/src/features/home/model.ts": 25,
-      "apps/gui/src/features/settings/index.ts": 17,
       "apps/gui/src/lib/attachments.ts": 21,
       "apps/gui/src/lib/conversation.ts": 15,
       "apps/gui/src/lib/docks.ts": 15,
@@ -103,7 +102,7 @@
       "any": 0,
       "tsIgnore": 0,
       "tsExpectError": 0,
-      "asUnknownAs": 5
+      "asUnknownAs": 4
     },
     "tsOrphanFiles": 0
   },

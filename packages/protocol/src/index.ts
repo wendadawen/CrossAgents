@@ -28,7 +28,6 @@ export type { Account } from "../bindings/Account.ts";
 export type { AccountQuota } from "../bindings/AccountQuota.ts";
 export type { Agent } from "../bindings/Agent.ts";
 export type { AgentId } from "../bindings/AgentId.ts";
-export type { AgentProfile } from "../bindings/AgentProfile.ts";
 export type { Capabilities } from "../bindings/Capabilities.ts";
 export type { CliInfo } from "../bindings/CliInfo.ts";
 export type { CreateAgentRequest } from "../bindings/CreateAgentRequest.ts";

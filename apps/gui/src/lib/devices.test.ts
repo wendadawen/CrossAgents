@@ -16,20 +16,18 @@ function device(init: Partial<Device> & { name: string }): Device {
   };
 }
 
-test("active client devices keep the hub's order; nodes and any stale revoked rows are excluded", () => {
+test("active client devices keep the hub's order and exclude revoked rows", () => {
   const old = device({ name: "旧笔记本", revoked_at: at(10) });
   const desktop = device({ name: "工作站" });
   const phone = device({ name: "手机" });
-  const node = device({ name: "build-node", kind: "node", level: "read" });
   const revokedLast = device({ name: "上个月的机器", revoked_at: at(1) });
 
-  assert.deepEqual(sortDevices([old, desktop, node, phone, revokedLast]).map((d) => d.name), ["工作站", "手机"]);
+  assert.deepEqual(sortDevices([old, desktop, phone, revokedLast]).map((d) => d.name), ["工作站", "手机"]);
   assert.deepEqual(sortDevices([]), []);
 });
 
 test("kind and level read in the page's words", () => {
   assert.equal(KIND_LABELS.client, "客户端");
-  assert.equal(KIND_LABELS.node, "节点");
   assert.equal(LEVEL_LABELS.read, "只读");
   assert.equal(LEVEL_LABELS.write, "读写");
   assert.equal(LEVEL_LABELS.admin, "管理");

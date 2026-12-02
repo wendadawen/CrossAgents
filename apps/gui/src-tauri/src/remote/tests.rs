@@ -444,7 +444,7 @@ fn integration_two_real_hubs_authoritative_summary_and_client_name_sync() {
             "hub-a",
             "tok-a-12345",
             "macos",
-            "Mac-Studio.local",
+            "workstation.local",
             Some((3, 2)),
         ))
         .await;
@@ -459,7 +459,7 @@ fn integration_two_real_hubs_authoritative_summary_and_client_name_sync() {
 
         remote
             .upsert_host_state(
-                sample_link_pairing("dev-a", "Mac-Studio.local", "ep-a"),
+                sample_link_pairing("dev-a", "workstation.local", "ep-a"),
                 Some("hub-a".into()),
             )
             .unwrap();

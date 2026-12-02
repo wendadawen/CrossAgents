@@ -7,6 +7,7 @@ on:
       - "apps/gui/**"
       - "apps/web/**"
       - "apps/android/wasm/**"
+      - "crates/link/**"
       - "packages/**"
       - ".github/workflows/mobile-pwa.yml"
   workflow_dispatch:
@@ -31,7 +32,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: apps/gui/src/remote/wasm-pkg
-          key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('apps/android/wasm/**') }}
+          key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('apps/android/wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/proto.rs') }}
 
       - name: Install Rust toolchain (wasm32)
         if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'

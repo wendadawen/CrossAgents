@@ -8,7 +8,6 @@ import type { MessageSource } from "@bindings/MessageSource";
 import type { PlannedTask } from "@bindings/PlannedTask";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { QuotaResponse } from "@bindings/QuotaResponse";
-import type { Role } from "@bindings/Role";
 import type { Run } from "@bindings/Run";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { Task } from "@bindings/Task";
@@ -51,7 +50,7 @@ export const driverOf = (plugin: string): DriverKind =>
 export const capabilitiesOf = (plugin: string): Capabilities => CAPS[driverOf(plugin)];
 
 type AgentInit = {
-  name: string; plugin: "claude" | "codex" | "codebuddy" | "cursor" | "mock"; model?: string; role: Role;
+  name: string; plugin: "claude" | "codex" | "codebuddy" | "cursor" | "mock"; model?: string;
   status?: AgentStatus; cwd?: string; home?: string;
   createdMinutesAgo?: number; topic?: string; recruitedBy?: string; now?: AgentNow | null;
 };
@@ -67,33 +66,30 @@ export function agent(init: AgentInit): Agent & AgentRelations {
     plugin: init.plugin,
     driver: null,
     model: init.model ?? null,
-    node: null,
-    role: init.role,
     home: init.home ?? (init.cwd && !init.cwd.includes("/worktrees/") ? init.cwd : REPO),
     cwd: init.cwd ?? REPO,
     config: init.recruitedBy ? { spawned_by_agent: init.recruitedBy } : {},
     status: init.status ?? "idle",
     created_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
     updated_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
-    profile: { avatar: null, color: null },
   };
 }
 
 export function team() {
   return {
-    ada: agent({ name: "Ada", plugin: "claude", model: "claude-opus-4-1", role: "planner" }),
-    rex: agent({ name: "Rex", plugin: "codex", model: "gpt-5-codex", role: "worker" }),
-    mia: agent({ name: "Mia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker" }),
-    sam: agent({ name: "Sam", plugin: "claude", model: "claude-opus-4-1", role: "reviewer" }),
+    ada: agent({ name: "Ada", plugin: "claude", model: "claude-opus-4-1" }),
+    rex: agent({ name: "Rex", plugin: "codex", model: "gpt-5-codex" }),
+    mia: agent({ name: "Mia", plugin: "claude", model: "claude-sonnet-4-5" }),
+    sam: agent({ name: "Sam", plugin: "claude", model: "claude-opus-4-1" }),
   };
 }
 
 export const clone = (of: Agent, suffix: string, status: AgentStatus, cwd: string): Agent =>
-  agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, role: of.role, status, cwd, createdMinutesAgo: 40 });
+  agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, status, cwd, createdMinutesAgo: 40 });
 
 export const devices = (): Device[] => [
   { id: "dev-mock", name: "工作站", kind: "client", level: "admin", created_at: ago(60 * 24 * 12), last_seen_at: ago(2), os: "windows" },
-  { id: uid(), name: "build-node", kind: "node", level: "read", created_at: ago(60 * 24 * 5), last_seen_at: ago(60 * 3), os: "linux" },
+  { id: uid(), name: "我的 iPhone", kind: "client", level: "write", created_at: ago(60 * 24 * 5), last_seen_at: ago(60 * 3), os: "ios" },
   { id: uid(), name: "旧笔记本", kind: "client", level: "write", created_at: ago(60 * 24 * 30), last_seen_at: ago(60 * 24 * 9), revoked_at: ago(60 * 24 * 8) },
 ];
 

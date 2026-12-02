@@ -38,7 +38,7 @@ export function DevicesPage() {
   const hub = hubInfo.data;
   const conn = useConnectionState();
   const activeHost = conn?.hosts.find((h) => h.id === conn.activeHostId);
-  const thisDevice = activeHost?.kind === "remote" ? activeHost.deviceId : undefined;
+  const thisDevice = activeHost?.deviceId;
   useEffect(() => {
     if (!thisDevice) return;
     return onHubEvent((e) => {

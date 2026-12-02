@@ -14,7 +14,7 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { SessionCandidate } from "@bindings/SessionCandidate";
 import type { Transcript } from "@bindings/Transcript";
 import type { Work } from "@bindings/Work";
-import type { HubStatus, RemoteClientSnapshot, UpdateState } from "../bridge";
+import type { LocalHubStatus, RemoteClientSnapshot, UpdateState } from "../bridge";
 import type { MockConnectionOptions } from "./mockConnection";
 
 export type MockState = {
@@ -47,7 +47,7 @@ export type MockState = {
   sessions?: SessionCandidate[];
   remote?: { phase: RemoteClientSnapshot["phase"]; detail: string };
   update?: UpdateState;
-  hub?: { status?: HubStatus; logs?: string[] };
+  localHub?: LocalHubStatus;
   connection?: MockConnectionOptions;
   link?: { enabled?: boolean; startMs?: number; stuck?: boolean; proxy?: string };
   browserDelay?: number;

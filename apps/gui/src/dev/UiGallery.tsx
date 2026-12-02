@@ -1,4 +1,4 @@
-// `?scenario=v5-ui` in the mock preview: every state of the v5 ui/ components on one page.
+// `?scenario=ui-gallery` in the mock preview: every state of the ui/ primitives on one page.
 // `#menu` in the address opens the menu on load.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -10,7 +10,7 @@ import { Menu } from "../ui/Menu";
 import type { Status } from "../ui/Status";
 import { StatusWord } from "../ui/StatusWord";
 import { Tooltip } from "../ui/Tooltip";
-import styles from "./V5UiGallery.module.css";
+import styles from "./UiGallery.module.css";
 
 const VARIANTS: { key: ButtonVariant; label: string }[] = [
   { key: "primary", label: "主" },
@@ -43,7 +43,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function V5UiGallery() {
+export function UiGallery() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [pressed, setPressed] = useState(true);
   const [last, setLast] = useState("（还没选）");
@@ -52,7 +52,7 @@ export function V5UiGallery() {
   useEffect(() => { if (window.location.hash === "#menu") setTimeout(() => setMenuOpen(true), 300); }, []);
   return (
     <div className={styles.page}>
-      <div className={styles.title}>v5 基础组件</div>
+      <div className={styles.title}>基础组件</div>
       <div className={styles.sub}>ui/：Button、IconButton、Menu、Tooltip、StatusWord / Dot、Avatar</div>
       <div className={styles.grid}>
         <Card title="Button：主 / 次 / 轻 / 危险 / 等你 × 默认 / 小 / 禁用">

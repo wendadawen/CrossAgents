@@ -8,16 +8,15 @@ import type { Device } from "@bindings/Device";
 import type { DeviceKind } from "@bindings/DeviceKind";
 import type { DeviceLevel } from "@bindings/DeviceLevel";
 
-/** How a device's kind reads: a client uses the API, a node only its own channel (B1). */
-export const KIND_LABELS: Record<DeviceKind, string> = { client: "客户端", node: "节点" };
+/** How a device's kind reads. */
+export const KIND_LABELS: Record<DeviceKind, string> = { client: "客户端" };
 
 /** The three levels of a credential, in the hub's own words (docs/SECURITY-MODEL.md). */
 export const LEVEL_LABELS: Record<DeviceLevel, string> = { read: "只读", write: "读写", admin: "管理" };
 
-/** Paired client devices as the page shows them: exclude nodes (already in Nodes) and any stale
- * revoked rows, keeping the hub's order. */
+/** Paired client devices as the page shows them: exclude any stale revoked rows, keeping the hub's order. */
 export function sortDevices(devices: readonly Device[]): Device[] {
-  return devices.filter((d) => !d.revoked_at && d.kind !== "node");
+  return devices.filter((d) => !d.revoked_at);
 }
 
 /** A device seen within this long counts as online. */

@@ -9,7 +9,6 @@ export type Can = {
   pairing: boolean;
   notify: boolean;
   openPath: boolean;
-  pickFolder: boolean;
   clipboard: boolean;
   windowCommands: boolean;
 };
@@ -22,7 +21,6 @@ export const NO_CAPABILITIES: Can = {
   pairing: false,
   notify: false,
   openPath: false,
-  pickFolder: false,
   clipboard: false,
   windowCommands: false,
 };
@@ -37,7 +35,6 @@ export function capabilitiesOf(bridge: CrossAgentsBridge | undefined | null): Ca
     pairing: Boolean(bridge.remoteClient),
     notify: typeof bridge.notify === "function",
     openPath: typeof bridge.openPath === "function",
-    pickFolder: typeof bridge.pickFolder === "function",
     clipboard: typeof bridge.writeClipboard === "function",
     windowCommands: typeof bridge.command === "function",
   };

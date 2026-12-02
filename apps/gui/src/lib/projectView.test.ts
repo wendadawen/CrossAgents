@@ -5,7 +5,7 @@ import type { Task } from "@bindings/Task";
 import type { RunDetail } from "@bindings/RunDetail";
 import { executorOf, projectMembers, sessionWork, standaloneSessions } from "./projectView.ts";
 
-const agent = (id: string, home = "/repo", created_at = id): Agent => ({ id, name: id, home, cwd: home, created_at, status: "idle", profile: {} } as Agent);
+const agent = (id: string, home = "/repo", created_at = id): Agent => ({ id, name: id, name_source: "chosen", topic: null, archived_at: null, plugin: "claude", driver: null, model: null, home, cwd: home, config: {}, status: "idle", created_at, updated_at: created_at });
 const task = (fields: Partial<Task>): Task => ({ id: "task", key: "A", title: "Build", created_at: "1", assignee: null, reviewer: null, worker_template: null, reviewer_template: null, worker_fresh: false, reviewer_fresh: false, ...fields } as Task);
 const detail = (tasks: Task[]): RunDetail => ({ run: { id: "run", repo: "/repo", planner: "lead", lead_note: null } as RunDetail["run"], tasks });
 

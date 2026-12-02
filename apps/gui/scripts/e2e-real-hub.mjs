@@ -452,6 +452,10 @@ async function runTest1RealSqliteAndRoutes(hub) {
   const info = infoRes.json();
   assert.equal(info.api, "v2", `Expected api='v2', got ${JSON.stringify(info)}`);
   assert.equal(info.pid, hub.pid, `Expected info.pid=${hub.pid}, got ${info.pid}`);
+  assert.ok(
+    typeof info.hub_id === "string" && info.hub_id.trim().length > 0,
+    `Expected persistent non-empty hub_id, got ${JSON.stringify(info)}`,
+  );
   assert.deepEqual(
     info.summary,
     { waiting_count: 0, running_count: 0 },
@@ -466,9 +470,77 @@ async function runTest1RealSqliteAndRoutes(hub) {
     `Expected non-empty machine.os, got ${JSON.stringify(info.machine)}`,
   );
 
-  // Deleted subordinate-node route MUST return 404.
-  const nodesRes = await hubRequest(hub.port, "GET", "/v1/nodes", { token: hub.token });
-  assert.equal(nodesRes.status, 404, `Deleted /v1/nodes route must return 404, got ${nodesRes.status}`);
+  // Deleted routes MUST return 404.
+  for (const [method, path] of [
+    ["GET", "/v1/nodes"],
+    ["POST", "/v1/link/webrtc/offer"],
+    ["POST", "/v1/devices/x/name"],
+  ]) {
+    const res = await hubRequest(hub.port, method, path, { token: hub.token, body: method === "POST" ? {} : undefined });
+    assert.equal(res.status, 404, `Deleted ${method} ${path} must return 404, got ${res.status}`);
+  }
+
+  // DeviceKind::Node is deleted -> 422.
+  const nodeDevRes = await hubRequest(hub.port, "POST", "/v1/devices", {
+    token: hub.token,
+    body: { name: "bad-node", kind: "node", level: "read" },
+  });
+  assert.equal(nodeDevRes.status, 422, `Deleted DeviceKind::Node must return 422, got ${nodeDevRes.status}`);
+
+  // Paired Admin device cannot call POST /v1/shutdown (403); master token rejected on /v1/devices/self/name (403).
+  const adminDevRes = await hubRequest(hub.port, "POST", "/v1/devices", {
+    token: hub.token,
+    body: { name: "e2e-admin-client", kind: "client", level: "admin", os: "macos" },
+  });
+  assert.equal(adminDevRes.status, 200);
+  const adminDev = adminDevRes.json();
+  const shutRes = await hubRequest(hub.port, "POST", "/v1/shutdown", { token: adminDev.token });
+  assert.equal(shutRes.status, 403, `Paired admin device must get 403 on POST /v1/shutdown, got ${shutRes.status}`);
+
+  const masterSelfRename = await hubRequest(hub.port, "POST", "/v1/devices/self/name", {
+    token: hub.token,
+    body: { name: "master" },
+  });
+  assert.equal(masterSelfRename.status, 403, `Master token must get 403 on /v1/devices/self/name, got ${masterSelfRename.status}`);
+
+  const selfRenameOk = await hubRequest(hub.port, "POST", "/v1/devices/self/name", {
+    token: adminDev.token,
+    body: { name: "桌面主力机" },
+  });
+  assert.equal(selfRenameOk.status, 200, `Self-rename failed: ${selfRenameOk.status} ${selfRenameOk.text}`);
+  assert.equal(selfRenameOk.json().name, "桌面主力机");
+  await hubRequest(hub.port, "DELETE", `/v1/devices/${encodeURIComponent(adminDev.device.id)}`, { token: hub.token });
+
+  // Create real agent, verify purged legacy fields, rename, and fetch unified transcript by immutable ID (0 404s).
+  const agentDir = join(hub.home, "agent-ws");
+  mkdirSync(agentDir, { recursive: true });
+  const createAgentRes = await hubRequest(hub.port, "POST", "/v1/agents", {
+    token: hub.token,
+    body: { name: "Alpha", plugin: "claude", cwd: agentDir, topic: "Real-Hub 回归对话" },
+  });
+  assert.equal(createAgentRes.status, 201, `POST /v1/agents failed: ${createAgentRes.status} ${createAgentRes.text}`);
+  const createdAgent = createAgentRes.json();
+  assert.equal("profile" in createdAgent, false, "Agent JSON must omit deleted profile");
+  assert.equal("role" in createdAgent, false, "Agent JSON must omit deleted role");
+  assert.equal("node" in createdAgent, false, "Agent JSON must omit deleted node");
+
+  const profileDelRes = await hubRequest(hub.port, "POST", `/v1/agents/${encodeURIComponent(createdAgent.id)}/profile`, {
+    token: hub.token,
+    body: { avatar: null, color: null },
+  });
+  assert.equal(profileDelRes.status, 404, `Deleted /profile route must return 404, got ${profileDelRes.status}`);
+
+  const renameAgentRes = await hubRequest(hub.port, "POST", `/v1/agents/${encodeURIComponent(createdAgent.id)}/name`, {
+    token: hub.token,
+    body: { name: "AlphaRenamed" },
+  });
+  assert.equal(renameAgentRes.status, 200, `POST /v1/agents/{id}/name failed: ${renameAgentRes.status} ${renameAgentRes.text}`);
+  const transcriptRes = await hubRequest(hub.port, "GET", `/v1/agents/${encodeURIComponent(createdAgent.id)}/transcript`, {
+    token: hub.token,
+  });
+  assert.equal(transcriptRes.status, 200, `GET /v1/agents/{id}/transcript after rename failed: ${transcriptRes.status}`);
+  const transcript = transcriptRes.json();
+  assert.ok(Array.isArray(transcript.entries), `Unified transcript must have entries[], got ${transcriptRes.text}`);
 
   // Real directory listing endpoint GET /v1/dirs (both default and explicit temp probe dir).
   const defaultDirsRes = await hubRequest(hub.port, "GET", "/v1/dirs", { token: hub.token });
@@ -495,9 +567,9 @@ async function runTest1RealSqliteAndRoutes(hub) {
   );
 
   console.log(
-    `[PASS] Real-Hub Test 1 — SQLite /v1/info SSOT (hostname=${info.machine.hostname}), 404 /v1/nodes, real /v1/dirs`,
+    `[PASS] Real-Hub Test 1 — SQLite /v1/info SSOT (hub_id=${info.hub_id}, hostname=${info.machine.hostname}), 404 deleted routes, self-rename, 403 device shutdown, agent ID-keyed transcript`,
   );
-  return info;
+  return { info, agent: createdAgent };
 }
 
 /** Test 2 — Real Device Issue -> Live SSE -> Real Revoke -> Instant `device.revoked` + Immediate EOF + `401` */
@@ -651,8 +723,8 @@ async function runTest2LiveSseRevocation(hub) {
   }
 }
 
-/** Test 3 — Real Headless Chrome DOM against REAL Hub */
-async function runTest3RealChromeDom(hub, initialInfo) {
+/** Test 3 — Real Headless Chrome DOM (Desktop 1280x800 + Mobile 390x844) against REAL Hub */
+async function runTest3RealChromeDom(hub, initialInfo, agent) {
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
   const consoleErrors = [];
   const page = await launchCdpBrowser({
@@ -683,8 +755,8 @@ async function runTest3RealChromeDom(hub, initialInfo) {
       })();`,
     });
 
-    // Load #/settings/devices directly from real built GUI + real Hub backend.
-    await page.navigate(`${uiSrv.url}/#/settings/devices`);
+    // Load #/settings/device directly from real built GUI + real Hub backend.
+    await page.navigate(`${uiSrv.url}/#/settings/device`);
     await waitUntil(
       page,
       `(() => {
@@ -692,11 +764,23 @@ async function runTest3RealChromeDom(hub, initialInfo) {
         const txt = row?.innerText || "";
         return txt.includes(${JSON.stringify(initialInfo.machine.hostname)}) && txt.includes("当前主机");
       })()`,
-      "Real Hub row loaded on #/settings/devices",
+      "Real Hub row loaded on #/settings/device",
       15_000,
       consoleErrors,
     );
-    assertNoLegacyCopy(await page.evaluate("document.body.innerText"), "#/settings/devices (initial)");
+
+    // Assert Settings nav renders exact 4 canonical pages and zero deleted Git / Notes / Hub pages.
+    const navItems = await page.evaluate(`(() => {
+      return [...document.querySelectorAll('nav button, [class*="nav"] button')]
+        .map((b) => b.textContent?.trim() || "")
+        .filter((t) => ["主机与连接", "当前主机与设备", "AI 服务与用量", "偏好与关于", "Git", "团队笔记", "Hub"].includes(t));
+    })()`);
+    assert.deepEqual(
+      navItems,
+      ["主机与连接", "当前主机与设备", "AI 服务与用量", "偏好与关于"],
+      `Expected exact 4 Settings pages, got ${JSON.stringify(navItems)}`,
+    );
+    assertNoLegacyCopy(await page.evaluate("document.body.innerText"), "#/settings/device (initial)");
 
     // Click `改名` and submit "Real-Hub-Alpha" against the real Hub (`POST /v1/hub/name`).
     await page.evaluate(`(() => {
@@ -726,23 +810,27 @@ async function runTest3RealChromeDom(hub, initialInfo) {
         const row = document.querySelector('[data-role="hub"]');
         return !row?.querySelector('input') && (row?.innerText || '').includes('Real-Hub-Alpha');
       })()`,
-      "Rendered DOM on #/settings/devices updated to Real-Hub-Alpha",
+      "Rendered DOM on #/settings/device updated to Real-Hub-Alpha",
       15_000,
       consoleErrors,
     );
 
-    // Assert real Hub HTTP API & persisted machine.json reflect "Real-Hub-Alpha".
+    // Assert real Hub HTTP API & persisted machine.json keep identical hub_id and reflect "Real-Hub-Alpha".
     const renamedInfoRes = await hubRequest(hub.port, "GET", "/v1/info", { token: hub.token });
     assert.equal(renamedInfoRes.status, 200);
+    const renamedInfo = renamedInfoRes.json();
+    assert.equal(renamedInfo.hub_id, initialInfo.hub_id, "hub_id must remain immutable across Hub rename");
     assert.equal(
-      renamedInfoRes.json().machine?.hostname,
+      renamedInfo.machine?.hostname,
       "Real-Hub-Alpha",
       `Expected real GET /v1/info machine.hostname === 'Real-Hub-Alpha', got ${renamedInfoRes.text}`,
     );
     const persistedMachine = JSON.parse(readFileSync(join(hub.home, "machine.json"), "utf8"));
     assert.equal(persistedMachine.name, "Real-Hub-Alpha", "machine.json must persist Real-Hub-Alpha");
+    assert.equal(persistedMachine.id, initialInfo.hub_id, "machine.json must persist immutable hub_id");
 
-    // Verify live real-Hub SSE -> Chrome React DOM reactivity without page reload.
+    // Verify live real-Hub SSE device.created -> self-rename device.updated -> device.revoked without reload,
+    // AND assert authorized client rows do NOT render an admin "改名" button.
     const liveDevRes = await hubRequest(hub.port, "POST", "/v1/devices", {
       token: hub.token,
       body: { name: "Real-SSE-Phone", kind: "client", level: "read", os: "ios" },
@@ -756,6 +844,25 @@ async function runTest3RealChromeDom(hub, initialInfo) {
       10_000,
       consoleErrors,
     );
+    const devRowHasRename = await page.evaluate(`(() => {
+      const rows = [...document.querySelectorAll('.device-row:not([data-role="hub"])')];
+      return rows.some((r) => [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === '改名'));
+    })()`);
+    assert.equal(devRowHasRename, false, "Authorized client rows must NOT render admin 改名 button");
+
+    const selfRenameRes = await hubRequest(hub.port, "POST", "/v1/devices/self/name", {
+      token: liveDev.token,
+      body: { name: "我的 iPhone Pro" },
+    });
+    assert.equal(selfRenameRes.status, 200);
+    await waitUntil(
+      page,
+      'document.body.innerText.includes("我的 iPhone Pro")',
+      "Real SSE device.updated from self-rename propagated to Chrome DOM",
+      10_000,
+      consoleErrors,
+    );
+
     const liveRevokeRes = await hubRequest(
       hub.port,
       "DELETE",
@@ -765,25 +872,33 @@ async function runTest3RealChromeDom(hub, initialInfo) {
     assert.equal(liveRevokeRes.status, 200);
     await waitUntil(
       page,
-      '!document.body.innerText.includes("Real-SSE-Phone")',
+      '!document.body.innerText.includes("我的 iPhone Pro")',
       "Real SSE device.revoked removed row from Chrome DOM",
       10_000,
       consoleErrors,
     );
 
-    // Navigate across #/, #/settings/devices, and #/settings/connection; verify zero legacy copy.
+    // Navigate across #/, #/s/<agent.id>, and all 4 canonical settings pages; verify zero legacy/deleted surfaces.
     for (const [hash, readyExpr] of [
       ["#/", '!!document.querySelector(".home-composer")'],
+      [`#/s/${encodeURIComponent(agent.id)}`, 'document.body.innerText.includes("Real-Hub 回归对话") || document.body.innerText.includes("AlphaRenamed")'],
+      ["#/settings/hosts", '!!document.querySelector(".settings-section")'],
       [
-        "#/settings/devices",
+        "#/settings/device",
         'Boolean(document.querySelector(\'[data-role="hub"]\')?.innerText?.includes("Real-Hub-Alpha"))',
       ],
-      ["#/settings/connection", '!!document.querySelector(".settings-section")'],
+      ["#/settings/services", '!!document.querySelector(".services-page")'],
+      ["#/settings/preferences", 'document.body.innerText.includes("关于")'],
     ]) {
       await page.evaluate(`location.hash = ${JSON.stringify(hash)}`);
-      await waitUntil(page, readyExpr, `page ${hash} ready`, 15_000, consoleErrors);
+      await waitUntil(page, readyExpr, `wide page ${hash} ready`, 15_000, consoleErrors);
       const bodyText = await page.evaluate("document.body.innerText");
-      assertNoLegacyCopy(bodyText, hash);
+      assertNoLegacyCopy(bodyText, `wide ${hash}`);
+      if (hash.startsWith("#/s/")) {
+        for (const bannedUi of ["自定义规则", "改动与文件", "名片"]) {
+          assert.equal(bodyText.includes(bannedUi), false, `[wide ${hash}] Deleted UI '${bannedUi}' must not appear`);
+        }
+      }
     }
 
     const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
@@ -800,10 +915,67 @@ async function runTest3RealChromeDom(hub, initialInfo) {
     );
 
     console.log(
-      '[PASS] Real-Hub Test 3 — Real Chrome DOM rename -> /v1/info ("Real-Hub-Alpha"), live SSE sync, zero legacy copy, zero React/page errors',
+      '[PASS] Real-Hub Test 3 — Wide 1280x800 Chrome DOM: 4 Settings pages, immutable hub_id rename, live self-rename SSE, clean session, zero console errors',
     );
   } finally {
     await page.close();
+  }
+
+  // Test 4 — Real Mobile Narrow (390x844) Chrome DOM against REAL Hub
+  const mobileErrors = [];
+  const phone = await launchCdpBrowser({
+    width: 390,
+    height: 844,
+    mobile: true,
+    noSandbox,
+    onConsoleError: (msg) => {
+      mobileErrors.push(msg);
+      console.error("[real-hub mobile console.error]", msg);
+    },
+  });
+  try {
+    await phone.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `(() => {
+        window.__REAL_HUB_MOBILE_ERRORS__ = [];
+        window.addEventListener("error", (ev) => window.__REAL_HUB_MOBILE_ERRORS__.push(ev.message));
+        window.addEventListener("unhandledrejection", (ev) => window.__REAL_HUB_MOBILE_ERRORS__.push(String(ev.reason)));
+      })();`,
+    });
+    await phone.navigate(`${uiSrv.url}/#/s/${encodeURIComponent(agent.id)}`);
+    for (const [hash, readyExpr] of [
+      [`#/s/${encodeURIComponent(agent.id)}`, 'document.body.innerText.includes("Real-Hub 回归对话") || document.body.innerText.includes("AlphaRenamed")'],
+      ["#/settings/hosts", '!!document.querySelector(".settings-section")'],
+      ["#/settings/device", 'Boolean(document.querySelector(\'[data-role="hub"]\')?.innerText?.includes("Real-Hub-Alpha"))'],
+      ["#/settings/services", '!!document.querySelector(".services-page")'],
+      ["#/settings/preferences", 'document.body.innerText.includes("关于")'],
+    ]) {
+      await phone.evaluate(`location.hash = ${JSON.stringify(hash)}`);
+      await waitUntil(phone, readyExpr, `mobile 390px page ${hash} ready`, 15_000, mobileErrors);
+      const check = await phone.evaluate(`({
+        inner: window.innerWidth,
+        doc: document.documentElement.scrollWidth,
+        body: document.body.scrollWidth,
+        text: document.body.innerText,
+      })`);
+      assert.ok(
+        check.doc <= check.inner && check.body <= check.inner,
+        `[mobile 390px ${hash}] horizontal overflow: doc=${check.doc}, body=${check.body}, inner=${check.inner}`,
+      );
+      assertNoLegacyCopy(check.text, `mobile 390px ${hash}`);
+      if (hash.startsWith("#/s/")) {
+        for (const bannedUi of ["自定义规则", "改动与文件", "名片"]) {
+          assert.equal(check.text.includes(bannedUi), false, `[mobile 390px ${hash}] Deleted UI '${bannedUi}' must not appear`);
+        }
+      }
+    }
+    const uncaught = await phone.evaluate("window.__REAL_HUB_MOBILE_ERRORS__ || []");
+    assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);
+    assert.deepEqual(mobileErrors, [], `Unexpected mobile console errors: ${mobileErrors.join(" | ")}`);
+    console.log(
+      "[PASS] Real-Hub Test 4 — Narrow 390x844 mobile Chrome DOM: session & all 4 Settings pages have zero overflow, zero deleted UI, zero errors",
+    );
+  } finally {
+    await phone.close();
     await uiSrv.close();
   }
 }
@@ -835,11 +1007,11 @@ try {
   activeHub = await startRealHub(binPath);
   console.log(`Real-Hub started: http://127.0.0.1:${activeHub.port} (pid=${activeHub.pid})`);
 
-  const initialInfo = await runTest1RealSqliteAndRoutes(activeHub);
+  const { info: initialInfo, agent } = await runTest1RealSqliteAndRoutes(activeHub);
   await runTest2LiveSseRevocation(activeHub);
-  await runTest3RealChromeDom(activeHub, initialInfo);
+  await runTest3RealChromeDom(activeHub, initialInfo, agent);
 
-  console.log("All 3 Real-Hub E2E tests PASS (real crossagents binary + SQLite + HTTP + SSE + Headless Chrome).");
+  console.log("All 4 Real-Hub E2E tests PASS (real crossagents binary + SQLite + HTTP + SSE + Wide & Mobile Chrome).");
 } catch (err) {
   console.error("REAL-HUB E2E FAILED:", err);
   if (activeHub) {

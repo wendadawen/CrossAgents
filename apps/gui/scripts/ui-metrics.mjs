@@ -1,4 +1,4 @@
-// UI metrics for the v5 rebuild: the numbers the ratchet in ui-metrics.json holds down. Node built-ins only.
+// UI metrics: the numbers the ratchet in ui-metrics.json holds down. Node built-ins only.
 //
 //   node scripts/ui-metrics.mjs          print the table
 //   node scripts/ui-metrics.mjs --json   print JSON
@@ -12,9 +12,9 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 export const DEFAULT_SRC = join(here, "../src");
 export const NEW_DIRS = ["app", "features", "ui", "styles", "platform"];
 /** Modules the page code reaches the hub through. */
-const DATA_LAYER = ["api", "hub", "session", "workspace", "nodes", "outbox"];
+const DATA_LAYER = ["api", "hub", "session", "workspace", "outbox"];
 /** Files that may mention platform primitives (outside platform/, main.tsx, remote/). */
-const PLATFORM_OK_FILES = new Set(["api.ts", "hub.ts", "session.ts", "workspace.ts", "nodes.ts", "outbox.ts", "tauriBridge.ts", "bridge.d.ts", "env.d.ts", "main.tsx"]);
+const PLATFORM_OK_FILES = new Set(["api.ts", "hub.ts", "session.ts", "workspace.ts", "outbox.ts", "tauriBridge.ts", "bridge.d.ts", "env.d.ts", "main.tsx"]);
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  checkApiRouteParity,
   checkLegacyCompat,
   checkLegacyTerminology,
   checkTauriIpcContracts,
@@ -216,6 +217,37 @@ test("checkLegacyCompat catches v1 migrations, 3-endpoint fallback counting, and
         `expected checkLegacyCompat to catch '${needle}', got:\n${res.failures.join("\n")}`,
       );
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkApiRouteParity passes on real repo and catches unregistered api.ts routes", () => {
+  const real = checkApiRouteParity();
+  assert.equal(real.ok, true, `unexpected route parity failures:\n${real.failures.join("\n")}`);
+  assert.ok(real.hubRouteCount >= 70, `expected >= 70 hub routes, got ${real.hubRouteCount}`);
+  assert.ok(real.checkedCalls >= 60, `expected >= 60 api.ts calls, got ${real.checkedCalls}`);
+
+  const root = makeTempRepo({
+    "crates/hub/src/api/mod.rs": `
+      pub fn router() {
+        Router::new()
+          .route("/v1/info", get(info))
+          .route("/v1/agents/{key}/name", post(rename))
+      }
+    `,
+    "apps/gui/src/api.ts": `
+      export const api = {
+        info: () => request<any>("GET", "/v1/info"),
+        rename: (id: string) => request<any>("POST", \`/v1/agents/\${enc(id)}/name\`),
+        ghost: (id: string) => request<any>("POST", \`/v1/agents/\${enc(id)}/profile\`),
+      };
+    `,
+  });
+  try {
+    const res = checkApiRouteParity(root);
+    assert.equal(res.ok, false);
+    assert.ok(res.failures.some((f) => f.includes("POST /v1/agents/{}/profile")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
