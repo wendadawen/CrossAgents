@@ -258,7 +258,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
       // AND assert authorized client rows do NOT render an admin "改名" button.
       const liveDevRes = await hubRequest(hub.port, "POST", "/v1/devices", {
         token: hub.token,
-        body: { name: "Real-SSE-Phone", kind: "client", level: "read", os: "ios" },
+        body: { name: "Real-SSE-Phone", level: "read", os: "ios" },
       });
       assert.equal(liveDevRes.status, 200);
       const liveDev = liveDevRes.json();

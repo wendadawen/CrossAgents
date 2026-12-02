@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Device } from "@bindings/Device";
-import { isOnline, isThisWindow, KIND_LABELS, LEVEL_LABELS, ONLINE_WITHIN_MS, sortDevices } from "./devices.ts";
+import { isOnline, isThisWindow, LEVEL_LABELS, ONLINE_WITHIN_MS, sortDevices } from "./devices.ts";
 
 const at = (minutes: number) => new Date(2026, 9, 22, 14, 30 - minutes).toISOString();
 
 function device(init: Partial<Device> & { name: string }): Device {
   return {
     id: init.name,
-    kind: "client",
     level: "write",
     created_at: at(60),
     last_seen_at: at(5),
@@ -26,8 +25,7 @@ test("active client devices keep the hub's order and exclude revoked rows", () =
   assert.deepEqual(sortDevices([]), []);
 });
 
-test("kind and level read in the page's words", () => {
-  assert.equal(KIND_LABELS.client, "客户端");
+test("level reads in the page's words", () => {
   assert.equal(LEVEL_LABELS.read, "只读");
   assert.equal(LEVEL_LABELS.write, "读写");
   assert.equal(LEVEL_LABELS.admin, "管理");

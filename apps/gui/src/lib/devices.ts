@@ -4,11 +4,7 @@
 // the paired devices list keeps active client devices in the hub's order.
 
 import type { Device } from "@bindings/Device";
-import type { DeviceKind } from "@bindings/DeviceKind";
 import type { DeviceLevel } from "@bindings/DeviceLevel";
-
-/** How a device's kind reads. */
-export const KIND_LABELS: Record<DeviceKind, string> = { client: "客户端" };
 
 /** The three levels of a credential, in the hub's own words (docs/SECURITY-MODEL.md). */
 export const LEVEL_LABELS: Record<DeviceLevel, string> = { read: "只读", write: "读写", admin: "管理" };

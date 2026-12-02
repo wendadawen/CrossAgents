@@ -232,7 +232,6 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
         {
           id: "dev-phone-1",
           name: "我的 iPhone",
-          kind: "client",
           level: "admin",
           created_at: nowIso(),
           last_seen_at: nowIso(),
@@ -262,7 +261,6 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
         {
           id: "dev-air-1",
           name: "MacBook Pro",
-          kind: "client",
           level: "admin",
           created_at: nowIso(),
           last_seen_at: nowIso(),

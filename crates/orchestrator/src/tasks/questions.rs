@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 
 use crate::brief;
 use crate::engine::Orchestrator;
-use crate::plan;
 use crate::tools::args;
 use crate::verify::{ShellVerifier, all_passed, run_command};
 
@@ -299,7 +298,4 @@ impl Orchestrator {
         .await;
         Ok(json!({ "passed": passed, "summary": brief::checks(&checks), "checks": checks }))
     }
-
-    /// Asks a reviewer (a teammate by name, else the task's or the run's reviewer) for a
-    /// verdict on the task's branch.
 }

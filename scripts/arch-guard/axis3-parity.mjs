@@ -35,10 +35,15 @@ export function checkLegacyCompat(root = DEFAULT_ROOT) {
     { label: "deleted local alias helper renameHubRecord", re: /\brenameHubRecord\b/ },
     { label: "deleted dual-split helper openBeside", re: /\bopenBeside\b/ },
     { label: "deleted profile type AgentProfile", re: /\bAgentProfile\b/ },
-    { label: "deleted node enum DeviceKind::Node", re: /\bDeviceKind::Node\b/ },
+    { label: "deleted device enum DeviceKind", re: /\bDeviceKind\b/ },
+    { label: "deleted mutable-name lookup AgentKey", re: /\bAgentKey\b/ },
+    { label: "deleted mutable-name store helper get_agent_by_name", re: /\bget_agent_by_name\b/ },
   ];
 
-  const prodRust = walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  const prodRust = [
+    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "crates", (p) => p.includes("/src/") && p.endsWith(".rs") && !isRustTestFile(p)),
+  ];
   const prodTs = walkFiles(root, "apps/gui/src", (p) => /\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$/.test(p));
 
   for (const f of [...prodRust, ...prodTs]) {
@@ -276,6 +281,7 @@ export function checkAxis3(root, ratchet, guiGraph) {
     "apps/gui/src/ui/MoreMenu.tsx",
     "apps/gui/src/app/freshStart.ts",
     "packages/protocol/bindings/AgentProfile.ts",
+    "packages/protocol/bindings/DeviceKind.ts",
     "packages/protocol/bindings/Role.ts",
     "packages/protocol/bindings/ModelSwitch.ts",
     "packages/ui",

@@ -7,7 +7,7 @@ use tokio::process::Command;
 
 use super::{
     CONTENT_LIMIT, Change, ChangeEntry, Contents, Entry, FileError, Kind, SEARCH_LIMIT, Search,
-    check_ref, check_rel_for_ref, is_absolute, rel_of,
+    check_ref, check_rel_for_ref, is_absolute, rel_of, rel_path, sort_entries,
 };
 
 /// The workspace's uncommitted changes, relative to its root; `None` outside a git

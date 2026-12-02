@@ -380,7 +380,4 @@ impl Orchestrator {
         }
         Ok(LandOutcome::Landed(landing))
     }
-
-    /// `task` was merged: if it was the one resolving the base branch's conflict, the run's
-    /// "land again once it is merged" note is done with (it would read as still blocked).
 }

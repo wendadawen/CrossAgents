@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use chrono::Utc;
-use crossagents_core::{AgentId, LandMode, RunId, RunStatus, TaskId, TaskStatus};
+use crossagents_core::{AgentId, RunId, RunStatus, TaskId, TaskStatus};
 
 use super::tests_helpers::{Fixture, agent, short};
 

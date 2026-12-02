@@ -15,8 +15,6 @@ use crossagents_core::model::{
 use crossagents_core::{CoreError, Task, TaskStatus};
 use serde::Deserialize;
 
-use crate::brief;
-
 /// The verdict a review submits: the one it names, or — when it names none — the one its
 /// `approve` implies. Two answers that disagree are refused, so the reviewer fixes the call
 /// instead of leaving the issuer with a contradiction.

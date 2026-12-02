@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentClaim, AgentId, AgentStatus, CoreError, Envelope, EventBus, EventKind, HumanAction,
-    EventKind, LandMode, MessageId, MessageSource, Run, RunConfig, RunId, RunPolicy,
-    RunStatus, SegmentPlan, Store, Task, TaskStatus,
+    LandMode, MessageId, MessageSource, Run, RunConfig, RunId, RunPolicy, RunStatus, SegmentPlan,
+    Store, Task, TaskStatus,
 };
 use crossagents_store_sqlite::SqliteStore;
 use serde_json::{Value, json};
@@ -168,7 +168,7 @@ impl WorkspaceProvider for NoopWorkspaces {
     async fn current_branch(&self, _: &Path) -> Result<String, CoreError> {
         Ok("main".into())
     }
-    pub(super) async fn create(&self, _: &Path, _: &str, _: &str, _: &Path) -> Result<(), CoreError> {
+    async fn create(&self, _: &Path, _: &str, _: &str, _: &Path) -> Result<(), CoreError> {
         Ok(())
     }
     async fn commit_all(&self, _: &Path, _: &str) -> Result<bool, CoreError> {

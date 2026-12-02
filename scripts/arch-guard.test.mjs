@@ -200,6 +200,9 @@ test("checkLegacyCompat catches v1 migrations, 3-endpoint fallback counting, and
     "apps/gui/src/tauriBridge.ts": `
       export const f = () => invoke("connection_use", {});
     `,
+    "crates/hub/src/legacy.rs": `
+      pub fn lookup(k: AgentKey) -> DeviceKind { get_agent_by_name(k) }
+    `,
   });
 
   try {
@@ -209,6 +212,9 @@ test("checkLegacyCompat catches v1 migrations, 3-endpoint fallback counting, and
       "SavedV1",
       "PAIRING_KEY_V1",
       "connection_use",
+      "AgentKey",
+      "get_agent_by_name",
+      "DeviceKind",
       "/v1/questions",
       "/v1/runs",
       "single-remote field 'mode'",

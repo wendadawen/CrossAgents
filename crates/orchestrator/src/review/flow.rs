@@ -454,8 +454,4 @@ impl Orchestrator {
         self.notice(issuer, &format!("task:{}:accept", task.id), &line, class)
             .await;
     }
-
-    /// The reviewer's verdict on a review of `task` (`review_submit`), under the run's lock.
-    /// Refused without changing anything when the review is not open, names another commit
-    /// than the one the round reads, or repeats one that came in.
 }

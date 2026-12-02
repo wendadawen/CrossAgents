@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use crossagents_core::{AgentClaim, ClaimRole, RunPolicy, RunStatus, TaskId, TaskStatus};
 use serde_json::json;
 
-use super::tests_helpers::Fixture;
+use super::tests_helpers::{Fixture, agent, short};
 
 // ---------------------------------------------------------------------------------------
 // 1. A verification that cannot finish leaves Verifying, as an unverified report

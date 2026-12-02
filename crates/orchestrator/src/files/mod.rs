@@ -225,7 +225,7 @@ pub(super) fn is_absolute(input: &str) -> bool {
 }
 
 /// The workspace root as the file system names it; missing, it is not there to read.
-fn canonical_dir(dir: &Path) -> Result<PathBuf, FileError> {
+pub(super) fn canonical_dir(dir: &Path) -> Result<PathBuf, FileError> {
     let abs = dunce::canonicalize(dir)
         .map_err(|_| FileError::NotFound(format!("no workspace at {}", dir.display())))?;
     if !abs.is_dir() {
@@ -373,7 +373,7 @@ pub async fn list_dir(dir: &Path, rel: &str, all: bool) -> Result<Vec<Entry>, Fi
 }
 
 /// `rel` with `name` under it, with `/`.
-fn rel_path(rel: &str, name: &str) -> String {
+pub(super) fn rel_path(rel: &str, name: &str) -> String {
     if rel.is_empty() {
         name.to_owned()
     } else {
@@ -382,7 +382,7 @@ fn rel_path(rel: &str, name: &str) -> String {
 }
 
 /// Directories first, then by name.
-fn sort_entries(entries: &mut [Entry]) {
+pub(super) fn sort_entries(entries: &mut [Entry]) {
     entries.sort_by(|a, b| {
         (b.kind == Kind::Dir)
             .cmp(&(a.kind == Kind::Dir))

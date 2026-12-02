@@ -1,10 +1,9 @@
 use crossagents_core::{
     AgentClaim, ClaimRole, EventKind, Run, RunId, RunStatus, SegmentSession, TaskId, TaskStatus,
-    TaskStatus,
 };
 use serde_json::json;
 
-use super::tests_helpers::{Fixture, Move, planned, spec};
+use super::tests_helpers::{Fixture, Move, agent, planned, spec};
 
 // ---------------------------------------------------------------------------------------
 // Dispatch: the teammate itself, in a new session, in the task's worktree

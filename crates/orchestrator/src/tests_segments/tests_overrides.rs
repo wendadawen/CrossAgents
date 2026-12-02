@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::engine::{Approval, TaskOverride};
 
-use super::tests_helpers::{Fixture, Move, planned};
+use super::tests_helpers::{Fixture, Move, agent, planned};
 
 // ---------------------------------------------------------------------------------------
 // The person's pick at approval applies to the segment only

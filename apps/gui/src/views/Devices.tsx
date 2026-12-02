@@ -12,7 +12,7 @@ import { onHubEvent } from "../hubEvents";
 import { useHubInfo } from "../state/hub";
 import "./Settings.module.css";
 import { useSharedHubResource } from "../state/hubCacheStore";
-import { isOnline, isThisWindow, KIND_LABELS, LEVEL_LABELS, OS_UNKNOWN_HINT, sortDevices } from "../lib/devices";
+import { isOnline, isThisWindow, LEVEL_LABELS, OS_UNKNOWN_HINT, sortDevices } from "../lib/devices";
 import { OsIcon, osName } from "./widgets/osIcon";
 import { useConnectionState } from "../lib/useConnection";
 import { clearRefusals, useOperation } from "../lib/features";
@@ -240,7 +240,6 @@ function DeviceRow({
           </span>
           {device.name}
           {thisWindow && <span className="chip small accent">这个窗口</span>}
-          <span className="chip small">{KIND_LABELS[device.kind]}</span>
           <span className={`chip small ${device.level === "admin" ? "accent" : ""}`}>{LEVEL_LABELS[device.level]}</span>
         </div>
         <div className="device-times">
@@ -257,20 +256,18 @@ function DeviceRow({
         </div>
       </div>
       <div className="row device-actions">
-        {device.kind === "client" && (
-          <select
-            className="device-level-select"
-            aria-label={`调整 ${device.name} 权限级别`}
-            value={device.level}
-            disabled={!!refused || savingLevel}
-            title={refused ?? "管理级别可远程管账号、开终端、审批扩展"}
-            onChange={(e) => void changeLevel(e.target.value as DeviceLevel)}
-          >
-            <option value="read">只读（read）</option>
-            <option value="write">读写（write）</option>
-            <option value="admin">管理（admin）</option>
-          </select>
-        )}
+        <select
+          className="device-level-select"
+          aria-label={`调整 ${device.name} 权限级别`}
+          value={device.level}
+          disabled={!!refused || savingLevel}
+          title={refused ?? "管理级别可远程管账号、开终端、审批扩展"}
+          onChange={(e) => void changeLevel(e.target.value as DeviceLevel)}
+        >
+          <option value="read">只读（read）</option>
+          <option value="write">读写（write）</option>
+          <option value="admin">管理（admin）</option>
+        </select>
         <button
           type="button"
           data-action="revoke"

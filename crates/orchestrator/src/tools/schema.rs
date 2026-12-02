@@ -67,7 +67,7 @@ pub(super) fn planned_task_schema() -> Value {
     })
 }
 
-fn spec_schema() -> Value {
+pub(super) fn spec_schema() -> Value {
     let strings = json!({ "type": "array", "items": { "type": "string" } });
     json!({
         "type": "object",

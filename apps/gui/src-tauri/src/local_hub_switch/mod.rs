@@ -54,7 +54,6 @@ struct LocalHubMeta {
 #[derive(Serialize)]
 struct IssueLocalDeviceRequest<'a> {
     name: &'a str,
-    kind: &'static str,
     level: &'static str,
     os: &'static str,
 }
@@ -467,7 +466,7 @@ async fn revoke_local_device(client: &Client, url: &str, master_token: &str, dev
 
 async fn issue_local_device(client: &Client, url: &str, master_token: &str, client_name: &str) -> Result<reqwest::Response, String> {
     local_hub_request(client, Method::POST, format!("{url}/v1/devices"), master_token, 5)
-        .json(&IssueLocalDeviceRequest { name: client_name, kind: "client", level: "admin", os: client_os() })
+        .json(&IssueLocalDeviceRequest { name: client_name, level: "admin", os: client_os() })
         .send()
         .await
         .map_err(|err| format!("无法向本机 Hub 签发客户端凭据：{}", err.without_url()))

@@ -43,7 +43,7 @@ async fn add_changes(path: &Path, extra: &[&str]) -> Result<(), CoreError> {
 /// The identity the hub commits as only when the repository has none of its own: a commit
 /// in someone's repository is theirs, made with the `user.name` / `user.email` git resolves
 /// there (the repository's, else the person's global one), never under a tool's name.
-const FALLBACK_AUTHOR: [&str; 4] = [
+pub(super) const FALLBACK_AUTHOR: [&str; 4] = [
     "-c",
     "user.name=CrossAgents",
     "-c",
@@ -560,10 +560,6 @@ impl WorkspaceProvider for GitWorkspaces {
         git(repo, &["remote", "get-url", &first]).await.ok()
     }
 }
-
-/// [`WorkspaceProvider`] for a directory outside version control: every task works in the
-/// directory itself, so there is nothing to create, commit, merge, land or remove.
-#[derive(Debug, Clone, Default)]
 
 /// A fresh directory next to the repository's git dir for a temporary worktree.
 fn tempfile_dir(repo: &Path) -> Result<PathBuf, CoreError> {

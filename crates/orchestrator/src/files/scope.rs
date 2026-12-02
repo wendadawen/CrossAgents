@@ -4,9 +4,10 @@ use crossagents_core::{Agent, RunId, TaskId};
 
 use crate::engine::Orchestrator;
 
+use super::repo::rel_at;
 use super::{
-    ChangeEntry, FileError, FileView, Kind, RESOLVE_LIMIT, Resolved, Search, Tree, changes,
-    list_dir, list_dir_at, read_file, read_file_at, resolve_in_root, search,
+    ChangeEntry, FileError, FileView, Kind, RESOLVE_LIMIT, Resolved, Search, Tree, canonical_dir,
+    changes, list_dir, list_dir_at, read_file, read_file_at, resolve_in_root, search,
 };
 
 /// What `abs` is now; `None` when it is gone.

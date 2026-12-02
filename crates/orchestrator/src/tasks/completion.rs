@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Instant;
 
 use crossagents_core::{
     Agent, AgentId, CoreError, EventKind, FindingAnswer, Run, Task, TaskId, TaskRunOutcome,
@@ -10,7 +9,6 @@ use serde_json::{Value, json};
 
 use crate::brief;
 use crate::engine::Orchestrator;
-use crate::plan;
 use crate::tools::args;
 use crate::verify::all_passed;
 

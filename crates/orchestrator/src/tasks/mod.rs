@@ -62,7 +62,7 @@ pub(super) struct Recheck {
 /// reached (an earlier check failed and the group stops there) keeps its old failure.
 pub(super) fn merge_recheck(
     acceptance: &[String],
-    pub(super) previous: &[crossagents_core::CheckResult],
+    previous: &[crossagents_core::CheckResult],
     rerun: &[crossagents_core::CheckResult],
 ) -> Vec<crossagents_core::CheckResult> {
     acceptance

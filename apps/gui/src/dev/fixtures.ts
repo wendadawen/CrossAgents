@@ -88,9 +88,9 @@ export const clone = (of: Agent, suffix: string, status: AgentStatus, cwd: strin
   agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, status, cwd, createdMinutesAgo: 40 });
 
 export const devices = (): Device[] => [
-  { id: "dev-mock", name: "工作站", kind: "client", level: "admin", created_at: ago(60 * 24 * 12), last_seen_at: ago(2), os: "windows" },
-  { id: uid(), name: "我的 iPhone", kind: "client", level: "write", created_at: ago(60 * 24 * 5), last_seen_at: ago(60 * 3), os: "ios" },
-  { id: uid(), name: "旧笔记本", kind: "client", level: "write", created_at: ago(60 * 24 * 30), last_seen_at: ago(60 * 24 * 9), revoked_at: ago(60 * 24 * 8) },
+  { id: "dev-mock", name: "工作站", level: "admin", created_at: ago(60 * 24 * 12), last_seen_at: ago(2), os: "windows" },
+  { id: uid(), name: "我的 iPhone", level: "write", created_at: ago(60 * 24 * 5), last_seen_at: ago(60 * 3), os: "ios" },
+  { id: uid(), name: "旧笔记本", level: "write", created_at: ago(60 * 24 * 30), last_seen_at: ago(60 * 24 * 9), revoked_at: ago(60 * 24 * 8) },
 ];
 
 export const planned = (key: string, title: string, goal: string, assignee: string | null, deps: string[] = []): PlannedTask =>

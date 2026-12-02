@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::verify::{ShellVerifier, Verifier};
 use git::{
-    Merged, changed_between, current_tree, entries, git, merge_trees, ops_between, prefix_of,
+    Merged, changed_between, current_tree, entries, merge_trees, ops_between, prefix_of,
     worker_diff, write_ops,
 };
 

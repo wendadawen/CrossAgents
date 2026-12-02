@@ -18,7 +18,7 @@ mod tests;
 
 use std::collections::HashMap;
 
-use crossagents_core::{AgentId, PlannedTask, Task};
+use crossagents_core::{Agent, AgentId, PlannedTask, Task};
 use serde_json::{Value, json};
 
 use crate::brief;

@@ -79,6 +79,39 @@ export function applyTranscriptEvent(t: Transcript, event: HubEvent): FoldResult
       const entry: TimelineEntry = { kind: "model_switch", id: `switch-${seq}`, seq, at: event.ts, model, effort, from_model, from_effort };
       return ok({ ...t, entries: [...t.entries, entry], last_seq: seq });
     }
+    case "agent.segment_started": {
+      const { run_id, task_id, key, title, role, session_id } = event.data;
+      const entry: TimelineEntry = {
+        kind: "segment_started",
+        id: `segment-start-${seq}`,
+        seq,
+        at: event.ts,
+        run_id,
+        task_id,
+        key,
+        title,
+        role,
+        ...(session_id ? { session_id } : {}),
+      };
+      return ok({ ...t, entries: [...t.entries, entry], last_seq: seq });
+    }
+    case "agent.segment_ended": {
+      const { run_id, task_id, key, title, role, status, session_id } = event.data;
+      const entry: TimelineEntry = {
+        kind: "segment_ended",
+        id: `segment-end-${seq}`,
+        seq,
+        at: event.ts,
+        run_id,
+        task_id,
+        key,
+        title,
+        role,
+        status,
+        ...(session_id ? { session_id } : {}),
+      };
+      return ok({ ...t, entries: [...t.entries, entry], last_seq: seq });
+    }
     case "agent.status_changed":
       return ok({ ...t, agent: { ...t.agent, status: event.data.to }, last_seq: seq });
     case "agent.delivery_changed":

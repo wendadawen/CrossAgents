@@ -12,8 +12,8 @@ use std::path::Path;
 use async_trait::async_trait;
 use crossagents_core::{CoreError, LandMode};
 
-pub use git::{GitWorkspaces, author_args, without_ai_attribution};
-pub(crate) use git::NEVER_ADDED;
+pub use git::{GitWorkspaces, without_ai_attribution};
+pub(crate) use git::{NEVER_ADDED, author_args};
 pub use targets::{
     SHARED_TARGETS, build_cache_size, common_repo, prune_all_targets, prune_run_targets,
     remove_run_build_dirs, remove_run_targets_except, remove_target, target_dir, worktree_dirs,
@@ -139,8 +139,9 @@ pub enum Synced {
     Conflicts { files: Vec<String>, detail: String },
 }
 
-/// [`WorkspaceProvider`] using `git worktree`.
-
+/// [`WorkspaceProvider`] for a directory outside version control: every task works in the
+/// directory itself, so there is nothing to create, commit, merge, land or remove.
+#[derive(Debug, Clone, Default)]
 pub struct InPlaceWorkspaces;
 
 const NOT_VERSIONED: &str =

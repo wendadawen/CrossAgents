@@ -530,8 +530,4 @@ impl Orchestrator {
         self.record_bounce(task, &target);
         Ok(Some(worker.name))
     }
-
-    /// What `spec.next` and `spec.on_reject` would send, before anything moves: where each
-    /// goes, who receives it, and the words it would be started with
-    /// (`handoff_preview`, and `task_get`'s `handoff`).
 }

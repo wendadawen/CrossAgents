@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::schema::{
     ALL, CONVERSATION, NEXT_ROUND, PLANNER, RUN, ToolDef, object, planned_task_schema,
-    task_schema,
+    spec_schema, task_schema,
 };
 
 pub(super) const TOOLS_RUN: &[ToolDef] = &[

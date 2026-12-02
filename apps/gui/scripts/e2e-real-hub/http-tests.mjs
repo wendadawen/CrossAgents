@@ -44,17 +44,17 @@ export async function runTest1RealSqliteAndRoutes(hub) {
     assert.equal(res.status, 404, `Deleted ${method} ${path} must return 404, got ${res.status}`);
   }
 
-  // DeviceKind::Node is deleted -> 422.
+  // Deleted DeviceKind field (kind) is rejected with 422 via deny_unknown_fields.
   const nodeDevRes = await hubRequest(hub.port, "POST", "/v1/devices", {
     token: hub.token,
     body: { name: "bad-node", kind: "node", level: "read" },
   });
-  assert.equal(nodeDevRes.status, 422, `Deleted DeviceKind::Node must return 422, got ${nodeDevRes.status}`);
+  assert.equal(nodeDevRes.status, 422, `Deleted DeviceKind field must return 422, got ${nodeDevRes.status}`);
 
   // Paired Admin device cannot call POST /v1/shutdown (403); master token rejected on /v1/devices/self/name (403).
   const adminDevRes = await hubRequest(hub.port, "POST", "/v1/devices", {
     token: hub.token,
-    body: { name: "e2e-admin-client", kind: "client", level: "admin", os: "macos" },
+    body: { name: "e2e-admin-client", level: "admin", os: "macos" },
   });
   assert.equal(adminDevRes.status, 200);
   const adminDev = adminDevRes.json();
@@ -107,6 +107,12 @@ export async function runTest1RealSqliteAndRoutes(hub) {
   const transcript = transcriptRes.json();
   assert.ok(Array.isArray(transcript.entries), `Unified transcript must have entries[], got ${transcriptRes.text}`);
 
+  // Immutable-ID-only contract: mutable display name MUST return 404 (zero name-fallback lookup).
+  const byNameRes = await hubRequest(hub.port, "GET", "/v1/agents/AlphaRenamed/transcript", {
+    token: hub.token,
+  });
+  assert.equal(byNameRes.status, 404, `Mutable agent name lookup must return 404, got ${byNameRes.status}`);
+
   // Real directory listing endpoint GET /v1/dirs (both default and explicit temp probe dir).
   const defaultDirsRes = await hubRequest(hub.port, "GET", "/v1/dirs", { token: hub.token });
   assert.equal(defaultDirsRes.status, 200, `GET /v1/dirs failed: ${defaultDirsRes.status} ${defaultDirsRes.text}`);
@@ -143,7 +149,6 @@ export async function runTest2LiveSseRevocation(hub) {
     token: hub.token,
     body: {
       name: "e2e-real-sse-device",
-      kind: "client",
       level: "read",
       os: process.platform === "darwin" ? "macos" : "linux",
     },

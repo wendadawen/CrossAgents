@@ -109,11 +109,32 @@ export function ConversationStream({
   const asked = turns.filter((turn) => !turn.from);
   const mapKey = asked.map((t) => t.message_id).join(",");
   const mapEntries = useMemo<MapEntry[]>(() => asked.map((t) => ({ id: t.message_id, text: t.input })), [mapKey]);
+  const backendHandoffIds = useMemo(
+    () => new Set(entries.filter((e) => e.kind === "handoff").map((e) => e.handoff.id)),
+    [entries],
+  );
+  const backendRoundRunIds = useMemo(
+    () => new Set(entries.filter((e) => e.kind === "round_started" || e.kind === "round_ended").map((e) => e.run_id)),
+    [entries],
+  );
+  const backendSegmentKeys = useMemo(
+    () =>
+      new Set(
+        entries
+          .filter((e) => e.kind === "segment_started" || e.kind === "segment_ended")
+          .map((e) => `${e.task_id}:${e.role}`),
+      ),
+    [entries],
+  );
   const notes = [
-    ...handoffs,
+    ...handoffs.filter((h) => !backendHandoffIds.has(h.id)),
     ...works,
-    ...(rounds ?? []).map((round) => ({ ...round, round_id: round.id })),
-    ...(segments ?? []).map((segment) => ({ ...segment, segment_id: `${segment.id}:${segment.role}` })),
+    ...(rounds ?? [])
+      .filter((round) => !backendRoundRunIds.has(round.id))
+      .map((round) => ({ ...round, round_id: round.id })),
+    ...(segments ?? [])
+      .filter((segment) => !backendSegmentKeys.has(`${segment.id}:${segment.role}`))
+      .map((segment) => ({ ...segment, segment_id: `${segment.id}:${segment.role}` })),
   ];
 
   const [fetching, setFetching] = useState<"idle" | "loading" | "failed">("idle");
@@ -347,40 +368,104 @@ export function ConversationStream({
             <AgentImageContext.Provider value={agent.id}>
               <CwdContext.Provider value={agent.cwd}>
                 {byTime(visible, shownNotes).map((x) => {
-                  if ("kind" in x) {
-                    if (x.kind === "turn") {
-                      return (
-                        <TurnRow
-                          key={x.message_id}
-                          turn={x}
-                          agent={agent}
-                          agents={agents}
-                          tree={tree}
-                          onSendNow={onSendNow}
-                          onWithdraw={onWithdraw}
-                        />
-                      );
-                    }
-                    if (x.kind === "notice") {
-                      return (
-                        <div key={x.id} data-entry={x.id}>
-                          <TimelineNoticeRow notice={x} />
-                        </div>
-                      );
-                    }
-                    if (x.kind === "model_switch") {
-                      return (
-                        <div key={x.id} data-entry={x.id}>
-                          <SwitchNote change={x} />
-                        </div>
-                      );
-                    }
-                  }
                   if ("round_id" in x) return <RoundDivider key={x.round_id} round={x} />;
                   if ("segment_id" in x) return <SegmentDivider key={x.segment_id} segment={x} />;
                   if ("task_key" in x) return <HandoffLine key={x.id} handoff={x} agents={agents} />;
-                  if ("run_id" in x) return <WorkNote key={x.id} work={x} runs={tree} />;
-                  return null;
+                  if (!("kind" in x)) return <WorkNote key={x.id} work={x} runs={tree} />;
+                  if (x.kind === "turn") {
+                    return (
+                      <TurnRow
+                        key={x.message_id}
+                        turn={x}
+                        agent={agent}
+                        agents={agents}
+                        tree={tree}
+                        onSendNow={onSendNow}
+                        onWithdraw={onWithdraw}
+                      />
+                    );
+                  }
+                  if (x.kind === "notice") {
+                    return (
+                      <div key={x.id} data-entry={x.id}>
+                        <TimelineNoticeRow notice={x} />
+                      </div>
+                    );
+                  }
+                  if (x.kind === "model_switch") {
+                    return (
+                      <div key={x.id} data-entry={x.id}>
+                        <SwitchNote change={x} />
+                      </div>
+                    );
+                  }
+                  if (x.kind === "handoff") {
+                    return (
+                      <div key={x.id} data-entry={x.id}>
+                        <HandoffLine handoff={x.handoff} agents={agents} />
+                      </div>
+                    );
+                  }
+                  if (x.kind === "round_started") {
+                    return (
+                      <div key={x.id} data-entry={x.id}>
+                        <RoundDivider round={{ id: x.run_id, n: x.round, title: x.title, status: "running", at: x.at }} />
+                      </div>
+                    );
+                  }
+                  if (x.kind === "round_ended") {
+                    return (
+                      <div key={x.id} data-entry={x.id}>
+                        <RoundDivider round={{ id: x.run_id, n: x.round, title: x.title, status: x.status, at: x.at }} />
+                      </div>
+                    );
+                  }
+                  if (x.kind === "segment_started") {
+                    const role = x.role === "reviewer" ? "reviewer" : "worker";
+                    return (
+                      <div key={x.id} data-entry={x.id}>
+                        <SegmentDivider
+                          segment={{
+                            id: x.task_id,
+                            run_id: x.run_id,
+                            key: x.key,
+                            title: x.title,
+                            role,
+                            at: x.at,
+                            word: { tone: "act", word: role === "reviewer" ? "检查中" : "进行中", detail: "" },
+                          }}
+                        />
+                      </div>
+                    );
+                  }
+                  const role = x.role === "reviewer" ? "reviewer" : "worker";
+                  const ok = x.status === "merged" || x.status === "passed";
+                  return (
+                    <div key={x.id} data-entry={x.id}>
+                      <SegmentDivider
+                        segment={{
+                          id: x.task_id,
+                          run_id: x.run_id,
+                          key: x.key,
+                          title: x.title,
+                          role,
+                          at: x.at,
+                          word: {
+                            tone: ok ? "ok" : "back",
+                            word:
+                              x.status === "merged"
+                                ? "完成"
+                                : x.status === "passed"
+                                  ? "已通过"
+                                  : x.status === "failed"
+                                    ? "失败"
+                                    : "已结束",
+                            detail: "",
+                          },
+                        }}
+                      />
+                    </div>
+                  );
                 })}
               </CwdContext.Provider>
             </AgentImageContext.Provider>
