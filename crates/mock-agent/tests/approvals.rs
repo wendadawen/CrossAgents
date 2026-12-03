@@ -36,9 +36,20 @@ async fn dangerous_commands_wait_for_the_person() {
     let mut w = t.watch().await;
 
     // Safe: allowed at once, nobody asked.
-    t.send(cx_id, "[tool cargo test --workspace]").await;
-    w.turn_completed().await;
-    assert!(w.output().contains("permission=accept"), "{}", w.output());
+    let safe = [
+        "cargo test --workspace",
+        "rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head",
+    ];
+    for (index, command) in safe.into_iter().enumerate() {
+        t.send(cx_id, &format!("[tool {command}]")).await;
+        w.turn_completed().await;
+        assert_eq!(w.output().matches("permission=").count(), index + 1);
+        assert!(
+            last_permission(&w.output()).starts_with("accept"),
+            "{}",
+            w.output()
+        );
+    }
     assert!(
         !w.seen
             .iter()
@@ -46,32 +57,39 @@ async fn dangerous_commands_wait_for_the_person() {
     );
 
     // Dangerous: the person is asked, and their answer decides.
-    t.send(cx_id, "[tool git push origin main]").await;
-    let asked = w
-        .until("approval asked", |e| {
-            matches!(e.kind, EventKind::HumanAsked { .. })
-        })
-        .await;
-    let EventKind::HumanAsked { item } = asked.kind else {
-        unreachable!()
-    };
-    assert!(item.text.contains("git push origin main"), "{}", item.text);
-    assert_eq!(item.options, ["允许", "拒绝"]);
-    let resp = t
-        .post(
-            &format!("/v1/questions/{}/answer", item.id),
-            json!({ "answer": "拒绝" }),
-        )
-        .await;
-    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
-    while w.output().matches("permission=").count() < 2 {
-        w.turn_completed().await;
+    let denied = [
+        "git push origin main",
+        "echo x > .github/workflows/ci.yml",
+        "cat .github/workflows/ci.yml; git push origin main",
+    ];
+    for (index, command) in denied.into_iter().enumerate() {
+        t.send(cx_id, &format!("[tool {command}]")).await;
+        let asked = w
+            .until("approval asked", |e| {
+                matches!(e.kind, EventKind::HumanAsked { .. })
+            })
+            .await;
+        let EventKind::HumanAsked { item } = asked.kind else {
+            unreachable!()
+        };
+        assert!(item.text.contains(command), "{}", item.text);
+        assert_eq!(item.options, ["允许", "拒绝"]);
+        let resp = t
+            .post(
+                &format!("/v1/questions/{}/answer", item.id),
+                json!({ "answer": "拒绝" }),
+            )
+            .await;
+        assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+        while w.output().matches("permission=").count() < safe.len() + index + 1 {
+            w.turn_completed().await;
+        }
+        assert!(
+            last_permission(&w.output()).starts_with("decline"),
+            "{}",
+            w.output()
+        );
     }
-    assert!(
-        last_permission(&w.output()).starts_with("decline"),
-        "{}",
-        w.output()
-    );
 
     // Allowing goes ahead.
     t.send(cx_id, "[tool npm publish]").await;
@@ -93,7 +111,7 @@ async fn dangerous_commands_wait_for_the_person() {
         .await
         .unwrap();
     assert_eq!(answered["status"], "answered");
-    while w.output().matches("permission=").count() < 3 {
+    while w.output().matches("permission=").count() < safe.len() + denied.len() + 1 {
         w.turn_completed().await;
     }
     assert!(

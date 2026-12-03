@@ -83,7 +83,7 @@ pub fn danger(kind: &str, title: &str) -> Option<&'static str> {
     ]
     .iter()
     .any(|p| text.contains(p));
-    if ci_path {
+    if ci_path && !(matches!(kind, "command" | "execute") && reads_ci(title)) {
         return Some("changes CI configuration");
     }
     if kind == "file_change" {
@@ -143,6 +143,132 @@ pub fn danger(kind: &str, title: &str) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// Recognize literal inspection commands, including simple chains and pipelines
+/// where every command is recognized. Other syntax keeps the CI path guard.
+fn reads_ci(title: &str) -> bool {
+    if title.chars().any(|c| c.is_control() && c != '\t') {
+        return false;
+    }
+    let mut input = title.trim_matches([' ', '\t']);
+    if let Some((shell, rest)) = input.split_once(' ')
+        && matches!(
+            shell,
+            "/bin/zsh" | "/bin/bash" | "/bin/sh" | "zsh" | "bash" | "sh"
+        )
+    {
+        let Some((flag, script)) = rest.trim_start_matches([' ', '\t']).split_once(' ') else {
+            return false;
+        };
+        let script = script.trim_start_matches([' ', '\t']);
+        if !matches!(flag, "-c" | "-lc") || !script.starts_with(['\'', '"']) {
+            return false;
+        }
+        let Some((script, rest)) = literal_word(script) else {
+            return false;
+        };
+        if !rest.trim_matches([' ', '\t']).is_empty() {
+            return false;
+        }
+        input = script;
+    }
+
+    let mut words = Vec::new();
+    loop {
+        input = input.trim_start_matches([' ', '\t']);
+        if input.is_empty() {
+            return read_only_command(&words);
+        }
+        if let Some(rest) = input
+            .strip_prefix("&&")
+            .or_else(|| input.strip_prefix("||"))
+            .or_else(|| input.strip_prefix(['|', ';']))
+        {
+            if !read_only_command(&words) {
+                return false;
+            }
+            words.clear();
+            input = rest;
+        } else if let Some((word, rest)) = literal_word(input) {
+            words.push(word);
+            input = rest;
+        } else {
+            return false;
+        }
+    }
+}
+
+/// One unexpanded word, with optional quotes around the entire word. Reject
+/// escapes, substitutions, redirections, globbing and concatenated shell words.
+fn literal_word(input: &str) -> Option<(&str, &str)> {
+    if input.starts_with(['\'', '"']) {
+        let quote = input.chars().next()?;
+        let (word, rest) = input[1..].split_once(quote)?;
+        if word.contains('\\') || (quote == '"' && word.contains(['$', '`', '!', '%'])) {
+            return None;
+        }
+        if !rest.is_empty() && !rest.starts_with([' ', '\t', '|', ';', '&']) {
+            return None;
+        }
+        Some((word, rest))
+    } else {
+        let end = input
+            .find([' ', '\t', '|', ';', '&'])
+            .unwrap_or(input.len());
+        let (word, rest) = input.split_at(end);
+        (!word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_:./,+@".contains(c)))
+        .then_some((word, rest))
+    }
+}
+
+fn read_only_command(words: &[&str]) -> bool {
+    fn options(args: &[&str], allowed: &[&str]) -> bool {
+        args.iter()
+            .all(|arg| !arg.starts_with('-') || *arg == "--" || allowed.contains(arg))
+    }
+    match words {
+        ["cat", args @ ..] => options(args, &["-n", "-b"]),
+        ["head" | "tail", args @ ..] => args.iter().all(|arg| {
+            options(&[*arg], &["-n", "-c"])
+                || arg
+                    .strip_prefix('-')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        }),
+        ["ls", args @ ..] => options(args, &["-a", "-l", "-la", "-al"]),
+        ["rg", args @ ..] => options(args, &["-n", "-i", "-l", "-F", "--files", "--line-number"]),
+        ["grep", args @ ..] => options(args, &["-n", "-i", "-l", "-F", "-E", "-r", "-R"]),
+        ["command", "-v", names @ ..] => {
+            !names.is_empty() && names.iter().all(|name| !name.starts_with('-'))
+        }
+        ["sed", "-n", script, files @ ..] => {
+            // Only numeric line addresses followed by a print command (no sed programs).
+            let line = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            script
+                .strip_suffix('p')
+                .is_some_and(|addresses| match addresses.split_once(',') {
+                    Some((start, end)) => line(start) && (line(end) || end == "$"),
+                    None => line(addresses),
+                })
+                && files.iter().all(|file| !file.starts_with('-'))
+        }
+        ["git", "diff" | "show", args @ ..] => options(
+            args,
+            &[
+                "--check",
+                "--stat",
+                "--name-only",
+                "--cached",
+                "--no-ext-diff",
+                "--no-textconv",
+            ],
+        ),
+        ["git", "status", args @ ..] => options(args, &["--short", "--porcelain"]),
+        _ => false,
+    }
 }
 
 fn guards_with_run(agent: &Agent, guarded_run: bool) -> bool {
@@ -323,5 +449,56 @@ mod tests {
         ] {
             assert!(danger(kind, title).is_none(), "{title} should not ask");
         }
+    }
+
+    #[test]
+    fn ci_inspection_is_read_only() {
+        for title in [
+            "rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head",
+            "cat .github/workflows/ci.yml",
+            "sed -n '1,120p' .github/workflows/ci.yml",
+            r#"/bin/zsh -lc "rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head""#,
+            "head -n 40 .gitlab-ci.yml",
+            "head -20 .gitlab-ci.yml",
+            "ls -la .circleci/",
+            "git diff -- .github/workflows/ci.yml",
+            "git show HEAD:.github/workflows/ci.yml",
+            r#"/bin/zsh -lc "git diff --check; git status --short; command -v node; command -v crossagents; rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head""#,
+        ] {
+            for kind in ["command", "execute"] {
+                assert_eq!(danger(kind, title), None, "{title} should not ask");
+            }
+        }
+    }
+
+    #[test]
+    fn ci_writes_and_uncertain_commands_still_ask() {
+        for title in [
+            "cat .github/workflows/ci.yml > output.yml",
+            "cat output.yml > .github/workflows/ci.yml",
+            "cat output.yml >> .github/workflows/ci.yml",
+            "sed -i 's/old/new/' .github/workflows/ci.yml",
+            "sed -n 'w output.yml' .github/workflows/ci.yml",
+            "mv output.yml .github/workflows/ci.yml",
+            "cat .github/workflows/ci.yml | tee output.yml",
+            "cat .github/workflows/ci.yml | unknown-filter",
+            "cat .github/workflows/ci.yml; git push origin main",
+            "cat .github/workflows/ci.yml && gh release create v1",
+            "cat .github/workflows/ci.yml & git status",
+            "cat .github/workflows/ci.yml\ngit push origin main",
+            "cat .github/workflows/ci.yml $(pwd)",
+            "rg -n \"$(printf x)\" .github/workflows/ci.yml",
+            "sudo cat .github/workflows/ci.yml",
+            "git add .github/workflows/ci.yml",
+            "git diff --output=output.yml -- .github/workflows/ci.yml",
+            "rg --pre helper pattern .github/workflows/ci.yml",
+            "python inspect.py .github/workflows/ci.yml",
+            r#"/bin/zsh -lc "rustfmt src/main.rs; git diff --check; rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head""#,
+        ] {
+            for kind in ["command", "execute"] {
+                assert!(danger(kind, title).is_some(), "{title} should ask");
+            }
+        }
+        assert!(danger("file_change", "cat .github/workflows/ci.yml").is_some());
     }
 }
