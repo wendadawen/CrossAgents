@@ -51,6 +51,7 @@ export function AppMainRoute({
         <WorkView
           key={`${context.target.workId}:${a}`}
           context={context}
+          selectedTask={routeTask}
           questionId={b === "questions" ? c : undefined}
           focusMessageId={b === "m" ? c : undefined}
           focusSegment={b === "segment" ? c : undefined}

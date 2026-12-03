@@ -4,6 +4,7 @@ import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { LandPolicy } from "@bindings/LandPolicy";
 import type { PlanApproval } from "@bindings/PlanApproval";
+import type { RunDetail } from "@bindings/RunDetail";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../../api";
@@ -12,8 +13,9 @@ import { failureText, resetBody } from "../../lib/continuation";
 import { applyPermission } from "../../state/agents";
 import { answerHumanItem, dismissHumanItem } from "../../state/humanItems";
 import { createAgentOn, createTeammate } from "../../state/teamAgents";
-import { RunNeedsView, RunSideView } from "./RunSidePanel";
+import { ContextQuestions, RunSideView } from "./RunSidePanel";
 import { TeamPanelView } from "./TeamPanel";
+import workStyles from "./WorkSide.module.css";
 
 /** Team management panel connected to hub mutations and caches. */
 export function TeamPanel({
@@ -94,27 +96,15 @@ async function savePolicy(runId: string, body: { plan_approval?: PlanApproval; l
   }
 }
 
-export function RunNeeds({
-  run,
-  asks,
-  agents,
-  place,
-}: {
-  run: Run;
-  asks: HumanItem[];
-  agents?: Agent[];
-  place: "side" | "top";
-}) {
+export function TeamQuestions({ items, agents, questionId, error }: { items: HumanItem[]; agents?: Agent[]; questionId?: string; error?: string }) {
+  if (!items.length && !error) return null;
   return (
-    <RunNeedsView
-      run={run}
-      asks={asks}
-      agents={agents}
-      place={place}
-      onContinue={() => resetContinuation(run.id)}
-      onAnswer={answerHumanItem}
-      onDismiss={dismissHumanItem}
-    />
+    <section className={`${workStyles.workNeeds} ${workStyles.workNeedsSide}`} aria-label="等你">
+      <h3>等你</h3>
+      <div className={workStyles.workNeedsBody}>
+        <ContextQuestions items={items} agents={agents} questionId={questionId} error={error} onAnswer={answerHumanItem} onDismiss={dismissHumanItem} />
+      </div>
+    </section>
   );
 }
 
@@ -128,7 +118,13 @@ export function RunSide({
   agents,
   asks,
   picker,
+  ending,
   selectedTask,
+  detail,
+  agentId,
+  questionId,
+  questionError,
+  onPlanDone,
 }: {
   run: Run;
   tasks: Task[];
@@ -138,7 +134,13 @@ export function RunSide({
   agents?: Agent[];
   asks: HumanItem[];
   picker?: ReactNode;
+  ending?: ReactNode;
   selectedTask?: string;
+  detail: { data?: RunDetail; error?: string };
+  agentId?: string;
+  questionId?: string;
+  questionError?: string;
+  onPlanDone: () => void;
 }) {
   return (
     <RunSideView
@@ -150,7 +152,13 @@ export function RunSide({
       agents={agents}
       asks={asks}
       picker={picker}
+      ending={ending}
       selectedTask={selectedTask}
+      detail={detail}
+      agentId={agentId}
+      questionId={questionId}
+      questionError={questionError}
+      onPlanDone={onPlanDone}
       teamPanel={
         <TeamPanel
           workId={run.work_id}

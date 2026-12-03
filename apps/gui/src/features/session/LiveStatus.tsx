@@ -7,7 +7,6 @@ import { agentModel } from "../../lib/brands";
 import { reasonText } from "../../lib/delivery";
 import { displayName } from "../../lib/text";
 import { goesByName } from "../../lib/workGroup";
-import { openTool } from "../../state/panes";
 import { PersonMessage } from "./SessionMessage";
 import { turnStopNote } from "./model";
 import { SessionError } from "./TimelineNotice";
@@ -136,20 +135,5 @@ export function TurnFoot({ turn }: { turn: TranscriptTurn }) {
     <div className={`turn-note ${note.danger ? "danger" : ""}`} title={note.title}>
       {note.text}
     </div>
-  );
-}
-
-export function TurnChanges({ turn, agent }: { turn: TranscriptTurn; agent: Agent }) {
-  const files = turn.diff!.files;
-  if (!files.length) return null;
-  return (
-    <button
-      type="button"
-      className={`v3-link ca-chat-changes ${styles.chatChanges}`}
-      onClick={() => openTool("changes", { agent: agent.id, turn: turn.message_id })}
-      title={files.map((f) => f.path).join("\n")}
-    >
-      查看改动
-    </button>
   );
 }

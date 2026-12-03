@@ -514,7 +514,7 @@ test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and
   assert.equal(workTsx.includes("[data-round="), true);
   assert.equal(workTsx.includes("getElementById(`round-${roundId}`)"), false);
 
-  const taskDetailTsx = readGui("features/tools/TaskDetail.tsx");
+  const taskDetailTsx = readGui("features/session/RunSideTaskDetail.tsx");
   assert.equal(taskDetailTsx.includes("<summary>执行结果</summary>"), true);
 
   for (const f of walkFiles(srcDir)) {

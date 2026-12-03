@@ -42,10 +42,6 @@
   align-items: center;
 }
 
-:global(.pane.with-rail) .turnMap {
-  right: calc(var(--rail-width, 300px) + 12px);
-}
-
 .turnTicks {
   display: flex;
   flex-direction: column;

@@ -7,7 +7,8 @@ type SideSlotValue = {
   narrow: boolean;
   open: boolean;
   toggle: () => void;
-  canShowRail: boolean;
+  reply: () => void;
+  dismissRequest: () => void;
   railLabel: string;
 };
 
@@ -16,7 +17,8 @@ export const SideSlot = createContext<SideSlotValue>({
   narrow: false,
   open: false,
   toggle: () => {},
-  canShowRail: false,
+  reply: () => {},
+  dismissRequest: () => {},
   railLabel: "团队",
 });
 

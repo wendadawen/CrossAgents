@@ -1,5 +1,5 @@
 export { SessionPage as SessionView } from "./SessionPage";
-export { RunNeeds, RunSide, TeamPanel } from "./RunSidePage";
+export { RunSide, TeamPanel, TeamQuestions } from "./RunSidePage";
 export { ProgressStrip } from "./RunSidePanel";
 export { RoundPicker } from "./WorkRoundPicker";
 export { headWord } from "./runModel";

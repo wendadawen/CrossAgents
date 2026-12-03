@@ -16,7 +16,7 @@ import sessionStyles from "./Session.module.css";
  * A plan waiting for approval, docked where the composer is (the draft is kept). Keys: 1
  * approve, 2 reject with a reason, 3 or Esc reply to the planner first.
  */
-export function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => void; onReply: () => void }) {
+export function PlanDock({ run, onDone, onReply, placement = "composer" }: { run: Run; onDone: () => void; onReply: () => void; placement?: "composer" | "context" }) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -26,8 +26,8 @@ export function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => voi
   const choices = usePlanApproval(run, busy);
 
   useEffect(() => {
-    if (!touch) ref.current?.focus();
-  }, [touch]);
+    if (!touch && placement === "composer") ref.current?.focus();
+  }, [touch, placement]);
 
   async function act(action: () => Promise<unknown>) {
     setBusy(true);
@@ -58,15 +58,13 @@ export function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => voi
   }
 
   return (
-    <div className={sessionStyles.composerWrap}>
-      <div className={styles.planDock} tabIndex={-1} ref={ref} onKeyDown={onKey} role="dialog" aria-label="计划待批准">
+    <div className={placement === "composer" ? sessionStyles.composerWrap : styles.contextPlan}>
+      <div className={styles.planDock} tabIndex={-1} ref={ref} onKeyDown={onKey} role={placement === "composer" ? "dialog" : "region"} aria-label="计划待批准">
         <header>
           <StateWord state={{ glyph: "○", word: "计划待批准", tone: "warn", bucket: "needs_you", live: false }} />
           <span className="muted small">{run.plan.length} 个任务</span>
           <span className="spacer" />
-          <a className="small" href={runHash(run)}>
-            {run.title}
-          </a>
+          {placement === "composer" && <a className="small" href={runHash(run)}>{run.title}</a>}
         </header>
         <div className={styles.planDockBody}>
           <PlanTasks run={run} agents={choices.agents} pick={(task) => renderTaskApprovalRow(choices.rowProps(task))} />

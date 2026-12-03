@@ -3,15 +3,17 @@
 // picked, what it changed (against its first parent) below.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { TranscriptTurn } from "@bindings/TranscriptTurn";
+import { RunChanges } from "./review";
 import type { GraphRef } from "@bindings/GraphRef";
 import { ErrorBox } from "../../ui";
-import { when as ago, full as time } from "../../lib/time";
+import { clock, when as ago, full as time } from "../../lib/time";
 import { ChangeStat, DiffView } from "../../ui/DiffView";
 import { openFile } from "../../lib/fileViewer";
 import { parseDiff } from "../../lib/diff";
 import { layoutGraph, windowOf, type GraphEdge, type GraphRow } from "../../lib/graphlayout";
 import { getPlatform } from "../../platform";
-import { useCommitDiff, useCommitGraph, type GraphScope } from "./useCommitGraph";
+import { useCommitDiff, useCommitGraph, useGraphTurns, useTurnDiff, type GraphScope } from "./useCommitGraph";
 import styles from "./CommitGraph.module.css";
 
 export type { GraphScope };
@@ -22,7 +24,23 @@ const PAD = 9;
 const MID = ROW / 2;
 const x = (lane: number) => PAD + lane * LANE;
 
-export function CommitGraphView({ scope, limit = 200 }: { scope: GraphScope; limit?: number }) {
+type GraphView = "commits" | "turns" | "round";
+
+export function CommitGraphView({ scope, conversation, limit = 200 }: { scope: GraphScope; conversation?: string; limit?: number }) {
+  const [view, setView] = useState<GraphView>("commits");
+  return (
+    <>
+      <div className={styles.viewPicker} aria-label="差异范围">
+        <button className="ghost small" aria-pressed={view === "commits"} onClick={() => setView("commits")}>提交</button>
+        {conversation && <button className="ghost small" aria-pressed={view === "turns"} onClick={() => setView("turns")}>对话轮次</button>}
+        {scope.kind === "run" && <button className="ghost small" aria-pressed={view === "round"} onClick={() => setView("round")}>本轮差异</button>}
+      </div>
+      {view === "round" && scope.kind === "run" ? <div className={styles.diff}><RunChanges runId={scope.run} /></div> : view === "turns" && conversation ? <TurnDiffs key={conversation} agent={conversation} /> : <CommitHistory scope={scope} limit={limit} />}
+    </>
+  );
+}
+
+function CommitHistory({ scope, limit }: { scope: GraphScope; limit: number }) {
   const graph = useCommitGraph(scope, limit);
   const layout = useMemo(() => (graph.data ? layoutGraph(graph.data) : undefined), [graph.data]);
   const [picked, setPicked] = useState<string>();
@@ -182,4 +200,57 @@ function CommitDiff({ scope, sha, subject }: { scope: GraphScope; sha: string; s
       {changes.data && (files.length ? <DiffView files={files} onOpenFile={(path) => openFile({ scope: fileScope, path })} /> : <p className="muted small">这个提交没有改文件。</p>)}
     </div>
   );
+}
+
+function Blank({ text }: { text: string }) {
+  return <p className="muted small">{text}</p>;
+}
+
+type Numbered = { turn: TranscriptTurn; n: number };
+
+/** One turn's diff at a time; the picker lists the turns that changed files. */
+function TurnDiffs({ agent }: { agent: string }) {
+  const { turns, loading, error } = useGraphTurns(agent);
+  const [picked, setPicked] = useState<string>();
+  const numbered: Numbered[] = turns.filter((t) => !!t.started_at).map((turn, i) => ({ turn, n: i + 1 }));
+  const changed = numbered.filter((x) => x.turn.diff);
+  const chosen = changed.find((x) => x.turn.message_id === picked) ?? changed[changed.length - 1];
+  const at = chosen ? changed.indexOf(chosen) : -1;
+
+  if (loading) return error ? <ErrorBox error={error} /> : <Blank text="加载中…" />;
+  if (!chosen) return <Blank text={"暂无轮次差异。"} />;
+  const stat = chosen.turn.diff!;
+  return (
+    <div className={styles.diff}>
+      <div className={styles.turnPicker}>
+        <button className="ghost icon" disabled={at <= 0} onClick={() => setPicked(changed[at - 1].turn.message_id)} aria-label="上一轮">
+          ‹
+        </button>
+        <select value={chosen.turn.message_id} onChange={(e) => setPicked(e.target.value)} aria-label="选择轮次">
+          {changed.map((x) => (
+            <option key={x.turn.message_id} value={x.turn.message_id}>
+              第 {x.n} 轮 · {clock(x.turn.completed_at ?? x.turn.started_at!)} · {x.turn.diff!.files.length} 个文件 +{x.turn.diff!.added} −{x.turn.diff!.removed}
+            </option>
+          ))}
+        </select>
+        <button className="ghost icon" disabled={at >= changed.length - 1} onClick={() => setPicked(changed[at + 1].turn.message_id)} aria-label="下一轮">
+          ›
+        </button>
+      </div>
+      <div className="row small muted">
+        {stat.files.length} 个文件 <ChangeStat files={[stat]} />
+        {stat.source === "hub" && <span title="驱动没有报告改动，由 hub 比较本轮前后的工作区得出"> · hub 算出</span>}
+      </div>
+      <TurnDiff agent={agent} turn={chosen.turn} />
+    </div>
+  );
+}
+
+/** Fetches a turn's diff; again when its stat changes (the turn is still running). */
+function TurnDiff({ agent, turn }: { agent: string; turn: TranscriptTurn }) {
+  const current = useTurnDiff(agent, turn);
+  const files = useMemo(() => (current?.data ? parseDiff(current.data.diff) : []), [current?.data]);
+  if (current?.error) return <ErrorBox error={current.error} />;
+  if (!current?.data) return <Blank text="加载改动…" />;
+  return <DiffView files={files} onOpenFile={(path) => openFile({ scope: { kind: "agent", agent }, path })} />;
 }

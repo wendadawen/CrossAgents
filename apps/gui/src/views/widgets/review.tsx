@@ -1,9 +1,9 @@
 // A run's total diff before it lands.
 
 import { useMemo, useState } from "react";
-import type { Run } from "@bindings/Run";
 import { ErrorBox } from "../../ui";
 import { ChangeStat, DiffView } from "../../ui/DiffView";
+import { openFile } from "../../lib/fileViewer";
 import { useRunChangesDiff } from "../useRunEnding";
 import { parseDiff, type DiffFile } from "../../lib/diff";
 import rw from "../../ui/RunWidgets.module.css";
@@ -22,21 +22,9 @@ function FileList({ files, onPick }: { files: DiffFile[]; onPick: (path: string)
   );
 }
 
-/** The run branch against its base: what landing brings in. Loaded when opened. */
-export function RunChanges({ run }: { run: Run }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <details className={rw.runChanges} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary className="small">
-        查看全部改动（<code>{run.branch}</code> 对 <code>{run.base_branch}</code>）
-      </summary>
-      {open && <RunDiff run={run} />}
-    </details>
-  );
-}
-
-function RunDiff({ run }: { run: Run }) {
-  const changes = useRunChangesDiff(run.id);
+/** The run branch against its base: what landing brings in. */
+export function RunChanges({ runId }: { runId: string }) {
+  const changes = useRunChangesDiff(runId);
   const files = useMemo(() => (changes.data ? parseDiff(changes.data.diff) : []), [changes.data]);
   const [focus, setFocus] = useState<string>();
   if (changes.error) return <ErrorBox error={changes.error} />;
@@ -52,7 +40,7 @@ function RunDiff({ run }: { run: Run }) {
       ) : (
         <>
           <FileList files={files} onPick={setFocus} />
-          <DiffView files={files} focus={focus} />
+          <DiffView files={files} focus={focus} onOpenFile={(path) => openFile({ scope: { kind: "run", run: runId }, path })} />
         </>
       )}
     </div>

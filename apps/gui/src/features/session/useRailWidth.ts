@@ -26,7 +26,7 @@ function writeStoredWidth(v: number | null) {
   }
 }
 
-/** Manages persistent resizable `--rail-width` on `.pane.with-rail` via left-edge dragging. */
+/** Manages persistent resizable `--rail-width` on the session pane via left-edge dragging. */
 export function useRailWidth(pane: RefObject<HTMLElement | null>, enabled: boolean) {
   const [width, setWidth] = useState<number | null>(readStoredWidth);
   const stopDragRef = useRef<(() => void) | null>(null);
@@ -40,8 +40,14 @@ export function useRailWidth(pane: RefObject<HTMLElement | null>, enabled: boole
       el.style.removeProperty(CSS_VAR);
       return;
     }
-    const clamped = clampRailWidth(width, el.getBoundingClientRect().width);
-    el.style.setProperty(CSS_VAR, `${clamped}px`);
+    const update = () => {
+      const clamped = clampRailWidth(width, el.getBoundingClientRect().width);
+      el.style.setProperty(CSS_VAR, `${clamped}px`);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [pane, enabled, width]);
 
   const set = useCallback((v: number | null) => {

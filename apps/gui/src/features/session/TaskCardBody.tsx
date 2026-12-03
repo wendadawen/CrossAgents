@@ -4,16 +4,13 @@ import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { runHash } from "../../lib/routes";
 import { displayName, sessionHref } from "../../lib/text";
-import { openTaskTurn, useTaskTranscript } from "../../lib/useTaskTranscript";
 import { FileScopeProvider, Prose } from "../../ui/Prose";
-import { TaskChanges } from "../../ui/TaskChanges";
 import rw from "../../ui/RunWidgets.module.css";
 
 export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Run; owner?: Agent; agents: Agent[] }) {
   const report = task.report;
   const failedChecks = report.checks.filter((c) => !c.passed);
   const reviewer = task.reviewer ? agents.find((a) => a.id === task.reviewer) : undefined;
-  const workerTranscript = useTaskTranscript(task.assignee ?? undefined);
   return (
     <FileScopeProvider value={task.worktree ? { kind: "task", run: run.id, task: task.id } : { kind: "run", run: run.id }}>
       <div className={rw.tcBody}>
@@ -42,13 +39,6 @@ export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Ru
             <Prose text={report.summary} />
           </TcSection>
         )}
-        <TaskChanges
-          task={task}
-          agents={agents}
-          entries={workerTranscript.data?.entries}
-          onOpenTurn={openTaskTurn}
-          title={(children) => <TcSection title="改动">{children}</TcSection>}
-        />
         {report.checks.length > 0 && (
           <TcSection title="验收">
             {failedChecks.length ? (

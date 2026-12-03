@@ -104,7 +104,7 @@ function useLabel() {
   return (tab: TabId) => (isTermTab(tab) ? termLabel(tab) : isWebTab(tab) ? webLabel(tab) : paneLabel(tab));
 }
 
-export function TabRow({ dock, tabs, active, narrow, onCloseTask }: { dock: DockId; tabs: TabId[]; active: TabId | null; narrow: boolean; onCloseTask?: () => void }) {
+export function TabRow({ dock, tabs, active, narrow }: { dock: DockId; tabs: TabId[]; active: TabId | null; narrow: boolean }) {
   const dragging = useDrag();
   const label = useLabel();
   const row = useRef<HTMLDivElement>(null);
@@ -125,7 +125,6 @@ export function TabRow({ dock, tabs, active, narrow, onCloseTask }: { dock: Dock
     if (isTermTab(tab)) return closeTerminal(tab);
     if (isWebTab(tab)) return closeBrowserTab(tab);
     shutTab(tab);
-    if (tab === "task") onCloseTask?.();
   };
   return (
     <div className={tc.tabRow} role="tablist" data-tabstrip={narrow ? undefined : dock} ref={row}>

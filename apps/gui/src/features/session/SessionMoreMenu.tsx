@@ -18,7 +18,6 @@ export function SessionMoreMenu({
   cancelTeamRun,
   stop,
   toggleResume,
-  graph,
   extra,
 }: {
   view: HeaderMenuItem[];
@@ -31,7 +30,6 @@ export function SessionMoreMenu({
   extra?: HeaderMenuItem[];
   stop?: (close: () => void) => void;
   toggleResume: () => void;
-  graph?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -122,16 +120,8 @@ export function SessionMoreMenu({
       tip: "复制终端恢复命令",
       onSelect: toggleResume,
     });
-    if (graph) {
-      out.push({
-        key: "graph",
-        icon: <Icon name="branch" size={13} />,
-        label: "提交图",
-        onSelect: graph,
-      });
-    }
     return out;
-  }, [view, busy, stopArmed, resume, interrupt, interruptTask, cancelTeamRun, stop, toggleResume, graph, extra]);
+  }, [view, busy, stopArmed, resume, interrupt, interruptTask, cancelTeamRun, stop, toggleResume, extra]);
 
   return (
     <span className={`more-anchor ${styles.moreAnchor}`}>

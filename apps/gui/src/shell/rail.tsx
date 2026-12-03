@@ -31,7 +31,10 @@ function update(next: typeof rail) {
   listeners.forEach((l) => l());
 }
 
-export const toggleRail = () => update({ ...rail, hidden: !rail.hidden });
+export const setRailHidden = (hidden: boolean) => {
+  if (rail.hidden !== hidden) update({ hidden });
+};
+export const toggleRail = () => setRailHidden(!rail.hidden);
 
 function subscribeRail(listener: () => void) {
   listeners.add(listener);

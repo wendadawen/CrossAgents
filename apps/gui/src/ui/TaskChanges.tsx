@@ -9,21 +9,18 @@ import { DiffStat } from "./Prose";
 import rw from "./RunWidgets.module.css";
 
 /**
- * What a task changed: every turn of its worker that changed files, summed, each one opening
- * its diff in the tool column; then the task's diff stat against the integration branch.
+ * What a task changed: every turn of its worker that changed files, summed, then the task's diff stat against the integration branch.
  * An old execution session's turns are not listed (it is not among the agents): only the stat stays.
  */
 export function TaskChanges({
   task,
   agents,
   entries,
-  onOpenTurn,
   title,
 }: {
   task: Task;
   agents: Agent[];
   entries?: TimelineEntry[];
-  onOpenTurn: (agentId: string, messageId: string) => void;
   title: (children: ReactNode) => ReactNode;
 }) {
   const worker = task.assignee ? agents.find((a) => a.id === task.assignee) : undefined;
@@ -46,15 +43,12 @@ export function TaskChanges({
             ✎ {changed.length} 轮改了 {total.files.length} 个文件 <ChangeStat files={[total]} />
           </div>
           {changed.map(({ turn, n }) => (
-            <button key={turn.message_id} className={rw.ttRow} onClick={() => onOpenTurn(worker.id, turn.message_id)} title="查看改动">
+            <div key={turn.message_id} className={rw.ttRow}>
               <span className={rw.ttN}>第 {n} 轮</span>
               <span className="muted">{clock(turn.completed_at ?? turn.started_at!)}</span>
               <span className={rw.ttFiles}>{turn.diff!.files.map((f) => f.path.split("/").pop()).join(" · ")}</span>
               <ChangeStat files={[turn.diff!]} />
-              <span className="disclosure" aria-hidden="true">
-                ▸
-              </span>
-            </button>
+            </div>
           ))}
         </>
       )}
