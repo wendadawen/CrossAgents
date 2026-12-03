@@ -1,8 +1,5 @@
-:global(.title-with-tip) { position: relative; display: inline-flex; align-items: center; gap: calc(var(--space-1) * 1.5); flex-wrap: wrap; }
-:global(.field-label) { position: relative; display: inline-flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
-:global(.guide-step-title) { position: relative; }
-:global(.info-tip),
-:global(button.info-tip-btn) {
+.btn,
+button.btn {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -21,30 +18,30 @@
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-:global(button.info-tip-btn:hover:not(:disabled)),
-:global(.info-tip-btn:hover),
-:global(.info-tip-btn.is-open) {
+button.btn:hover:not(:disabled),
+.btn:hover,
+.btn.isOpen {
   background: transparent;
   color: var(--color-text);
 }
-:global(button.info-tip-btn:focus-visible),
-:global(.info-tip-btn:focus-visible) {
+button.btn:focus-visible,
+.btn:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
-:global(.setting-label-tip-icon) {
+.icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   opacity: 0.6;
   transition: opacity var(--duration-fast) ease;
 }
-:global(.info-tip-btn:hover .setting-label-tip-icon),
-:global(.info-tip-btn.is-open .setting-label-tip-icon),
-:global(.info-tip-btn:focus-visible .setting-label-tip-icon) {
+.btn:hover .icon,
+.btn.isOpen .icon,
+.btn:focus-visible .icon {
   opacity: 1;
 }
-:global(.info-tip-portal) {
+.portal {
   position: fixed;
   z-index: var(--z-tooltip);
   width: max-content;
@@ -64,7 +61,7 @@
   pointer-events: none;
   animation: info-tip-in var(--duration-fast) ease both;
 }
-:global(.info-tip-arrow) {
+.arrow {
   position: absolute;
   left: var(--tip-arrow-left);
   width: 8px;
@@ -73,8 +70,8 @@
   background: var(--color-text);
   transform: rotate(45deg);
 }
-:global(.info-tip-portal.place-bottom .info-tip-arrow) { top: calc(-1 * var(--space-1) + 1px); }
-:global(.info-tip-portal.place-top .info-tip-arrow) { bottom: calc(-1 * var(--space-1) + 1px); }
+.portal.placeBottom .arrow { top: calc(-1 * var(--space-1) + 1px); }
+.portal.placeTop .arrow { bottom: calc(-1 * var(--space-1) + 1px); }
 @keyframes info-tip-in {
   from { opacity: 0; transform: translateY(-2px); }
   to { opacity: 1; transform: translateY(0); }

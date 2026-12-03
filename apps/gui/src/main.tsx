@@ -3,6 +3,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/frame.css";
 import "./styles/menus.css";
+import "./styles/session.css";
 import "./styles/pages.css";
 import "./styles/prose.css";
 import "./styles/v3.css";

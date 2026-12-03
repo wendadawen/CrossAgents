@@ -104,8 +104,7 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   const homeTsx = readGui("features/home/HomeComposer.tsx");
   const pagesCss = readGui("styles/pages.css");
   const settingsCss = readGui("views/Settings.module.css");
-  const sessionCss = readGui("views/Session.module.css");
-  const railCss = readGui("views/Rail.module.css");
+  const sessionCss = readGui("styles/session.css");
   const mainTsx = readGui("main.tsx");
   assert.equal(existsSync(join(srcDir, "phone.css")), false);
   assert.equal(existsSync(join(srcDir, "mobile.css")), false);
@@ -115,15 +114,16 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   assert.equal(mainTsx.includes("mobile.css"), false);
   assert.equal(mainTsx.includes("styles.css"), false);
   assert.equal(mainTsx.includes("shell.css"), false);
+  assert.equal(mainTsx.includes("./styles/session.css"), true);
   // Model and reasoning are one chip: the reasoning sits in the model menu's footer.
   assert.equal(homeTsx.includes("footer={effortFooter}"), true);
   assert.equal(/usesVariantReasoning\(activePlugin\?\.name\)\s*&&\s*\(\s*<ReasoningPicks/.test(homeTsx), false);
   assert.equal(/\.device-level-select\)\s*\{[^}]*width:\s*auto;/.test(settingsCss), true);
-  assert.equal(/\.composer\s+\.bar\)\s*\{[^}]*flex-wrap:\s*nowrap;/.test(sessionCss), true);
+  assert.equal(/\.composer\s+\.bar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(sessionCss), true);
   assert.equal(pagesCss.includes("@container app (max-width: 719px)"), true);
   assert.equal(/\.pane\s*>\s*\.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(pagesCss), true);
-  assert.equal(/\.home-composer\s+\.bar\)\s*\{[^}]*flex-direction:\s*row;/.test(sessionCss), true);
-  assert.equal(railCss.includes(".phase-models"), false);
+  assert.equal(/\.home-composer\s+\.bar\s*\{[^}]*flex-direction:\s*row;/.test(sessionCss), true);
+  assert.equal(sessionCss.includes(".phase-models"), false);
 });
 
 test("network UI uses zero proxy jargon and lives inside unified ServicesSettingsPage", () => {

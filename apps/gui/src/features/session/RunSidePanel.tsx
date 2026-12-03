@@ -8,7 +8,6 @@ import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { ApplyButton } from "./ApplyButton";
 import { Avatar } from "../../ui/Avatar";
-import "../../views/Rail.module.css";
 import { Icon } from "../../ui";
 import { displayName, firstSentence } from "../../lib/text";
 import { InlineNeeds } from "./InlineNeeds";

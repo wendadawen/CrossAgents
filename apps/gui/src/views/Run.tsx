@@ -7,7 +7,6 @@ import { full as time, when as ago } from "../lib/time";
 import { Prose } from "../ui/Prose";
 import { RunChanges } from "./widgets/review";
 import { ErrorBox } from "../ui";
-import "../ui/RunWidgets.module.css";
 import workStyles from "./Work.module.css";
 import { worksInCheckout } from "../lib/runMode.ts";
 

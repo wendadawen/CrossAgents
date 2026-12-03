@@ -4,7 +4,6 @@ import { replaceNavigate } from "../../state/router";
 import { ErrorBox } from "../../ui";
 import { useAutoHeight } from "../../lib/autoHeight";
 import { RemoteDirPicker } from "../../ui/RemoteDirPicker";
-import "../../views/Session.module.css";
 import styles from "./Home.module.css";
 import { HomeComposer } from "./HomeComposer";
 import { HomeHero } from "./HomeHero";

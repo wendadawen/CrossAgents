@@ -5,7 +5,6 @@ import { Icon } from "../../ui";
 import { ResizeBar } from "../../ui/ResizeBar";
 import { useRailWidth } from "./useRailWidth";
 import styles from "./Session.module.css";
-import "../../views/Rail.module.css";
 
 /** Side rail for team/work sessions (docked beside conversation on wide viewports, or modal drawer on narrow). */
 export function SessionRail({

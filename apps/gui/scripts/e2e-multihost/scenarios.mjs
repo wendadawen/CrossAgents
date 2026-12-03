@@ -212,13 +212,43 @@ export async function runDesktopTests(desktopUrl) {
       "Wide team page rendered",
     );
     const wideTeamCheck = await page.evaluate(`(() => {
+      const pane = document.querySelector(".pane");
       const topbar = document.querySelector(".topbar");
+      const composer = document.querySelector(".composer");
+      const textarea = composer?.querySelector("textarea");
+      const bar = composer?.querySelector(".bar");
+      const sendBtn = bar?.querySelector("button.send");
+      const firstBarChild = bar?.firstElementChild;
+      const rail = document.querySelector(".pane .rail");
       const titleEl = [...(topbar?.querySelectorAll("h1, h2, .ca-chat-titles, .title, button, span") || [])]
         .find((el) => (el.textContent || "").includes("多端统一时间线与架构重构专项任务"));
+      const paneCs = pane ? getComputedStyle(pane) : null;
+      const compCs = composer ? getComputedStyle(composer) : null;
+      const taCs = textarea ? getComputedStyle(textarea) : null;
+      const barCs = bar ? getComputedStyle(bar) : null;
+      const railCs = rail ? getComputedStyle(rail) : null;
+      const topRect = topbar?.getBoundingClientRect();
+      const firstRect = firstBarChild?.getBoundingClientRect();
+      const sendRect = sendBtn?.getBoundingClientRect();
+      const railRect = rail?.getBoundingClientRect();
+      const compRect = composer?.getBoundingClientRect();
       return {
         overflow: document.documentElement.scrollWidth > window.innerWidth,
         topbarText: topbar?.innerText || "",
+        topbarTop: topRect ? Math.round(topRect.top) : -1,
+        topbarHeight: topRect ? Math.round(topRect.height) : 0,
         titleWidth: titleEl ? Math.round(titleEl.getBoundingClientRect().width) : 0,
+        paneDisplay: paneCs?.display,
+        panePos: paneCs?.position,
+        composerDisplay: compCs?.display,
+        composerRadius: compCs ? parseFloat(compCs.borderTopLeftRadius) : 0,
+        taBorderStyle: taCs?.borderTopStyle,
+        taResize: taCs?.resize,
+        barDisplay: barCs?.display,
+        barRowDelta: firstRect && sendRect ? Math.abs(Math.round(firstRect.top - sendRect.top)) : 999,
+        sendRightOfChips: !!(firstRect && sendRect && sendRect.left > firstRect.left),
+        railPos: railCs?.position ?? null,
+        railOnRightOfComposer: !!(railRect && compRect && railRect.left >= compRect.right - 20),
       };
     })()`);
     assert.equal(wideTeamCheck.overflow, false, "Wide team page must not overflow horizontally");
@@ -228,6 +258,32 @@ export async function runDesktopTests(desktopUrl) {
       `终止团队任务 must stay inside ··· menu, not primary topbar: ${wideTeamCheck.topbarText}`,
     );
     assert.ok(wideTeamCheck.titleWidth >= 80, `Wide team topbar title crushed: width=${wideTeamCheck.titleWidth}`);
+    assert.equal(wideTeamCheck.paneDisplay, "flex", `Wide team .pane lost flex layout: ${JSON.stringify(wideTeamCheck)}`);
+    assert.equal(wideTeamCheck.panePos, "relative", `Wide team .pane lost position:relative: ${JSON.stringify(wideTeamCheck)}`);
+    assert.ok(
+      wideTeamCheck.topbarTop >= 0 && wideTeamCheck.topbarTop < 120 && wideTeamCheck.topbarHeight >= 36,
+      `Wide team .topbar missing or scrolled off-screen: ${JSON.stringify(wideTeamCheck)}`,
+    );
+    assert.equal(wideTeamCheck.composerDisplay, "flex", `Wide team .composer lost card CSS: ${JSON.stringify(wideTeamCheck)}`);
+    assert.ok(wideTeamCheck.composerRadius >= 12, `Wide team .composer lost border-radius: ${JSON.stringify(wideTeamCheck)}`);
+    assert.equal(wideTeamCheck.taBorderStyle, "none", `Wide team .composer textarea has native border: ${JSON.stringify(wideTeamCheck)}`);
+    assert.equal(wideTeamCheck.taResize, "none", `Wide team .composer textarea has native resize handle: ${JSON.stringify(wideTeamCheck)}`);
+    assert.equal(wideTeamCheck.barDisplay, "flex", `Wide team .composer .bar lost horizontal flex: ${JSON.stringify(wideTeamCheck)}`);
+    assert.ok(
+      wideTeamCheck.barRowDelta <= 16 && wideTeamCheck.sendRightOfChips,
+      `Wide team .composer .bar controls stacked vertically: ${JSON.stringify(wideTeamCheck)}`,
+    );
+    if (wideTeamCheck.railPos !== null) {
+      assert.ok(
+        wideTeamCheck.railPos === "absolute" || wideTeamCheck.railPos === "fixed",
+        `Wide team .rail collapsed into document flow instead of docking right: ${JSON.stringify(wideTeamCheck)}`,
+      );
+      assert.equal(
+        wideTeamCheck.railOnRightOfComposer,
+        true,
+        `Wide team .rail must dock to the right of the composer, not inline above it: ${JSON.stringify(wideTeamCheck)}`,
+      );
+    }
 
     // Test self-pairing rejection on #/settings/hosts using a valid ca1- invite targeting local host
     const selfCode = `ca1-${Buffer.from(

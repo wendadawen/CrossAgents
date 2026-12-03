@@ -167,7 +167,7 @@ body.col-resizing { cursor: col-resize; user-select: none; }
   flex-direction: column;
   gap: calc(var(--space-4) + var(--space-1) / 2);
 }
-.turn { display: flex; flex-direction: column; gap: calc(var(--space-2) + var(--space-1) / 2); }
+.turn { display: flex; flex-direction: column; gap: calc(var(--space-2) + var(--space-1) / 2); scroll-margin-top: var(--space-4); }
 .bubble {
   align-self: stretch;
   max-width: 100%;
@@ -358,7 +358,7 @@ button kbd, .plan-dock kbd { font-family: var(--font-ui); font-size: var(--text-
   .pane > .topbar button.ghost.icon { padding: var(--space-1); min-width: 28px; }
   .topbar .title { min-width: 0; }
 
-  .composer textarea { font-size: var(--text-lg); }
+  .page { overflow-x: hidden; }
   .page-inner { padding: var(--space-3) var(--space-3) calc(var(--space-5) + var(--safe-bottom)); }
   .setting-line { padding: var(--space-3); gap: var(--space-3); }
   .setting-line > .segmented { width: 100%; display: flex; flex-wrap: wrap; }

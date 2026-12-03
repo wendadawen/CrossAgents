@@ -3,7 +3,6 @@ import type { EgressCandidate } from "@bindings/EgressCandidate";
 import { ErrorBox, InfoTip, VendorMark } from "../ui";
 import { useNetworkData } from "./useNetworkData";
 import { isImeEvent } from "../lib/ime";
-import "./Settings.module.css";
 import styles from "./Network.module.css";
 import {
   CN_GUARD_CANDIDATE_PROVIDERS,

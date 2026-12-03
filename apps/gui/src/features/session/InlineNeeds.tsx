@@ -5,7 +5,6 @@
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import { HumanItemCard } from "../../ui/HumanItemCard";
-import "./InlineAsk.module.css";
 
 export function InlineNeeds({
   items,

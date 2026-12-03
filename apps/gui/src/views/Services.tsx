@@ -15,7 +15,6 @@ import { VendorModelsSection } from "./services/VendorModelsSection";
 import { buildServiceRowInfo, type ServiceTab } from "./services/serviceRows";
 import styles from "./services/Services.module.css";
 import settingsStyles from "./Settings.module.css";
-import "./Network.module.css";
 
 export { VendorModelsSection };
 

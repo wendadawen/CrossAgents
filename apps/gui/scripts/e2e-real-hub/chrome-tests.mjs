@@ -21,6 +21,68 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
   const hintCount = await page.evaluate("document.querySelectorAll('.composer-hint').length");
   assert.equal(hintCount, 0, "Layout-jumping .composer-hint row must not exist under session composer");
 
+  // Guard against bundler dropping session/composer/rail stylesheets in production builds:
+  // verify real computed styles and bounding boxes, not just DOM text presence.
+  const layoutState = await page.evaluate(`(() => {
+    const pane = document.querySelector(".pane");
+    const topbar = document.querySelector(".pane > .topbar");
+    const composer = document.querySelector(".composer");
+    const textarea = composer?.querySelector("textarea");
+    const bar = composer?.querySelector(".bar");
+    const sendBtn = bar?.querySelector("button.send");
+    const firstBarChild = bar?.firstElementChild;
+    const rail = document.querySelector(".pane .rail");
+    const paneCs = pane ? getComputedStyle(pane) : null;
+    const compCs = composer ? getComputedStyle(composer) : null;
+    const taCs = textarea ? getComputedStyle(textarea) : null;
+    const barCs = bar ? getComputedStyle(bar) : null;
+    const railCs = rail ? getComputedStyle(rail) : null;
+    const topRect = topbar?.getBoundingClientRect();
+    const firstRect = firstBarChild?.getBoundingClientRect();
+    const sendRect = sendBtn?.getBoundingClientRect();
+    return {
+      paneDisplay: paneCs?.display,
+      paneFlexDir: paneCs?.flexDirection,
+      panePos: paneCs?.position,
+      topbarTop: topRect ? Math.round(topRect.top) : -1,
+      topbarHeight: topRect ? Math.round(topRect.height) : 0,
+      composerDisplay: compCs?.display,
+      composerRadius: compCs ? parseFloat(compCs.borderTopLeftRadius) : 0,
+      composerBorderW: compCs ? parseFloat(compCs.borderTopWidth) : 0,
+      taBorderStyle: taCs?.borderTopStyle,
+      taResize: taCs?.resize,
+      barDisplay: barCs?.display,
+      barWrap: barCs?.flexWrap,
+      barRowDelta: firstRect && sendRect ? Math.abs(Math.round(firstRect.top - sendRect.top)) : 999,
+      sendRightOfChips: !!(firstRect && sendRect && sendRect.left > firstRect.left),
+      railPos: railCs?.position ?? null,
+    };
+  })()`);
+  assert.equal(layoutState.paneDisplay, "flex", `Session .pane lost flex layout: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.paneFlexDir, "column", `Session .pane lost column flex: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.panePos, "relative", `Session .pane lost position:relative: ${JSON.stringify(layoutState)}`);
+  assert.ok(
+    layoutState.topbarTop >= 0 && layoutState.topbarTop < 120 && layoutState.topbarHeight >= 36,
+    `Session .topbar missing or pushed off-screen: ${JSON.stringify(layoutState)}`,
+  );
+  assert.equal(layoutState.composerDisplay, "flex", `Session .composer lost card layout: ${JSON.stringify(layoutState)}`);
+  assert.ok(layoutState.composerRadius >= 12, `Session .composer lost rounded card radius: ${JSON.stringify(layoutState)}`);
+  assert.ok(layoutState.composerBorderW >= 1, `Session .composer lost card border: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.taBorderStyle, "none", `Session .composer textarea reverted to raw bordered input: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.taResize, "none", `Session .composer textarea reverted to resizable handle: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.barDisplay, "flex", `Session .composer .bar lost horizontal flex: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.barWrap, "nowrap", `Session .composer .bar wrapped vertically: ${JSON.stringify(layoutState)}`);
+  assert.ok(
+    layoutState.barRowDelta <= 16 && layoutState.sendRightOfChips,
+    `Session .composer .bar controls collapsed onto separate rows: ${JSON.stringify(layoutState)}`,
+  );
+  if (layoutState.railPos !== null) {
+    assert.ok(
+      layoutState.railPos === "absolute" || layoutState.railPos === "fixed",
+      `Session .rail dropped into normal document flow (position=${layoutState.railPos}): ${JSON.stringify(layoutState)}`,
+    );
+  }
+
   const tokens = await page.evaluate(`(() => {
     const cs = getComputedStyle(document.documentElement);
     return {

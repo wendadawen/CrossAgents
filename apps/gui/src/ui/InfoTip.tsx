@@ -13,7 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import { Info } from "lucide-react";
 import { computePopoverPosition, getVisualViewportBox, type PopoverPosition } from "./floating";
-import "./InfoTip.module.css";
+import styles from "./InfoTip.module.css";
 
 type DismissListener = () => void;
 const activeTips = new Set<DismissListener>();
@@ -173,14 +173,14 @@ export function InfoTip({
             ref={bubbleRef}
             id={tipId}
             role="tooltip"
-            className={`info-tip-portal ${pos ? `place-${pos.placement}` : "measuring"}`}
+            className={`info-tip-portal ${styles.portal} ${pos ? (pos.placement === "bottom" ? styles.placeBottom : styles.placeTop) : "measuring"}`}
             style={
               pos
                 ? { left: pos.left, top: pos.top, maxWidth: pos.maxWidth, maxHeight: pos.maxHeight }
                 : { left: 0, top: 0, maxWidth: Math.min(280, Math.max(120, getVisualViewportBox().width - 24)), visibility: "hidden" }
             }
           >
-            {arrowStyle && <span className="info-tip-arrow" aria-hidden="true" style={arrowStyle} />}
+            {arrowStyle && <span className={styles.arrow} aria-hidden="true" style={arrowStyle} />}
             <span className="info-tip-text">{text}</span>
           </div>,
           document.body,
@@ -193,7 +193,7 @@ export function InfoTip({
         <button
           ref={(el) => { triggerRef.current = el; }}
           type="button"
-          className={`info-tip info-tip-btn ${open ? "is-open" : ""}`}
+          className={`info-tip ${styles.btn} ${open ? styles.isOpen : ""}`}
           aria-label={triggerAriaLabel}
           aria-expanded={open}
           aria-describedby={open ? tipId : undefined}
@@ -204,14 +204,14 @@ export function InfoTip({
           onBlur={onBlur}
           onKeyDown={onKeyDown}
         >
-          <span className="setting-label-tip-icon" aria-hidden="true">
+          <span className={styles.icon} aria-hidden="true">
             {icon}
           </span>
         </button>
       ) : (
         <span
           ref={(el) => { triggerRef.current = el; }}
-          className={`info-tip info-tip-btn ${open ? "is-open" : ""}`}
+          className={`info-tip ${styles.btn} ${open ? styles.isOpen : ""}`}
           aria-label={triggerAriaLabel}
           aria-describedby={open ? tipId : undefined}
           onPointerEnter={onPointerEnter}
@@ -219,7 +219,7 @@ export function InfoTip({
           onClick={onClick}
           onKeyDown={onKeyDown}
         >
-          <span className="setting-label-tip-icon" aria-hidden="true">
+          <span className={styles.icon} aria-hidden="true">
             {icon}
           </span>
         </span>

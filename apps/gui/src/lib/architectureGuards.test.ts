@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { catalogEvent } from "./catalogEvents.ts";
@@ -191,4 +191,64 @@ test("Guard 6: 8-axis CI anti-rot engine passes all structural, complexity, pari
     encoding: "utf8",
   });
   assert.equal(out.includes("all 8 axes PASS"), true, out);
+});
+
+test("Guard 7: zero side-effect .module.css imports and zero global-only CSS Modules (Vite 8 Rolldown drops unbound CSS modules)", () => {
+  const walk = (dir: string, out: string[] = []): string[] => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, out);
+      else out.push(full);
+    }
+    return out;
+  };
+
+  const allFiles = walk(srcDir);
+  const codeFiles = allFiles.filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
+  const moduleCssFiles = allFiles.filter((f) => f.endsWith(".module.css"));
+
+  const sideEffectImports: string[] = [];
+  const namedImporters = new Map<string, string[]>();
+
+  for (const file of codeFiles) {
+    const text = readFileSync(file, "utf8");
+    for (const line of text.split("\n")) {
+      const bare = /^\s*import\s+["']([^"']+\.module\.css)["']\s*;?/.exec(line);
+      if (bare) {
+        sideEffectImports.push(`${relative(srcDir, file)} -> ${bare[1]}`);
+      }
+      const bound = /^\s*import\s+(?:\*\s+as\s+)?\w+\s+from\s+["']([^"']+\.module\.css)["']/.exec(line);
+      if (bound) {
+        const target = resolve(dirname(file), bound[1]);
+        const list = namedImporters.get(target) ?? [];
+        list.push(relative(srcDir, file));
+        namedImporters.set(target, list);
+      }
+    }
+  }
+
+  assert.deepEqual(
+    sideEffectImports,
+    [],
+    `Side-effect .module.css imports are tree-shaken away by Vite 8 in production builds:\n${sideEffectImports.join("\n")}`,
+  );
+
+  const orphanOrGlobalOnly: string[] = [];
+  for (const modFile of moduleCssFiles) {
+    const rel = relative(srcDir, modFile);
+    const importers = namedImporters.get(modFile) ?? [];
+    const stripped = readFileSync(modFile, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/:global\([^)]*\)/g, "");
+    const hasLocalClass = /(?:^|[\s,}])\.[a-zA-Z_][a-zA-Z0-9_-]*/.test(stripped);
+    if (importers.length === 0 || !hasLocalClass) {
+      orphanOrGlobalOnly.push(`${rel} (namedImporters=${importers.length}, hasLocalClass=${hasLocalClass})`);
+    }
+  }
+
+  assert.deepEqual(
+    orphanOrGlobalOnly,
+    [],
+    `Every .module.css must declare local classes and have a named JS importer (move shared global primitives to styles/*.css):\n${orphanOrGlobalOnly.join("\n")}`,
+  );
 });

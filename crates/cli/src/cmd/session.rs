@@ -1,7 +1,7 @@
 //! Talking to agents: `send`, `attach`, and looking into a session (`session diff`).
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;

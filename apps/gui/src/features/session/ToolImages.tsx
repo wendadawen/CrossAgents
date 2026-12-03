@@ -1,5 +1,4 @@
 import { ImageThumb } from "../../ui/Attachments";
-import "./ToolImages.module.css";
 
 export function ToolImages({ images }: { images: { src: string; alt: string; caption?: string }[] }) {
   if (!images.length) return null;

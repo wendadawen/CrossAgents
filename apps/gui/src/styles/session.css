@@ -1,0 +1,128 @@
+/* Shared session, composer, right-rail, inline-ask, and tool-image layout primitives.
+ * Plain stylesheet imported from main.tsx so Vite 8 production builds never tree-shake
+ * cross-component global layout rules (never wrap global-only rules in side-effect .module.css). */
+
+/* ---- Panes & dock ------------------------------------------------------------------ */
+.pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
+.dock { display: flex; flex-direction: column; }
+.dock > .asks, .dock > .dock-asks { width: calc(100% - 48px); max-width: 780px; margin: 0 auto var(--space-1-5); }
+.run-head { padding-bottom: var(--space-2-5); margin-bottom: 0; }
+.run-head:empty { display: none; border: none; }
+.turn.sending .bubble { opacity: .75; }
+
+/* ---- Composer ---------------------------------------------------------------------- */
+.composer {
+  position: relative;
+  max-width: 780px; margin: 0 auto; border: 1px solid var(--glass-border); border-radius: var(--radius-xl);
+  background: var(--glass-bg-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-composer), var(--glass-specular); padding: var(--space-3) var(--space-3) var(--space-2); display: flex; flex-direction: column; gap: var(--space-2);
+  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+.composer:focus-within { border-color: var(--color-line-strong); box-shadow: var(--shadow-composer), 0 0 0 3px var(--color-accent-soft); }
+.composer textarea { border: none; padding: var(--space-0-5) var(--space-0-5); resize: none; background: transparent; max-height: 240px; min-height: 24px; line-height: 1.5; }
+.composer textarea:focus { outline: none; }
+.composer .bar { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: nowrap; }
+.composer .send { border-radius: var(--radius-full); width: var(--hit); height: var(--hit); padding: 0; display: grid; place-items: center; }
+
+.home-composer {
+  width: 100%; max-width: none; padding: var(--space-3) var(--space-4); border-radius: var(--radius-xl); gap: var(--space-2);
+  background: var(--glass-bg-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-composer), var(--glass-specular);
+}
+.home-composer:focus-within { border-color: var(--color-line-strong); box-shadow: var(--shadow-composer), 0 0 0 3px var(--color-accent-soft); }
+.home-composer textarea { font-size: var(--text-md); min-height: var(--space-7); }
+.home-composer .send { border-radius: 999px; }
+.home-composer .bar { display: flex; align-items: flex-end; gap: var(--space-2); flex-wrap: nowrap; }
+.home-composer .bar-actions { display: flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; margin-left: auto; }
+
+/* ---- Sidebar rows: status tail tiers ----------------------------------------------- */
+.pill { font-size: var(--text-2xs); border-radius: 6px; padding: 0 var(--space-1-5); line-height: 18px; white-space: nowrap; }
+.pill.warn { color: var(--warn-text); background: var(--warn-bg); }
+.pill.danger { color: var(--danger-text); background: var(--danger-bg); }
+
+/* ---- Right inspector rail & drawer (unified with Team right rail) ------------------ */
+.pane.with-rail { --rail-width: 300px; --run-side-w: var(--rail-width); }
+.pane.with-rail .convo, .pane.with-rail .dock { padding-right: var(--rail-width); }
+.pane.with-rail .resume-pop { position: relative; left: calc(var(--rail-width, 300px) / -2); max-width: min(820px, calc(100% - var(--rail-width, 300px) - 32px)); }
+.rail { position: absolute; top: 0; right: 0; bottom: 0; width: var(--rail-width, 300px); overflow: auto; display: flex; flex-direction: column; gap: 0; z-index: 2; background: var(--color-canvas); border-left: 1px solid var(--glass-border); }
+.pane > .topbar ~ .rail { top: var(--hdr-h); max-height: none; }
+.rail-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-dim { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--muted); display: inline-flex; align-items: center; gap: var(--space-1); }
+.rail-context { display: flex; align-items: baseline; gap: var(--space-2); padding: 0 var(--space-1) var(--space-1-5); font-size: var(--text-xs); }
+
+.rail.rail-run { width: var(--rail-width, 300px); }
+.pane.with-rail.run-side .convo, .pane.with-rail.run-side .dock { padding-right: var(--rail-width); }
+.pane.with-rail.run-side .turn-map { right: calc(var(--rail-width, 300px) + 12px); }
+.rail .board { border: none; border-radius: 0; background: none; }
+.rail .plan-task { padding: var(--space-1-5) var(--space-0-5); }
+.rail .plan-task .head { gap: var(--space-1-5); }
+.rail .plan-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.rail-scrim { position: absolute; inset: 0; z-index: var(--z-panel); background: var(--color-rail-scrim); }
+.pane .rail.rail-drawer {
+  position: absolute; top: var(--hdr-h); right: 0; bottom: 0; left: auto; width: min(360px, 94%);
+  max-height: none; padding: var(--space-2) var(--space-3) var(--space-4); overflow: auto;
+  background: var(--glass-bg-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border-left: 1px solid var(--glass-border); box-shadow: var(--shadow-overlay); z-index: calc(var(--z-panel) + 1);
+}
+.rail-drawer-head { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-0-5) var(--space-1); font-size: var(--text-xs); color: var(--text-2); }
+
+/* ---- Session tools & bottom dock --------------------------------------------------- */
+.session-work-context { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4); font-size: var(--text-xs); }
+.session-work-context details { position: relative; }
+.session-work-context summary { cursor: pointer; }
+.question-missing { padding: var(--space-2) var(--space-4); }
+.session-plan { padding: var(--space-3); }
+body.collapse-bottom .bottom-dock { opacity: 0.35; transition: opacity 0.12s; }
+
+/* ---- Inline 需要你 cards in event stream ------------------------------------------- */
+.inline-needs { display: flex; flex-direction: column; gap: var(--space-1-5); margin: 0 0 var(--space-3); }
+.in-head { font-size: var(--text-xs); letter-spacing: 0.02em; color: var(--warn-text); }
+.ia { display: flex; flex-direction: column; gap: var(--space-1-5); padding: var(--space-2) var(--space-2-5); border: 1px solid var(--warn); border-radius: var(--radius-lg); background: var(--warn-bg); }
+.ia-head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); }
+.ia-who { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--text); text-decoration: none; font-weight: 500; }
+.ia-who:hover { text-decoration: underline; }
+.ia-what { color: var(--warn-text); }
+.ia-time { font-size: var(--text-xs); color: var(--warn-text); opacity: 0.85; }
+.ia-text { font-size: var(--text-sm); color: var(--text); white-space: pre-wrap; }
+.ia-detail summary { font-size: var(--text-xs); color: var(--text-2); cursor: pointer; }
+.ia-options { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
+.ia-opt { padding: var(--space-1) var(--space-2-5); font-size: var(--text-xs); border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text); }
+.ia-opt:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.ia-opt.default::after { content: " · 默认"; color: var(--muted); font-size: var(--text-2xs); }
+.ia-reply { display: flex; gap: var(--space-1-5); }
+.ia-reply input { flex: 1; min-width: 0; font-size: var(--text-xs); }
+.ia :is(.ask-text, .approval-command) { background: none; }
+
+/* ---- Tool result images ------------------------------------------------------------ */
+.tool-images { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-1-5) 0; }
+.tool-images figure { margin: 0; }
+.tool-images figcaption { color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; max-width: 280px; }
+.tool-result-heading { display: flex; align-items: center; gap: var(--space-2); }
+.tool-image-indicator { display: inline-flex; color: var(--muted); }
+.tool-image-error, .tool-image-loading { color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; margin: var(--space-1-5) 0; }
+
+/* ---- Narrow-screen back button & responsive session overrides ---------------------- */
+.ca-back-btn:active { transform: scale(0.94); }
+
+@container app (max-width: 719px) {
+  .topbar > .ca-back-btn,
+  .topbar .ca-back-btn {
+    flex: none;
+    width: var(--hit);
+    min-width: var(--hit);
+    height: var(--hit);
+    padding: 0;
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .bubble-text, .agent-text { overflow-wrap: anywhere; min-width: 0; }
+
+  .composer textarea { font-size: var(--text-lg); }
+  .home-composer { padding: var(--space-3); }
+  .home-composer .bar { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: var(--space-2); }
+  .home-composer .bar-actions { flex: 0 0 auto; width: auto; display: flex; align-items: center; gap: var(--space-1); justify-content: flex-end; }
+  .composer .bar .chip-pick { max-width: min(176px, calc(100vw - 120px)); height: 28px; padding: 0 var(--space-2); font-size: var(--text-xs); }
+  .composer .send { width: 36px; height: 36px; }
+}

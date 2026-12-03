@@ -1,6 +1,5 @@
 import { ArrowLeft } from "lucide-react";
 import { stepBack, useRoute } from "../state/router";
-import "./BackButton.module.css";
 
 /** The back icon of every page pushed on a tab, only on narrow screens (< 720px): 44×44. */
 export function NarrowBackButton({

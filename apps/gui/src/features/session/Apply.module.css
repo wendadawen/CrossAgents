@@ -1,3 +1,18 @@
-:global(.apply-control) { position: relative; }
-:global(.apply-report) { position: absolute; z-index: 20; right: 0; top: 100%; width: min(32rem, 80vw); max-height: 60dvh; overflow: auto; padding: 1rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-apply-report); white-space: normal; }
-:global(.apply-report pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.control { position: relative; }
+.report {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  top: 100%;
+  width: min(32rem, 80vw);
+  max-height: 60dvh;
+  overflow: auto;
+  padding: var(--space-4);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-apply-report);
+  white-space: normal;
+}
+.report pre { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-import "./Apply.module.css";
+import styles from "./Apply.module.css";
 import type { Run } from "@bindings/Run";
 import { useFeatureSupport } from "../../lib/features";
 import { useArmed } from "../../lib/useArmed";
@@ -16,7 +16,7 @@ export function ApplyButton({ run }: { run: Run }) {
   if (status && !pending && !report && !error && !gate.disabled) return null;
   const reason = gate.disabled ? gate.reason : error || (!status ? "正在读取集成状态" : !pending ? "没有待应用的结果" : "");
   return (
-    <div className="apply-control">
+    <div className={styles.control}>
       <button
         className={confirmApply.armed ? "danger small" : "ghost small"}
         disabled={busy || !pending || gate.disabled}
@@ -28,7 +28,7 @@ export function ApplyButton({ run }: { run: Run }) {
       </button>
       {reason && !report && <span className="muted">{reason}</span>}
       {(report || error) && (
-        <div role="status" className="apply-report">
+        <div role="status" className={styles.report}>
           {error && <p>{error}</p>}
           {report && (
             <>

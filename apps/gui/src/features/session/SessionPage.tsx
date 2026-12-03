@@ -12,8 +12,6 @@ import { deriveSessionViewState } from "./sessionViewModel";
 import type { HeaderExtras, RoundMark } from "./types";
 import { useSessionData } from "./useSessionData";
 import { useSessionShell } from "./useSessionShell";
-import "../../views/Session.module.css";
-import "../../views/SessionTools.module.css";
 import workStyles from "./WorkSide.module.css";
 
 /**

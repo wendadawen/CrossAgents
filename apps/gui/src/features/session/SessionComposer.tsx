@@ -8,7 +8,6 @@ import { HeldFiles } from "../../ui/Attachments";
 import { PlanDock } from "./PlanDock";
 import { ModelEffortPicks } from "./ModelPick";
 import { useComposerState } from "./useComposerState";
-import "../../views/Session.module.css";
 import styles from "./Session.module.css";
 
 export function Composer({

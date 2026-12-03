@@ -23,7 +23,6 @@ import { DevicesPage } from "./Devices";
 import { PreferencesPage } from "./settings/PreferencesPage";
 import { ServicesSettingsPage } from "./settings/ServicesSettingsPage";
 import styles from "./Settings.module.css";
-import "./Network.module.css";
 
 export type SettingsPageKey = "hosts" | "device" | "services" | "preferences";
 

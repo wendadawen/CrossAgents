@@ -104,3 +104,9 @@ button.file-link.code:hover { background: var(--color-link-bg-hover); }
 .prose-doc h3 { font-size: 1.1em; }
 .prose-doc h4 { font-size: 1em; }
 .prose-doc pre { overflow-x: auto; }
+
+@container app (max-width: 719px) {
+  .prose { overflow-wrap: anywhere; min-width: 0; }
+  .prose :not(pre) > code { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+  .prose img, .prose video, .prose svg { max-width: 100%; height: auto; }
+}
