@@ -23,12 +23,19 @@ export async function createWorkContext(hub) {
     const now = new Date().toISOString();
     return { id: randomUUID(), run_id: run.id, key: `context-${index}`, title: `Context task ${index + 1}`, spec: { goal: "Test work context" }, assignee: member.id, worker_template: member.id, issuer: lead.id, status: index === 0 ? "cancelled" : "pending", attempts: 0, created_at: now, updated_at: now };
   });
+  const question = {
+    id: randomUUID(), kind: "question", from: member.id, run_id: first.id, task_id: tasks[0].id,
+    text: "Historical work context question", status: "answered", answer: "Confirmed",
+    created_at: tasks[0].created_at, answered_at: tasks[0].updated_at,
+  };
   // Same persistence boundary as command log fixture. The Hub serves these real rows over HTTP.
   const db = new DatabaseSync(join(hub.home, "state.db"));
   try {
     db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
     const insert = db.prepare("INSERT INTO tasks (id, run_id, status, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?)");
     for (const task of tasks) insert.run(task.id, task.run_id, task.status, task.created_at, task.updated_at, JSON.stringify(task));
+    db.prepare("INSERT INTO human_items (id, status, created_at, data) VALUES (?, ?, ?, ?)")
+      .run(question.id, question.status, question.created_at, JSON.stringify(question));
     db.exec("COMMIT");
   } finally {
     db.close();
@@ -38,11 +45,13 @@ export async function createWorkContext(hub) {
   const detail = await call("GET", `/v1/runs/${second.id}`);
   assert.equal(detail.tasks[0].id, tasks[1].id);
   assert.equal(detail.tasks[0].status, "pending");
-  return { lead, member, work: first.work_id, first, second, tasks };
+  const questions = await call("GET", "/v1/questions?all=true");
+  assert.equal(questions.items.find(item => item.id === question.id)?.run_id, first.id);
+  return { lead, member, work: first.work_id, first, second, tasks, question };
 }
 
 export async function verifyWorkContext(page, fixture, solo, narrow, consoleErrors = []) {
-  const { lead, member, work, first, second, tasks } = fixture;
+  const { lead, member, work, first, second, tasks, question } = fixture;
   const open = async (hash) => {
     await page.evaluate(`location.hash = ${JSON.stringify(hash)}`);
     await waitUntil(page, `!!document.querySelector('.ca-chat-head')`, `Conversation ${hash} loaded`, 10_000, consoleErrors);
@@ -65,6 +74,9 @@ export async function verifyWorkContext(page, fixture, solo, narrow, consoleErro
   await task(tasks[0].title);
   await page.send("Page.reload");
   await task(tasks[0].title);
+  await open(`#/s/${member.id}/questions/${question.id}`);
+  await waitUntil(page, `location.hash === ${JSON.stringify(`#/s/${member.id}/round/${first.id}`)}`, "Handled question keeps its historical round", 10_000, consoleErrors);
+  await task(tasks[0].title);
   await open(`#/s/${member.id}/segment/${tasks[0].id}`);
   await task(tasks[0].title);
   await open(`#/s/${member.id}/segment/${tasks[1].id}/${second.id}`);
@@ -79,6 +91,13 @@ export async function verifyWorkContext(page, fixture, solo, narrow, consoleErro
   await open(`#/work/${work}/${second.id}`);
   await task(tasks[1].title);
   await open(`#/s/${lead.id}`);
+  await task(tasks[1].title);
+  await open(`#/s/${member.id}/round/${first.id}`);
+  await task(tasks[0].title);
+  const groupLink = `[data-row-key="team:${work}"] a[href="#/work/${work}"]`;
+  await waitUntil(page, `!!document.querySelector(${JSON.stringify(groupLink)})`, "Work group sidebar link", 10_000, consoleErrors);
+  await page.evaluate(`document.querySelector(${JSON.stringify(groupLink)}).click()`);
+  await waitUntil(page, `location.hash === ${JSON.stringify(`#/work/${work}`)}`, "Sidebar enters the work group", 10_000, consoleErrors);
   await task(tasks[1].title);
   await page.evaluate(`location.hash = ${JSON.stringify(`#/s/${member.id}/round/${first.id}`)}; location.hash = ${JSON.stringify(`#/s/${solo.id}`)}`);
   await waitUntil(page, `document.querySelector('.ca-chat-title')?.innerText === ${JSON.stringify(solo.topic || "新对话")} && !document.querySelector('button[aria-label="执行进度"], button[aria-label="收起执行进度"], aside[aria-label="执行进度"]')`, "Solo has no team progress after rapid navigation", 10_000, consoleErrors);

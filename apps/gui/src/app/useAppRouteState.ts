@@ -4,7 +4,7 @@ import { useFeatureSupport } from "../lib/features";
 import { useHosts } from "../lib/useHosts";
 import { usePlatform } from "../platform";
 import { useTabShows } from "../shell/terminal";
-import { useWorkContext } from "../lib/workGroupContext";
+import { useWorkContext } from "../lib/useWorkContext";
 import { closeTools, openTool, routeTool, useLayout } from "../state/panes";
 import { replaceNavigate, useRouteTransition } from "../state/router";
 import { useSidebar } from "../state/sidebarState";

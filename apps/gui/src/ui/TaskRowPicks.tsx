@@ -132,7 +132,7 @@ export function TaskApprovalRow({
         value={perm}
         onChange={onPermChange}
         plugin={who?.plugin}
-        cursorNative={mcpStatus(who) !== undefined}
+        cursorNative={mcpStatus(who) !== undefined || (who?.driver ?? plugin?.driver) === "cursor-native"}
         cursorWarning={cursorMcpWarning(mcpStatus(who), perm, task.fresh)}
         disabled={busy}
       />

@@ -158,6 +158,13 @@ jobs:
           cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked
 
+      - name: Native session identity, Cursor ACP & collaboration process tests
+        shell: bash
+        run: |
+          cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::
+          cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion
+          cargo test -p crossagents-mock-agent --test work_start --locked
+
   gui:
     name: GUI Typecheck, Unit/Remote Tests, Builds & E2E
     runs-on: ubuntu-latest
