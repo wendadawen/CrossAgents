@@ -56,8 +56,7 @@ const rates = new Map<string, RateSample[]>();
  * What each session does with messages now, as the hub says it (`agent.delivery_changed` and
  * each transcript): the only source of "忙" outside the conversation itself.
  */
-const deliveries = new Map<string, DeliveryStatus>();
-let deliveryRevision = 0;
+let deliveries = new Map<string, DeliveryStatus>();
 const deliverySequence = new Map<string, number>();
 const fromHuman = new Set<string>(); // message ids of messages a person sent
 let unread: Record<string, Unread> = load();
@@ -90,9 +89,8 @@ function clearLiveActivity() {
   activity.clear();
   pulses.clear();
   rates.clear();
-  deliveries.clear();
+  deliveries = new Map();
   deliverySequence.clear();
-  deliveryRevision += 1;
   fromHuman.clear();
 }
 
@@ -119,19 +117,13 @@ export function noteDelivery(id: string, delivery: DeliveryStatus, seq?: number)
   }
   const had = deliveries.get(id);
   if (had && had.state === delivery.state && had.queued === delivery.queued) return;
-  deliveries.set(id, delivery);
-  deliveryRevision += 1;
+  deliveries = new Map(deliveries).set(id, delivery);
   changed();
 }
 
-/** REST snapshots seed delivery on initial load and every reconnect. */
-export function useDeliveryRevision(): number {
-  return useSyncExternalStore(subscribe, () => deliveryRevision);
-}
-
-/** A session's delivery state, or undefined before the hub has said anything about it. */
-export function deliveryOf(id: string): DeliveryStatus | undefined {
-  return deliveries.get(id);
+/** Immutable delivery snapshot, shared by all conversation rows. */
+export function deliverySnapshot(): ReadonlyMap<string, DeliveryStatus> {
+  return deliveries;
 }
 
 /** The hub's delivery state for a session, live. */
@@ -280,9 +272,12 @@ export function startActivity() {
         const hadActivity = activity.delete(e.data.id);
         const hadPulse = pulses.delete(e.data.id);
         const hadRates = rates.delete(e.data.id);
-        const hadDelivery = deliveries.delete(e.data.id);
+        const hadDelivery = deliveries.has(e.data.id);
+        if (hadDelivery) {
+          deliveries = new Map(deliveries);
+          deliveries.delete(e.data.id);
+        }
         deliverySequence.delete(e.data.id);
-        if (hadDelivery) deliveryRevision += 1;
         if (unread[e.data.id]) {
           markSeen(e.data.id);
         } else if (hadActivity || hadPulse || hadRates || hadDelivery) {

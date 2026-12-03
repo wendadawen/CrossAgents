@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 const guiRoot = fileURLToPath(new URL("../../", import.meta.url));
 const repoRoot = resolve(guiRoot, "../..");
 const distDir = join(guiRoot, "dist");
+const webDistDir = join(repoRoot, "apps/web/dist");
 const exeName = process.platform === "win32" ? "crossagents.exe" : "crossagents";
 export const noSandbox = Boolean(process.env.CA_SHOT_NO_SANDBOX || process.env.CI);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -31,6 +32,7 @@ const MIME = {
   ".woff2": "font/woff2",
   ".woff": "font/woff",
   ".webmanifest": "application/manifest+json",
+  ".wasm": "application/wasm",
 };
 
 export const SAMPLE_PYTHON_SOURCE = [
@@ -118,6 +120,7 @@ export function ensureBuiltGui() {
         `Build it first with:\n  npm --prefix apps/gui run build`,
     );
   }
+  assert.ok(existsSync(join(webDistDir, "index.html")), "Build the Web/PWA bundle with npm --prefix apps/web run build first");
 }
 
 /** Direct loopback HTTP client to the real Hub (never uses HTTP_PROXY / keep-alive leaks). */
@@ -320,18 +323,20 @@ export async function startRealHub(binPath) {
 }
 
 /**
- * Serves built `apps/gui/dist` on 127.0.0.1:0 and transparently reverse-proxies `/v1/*`
- * (including live SSE `/v1/events`) straight to the REAL `crossagents` Hub with its Bearer token.
- * Mirrors `hubProxy()` in `apps/gui/vite.config.ts` — zero mocked endpoints.
+ * Serves the desktop or Web bundle on loopback and forwards `/v1/*` (including live SSE)
+ * to the actual Hub. The browser-based desktop harness uses its local master token.
+ * Web exercises real client authentication by forwarding the browser's own Authorization header.
  */
-export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersion } = {}) {
+export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersion, web = false } = {}) {
   const activeProxies = new Set();
+  const frontendDir = web ? webDistDir : distDir;
 
   const server = createHttpServer((req, res) => {
     const rawUrl = req.url || "/";
     if (rawUrl === "/v1" || rawUrl.startsWith("/v1/") || rawUrl.startsWith("/v1?")) {
-      const headers = { authorization: `Bearer ${hubToken}` };
-      for (const name of ["content-type", "accept", "last-event-id"]) {
+      const headers = web ? {} : { authorization: `Bearer ${hubToken}` };
+      if (web && typeof req.headers.authorization === "string") headers.authorization = req.headers.authorization;
+      for (const name of ["content-type", "accept", "last-event-id", "x-crossagents-client-os"]) {
         const value = req.headers[name];
         if (typeof value === "string") headers[name] = value;
       }
@@ -403,8 +408,8 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
 
     const reqPath = rawUrl.split("?")[0];
     const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
-    const filePath = resolve(distDir, rel);
-    if (!filePath.startsWith(distDir) || !existsSync(filePath) || !statSync(filePath).isFile()) {
+    const filePath = resolve(frontendDir, rel);
+    if (!filePath.startsWith(frontendDir) || !existsSync(filePath) || !statSync(filePath).isFile()) {
       if (reqPath === "/favicon.ico") {
         res.writeHead(204);
         res.end();

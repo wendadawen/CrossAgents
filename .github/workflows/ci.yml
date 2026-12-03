@@ -270,9 +270,16 @@ jobs:
 
       - run: npm --prefix apps/web run build
       - run: npm --prefix apps/gui run test:e2e
+      - uses: actions/upload-artifact@v7
+        with:
+          name: browser-e2e-bundles
+          path: |
+            apps/gui/dist
+            apps/web/dist
 
   real-hub-e2e:
     name: Real-Hub Process & Headless Chrome E2E
+    needs: gui
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -286,21 +293,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: apps/gui/package-lock.json
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
 
-      - name: Install GUI dependencies
-        run: npm --prefix apps/gui ci
-
-      - name: Build GUI bundle
-        run: npm --prefix apps/gui run build
+      - uses: actions/download-artifact@v8
+        with:
+          name: browser-e2e-bundles
+          path: apps
 
       - name: Build crossagents Hub binary
         run: cargo build -p crossagents-cli --bin crossagents --locked
 
-      - name: Real-Hub E2E (real SQLite + HTTP + SSE + Headless Chrome)
+      - name: Real-Hub E2E (real SQLite + HTTP + SSE + Headless Chrome & Web/PWA)
         run: CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub

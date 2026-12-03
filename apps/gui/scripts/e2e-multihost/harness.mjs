@@ -26,7 +26,8 @@ const MIME = {
 };
 
 export async function startFrontendServer(kind) {
-  const distDir = join(guiRoot, kind === "android" ? "../mobile/dist" : "dist");
+  const distPath = kind === "android" ? "../mobile/dist" : "../desktop/dist";
+  const distDir = join(guiRoot, distPath);
   if (existsSync(join(distDir, "index.html"))) {
     const server = createHttpServer((req, res) => {
       const reqPath = (req.url || "/").split("?")[0];
@@ -45,7 +46,7 @@ export async function startFrontendServer(kind) {
     const { port } = server.address();
     return {
       url: `http://127.0.0.1:${port}`,
-      source: kind === "android" ? "../mobile/dist" : "dist",
+      source: distPath,
       close: () => new Promise((ok) => server.close(ok)),
     };
   }
@@ -53,7 +54,7 @@ export async function startFrontendServer(kind) {
   const vite = await createViteServer({
     root: guiRoot,
     configFile: join(guiRoot, "vite.config.ts"),
-    mode: kind === "android" ? "android" : "production",
+    mode: kind === "android" ? "android" : "tauri",
     logLevel: "error",
     cacheDir: join(guiRoot, `node_modules/.vite-e2e-${kind}`),
     server: { host: "127.0.0.1", port: 0, strictPort: false },
