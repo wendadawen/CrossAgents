@@ -50,7 +50,7 @@ export function useViewItems(pin: string): { narrow: boolean; toggles: ViewToggl
     items.push({
       key: "terminal",
       label: bottomShows ? "收起终端" : "终端",
-      sub: `快捷键 ${shortcut(shortcutPlatform, "Ctrl+`", true)}`,
+      shortcut: shortcut(shortcutPlatform, "Ctrl+`", true),
       icon: "terminal",
       onPick: () => toggleTerminal(below && isTermTab(below) ? below : null, bottomShows),
     });
@@ -58,7 +58,6 @@ export function useViewItems(pin: string): { narrow: boolean; toggles: ViewToggl
   items.push({
     key: "pin",
     label: pinned ? "取消置顶" : "置顶",
-    sub: "放到列表最上面",
     icon: "pin",
     onPick: () => togglePinned(pin),
   });

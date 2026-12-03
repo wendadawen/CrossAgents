@@ -179,9 +179,8 @@ function AddTab({ dock }: { dock: DockId }) {
       key: "browser",
       icon: <Icon name="globe" size={14} />,
       label: "新建浏览器标签",
-      sub: !canBrowser ? "这个窗口没有内置浏览器" : undefined,
+      disabledReason: !canBrowser ? "这个窗口没有内置浏览器" : undefined,
       disabled: !canBrowser,
-      tip: canBrowser ? "在这个标签栏新开一个浏览器标签" : "这个窗口没有内置浏览器：在 CrossAgents 窗口里打开这个页面才能新建浏览器标签",
       onSelect: () => newBrowserTab(dock),
     },
     ...(canTerminal

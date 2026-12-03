@@ -42,6 +42,16 @@
   display: none;
 }
 
+.actions .head {
+  border-bottom: 0;
+  padding: var(--space-1) var(--space-3);
+}
+
+.actions .head button {
+  min-width: var(--hit);
+  min-height: var(--hit);
+}
+
 .head {
   flex: none;
   display: flex;
@@ -102,7 +112,7 @@
   width: 36px;
   height: 4px;
   border-radius: var(--radius-full);
-  background: var(--color-line-strong);
+  background: var(--color-line);
   margin: var(--space-2) auto calc(var(--space-1) / 2);
   flex: none;
 }

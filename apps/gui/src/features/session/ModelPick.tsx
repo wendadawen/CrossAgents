@@ -14,11 +14,15 @@ import { modelDisplay } from "../../lib/modelDisplay";
 import { cursorMode, reasoningChoices, reasoningModels, reasoningText, usesVariantReasoning } from "../../lib/reasoning";
 import { reasoningFooter } from "../../ui/ReasoningRows";
 import { ModelChipLabel } from "../../ui/modelChipLabel";
+import { usePlatform } from "../../platform";
+import { shortcut, shortcutPlatform } from "../../lib/shortcuts";
 import { useQuota } from "../../lib/quotaStore";
 import { useModelPick } from "./useModelPick";
 
-export function ModelEffortPicks({ agent }: { agent: Agent }) {
+export function ModelEffortPicks({ agent, compact = false }: { agent: Agent; compact?: boolean }) {
   const { plugins, error, apply } = useModelPick(agent);
+  const { layout, input } = usePlatform();
+  const modelShortcut = layout !== "narrow" && input !== "touch" ? `（${shortcut(shortcutPlatform, "Ctrl+Shift+M")}）` : "";
   const [openSignal, setOpenSignal] = useState(0);
   const favorites = useModelFavorites();
   const quota = useQuota();
@@ -61,7 +65,7 @@ export function ModelEffortPicks({ agent }: { agent: Agent }) {
       kind: "item",
       key: `${prefix}${m}`,
       label: variantPlugin ? prettyModel(cursorMode(m).base) : display(m).label,
-      sub: m,
+      metadata: { text: m },
       searchText: display(m).description ?? undefined,
       icon: <VendorMark plugin={agent.plugin} size={14} />,
       on: agent.model === m,
@@ -75,7 +79,7 @@ export function ModelEffortPicks({ agent }: { agent: Agent }) {
     ...(favModels.length > 0 ? [{ kind: "header", key: "h-fav", label: "常用模型" } satisfies MenuItem, ...favModels.map((m) => toItem(m, "fav/"))] : []),
     ...(favModels.length > 0 ? [{ kind: "header", key: "h-all", label: "全部模型" } satisfies MenuItem] : []),
     ...list.map((m) => toItem(m)),
-    { kind: "item", key: "", label: "插件默认", sub: "由 CLI 自己决定", on: !agent.model, onPick: () => pickModel(null) },
+    { kind: "item", key: "", label: "插件默认", tip: "由 CLI 自己决定", on: !agent.model, onPick: () => pickModel(null) },
   ];
 
   const footer = reasoningFooter(choices, {
@@ -97,9 +101,10 @@ export function ModelEffortPicks({ agent }: { agent: Agent }) {
     <>
       <ChipMenu
         className="chip-model"
+        variant={compact ? "icon-only" : undefined}
         icon={<VendorMark plugin={agent.plugin} size={13} />}
         label={<ModelChipLabel name={modelLabel} reasoning={reasoning} />}
-        title={`模型：${agent.model ?? "插件默认"}${reasoning ? ` · ${reasoning}` : ""} · 下一轮起生效（Ctrl+Shift+M）`}
+        title={`模型：${agent.model ?? "插件默认"}${reasoning ? ` · ${reasoning}` : ""} · 下一轮起生效${modelShortcut}`}
         items={modelItems}
         searchable
         footer={footer}

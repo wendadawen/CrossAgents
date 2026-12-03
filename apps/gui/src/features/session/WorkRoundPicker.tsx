@@ -44,8 +44,7 @@ export function RoundPicker({
               <span className={`v3-st ${stClass(word.tone)}`}>{word.word}</span>
             </span>
           ),
-          sub: run.title,
-          subDir: "ltr",
+          metadata: { text: run.title, direction: "ltr" },
           searchText: run.title,
           on: run.id === selected.id,
           onPick: () => agentId ? navigate("s", agentId, "round", run.id) : navigate("work", workId, run.id),
@@ -58,8 +57,7 @@ export function RoundPicker({
         kind: "item",
         key: `deleted-${d.id}`,
         label: `第 ${d.n} 轮 · ${d.title}`,
-        sub: `删除于 ${time(d.at)}`,
-        subDir: "ltr",
+        metadata: { text: `删除于 ${time(d.at)}`, direction: "ltr" },
         disabled: true,
         onPick: () => {},
       }),

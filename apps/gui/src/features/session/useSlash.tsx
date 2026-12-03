@@ -7,6 +7,8 @@ import { Fragment, useEffect, useLayoutEffect, useState, type KeyboardEvent, typ
 import { matchCommands, type SlashCommand, type SlashGroup } from "../../lib/slash";
 import { dedupeGroups } from "../../lib/slashDedupe";
 import { isImeEvent } from "../../lib/ime";
+import { Icon, InfoTip } from "../../ui";
+import { usePlatform } from "../../platform";
 import { getVisualViewportBox } from "../../ui/floating";
 import menuStyles from "../../ui/MentionMenu.module.css";
 
@@ -17,7 +19,7 @@ import menuStyles from "../../ui/MentionMenu.module.css";
  */
 export type SlashEntry = SlashCommand & { run?: () => void; kind?: "command" | "skill" };
 
-export type SlashMenuGroup = Omit<SlashGroup, "commands"> & { commands: SlashEntry[]; note?: string };
+export type SlashMenuGroup = Omit<SlashGroup, "commands"> & { commands: SlashEntry[]; note?: { text: string; error?: boolean } };
 
 
 export const SLASH_MENU_ID = "composer-slash-menu";
@@ -30,7 +32,9 @@ export const SLASH_MENU_ID = "composer-slash-menu";
 export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (v: string) => void, rawGroups: SlashMenuGroup[]) {
   // The text after the slash while the menu is open; undefined: closed.
   const [query, setQuery] = useState<string>();
+  const touch = usePlatform().input === "touch";
   const [cursor, setCursor] = useState(0);
+  const [detail, setDetail] = useState<string>();
   // Each command once, whatever the drivers report: rows with one key would stack up on re-render.
   const groups = dedupeGroups(rawGroups);
 
@@ -39,8 +43,14 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
     if (!el) return;
     // Only a message that is a lone command: a slash mid-sentence is just text.
     const m = /^\/(\S*)$/.exec(el.value);
-    if (!m) return setQuery(undefined);
-    if (m[1] !== query) setCursor(0);
+    if (!m) {
+      setDetail(undefined);
+      return setQuery(undefined);
+    }
+    if (m[1] !== query) {
+      setCursor(0);
+      setDetail(undefined);
+    }
     setQuery(m[1]);
   };
 
@@ -86,8 +96,11 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
   }, [open, at, query]);
 
   const pick = (c: SlashEntry) => {
-    // A blocked command says why in its row; picking it does nothing rather than send it.
-    if (c.blocked) return;
+    if (c.blocked) {
+      setDetail(detail === c.key ? undefined : c.key);
+      return;
+    }
+    setDetail(undefined);
     const el = ref.current;
     setQuery(undefined);
     if (c.run) {
@@ -115,8 +128,10 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
     if (e.key === "ArrowDown") setCursor((at + 1) % shown.length);
     else if (e.key === "ArrowUp") setCursor((at - 1 + shown.length) % shown.length);
     else if ((e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) || e.key === "Tab") pick(shown[at]);
-    else if (e.key === "Escape") setQuery(undefined);
-    else return false;
+    else if (e.key === "Escape") {
+      setQuery(undefined);
+      setDetail(undefined);
+    } else return false;
     e.preventDefault();
     e.stopPropagation();
     return true;
@@ -133,6 +148,8 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
             id={idOf(c)}
             aria-selected={i === at}
             aria-disabled={c.blocked ? true : undefined}
+            title={c.blocked ?? c.title}
+            aria-description={c.blocked ?? c.title}
             className={`menu-item ${i === at ? "cursor" : ""} ${c.blocked ? "blocked" : ""}`}
             onMouseEnter={() => setCursor(i)}
             onMouseDown={(e) => e.preventDefault()}
@@ -144,12 +161,19 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
                 {c.kind && <span className={menuStyles.slashKind}>{c.kind === "skill" ? "skill" : "指令"}</span>}
                 {!c.kind && <span>{c.title}</span>}
               </span>
-              {(c.blocked || c.sub || (c.kind && c.title)) && <span className="menu-sub">{c.blocked ? `不可用 · ${c.blocked}` : c.sub ?? c.title}</span>}
+              {c.blocked && detail === c.key && <span className="menu-hint" role="status">{c.blocked}</span>}
             </span>
+            {c.blocked && <span className="menu-info"><Icon name="info" size={13} /></span>}
+            {touch && !c.blocked && c.kind && c.title && <InfoTip text={c.title} focusable={false} />}
           </button>
         </Fragment>
       ))}
-      {groups.filter((g) => g.note).map((g) => <div key={`${g.key}-note`}><div className="menu-head">{g.label}</div><div className={menuStyles.slashNote}>{g.note}</div></div>)}
+      {groups.map((g) => g.note && (
+        <div key={`${g.key}-note`} className={menuStyles.slashNote}>
+          <span>{g.label}</span>
+          {g.note.error ? <span role="alert">{g.note.text}</span> : <InfoTip text={g.note.text} />}
+        </div>
+      ))}
     </div>
   ) : null;
 

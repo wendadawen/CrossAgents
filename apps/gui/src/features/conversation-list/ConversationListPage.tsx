@@ -81,7 +81,7 @@ export function ConversationListPage() {
         />
       </div>
       {actions.toast && <ListToast text={actions.toast.text} onUndo={actions.toast.undo} />}
-      {actions.menu && <Menu key={actions.menu.step} anchorRef={actions.anchorRef} items={actions.menuItems(actions.menu)} onClose={actions.closeMenu} align="start" />}
+      {actions.menu && <Menu key={actions.menu.step} anchorRef={actions.anchorRef} items={actions.menuItems(actions.menu)} onClose={actions.closeMenu} align="start" label={actions.menu.step === "move" ? "移到项目" : "更多操作"} />}
     </div>
   );
 }

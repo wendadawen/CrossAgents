@@ -4,6 +4,7 @@ import { HeldFiles } from "../../ui/Attachments";
 import { Icon, VendorMark } from "../../ui";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
 import { t } from "../../lib/i18n";
+import { shortcut, shortcutPlatform } from "../../lib/shortcuts";
 import { isImeEvent } from "../../lib/ime";
 import type { Choice } from "../../lib/team";
 import { useAutoFocus } from "../../platform/input";
@@ -123,6 +124,7 @@ export function HomeComposer({
   onSubmit,
 }: HomeComposerProps) {
   const canAutoFocus = useAutoFocus();
+  const modelShortcut = !narrow && !touch ? `（${shortcut(shortcutPlatform, "Ctrl+Shift+M")}）` : "";
   const modelLabel = (name: string) => <ModelChipLabel name={name} reasoning={reasoning} />;
 
   // The model and its reasoning, one quiet borderless menu inside the card's bottom-right.
@@ -133,7 +135,7 @@ export function HomeComposer({
           className="chip-model"
           icon={<VendorMark plugin={chatModel.plugin} size={14} />}
           label={modelLabel(chipLabel(chatModel))}
-          title={`${t("home.model")} · ${choiceLabel(chatModel)}${reasoningTitle}（Ctrl+Shift+M）`}
+          title={`${t("home.model")} · ${choiceLabel(chatModel)}${reasoningTitle}${modelShortcut}`}
           items={chatItems}
           searchable
           footer={effortFooter}
@@ -147,7 +149,7 @@ export function HomeComposer({
           className="chip-model"
           icon={<VendorMark plugin={lead.plugin} size={14} />}
           label={modelLabel(chipLabel(lead))}
-          title={`${t("home.lead")} · ${choiceLabel(lead)}${reasoningTitle}（Ctrl+Shift+M）`}
+          title={`${t("home.lead")} · ${choiceLabel(lead)}${reasoningTitle}${modelShortcut}`}
           items={leadItems}
           searchable
           footer={effortFooter}

@@ -8,9 +8,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from "react-dom";
 import type { Agent } from "@bindings/Agent";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
-import { Icon } from "../../ui";
+import { Icon, InfoTip } from "../../ui";
 import s from "./ContextUsage.module.css";
-import { displayName } from "../../lib/text";
 import { contextMeter, hasContextUsage, NO_WINDOW_NOTE } from "../../lib/contextView";
 import { useCompact } from "./useCompact";
 import { useBackHandler } from "../../lib/useBackHandler";
@@ -30,8 +29,8 @@ const pctOf = (u: TranscriptUsage) => Math.min(100, Math.round((u.used / u.size)
  * says so and still offers to compact.
  */
 export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; usage: TranscriptUsage | null; variant: "topbar" | "rail" }) {
-  const { layout } = usePlatform();
-  const narrow = layout === "narrow";
+  const { layout, input } = usePlatform();
+  const narrow = layout === "narrow" || input === "touch";
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<Placement | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -156,23 +155,23 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
               </span>
             )
           ) : (
-            <span className="rail-main muted">还没有报告用量</span>
+            <span className="rail-main muted">暂无用量</span>
           )}
           <Icon name="chevron" size={12} />
         </button>
       )}
       {open && narrow && (
-        <AdaptiveSheet open title="上下文用量与压缩" onClose={() => setOpen(false)}>
+        <AdaptiveSheet variant="actions" open title="上下文" onClose={() => setOpen(false)}>
           <div className={s.ctxSheetBody}>
-            <ContextPopBody agent={agent} usage={has ? usage : null} compact={compact} />
+            <ContextPopBody usage={has ? usage : null} compact={compact} />
           </div>
         </AdaptiveSheet>
       )}
       {open &&
         !narrow &&
         createPortal(
-          <div ref={popRef} className={`menu ${s.ctxMenu}`} role="dialog" aria-label="上下文用量与压缩" style={popStyle}>
-            <ContextPopBody agent={agent} usage={has ? usage : null} compact={compact} />
+          <div ref={popRef} className={`menu ${s.ctxMenu}`} role="dialog" aria-label="上下文" style={popStyle}>
+            <ContextPopBody usage={has ? usage : null} compact={compact} />
           </div>,
           document.body,
         )}
@@ -180,7 +179,7 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
   );
 }
 
-function ContextPopBody({ agent, usage, compact }: { agent: Agent; usage: TranscriptUsage | null; compact: ReturnType<typeof useCompact> }) {
+function ContextPopBody({ usage, compact }: { usage: TranscriptUsage | null; compact: ReturnType<typeof useCompact> }) {
   const known = !!usage && usage.size > 0;
   const pct = known ? pctOf(usage) : 0;
   const t = usage?.tokens;
@@ -196,7 +195,6 @@ function ContextPopBody({ agent, usage, compact }: { agent: Agent; usage: Transc
         ...(usage.cost_usd != null ? ([["花费", `$${usage.cost_usd.toFixed(4)}`]] as [string, string][]) : []),
       ]
     : [];
-  const why = compact.busy ? undefined : compact.blocked;
 
   return (
     <>
@@ -217,7 +215,7 @@ function ContextPopBody({ agent, usage, compact }: { agent: Agent; usage: Transc
           ) : (
             <div className={s.ctxMenuHead} title={NO_WINDOW_NOTE}>
               <strong>已用 {short(usage.used)} tokens</strong>
-              <span className="muted small">{NO_WINDOW_NOTE}</span>
+              <InfoTip text={NO_WINDOW_NOTE} />
             </div>
           )}
           {rows.length > 0 && (
@@ -232,13 +230,13 @@ function ContextPopBody({ agent, usage, compact }: { agent: Agent; usage: Transc
           )}
         </>
       ) : (
-        <p className={s.ctxMenuEmpty}>还没有报告用量：{displayName(agent)} 跑完一轮后才有上下文数据。</p>
+        <p className={s.ctxMenuEmpty}>暂无用量</p>
       )}
       <div className={s.ctxMenuAct}>
         <button type="button" className="small" disabled={compact.busy || !!compact.blocked} onClick={() => void compact.compact()} title={compact.blocked ?? "让 agent 把历史压缩成摘要，腾出上下文"}>
           {compact.busy ? "压缩中…" : "压缩上下文"}
         </button>
-        {why && <span className={s.ctxWhy}>{why}</span>}
+        {!compact.busy && compact.blocked && <InfoTip text={compact.blocked} />}
         {compact.error && (
           <p className={s.ctxError} role="alert" title={compact.error}>
             {compact.error}

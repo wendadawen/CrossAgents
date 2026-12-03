@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+
+test("menu metadata, optional explanations and desktop shortcuts have distinct fields", () => {
+  const menu = read("ui/Menu.tsx");
+  assert.match(menu, /metadata\?: \{ text: string; direction\?: "ltr" \}/);
+  assert.match(menu, /disabledReason\?: string/);
+  assert.match(menu, /shortcut\?: string/);
+  assert.doesNotMatch(menu, /\bsub(?:Dir)?\?:|item\.sub\b/);
+  assert.match(menu, /showShortcut && item\.shortcut/);
+  assert.match(menu, /item\.disabledReason && showReason/);
+  assert.match(menu, /if \(item\.disabled\) \{\s*if \(item\.disabledReason\) setDetail/);
+  assert.match(menu, /layout !== "narrow" && input !== "touch"/);
+  assert.match(menu, /variant === "icon-only"/);
+  assert.match(read("features/session/ModelPick.tsx"), /variant=\{compact \? "icon-only"/);
+  assert.doesNotMatch(read("features/session/SessionMoreMenu.tsx"), /<kbd>/);
+});
+
+test("action menus and composer menus do not render explanations as metadata", () => {
+  for (const file of [
+    "features/session/SessionMoreMenu.tsx",
+    "features/session/viewItems.ts",
+    "features/session/useComposerMenus.ts",
+    "ui/PermissionPicks.tsx",
+    "shell/tabs.tsx",
+  ]) {
+    assert.doesNotMatch(read(file), /\b(?:sub|subDir|metadata):/g, file);
+  }
+  for (const file of [
+    "features/session/ModelPick.tsx",
+    "features/session/WorkRoundPicker.tsx",
+    "features/home/homeMenus.tsx",
+    "features/browser/BrowserBookmarks.tsx",
+    "ui/TaskRowPicks.tsx",
+    "ui/ModelChoices.tsx",
+    "ui/ReasoningPicks.tsx",
+  ]) {
+    assert.doesNotMatch(read(file), /\bsub(?:Dir)?:|\.sub\b/g, file);
+  }
+  assert.doesNotMatch(read("features/session/useSlash.tsx"), /menu-sub/);
+  assert.doesNotMatch(read("ui/MentionMenu.tsx"), /menu-sub|\bsub\?:/);
+  assert.doesNotMatch(read("features/session/useCompact.ts"), /回复完才能压缩/);
+  assert.doesNotMatch(read("features/session/ContextUsageButton.tsx"), /ctxWhy|>\{NO_WINDOW_NOTE\}</);
+  assert.doesNotMatch(read("features/session/SessionModeration.tsx"), />\{compact\.blocked\}</);
+  assert.doesNotMatch(read("views/Work.tsx"), /看改动|openTool\("graph"\)/);
+});
+
+test("sheet actions share menu rows and have only section dividers", () => {
+  const menu = read("ui/Menu.tsx");
+  const css = read("ui/Menu.module.css");
+  assert.equal(menu.match(/<MenuRows /g)?.length, 2);
+  assert.doesNotMatch(css, /\.item\s*\+\s*\.item|\.ca-row-menu-item\s*\+\s*\.ca-row-menu-item/);
+});
