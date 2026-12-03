@@ -182,43 +182,54 @@ impl Orchestrator {
         Ok(team)
     }
 
-    /// The run's teammates; a run with no team listed has just its worker and reviewer.
+    /// The work group's current roster. The round's configuration can lag a work team edit.
     pub(crate) async fn team_of(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
-        let ids: Vec<AgentId> = if run.config.team.is_empty() {
+        let ids: Vec<AgentId> = if let Some(work_id) = run.work_id {
+            self.store.get_work(work_id).await?.team
+        } else if run.config.team.is_empty() {
             [Some(run.config.worker), run.config.reviewer]
                 .into_iter()
                 .flatten()
                 .collect()
         } else {
-            run.config.team.clone()
+            run.config
+                .team
+                .iter()
+                .copied()
+                .chain(run.config.reviewer)
+                .collect()
         };
-        let mut team = Vec::new();
+        let mut team: Vec<Agent> = Vec::new();
         for id in ids {
             // A teammate removed since the run started is simply no longer assignable.
-            if let Ok(agent) = self.store.get_agent(id).await {
+            if team.iter().all(|agent| agent.id != id)
+                && let Some(agent) = self.owned_member(run, id).await?
+            {
                 team.push(agent);
             }
         }
         Ok(team)
     }
 
-    async fn assignable_team(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
-        let mut team = self.team_of(run).await?;
-        // The run's own reviewer reviews though it does no tasks of its own.
-        if let Some(reviewer) = run.config.reviewer
-            && !team.iter().any(|a| a.id == reviewer)
-            && let Ok(agent) = self.store.get_agent(reviewer).await
+    async fn owned_member(&self, run: &Run, id: AgentId) -> Result<Option<Agent>, CoreError> {
+        let agent = match self.store.get_agent(id).await {
+            Ok(agent) => agent,
+            Err(CoreError::NotFound { .. }) => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        if self.store.team_work(id).await? == run.work_id
+            && self.store.session_domain(id).await? == crossagents_core::SessionDomain::Team
         {
-            team.push(agent);
+            return Ok(Some(agent));
         }
-        Ok(team)
+        Ok(None)
     }
 
     /// Teammates a plan may name, plus the lead (a task may be given back to them).
     pub(crate) async fn assignment_scope(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
-        let mut team = self.assignable_team(run).await?;
+        let mut team = self.team_of(run).await?;
         if !team.iter().any(|agent| agent.id == run.planner)
-            && let Ok(lead) = self.store.get_agent(run.planner).await
+            && let Some(lead) = self.owned_member(run, run.planner).await?
         {
             team.push(lead);
         }
@@ -228,19 +239,12 @@ impl Orchestrator {
     /// Who a workflow route (`next` / `on_reject`) may name: the run's worker, reviewer
     /// and team. The lead is included only when they are already one of those.
     pub(crate) async fn handoff_scope(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
-        let mut ids = vec![run.config.worker];
-        if let Some(id) = run.config.reviewer {
-            ids.push(id);
-        }
-        ids.extend(run.config.team.iter().copied());
-        let mut agents: Vec<Agent> = Vec::new();
-        for id in ids {
-            if agents.iter().any(|agent| agent.id == id) {
-                continue;
-            }
-            if let Ok(agent) = self.store.get_agent(id).await {
-                agents.push(agent);
-            }
+        let mut agents = self.team_of(run).await?;
+        if (run.config.worker == run.planner || run.config.reviewer == Some(run.planner))
+            && agents.iter().all(|agent| agent.id != run.planner)
+            && let Some(lead) = self.owned_member(run, run.planner).await?
+        {
+            agents.push(lead);
         }
         Ok(agents)
     }
@@ -300,14 +304,13 @@ impl Orchestrator {
 
     /// Validates each stored planned task's `assignee` and `reviewer` `AgentId`s against the
     /// run's team and session-movement constraints before creating tasks.
-    pub(crate) async fn resolve_assignments(
+    pub(crate) async fn validate_assignments(
         &self,
         run: &Run,
         tasks: &[PlannedTask],
-    ) -> Result<Vec<(Option<AgentId>, Option<AgentId>)>, CoreError> {
-        let team = self.assignable_team(run).await?;
+    ) -> Result<(), CoreError> {
+        let team = self.assignment_scope(run).await?;
         let mut problems = Vec::new();
-        let mut resolved = Vec::new();
         for t in tasks {
             let worker = self
                 .pick_by_id(
@@ -323,7 +326,7 @@ impl Orchestrator {
                     &mut problems,
                 )
                 .await;
-            let reviewer = self
+            let _ = self
                 .pick_by_id(
                     run,
                     &team,
@@ -339,10 +342,9 @@ impl Orchestrator {
                 .await;
             self.check_worker_usable(run, &t.key, worker, &mut problems)
                 .await?;
-            resolved.push((worker, reviewer));
         }
         if problems.is_empty() {
-            Ok(resolved)
+            Ok(())
         } else {
             Err(CoreError::Conflict(format!(
                 "the plan is invalid:\n{}",
@@ -447,12 +449,7 @@ impl Orchestrator {
             }
             return None;
         };
-        let mate = match team.iter().find(|a| a.id == id) {
-            Some(agent) => Some(agent.clone()),
-            None if id == run.planner => self.store.get_agent(id).await.ok(),
-            None => None,
-        };
-        let Some(agent) = mate else {
+        let Some(agent) = team.iter().find(|a| a.id == id) else {
             let known: Vec<&str> = team.iter().map(|a| a.name.as_str()).collect();
             problems.push(format!(
                 "task {task:?}: teammate {id} is not on the team for {field} (team: {}; only the work group's teammates take tasks)",
@@ -464,7 +461,7 @@ impl Orchestrator {
             ));
             return None;
         };
-        self.validate_picked_agent(run, &agent, task, fresh, restore, problems)
+        self.validate_picked_agent(run, agent, task, fresh, restore, problems)
             .await
     }
 

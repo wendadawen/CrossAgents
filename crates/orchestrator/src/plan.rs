@@ -243,7 +243,7 @@ pub(crate) fn empty_scope_keys(tasks: &[PlannedTask]) -> Vec<&str> {
 /// Who may take a task: the run's default worker and its team.
 #[derive(Debug, Clone)]
 pub(crate) struct Roster {
-    /// The run's default worker: what a task with no `worker_template` is given to.
+    /// The run's default worker: first choice for a task with no `worker_template`.
     pub(crate) default: AgentId,
     /// The teammates, in order. Empty: the default worker is the only (implicit) one.
     pub(crate) team: Vec<AgentId>,
@@ -278,16 +278,6 @@ pub(crate) struct Ready<'a> {
     pub(crate) member: AgentId,
 }
 
-/// The member a task occupies while it is in progress.
-fn member_of(task: &Task, roster: &Roster) -> AgentId {
-    task.worker_template.unwrap_or(roster.default)
-}
-
-/// Who a task in progress keeps busy: the teammate it is for.
-fn occupied_by(task: &Task, roster: &Roster) -> Option<AgentId> {
-    Some(member_of(task, roster))
-}
-
 /// Tasks that can start now: pending, every dependency merged, every earlier stage ended (see
 /// [`crate::stage`]), no scope overlap with work in progress or with each other, and a member
 /// free to take it: each member does one task at a time (a review occupies only its
@@ -302,7 +292,7 @@ pub(crate) fn ready_tasks<'a>(tasks: &'a [Task], roster: &Roster) -> Vec<Ready<'
     let mut active: Vec<(&Task, Option<AgentId>)> = tasks
         .iter()
         .filter(|t| t.status != TaskStatus::Pending && !t.status.is_terminal())
-        .map(|t| (t, occupied_by(t, roster)))
+        .map(|t| (t, t.assignee))
         .collect();
     let mut ready = Vec::new();
     for task in tasks.iter().filter(|t| t.status == TaskStatus::Pending) {
@@ -327,11 +317,7 @@ pub(crate) fn ready_tasks<'a>(tasks: &'a [Task], roster: &Roster) -> Vec<Ready<'
         // segment, to answer the review. The task a part was split off is no obstacle to
         // the part's scope (above), but its teammate is occupied all the same: the part
         // goes to someone else.
-        let busy = |id: AgentId| {
-            active.iter().any(|(o, who)| {
-                *who == Some(id) && (o.status != TaskStatus::Reviewing || o.assignee == Some(id))
-            })
-        };
+        let busy = |id: AgentId| active.iter().any(|(_, who)| *who == Some(id));
         let member = match task.worker_template {
             Some(id) => (!busy(id)).then_some(id),
             None => roster.candidates().into_iter().find(|id| !busy(*id)),
@@ -528,6 +514,7 @@ mod tests {
 
         let mut running = tasks.clone();
         running[1].status = TaskStatus::Running;
+        running[1].assignee = Some(team[0]);
         assert_eq!(keys(ready_tasks(&running, &roster(team[0], &team))), ["e"]);
     }
 
@@ -551,9 +538,10 @@ mod tests {
         tasks[2].worker_template = Some(team[1]);
         assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["a", "c"]);
 
-        // A running task occupies who does it (an unassigned one, the default worker).
+        // A running task occupies its actual worker.
         tasks[0].status = TaskStatus::Running;
         tasks[0].worker_template = None;
+        tasks[0].assignee = Some(team[0]);
         tasks[1].worker_template = None;
         let ready = ready_tasks(&tasks, &roster(team[0], &team));
         assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["b"]);
@@ -561,11 +549,24 @@ mod tests {
 
         // A review occupies nobody...
         tasks[0].status = TaskStatus::Reviewing;
+        tasks[0].assignee = None;
         tasks[1].worker_template = Some(team[0]);
         assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["b", "c"]);
         // ...but the worker itself stays on its task while it is reviewed.
         tasks[0].assignee = Some(team[0]);
         assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["c"]);
+    }
+
+    #[test]
+    fn a_running_task_occupies_its_actual_worker_even_if_the_preference_differs() {
+        let team = team_of(2);
+        let mut active = task("a", TaskStatus::Running, &["a/**"], &[]);
+        active.worker_template = Some(team[0]);
+        active.assignee = Some(team[1]);
+        let tasks = [active, task("b", TaskStatus::Pending, &["b/**"], &[])];
+        let ready = ready_tasks(&tasks, &roster(team[0], &team));
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["b"]);
+        assert_eq!(ready[0].member, team[0]);
     }
 
     #[test]

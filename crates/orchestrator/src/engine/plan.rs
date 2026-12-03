@@ -126,11 +126,11 @@ impl Orchestrator {
                         .await
                         .map(|a| a.name)
                         .unwrap_or_else(|_| id.to_string()),
-                    None => "the default worker".into(),
+                    None => "automatic assignment".into(),
                 };
                 changes.push(format!(
-                    "#{key} goes to {} (your plan said {prev_name})",
-                    next_name.as_deref().unwrap_or("the default worker"),
+                    "#{key} assignment changed to {} (your plan said {prev_name})",
+                    next_name.as_deref().unwrap_or("automatic assignment"),
                 ));
             }
             run.plan[index].assignee = worker;
@@ -180,27 +180,9 @@ impl Orchestrator {
             )));
         }
         let now = Utc::now();
-        let assignments = self.resolve_assignments(run, &run.plan).await?;
+        self.validate_assignments(run, &run.plan).await?;
         let mut who = Vec::new();
-        for (planned, (worker_template, _)) in run.plan.iter().zip(&assignments) {
-            let template = worker_template.unwrap_or(run.config.worker);
-            let name = match self.store.get_agent(template).await {
-                Ok(agent) => format!(
-                    "{} ({})",
-                    agent.name,
-                    agent.model.as_deref().unwrap_or(&agent.plugin)
-                ),
-                Err(_) => "the default worker".into(),
-            };
-            // The teammate itself does it: in a new session of its own, or (`fresh: false`)
-            // in the conversation it has.
-            if planned.fresh {
-                who.push(format!("#{} 交给 {name}（新会话）", planned.key));
-            } else {
-                who.push(format!("#{} 交给 {name}（接着它当前的对话）", planned.key));
-            }
-        }
-        for (planned, (worker_template, reviewer_template)) in run.plan.iter().zip(assignments) {
+        for planned in &run.plan {
             let pick = overrides.iter().find(|(key, _)| *key == planned.key);
             let task = Task {
                 id: TaskId::new(),
@@ -211,8 +193,8 @@ impl Orchestrator {
                 depends_on: planned.depends_on.clone(),
                 assignee: None,
                 reviewer: None,
-                worker_template,
-                reviewer_template,
+                worker_template: planned.assignee,
+                reviewer_template: planned.reviewer,
                 worker_fresh: planned.fresh,
                 worker_restore: planned.restore,
                 worker_session: None,
@@ -234,6 +216,19 @@ impl Orchestrator {
                 created_at: now,
                 updated_at: now,
             };
+            let assignment = match task.worker_template {
+                Some(id) => format!(
+                    "指定 {}",
+                    self.name_of(id).await.unwrap_or_else(|| id.to_string())
+                ),
+                None => "待自动分配".to_owned(),
+            };
+            let session = if task.worker_fresh {
+                "新会话"
+            } else {
+                "接着它当前的对话"
+            };
+            who.push(format!("#{} {assignment}（{session}）", task.key));
             self.store.insert_task(&task).await?;
         }
         // `spec.next` says which step follows which: the step it names waits
@@ -242,8 +237,8 @@ impl Orchestrator {
         self.set_run_status(run, RunStatus::Running, None).await?;
         let mut text = format!(
             "The plan of run {} was approved: {} task(s) start as their dependencies allow.
-Who does each task: {}
-Each task is done by its teammate itself, in a segment of its own on it; to reach whoever has a task, message that teammate by name (agent_send).",
+Planned assignments: {}
+Dispatch notices tell you who actually takes each task when it starts. To reach that teammate, use agent_send.",
             run.id,
             run.plan.len(),
             who.join(", ")

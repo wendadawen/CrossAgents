@@ -41,6 +41,64 @@ async fn awaiting_approval(f: &Fixture) -> Run {
 }
 
 #[tokio::test]
+async fn approval_describes_planned_choices_and_dispatch_reports_the_actual_workers() {
+    let f = Fixture::new().await;
+    let mut run = awaiting_approval(&f).await;
+    run.plan[0].assignee = None;
+    let mut waiting = run.plan[1].clone();
+    waiting.key = "c".into();
+    waiting.depends_on = vec!["a".into()];
+    waiting.assignee = Some(f.ivy.id);
+    run.plan.push(waiting);
+    f.store.update_run(&run).await.unwrap();
+
+    let approved = f
+        .orchestrator
+        .approve(
+            run.id,
+            Approval {
+                assignees: vec![("b".into(), None)],
+                ..Approval::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(approved.plan[0].assignee, None);
+    assert_eq!(approved.plan[1].assignee, None);
+    assert_eq!(approved.plan[2].assignee, Some(f.ivy.id));
+
+    let notices = f.host.notices.lock().await.clone();
+    let approval = notices.iter().find(|n| n.contains("was approved")).unwrap();
+    assert!(
+        approval.contains("#a 待自动分配") && approval.contains("#b 待自动分配"),
+        "{approval}"
+    );
+    assert!(approval.contains("#c 指定 Ivy"), "{approval}");
+    assert!(
+        !approval.contains("交给") && !approval.contains("the default worker"),
+        "{approval}"
+    );
+    let a = f.task_by_key("a").await;
+    let b = f.task_by_key("b").await;
+    for task in [&a, &b] {
+        assert_eq!(task.status, TaskStatus::Running);
+        let actual = f.store.get_agent(task.assignee.unwrap()).await.unwrap();
+        let expected = format!("#{} 交给 {}（", task.key, actual.name);
+        assert!(
+            notices.iter().any(|n| n.starts_with(expected.as_str())),
+            "{notices:?}"
+        );
+    }
+    assert_ne!(a.assignee, b.assignee);
+    let c = f.task_by_key("c").await;
+    assert_eq!((c.status, c.assignee), (TaskStatus::Pending, None));
+    assert!(
+        !notices.iter().any(|n| n.starts_with("#c 交给")),
+        "{notices:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_model_and_effort_picked_at_approval_apply_to_that_task_only() {
     let f = Fixture::new().await;
     awaiting_approval(&f).await;
