@@ -58,7 +58,6 @@ pub const DEFAULT_BUILD_CACHE_LIMIT: u64 = 120 << 30;
 /// Everything needed to start a run.
 #[derive(Debug, Clone)]
 pub struct NewRun {
-    pub origin_chat_id: Option<AgentId>,
     pub request: String,
     pub title: Option<String>,
     pub planner: AgentId,
@@ -544,9 +543,6 @@ impl Orchestrator {
             self.record_history(run).await;
         }
         if from != to {
-            if to.is_terminal() {
-                self.tell_origin_later(run).await;
-            }
             self.publish(EventKind::RunStatusChanged {
                 id: run.id,
                 from,

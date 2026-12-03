@@ -325,9 +325,21 @@ impl TestHub {
         model: Option<&str>,
         cwd: &std::path::Path,
     ) -> Agent {
+        self.add_session_in(name, model, cwd, false).await
+    }
+
+    pub async fn add_team_agent_in(&self, name: &str, model: Option<&str>, cwd: &std::path::Path) -> Agent {
+        self.add_session_in(name, model, cwd, true).await
+    }
+
+    pub async fn add_team_agent(&self, name: &str, model: Option<&str>) -> Agent {
+        self.add_team_agent_in(name, model, self.home.path()).await
+    }
+
+    async fn add_session_in(&self, name: &str, model: Option<&str>, cwd: &std::path::Path, team: bool) -> Agent {
         let resp = self
             .post(
-                "/v1/agents",
+                if team { "/v1/team-agents" } else { "/v1/agents" },
                 json!({
                     "name": name, "plugin": "mock", "model": model,
                     "cwd": cwd.display().to_string(),
@@ -435,7 +447,7 @@ pub fn pid_in(output: &str) -> String {
 
 pub async fn setup_lead(repo: &std::path::Path) -> (TestHub, crossagents_core::AgentId) {
     let t = TestHub::start().await;
-    let boss = t.add_agent_in("boss", Some("opus"), repo).await;
+    let boss = t.add_team_agent_in("boss", Some("opus"), repo).await;
     (t, boss.id)
 }
 
@@ -443,7 +455,7 @@ pub async fn setup_team(
     repo: &std::path::Path,
 ) -> (TestHub, crossagents_core::AgentId, crossagents_core::AgentId) {
     let (t, boss) = setup_lead(repo).await;
-    let coder = t.add_agent_in("coder", Some("haiku"), repo).await;
+    let coder = t.add_team_agent_in("coder", Some("haiku"), repo).await;
     (t, boss, coder.id)
 }
 

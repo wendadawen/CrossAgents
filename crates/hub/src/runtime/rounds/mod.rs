@@ -61,7 +61,6 @@ pub(crate) fn decides(tool: &str) -> bool {
             | "watch"
             | "watch_cancel"
             // Plans, runs and landing.
-            | "work_start"
             | "run_next"
             | "plan_submit"
             | "run_land"

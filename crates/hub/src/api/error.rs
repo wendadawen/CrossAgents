@@ -238,9 +238,19 @@ pub(super) async fn require_agent_token(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
     let agent = match presented {
-        Some(token) => match state.tokens.agent(token).await {
-            Some(id) => state.store().get_agent(id).await.ok(),
-            None => None,
+        Some(token) => match state.tokens.credential(token).await {
+            Some(identity) if identity.work.is_some()
+                && state.store().session_domain(identity.agent).await.ok() == Some(crossagents_core::SessionDomain::Team)
+                && state.store().team_work(identity.agent).await.ok().flatten() == identity.work
+                && state.store().claim_of(identity.agent).await.is_ok_and(|claim| identity.matches_claim(claim.as_ref())) =>
+            {
+                match state.store().get_agent(identity.agent).await {
+                    Ok(agent) if agent.archived_at.is_none()
+                        && !state.orchestrator.tools_for(&agent).await.is_empty() => Some(agent),
+                    _ => None,
+                }
+            }
+            _ => None,
         },
         None => None,
     };

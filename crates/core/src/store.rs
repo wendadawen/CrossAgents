@@ -42,6 +42,15 @@ pub struct SessionSearchHit {
     pub seq: u64,
 }
 
+/// Hub-owned product identity. This is persisted independently of driver configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum SessionDomain {
+    Solo,
+    Team,
+}
+
 #[async_trait]
 pub trait Store: Send + Sync {
     /// Latest failure proving this account cannot use this model.
@@ -96,6 +105,22 @@ pub trait Store: Send + Sync {
 
     /// Fails with [`CoreError::Conflict`] if the name is taken.
     async fn insert_agent(&self, agent: &Agent) -> Result<(), CoreError>;
+    /// Creates a new team session, without changing any existing session's identity.
+    async fn insert_team_agent(&self, agent: &Agent) -> Result<(), CoreError> {
+        let _ = agent;
+        Err(CoreError::Unsupported("team session creation".into()))
+    }
+    /// The persisted session identity; storage failures must propagate to authorization.
+    async fn session_domain(&self, id: AgentId) -> Result<SessionDomain, CoreError> {
+        let _ = id;
+        Err(CoreError::Unsupported("session domain".into()))
+    }
+
+    /// Immutable ownership of a team session after its work group has been created.
+    async fn team_work(&self, id: AgentId) -> Result<Option<crate::WorkId>, CoreError> {
+        let _ = id;
+        Err(CoreError::Unsupported("team session ownership".into()))
+    }
     async fn get_agent(&self, id: AgentId) -> Result<Agent, CoreError>;
     async fn list_agents(&self) -> Result<Vec<Agent>, CoreError>;
     async fn delete_agent(&self, id: AgentId) -> Result<(), CoreError>;
@@ -474,9 +499,10 @@ pub trait Store: Send + Sync {
         &self,
         scope: NoteScope,
         run_id: Option<RunId>,
+        work_id: Option<crate::WorkId>,
         key: &str,
     ) -> Result<Option<Note>, CoreError> {
-        let _ = (scope, run_id, key);
+        let _ = (scope, run_id, work_id, key);
         Ok(None)
     }
     /// Notes of a scope (and run), with keys starting with `prefix`, by key.
@@ -484,18 +510,20 @@ pub trait Store: Send + Sync {
         &self,
         scope: NoteScope,
         run_id: Option<RunId>,
+        work_id: Option<crate::WorkId>,
         prefix: &str,
     ) -> Result<Vec<Note>, CoreError> {
-        let _ = (scope, run_id, prefix);
+        let _ = (scope, run_id, work_id, prefix);
         Ok(Vec::new())
     }
     async fn delete_note(
         &self,
         scope: NoteScope,
         run_id: Option<RunId>,
+        work_id: Option<crate::WorkId>,
         key: &str,
     ) -> Result<(), CoreError> {
-        let _ = (scope, run_id, key);
+        let _ = (scope, run_id, work_id, key);
         Ok(())
     }
     /// Inserts or replaces (by id) an item for the person.

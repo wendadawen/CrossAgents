@@ -22,6 +22,8 @@ import styles from "./Session.module.css";
 /** Bottom dock of a conversation: pending questions, queue, error/moderation bars, and composer. */
 export function SessionDock({
   name,
+  team,
+  startRoundWorkId,
   agent,
   capabilities,
   driver,
@@ -46,6 +48,8 @@ export function SessionDock({
   onDismissQuestion,
 }: {
   name: string;
+  team: boolean;
+  startRoundWorkId?: string;
   agent: Agent;
   capabilities: Capabilities | null;
   driver: string | null;
@@ -161,7 +165,7 @@ export function SessionDock({
         <>
           <div className={styles.archivedBar}>
             <Icon name="archive" size={14} />
-            <span>这个对话已归档，它的团队也一起停下了。恢复后可以继续。</span>
+            <span>{team ? "工作组会话已归档。" : "对话已归档。"}恢复后可以继续。</span>
             <button
               disabled={unarchiving}
               onClick={async () => {
@@ -189,6 +193,7 @@ export function SessionDock({
       ) : (
         <Composer
           agent={agent}
+          startRoundWorkId={startRoundWorkId}
           capabilities={capabilities}
           driver={driver}
           delivery={delivery}

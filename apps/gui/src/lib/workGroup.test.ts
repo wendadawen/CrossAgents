@@ -13,9 +13,9 @@ test("a work group's Leaders, teams and the people on its tasks go by their name
   const members = workGroupMembers([{ lead: "ada" }], runs);
   assert.deepEqual([...members].sort(), ["ada", "lead", "lyra", "mia", "rex"]);
   assert.equal(goesByName({ id: "lyra" }, members), true);
-  assert.equal(goesByName({ id: "x", role: "reviewer" }, members), true);
-  assert.equal(goesByName({ id: "x", config: { spawned_by_agent: "ada" } }, members), true);
-  assert.equal(goesByName({ id: "chat", role: "worker", config: {} }, members), false);
+  assert.equal(goesByName({ id: "x" }, members), false);
+  assert.equal(goesByName({ id: "x" }, members), false);
+  assert.equal(goesByName({ id: "chat" }, members), false);
 });
 
 test("a one-person conversation is its topic, else 新对话", () => {

@@ -44,12 +44,11 @@ usage: TranscriptUsage | null,
  */
 conversation_cost_usd?: number, 
 /**
- * The work group this conversation leads (its team lives there: `PUT /v1/works/{id}/team`
- * changes it); `None` until it has one, which its first recruit gives it.
+ * The work group that owns this session. Solo sessions have no group.
  */
 work_id?: WorkId, 
 /**
- * The group's team, in order; empty without a group.
+ * The other members of its work group; empty for solo sessions.
  */
 team: Array<AgentId>, 
 /**

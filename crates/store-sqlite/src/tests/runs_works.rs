@@ -225,6 +225,7 @@ async fn deleting_a_run_takes_its_tasks_items_and_notes() {
     let note = |scope: NoteScope, run_id: Option<RunId>, key: &str| Note {
         scope,
         run_id,
+        work_id: None,
         key: key.into(),
         text: key.into(),
         author: run.planner,
@@ -254,14 +255,14 @@ async fn deleting_a_run_takes_its_tasks_items_and_notes() {
     );
     assert!(
         store
-            .list_notes(NoteScope::Run, Some(run.id), "")
+            .list_notes(NoteScope::Run, Some(run.id), None, "")
             .await
             .unwrap()
             .is_empty()
     );
     assert_eq!(
         store
-            .list_notes(NoteScope::Team, None, "")
+            .list_notes(NoteScope::Team, None, None, "")
             .await
             .unwrap()
             .len(),
@@ -341,12 +342,16 @@ async fn deleting_a_run_keeps_its_history() {
 async fn archive_work_round_trips() {
     let store = SqliteStore::open_in_memory().await.unwrap();
     let created = Utc::now() - chrono::Duration::minutes(5);
+    let lead = super::agent("Lead");
+    let mate = super::agent("Mate");
+    store.insert_team_agent(&lead).await.unwrap();
+    store.insert_team_agent(&mate).await.unwrap();
     let work = Work {
         id: WorkId::new(),
         title: "Auth".into(),
         repo: PathBuf::from("/tmp/repo"),
-        lead: AgentId::new(),
-        team: vec![AgentId::new()],
+        lead: lead.id,
+        team: vec![mate.id],
         created_at: created,
         updated_at: created,
         archived_at: None,

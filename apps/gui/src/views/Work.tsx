@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
 import type { WorkRound } from "@bindings/WorkRound";
-import { ProgressStrip, RoundPicker, RunNeeds, RunSide, SessionView, headWord, type HeaderMenuItem, type RoundMark } from "../features/session";
+import { ProgressStrip, RoundPicker, RunNeeds, RunSide, SessionView, TeamPanel, headWord, type HeaderMenuItem, type RoundMark } from "../features/session";
 import { pinKey } from "../lib/pins";
 import { WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { NarrowBackButton } from "../shell/BackButton";
@@ -87,6 +87,9 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
     );
   }
   const { work } = detail.data;
+  const leadIdentity = agents.data?.find((agent) => agent.id === work.lead);
+  const historyOnly = leadIdentity !== undefined && leadIdentity.team_work_id !== work.id;
+
 
   const menu: HeaderMenuItem[] = [
     ...(currentRun && isVersionedRun(currentRun) ? [{ key: "graph", label: "看改动", sub: "在右侧查看当前分支与提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
@@ -137,12 +140,16 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
 
   const picker = <RoundPicker workId={workId} rounds={rounds} places={places} selected={selected} deleted={deleted} />;
   // No round yet: nothing to show beside the conversation, so it is a conversation like any other.
-  const side = currentRun ? <RunSide run={currentRun} activity={activity} taskActivity={taskActivity} tasks={tasks} agents={agents.data} asks={asks} picker={picker} selectedTask={selectedTask} /> : undefined;
+  const side = currentRun ? <RunSide run={currentRun} activity={activity} taskActivity={taskActivity} tasks={tasks} agents={agents.data} asks={asks} picker={picker} selectedTask={selectedTask} /> : (
+    <TeamPanel workId={work.id} team={work.team} repo={work.repo} lead={work.lead} agents={agents.data} resetKey={work.id} />
+  );
 
   const page = (
     <SessionView
       key={work.lead}
       name={work.lead}
+      startRoundWorkId={!currentRun ? work.id : undefined}
+      historyOnly={historyOnly}
       activeRun={currentRun}
       onRunStopped={reloadAll}
       head={{

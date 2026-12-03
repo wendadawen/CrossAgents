@@ -39,7 +39,7 @@ function clearRetryTimer() {
 }
 
 const isHubInfoEvent = (e: HubEvent) => e.type === "hub.changed" || e.type === "hub.started";
-const isAgentEvent = (e: HubEvent) => e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed" || e.type === "agent.status_changed";
+const isAgentEvent = (e: HubEvent) => e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed" || e.type === "agent.status_changed" || e.type === "work.created" || e.type === "work.updated";
 const isWorkEvent = (e: HubEvent) => e.type.startsWith("work.") || e.type.startsWith("run.");
 const isQuestionEvent = (e: HubEvent) => e.type.startsWith("human.");
 const isNetworkEvent = (e: HubEvent) => e.type === "network.changed" || e.type === "account.created" || e.type === "account.updated" || e.type === "account.removed";
@@ -59,7 +59,7 @@ export function onAgentsLoaded(listener: (agents: readonly ListedAgent[], seq: n
   return () => agentsLoadedListeners.delete(listener);
 }
 
-const loadAgents = (): Promise<Agent[]> => {
+const loadAgents = (): Promise<ListedAgent[]> => {
   const seq = hubEventBus.getLatestSeq();
   const epoch = hubEventBus.getEpoch();
   return api.listAgents(true).then((r) => {
@@ -307,12 +307,12 @@ async function webEvents() {
 }
 
 export function upsertAgentInCache(agent: Agent): void {
-  patchHubResource<Agent[]>(HUB_KEYS.agents, (list) => {
+  patchHubResource<ListedAgent[]>(HUB_KEYS.agents, (list) => {
     if (!list) return undefined;
     const idx = list.findIndex((a) => a.id === agent.id);
-    if (idx < 0) return [agent, ...list];
+    if (idx < 0) return undefined;
     const next = list.slice();
-    next[idx] = agent;
+    next[idx] = { ...next[idx], ...agent };
     return next;
   });
 }
@@ -373,7 +373,7 @@ export const useHubInfo = (_deps: unknown[] = [], canLoad?: () => boolean) =>
 export const useWorks = (enabled = true) =>
   useSharedHubResource<Work[]>(HUB_KEYS.works, loadWorks, isWorkEvent, { enabled, pinned: true });
 /** Canonical shared hooks used across multiple views. */
-export const useSharedAgents = () => useSharedHubResource<Agent[]>(HUB_KEYS.agents, loadAgents, isAgentEvent, { pinned: true });
+export const useSharedAgents = () => useSharedHubResource<ListedAgent[]>(HUB_KEYS.agents, loadAgents, isAgentEvent, { pinned: true });
 export const useSharedQuestions = () => useSharedHubResource<ListQuestionsResponse>(HUB_KEYS.questions, loadQuestions, isQuestionEvent, { pinned: true });
 export const useSharedNetwork = () => useSharedHubResource<NetworkOverview>(HUB_KEYS.network, loadNetwork, isNetworkEvent, { pinned: true });
 export function seedNetworkOverview(data: NetworkOverview): void {

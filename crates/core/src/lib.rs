@@ -74,5 +74,5 @@ pub use segment::{
     NEW_SESSION, RESUME_SESSION, SEGMENT_HOME, SegmentHome, SegmentPlan, SegmentSession,
 };
 pub use state::TaskStatus;
-pub use store::{SessionSearchHit, SessionSearchQuery, Store};
+pub use store::{SessionDomain, SessionSearchHit, SessionSearchQuery, Store};
 pub use tool::ToolInfo;

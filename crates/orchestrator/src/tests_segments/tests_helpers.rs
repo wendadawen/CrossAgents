@@ -293,11 +293,11 @@ impl Fixture {
         let max = agent("Max", &repo);
         let ivy = agent("Ivy", &repo);
         for a in [&lead, &rex, &max, &ivy] {
-            store.insert_agent(a).await.unwrap();
+            store.insert_team_agent(a).await.unwrap();
         }
         let run = Run {
             origin_chat_id: None,
-            work_id: None,
+            work_id: Some(crossagents_core::WorkId::new()),
             continuation: None,
             id: RunId::new(),
             title: "a run".into(),
@@ -329,6 +329,16 @@ impl Fixture {
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };
+        store.insert_work(&crossagents_core::Work {
+            id: run.work_id.unwrap(),
+            title: run.title.clone(),
+            repo: run.repo.clone(),
+            lead: run.planner,
+            team: run.config.team.clone(),
+            created_at: run.created_at,
+            updated_at: run.updated_at,
+            archived_at: None,
+        }).await.unwrap();
         store.insert_run(&run).await.unwrap();
         Self {
             store,

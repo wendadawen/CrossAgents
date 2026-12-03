@@ -11,8 +11,35 @@ fn work_from_row(data: &str, archived_at: Option<&str>) -> Result<Work, CoreErro
     Ok(work)
 }
 
+/// Reserve membership and write the group in one transaction. A previously owned session
+/// can return to its own roster but cannot be transferred to a different group.
+async fn own_members(tx: &mut sqlx::SqliteConnection, work: &Work, previous: Option<&Work>) -> Result<(), CoreError> {
+    for agent in std::iter::once(work.lead).chain(work.team.iter().copied()) {
+        if previous.is_some_and(|old| old.lead == agent || old.team.contains(&agent)) {
+            continue;
+        }
+        let result = sqlx::query(
+            "UPDATE agents SET team_work_id = ?1 WHERE id = ?2 AND session_domain = 'team'
+             AND (team_work_id IS NULL OR team_work_id = ?1)",
+        )
+        .bind(work.id.to_string())
+        .bind(agent.to_string())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+        if result.rows_affected() != 1 {
+            return Err(CoreError::Conflict(format!(
+                "session {agent} does not belong to work group {}", work.id
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     pub(super) async fn insert_work_impl(&self, work: &Work) -> Result<(), CoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
+        own_members(&mut tx, work, None).await?;
         sqlx::query(
             "INSERT INTO works (id, created_at, updated_at, archived_at, data) VALUES (?, ?, ?, ?, ?)",
         )
@@ -21,9 +48,10 @@ impl SqliteStore {
         .bind(work.updated_at.to_rfc3339())
         .bind(work.archived_at.map(|t| t.to_rfc3339()))
         .bind(serde_json::to_string(work).map_err(storage)?)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 
@@ -53,6 +81,11 @@ impl SqliteStore {
     }
 
     pub(super) async fn update_work_impl(&self, work: &Work) -> Result<(), CoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
+        let old: Option<String> = sqlx::query_scalar("SELECT data FROM works WHERE id = ?")
+            .bind(work.id.to_string()).fetch_optional(&mut *tx).await.map_err(storage)?;
+        let previous: Option<Work> = old.as_deref().map(serde_json::from_str).transpose().map_err(storage)?;
+        own_members(&mut tx, work, previous.as_ref()).await?;
         let result = sqlx::query(
             "UPDATE works SET updated_at = ?, archived_at = ?, data = ? WHERE id = ?",
         )
@@ -60,7 +93,7 @@ impl SqliteStore {
         .bind(work.archived_at.map(|t| t.to_rfc3339()))
         .bind(serde_json::to_string(work).map_err(storage)?)
         .bind(work.id.to_string())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(storage)?;
         if result.rows_affected() == 0 {
@@ -69,6 +102,7 @@ impl SqliteStore {
                 id: work.id.to_string(),
             });
         }
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 
@@ -193,8 +227,8 @@ impl SqliteStore {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
-        // '' is a team note, so it never matches a run id.
-        sqlx::query("DELETE FROM notes WHERE run_id = ?")
+        // Team notes belong to the work group and survive a round's deletion.
+        sqlx::query("DELETE FROM notes WHERE scope = 'run' AND context_id = ?")
             .bind(id.to_string())
             .execute(&mut *tx)
             .await

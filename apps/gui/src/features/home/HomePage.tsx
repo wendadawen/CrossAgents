@@ -25,10 +25,7 @@ export function HomePage() {
     narrow,
     noModelsText: t("home.noModels"),
     onChatCreated: (agentId) => replaceNavigate("s", agentId),
-    onRunCreated: (workId, runId, plannerId) => {
-      if (workId) replaceNavigate("work", workId, runId);
-      else replaceNavigate("s", plannerId);
-    },
+    onRunCreated: (workId, runId) => replaceNavigate("work", workId, runId),
   });
 
   useAutoHeight(ctrl.textareaRef, 320, [ctrl.request]);

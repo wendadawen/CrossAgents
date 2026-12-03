@@ -121,6 +121,7 @@ pub(in crate::api) async fn start_agent(
     Path(key): Path<String>,
 ) -> ApiResult<Json<Agent>> {
     let id = resolve_agent_id(&state, &key).await?;
+    state.runtime.check_session_entry(id).await?;
     let agent = state.runtime.start(id).await?;
     Ok(Json(
         state.store().get_agent(agent.id).await?,
@@ -156,6 +157,9 @@ pub(in crate::api) async fn set_agent_cwd(
         return Err(AppError::bad_request("cwd must not be empty"));
     }
     let existing = super::super::agent_by_key(&state, &key).await?;
+    if state.store().team_work(existing.id).await?.is_some() {
+        return Err(crossagents_core::CoreError::Conflict("team session directory follows its work group".into()).into());
+    }
     // Moving a session out of its project: its own chat directory under the hub home,
     // which a session started in a project never had (made as `create_agent` makes it).
     let own_chat_dir = state.home.join("chats").join(existing.id.to_string());
@@ -237,6 +241,15 @@ pub(in crate::api) async fn archive_agent(
     Json(req): Json<ArchiveAgentRequest>,
 ) -> ApiResult<Json<Agent>> {
     let id = resolve_agent_id(&state, &key).await?;
+    if let Some(work_id) = state.store().team_work(id).await? {
+        let work = state.store().get_work(work_id).await?;
+        if work.lead == id {
+            let work = state.store().archive_work(work_id, req.archived.then(Utc::now)).await?;
+            state.bus.publish(EventKind::WorkUpdated { work }).await?;
+        } else if work.archived_at.is_some() && !req.archived {
+            return Err(crossagents_core::CoreError::Conflict("restore the work group first".into()).into());
+        }
+    }
     let agent = state.runtime.archive(id, req.archived).await?;
     // A lead keeping an ended run's checkout gives it up while archived.
     let checkout = if req.archived {

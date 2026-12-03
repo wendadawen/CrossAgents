@@ -311,7 +311,7 @@ async fn an_agent_that_cannot_be_archived_keeps_its_checkout() {
     let dir = f.task().await.worktree.unwrap();
     // An execution session (fresh), which is archived rather than sent home.
     let session = agent("Rex-a", &f.run.repo);
-    f.store.insert_agent(&session).await.unwrap();
+    f.store.insert_team_agent(&session).await.unwrap();
     let mut task = f.task().await;
     task.assignee = Some(session.id);
     f.store.update_task(&task).await.unwrap();

@@ -37,7 +37,7 @@ jobs:
         run: node scripts/arch-guard.mjs --require-cargo
 
       - name: Arch-Guard self-tests
-        run: node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs
+        run: node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/session-domain-guard.test.mjs
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -178,7 +178,7 @@ jobs:
         run: node scripts/arch-guard.mjs
 
       - name: Arch-Guard self-tests
-        run: node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs
+        run: node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/session-domain-guard.test.mjs
 
       - run: npm --prefix apps/gui ci
       - run: npm --prefix apps/gui run typecheck

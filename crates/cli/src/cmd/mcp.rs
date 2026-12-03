@@ -1,4 +1,4 @@
-//! `crossagents mcp`: the stdio MCP server mounted into every agent session. It is a thin
+//! `crossagents mcp`: the stdio MCP server mounted into team sessions. It is a thin
 //! proxy; tool definitions and logic live in the hub (`/v1/me/tools`).
 
 use std::sync::Arc;
@@ -232,7 +232,9 @@ mod tests {
             // The test harness also writes its own progress to stdout.
             if let Ok(response) = serde_json::from_str::<Value>(&line) {
                 assert_eq!(response["id"], id);
-                assert!(response.get("error").is_none(), "{response}");
+                if let Some(error) = response.get("error") {
+                    return json!({"error": error});
+                }
                 return response["result"].clone();
             }
         }
@@ -366,7 +368,12 @@ mod tests {
         let conversation = make("Mina", json!({}));
         let teammate = make("Nico", json!({ "spawned_by_run": "run-1" }));
         store.insert_agent(&conversation).await.unwrap();
-        store.insert_agent(&teammate).await.unwrap();
+        store.insert_team_agent(&teammate).await.unwrap();
+        store.insert_work(&crossagents_core::Work {
+            id: crossagents_core::WorkId::new(), title: "Team".into(), repo: teammate.cwd.clone(),
+            lead: teammate.id, team: vec![], created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(), archived_at: None,
+        }).await.unwrap();
         let conversation_token = hub.issue_agent_token(conversation.id).await;
         let teammate_token = hub.issue_agent_token(teammate.id).await;
         assert_ne!(conversation_token, teammate_token);
@@ -394,19 +401,8 @@ mod tests {
 
         let (init, tools, who) = conversation_turn;
         assert_eq!(init["serverInfo"]["name"], "crossagents");
-        assert!(tool_names(&tools).contains(&"whoami"));
-        assert!(tool_names(&tools).contains(&"agent_spawn"), "{tools}");
-        assert!(tool_names(&tools).contains(&"work_start"), "{tools}");
-        let who: Value =
-            serde_json::from_str(who.unwrap()["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(who["name"], "Mina");
-        assert!(
-            who["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|tool| tool.as_str() == Some("agent_spawn"))
-        );
+        assert!(tools["error"]["message"].as_str().unwrap_or_default().contains("401"), "{tools}");
+        assert_eq!(who.unwrap()["isError"], true);
 
         let (_, teammate_tools, teammate_who) = teammate_turn;
         assert!(tool_names(&teammate_tools).contains(&"whoami"));

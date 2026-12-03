@@ -8,9 +8,8 @@ pub(super) const RUN: &[Group] = &[Group::Lead, Group::Assignee, Group::Reviewer
 pub(super) const PLANNER: &[Group] = &[Group::Lead];
 pub(super) const WORKER: &[Group] = &[Group::Assignee];
 pub(super) const REVIEWER: &[Group] = &[Group::Reviewer];
-pub(super) const RECRUITERS: &[Group] = &[Group::Lead, Group::Conversation];
-pub(super) const NEXT_ROUND: &[Group] = &[Group::Lead, Group::Conversation, Group::ContinueRun];
-pub(super) const CONVERSATION: &[Group] = &[Group::Conversation];
+pub(super) const RECRUITERS: &[Group] = &[Group::Lead];
+pub(super) const NEXT_ROUND: &[Group] = &[Group::ContinueRun];
 
 pub(super) struct ToolDef {
     pub(super) name: &'static str,

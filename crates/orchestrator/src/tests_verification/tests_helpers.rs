@@ -33,7 +33,6 @@ pub(super) struct FakeHost {
     pub(super) notices: Mutex<Vec<String>>,
     pub(super) delivered: Mutex<Vec<(AgentId, String)>>,
     /// Kept for the agent's next message, by topic; a newer one on a topic replaces it.
-    pub(super) later: Mutex<std::collections::HashMap<(AgentId, String), String>>,
     /// Agents whose session was ended so that their next message opens a new one.
     pub(super) renewed: Mutex<Vec<AgentId>>,
 }
@@ -63,13 +62,7 @@ impl FakeHost {
 
 #[async_trait]
 impl AgentHost for FakeHost {
-    async fn tell_later(&self, agent: AgentId, topic: &str, line: &str) -> Result<(), CoreError> {
-        self.later
-            .lock()
-            .await
-            .insert((agent, topic.to_owned()), line.to_owned());
-        Ok(())
-    }
+
     async fn send(&self, agent: AgentId, _: MessageSource, text: String) -> Result<(), CoreError> {
         self.delivered.lock().await.push((agent, text));
         Ok(())
@@ -318,11 +311,11 @@ impl Fixture {
         let lead = agent("Ada", &repo);
         let worker = agent("Rex", &repo);
         for a in [&lead, &worker] {
-            store.insert_agent(a).await.unwrap();
+            store.insert_team_agent(a).await.unwrap();
         }
         let run = Run {
             origin_chat_id: None,
-            work_id: None,
+            work_id: Some(crossagents_core::WorkId::new()),
             continuation: None,
             id: RunId::new(),
             title: "a run".into(),
@@ -354,6 +347,16 @@ impl Fixture {
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };
+        store.insert_work(&crossagents_core::Work {
+            id: run.work_id.unwrap(),
+            title: run.title.clone(),
+            repo: run.repo.clone(),
+            lead: run.planner,
+            team: run.config.team.clone(),
+            created_at: run.created_at,
+            updated_at: run.updated_at,
+            archived_at: None,
+        }).await.unwrap();
         store.insert_run(&run).await.unwrap();
         let worktree = worktrees.join(short(&run.id)).join("a");
         std::fs::create_dir_all(&worktree).unwrap();

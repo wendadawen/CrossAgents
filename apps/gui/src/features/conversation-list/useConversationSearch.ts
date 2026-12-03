@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
 import type { Work } from "@bindings/Work";
@@ -14,7 +13,7 @@ const CONTENT_SEARCH_DELAY_MS = 300;
 
 export function useConversationSearch(opts: {
   route: readonly string[];
-  agents: Agent[];
+  agents: ConversationListInput["agents"];
   works: Work[];
   runs: RunDetail[];
   waits: ConversationListInput["waits"];

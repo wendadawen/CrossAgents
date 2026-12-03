@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Agent } from "@bindings/Agent";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
 import { applyOrder, moveTo, selectGroupRows, toConversationListView, type ConversationListInput } from "./model.ts";
 
 const now = Date.parse("2026-11-30T12:00:00");
 const iso = (d: string) => new Date(d).toISOString();
-const agent = (id: string, extra: Partial<Agent> & Record<string, unknown> = {}): Agent =>
-  ({ id, name: id, plugin: "claude", model: null, home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", topic: id, archived_at: null,
-    created_at: iso("2026-11-30T09:00:00"), ...extra }) as Agent;
+type SessionAgent = ConversationListInput["agents"][number];
+const agent = (id: string, extra: Partial<SessionAgent> & Record<string, unknown> = {}): SessionAgent =>
+  ({ id, name: id, plugin: "claude", model: null, home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", session_domain: "solo", topic: id, archived_at: null,
+    created_at: iso("2026-11-30T09:00:00"), ...extra }) as SessionAgent;
 const base = (extra: Partial<ConversationListInput> = {}): ConversationListInput => ({
   agents: [], works: [], runs: [], waits: [], busyAgentIds: new Set(), failedAgentIds: new Set(),
   pinned: new Set(), order: { rows: [], groups: [] }, query: "", now, ...extra,
@@ -44,14 +44,14 @@ test("行：标题、时间文字、路由；单人对话没有主题时是「�
   assert.equal(x.route, "#/s/x");
   assert.equal(x.pinKey, "s:x");
   assert.equal(rows.find((r) => r.agentId === "z")!.timeText, "昨天");
-  assert.equal(rows.some((r) => r.agentId === "y"), false); // 没有标题也不在聊天目录：不是对话
+  assert.equal(rows.find((r) => r.agentId === "y")?.title, "新对话");
   // 单人对话不显示名字：没主题时是「新对话」；被别的对话招来的队员照旧叫名字。
   const chats = toConversationListView(base({ agents: [
     agent("n", { topic: null, name: "chat-sonnet", home: "/h/.crossagents/chats/n", cwd: "/h/.crossagents/chats/n" }),
-    agent("m", { topic: null, name: "Mira", config: { spawned_by_agent: "n" }, home: "/h/.crossagents/chats/n", cwd: "/h/.crossagents/chats/n" }),
+    agent("m", { topic: null, name: "Mira", session_domain: "team", config: { spawned_by_agent: "n" }, home: "/h/.crossagents/chats/n", cwd: "/h/.crossagents/chats/n" }),
   ] })).groups.flatMap((g) => g.rows);
   assert.equal(chats.find((r) => r.agentId === "n")!.title, "新对话");
-  assert.equal(chats.find((r) => r.agentId === "m")!.title, "Mira");
+  assert.equal(chats.some((r) => r.agentId === "m"), false);
 });
 
 test("点：等你 > 失败 > 在做 > 无；正看着的行不再提醒等你；归档的没有点", () => {
@@ -116,7 +116,7 @@ test("搜索：标题、项目、模型都能搜；多个词都要命中", () =>
 
 test("内容搜索：排除标题已命中的、只含列表里的对话、不够两个字不搜", () => {
   const hit = (agent_id: string, extra: Partial<SessionSearchHit> = {}): SessionSearchHit => ({ agent_id, agent_name: agent_id, cwd: "", archived: false, role: "user", snippet: `说了 ${agent_id}`, ts: "", seq: 1, message_id: "m1", ...extra });
-  const agents = [agent("a", { topic: "二维码" }), agent("b", { topic: "报表" }), agent("hidden", { topic: null })];
+  const agents = [agent("a", { topic: "二维码" }), agent("b", { topic: "报表" }), agent("hidden", { topic: null, session_domain: "team" })];
   const hits = [hit("a"), hit("b"), hit("hidden"), hit("gone")];
   const v = toConversationListView(base({ agents, query: "二维码", contentHits: hits }));
   assert.deepEqual(v.contentRows.map((r) => r.agentId), ["b"]); // a 的标题已命中，不重复；hidden 不是对话；gone 不在列表里

@@ -90,7 +90,7 @@ fn round_started(body: &Value) -> Vec<(String, u64, Option<String>, u64)> {
 #[tokio::test]
 async fn work_rounds_follow_the_group_not_the_creation_event() {
     let t = TestHub::start().await;
-    let created = t.create("lead").await;
+    let created = t.create_team("lead").await;
     let status = created.status();
     let body = created.text().await.unwrap();
     assert!(status.is_success(), "{body}");
@@ -104,7 +104,6 @@ async fn work_rounds_follow_the_group_not_the_creation_event() {
     // Create an initially ungrouped run through the real orchestrator and persistent store,
     // then exercise the public run_next protocol that actually assigns its work_id.
     let first = live.hub.orchestrator.create_run_with_choice(NewRun {
-        origin_chat_id: None,
         request: "第一轮".into(),
         title: Some("第一轮".into()),
         planner: agent.id,
@@ -121,7 +120,7 @@ async fn work_rounds_follow_the_group_not_the_creation_event() {
         lead_place: LeadPlace::InPlace,
         attachments: vec![],
     }, None, false).await.unwrap();
-    assert_eq!(first.work_id, None);
+    assert!(first.work_id.is_some());
     let first_id = first.id.to_string();
 
     let store = live.hub.bus.store().clone();
@@ -136,8 +135,8 @@ async fn work_rounds_follow_the_group_not_the_creation_event() {
         });
     assert_eq!(
         created_work,
-        Some(None),
-        "the creation event keeps the null work id from before the run joined the work"
+        Some(first.work_id),
+        "the first event already names its work group"
     );
 
     live.send(
@@ -148,7 +147,7 @@ async fn work_rounds_follow_the_group_not_the_creation_event() {
     )
     .await;
     let before_group = live.get(&format!("/v1/agents/{}/transcript", agent.id)).await;
-    assert_eq!(round_started(&before_group)[0].2, None);
+    assert_eq!(round_started(&before_group)[0].2, first.work_id.map(|id| id.to_string()));
 
     let session = live.hub.issue_agent_token(agent.id).await;
     let second = live
@@ -363,7 +362,7 @@ for line in sys.stdin:
     })
     .await;
     let create = |name: &str| {
-        let request = t.post("/v1/agents").json(
+        let request = t.post("/v1/team-agents").json(
             &json!({"name":name,"plugin":"activity-fixture","model":"haiku","cwd":t._home.path()}),
         );
         async move {
@@ -386,7 +385,6 @@ for line in sys.stdin:
         .orchestrator
         .create_run_with_choice(
             NewRun {
-                origin_chat_id: None,
                 request: "Gateway failure requested".into(),
                 title: Some("Execution activity".into()),
                 planner: lead.id,
@@ -408,7 +406,6 @@ for line in sys.stdin:
         )
         .await
         .unwrap();
-    t.hub.orchestrator.work_of_run(&mut run).await.unwrap();
     let path = format!("/v1/runs/{}", run.id);
     let work_path = format!("/v1/works/{}", run.work_id.unwrap());
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -638,7 +635,7 @@ async fn landed_round_with_dropped_tasks_and_no_hub_checks_is_completed() {
     git(repo.path(), &["commit", "--allow-empty", "-m", "start"]);
 
     let agent: crossagents_core::Agent = t
-        .post("/v1/agents")
+        .post("/v1/team-agents")
         .json(&json!({"name": "round-lead", "plugin": "claude", "cwd": repo.path()}))
         .send()
         .await
@@ -649,7 +646,7 @@ async fn landed_round_with_dropped_tasks_and_no_hub_checks_is_completed() {
         .await
         .unwrap();
     let run: Run = t
-        .post("/v1/runs")
+        .post("/v1/works")
         .json(&json!({
             "request": "Deliver eight tasks and drop the other two",
             "planner": agent.id,

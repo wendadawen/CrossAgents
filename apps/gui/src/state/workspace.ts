@@ -88,22 +88,6 @@ export function useProjectRuns(key: string) {
 /** The group of chats outside any project; not a repository, so never offered as a workspace. */
 // Sentinel workspace key for single-person chats without a project folder (defined in lib/projectView.ts).
 
-/**
- * A conversation rather than Work: a chat outside any project, one started in a project (chats
- * are titled by their topic; the planners and workers Work starts are not), or a teammate a
- * conversation recruited.
- */
-export function isConversation(agent: Agent, byId: Map<string, Agent>): boolean {
-  const seen = new Set<string>();
-  for (let a: Agent | undefined = agent; a && !seen.has(a.id); ) {
-    if (isChat(a) || a.topic) return true;
-    seen.add(a.id);
-    const by: unknown = (a.config as Record<string, unknown> | null)?.spawned_by_agent;
-    a = typeof by === "string" ? byId.get(by) : undefined;
-  }
-  return false;
-}
-
 /** The project a conversation works in, if it has one. */
 export const projectOf = (agent: Agent) => (isChat(agent) ? undefined : wsName(homeOf(agent)));
 

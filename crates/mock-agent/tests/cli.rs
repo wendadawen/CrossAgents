@@ -35,9 +35,9 @@ impl Home {
         String::from_utf8(out).unwrap()
     }
     fn add_agent(&self, name: &str, model: &str, cwd: &str) -> String {
-        let out = self.stdout(&[
-            "agent", "add", name, "--plugin", "mock", "--model", model, "--cwd", cwd, "--json",
-        ]);
+        let mut args = vec!["agent", "add", name, "--plugin", "mock", "--model", model, "--cwd", cwd, "--json"];
+        if name == "boss" || name == "coder" { args.push("--team"); }
+        let out = self.stdout(&args);
         let agent: serde_json::Value = serde_json::from_str(&out).unwrap();
         agent["id"].as_str().unwrap().to_owned()
     }

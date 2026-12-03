@@ -59,7 +59,7 @@ impl TestHub {
     async fn agent_token(&self) -> String {
         let cwd = self.home.path().display().to_string();
         let resp = self
-            .post("/v1/agents")
+            .post("/v1/team-agents")
             .json(&json!({ "name": "outside", "plugin": "claude", "cwd": cwd }))
             .send()
             .await
@@ -71,6 +71,11 @@ impl TestHub {
             resp.text().await.unwrap()
         );
         let agent: crossagents_core::Agent = resp.json().await.unwrap();
+        self.hub.bus.store().insert_work(&crossagents_core::Work {
+            id: crossagents_core::WorkId::new(), title: "Browser".into(), repo: agent.cwd.clone(),
+            lead: agent.id, team: vec![], created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(), archived_at: None,
+        }).await.unwrap();
         self.hub.issue_agent_token(agent.id).await
     }
 

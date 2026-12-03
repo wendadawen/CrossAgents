@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::schema::{
-    ALL, CONVERSATION, NEXT_ROUND, PLANNER, RUN, ToolDef, object, planned_task_schema,
+    ALL, NEXT_ROUND, PLANNER, RUN, ToolDef, object, planned_task_schema,
     spec_schema, task_schema,
 };
 
@@ -14,7 +14,7 @@ pub(super) const TOOLS_RUN: &[ToolDef] = &[
     },
     ToolDef {
         name: "agent_list",
-        description: "Your teammates and the sessions of your workspace: name, role, status, model, current tasks, state (idle, busy with which run's task, archived) and last execution. Archived sessions of your workspace are listed too.",
+        description: "Your work group’s teammates: name, role, status, model, current tasks, state (idle, busy with which run's task, archived) and last execution. Archived sessions of your group are listed too.",
         groups: ALL,
         schema: || object(json!({}), &[]),
     },
@@ -210,21 +210,6 @@ pub(super) const TOOLS_RUN: &[ToolDef] = &[
         description: "Stop a watch by id.",
         groups: ALL,
         schema: || object(json!({ "id": { "type": "string" } }), &["id"]),
-    },
-    ToolDef {
-        name: "work_start",
-        description: "Propose doing this on a branch of its own (a Work) instead of here: for a change worth reviewing before it lands, or one to split among teammates. The person sees a card and starts it or declines; nothing starts without them. The Work is led by a copy of you in a fresh checkout that cannot see this conversation, so write the request as a complete brief: the goal and everything agreed here.",
-        groups: CONVERSATION,
-        schema: || {
-            object(
-                json!({
-                    "request": { "type": "string", "description": "The brief for the Work: what to do, and what was agreed in this conversation." },
-                    "title": { "type": "string", "description": "A short title for the card and the run." },
-                    "separate": { "type": "boolean", "description": "Set this when you already led a round in a work group and the person asked for a separate, independent Work rather than the next round there (which is run_next's job)." }
-                }),
-                &["request"],
-            )
-        },
     },
     ToolDef {
         name: "run_next",

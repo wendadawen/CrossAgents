@@ -26,7 +26,7 @@ impl Orchestrator {
         if led.is_empty() {
             // A planner the person talks to in a chat.
             return Err(CoreError::Conflict(
-                "you lead no run: this is a conversation with the person. Do the work here yourself or bring in teammates (agent_spawn, agent_send), or propose a Work on a branch of its own with work_start"
+                "you lead no open round; the person can create a work group from Teams"
                     .into(),
             ));
         }

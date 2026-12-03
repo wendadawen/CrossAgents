@@ -56,6 +56,14 @@ CLI (`crossagents`) ──────────────────(HTTP 
 - **Remote Tunneling & P2P**:
   - `crossagents-link` runs an `iroh` endpoint (`<home>/link.key` + `<home>/link.json`) that punches NATs or falls back to relays. Native clients connect over `iroh` QUIC and Web/PWA clients connect via `iroh-wasm`; every stream begins with a JSON `Hello` (`tunnel` with a `Grant::Device` token or `redeem` with a one-time pairing code) verified by `Gate` before bridging bytes to the hub's loopback port.
 
+## Solo and team session domains
+
+The Hub persists each session's immutable product identity in SQLite. A solo session has no work group. A team session receives its work-group owner when the group is created or the session is added to its roster. Round and task execution rights come from the group's persisted roster and current execution claim.
+
+The shared GUI and CLI create solo chats through `POST /v1/agents`. The Teams entry creates dedicated team sessions through `POST /v1/team-agents` and starts a work group through `POST /v1/works`. Additional rounds start within that group. The Hub grants an MCP credential only to an owned team session and binds it to the work group and current execution. Stopping, moving, replacing or losing the session revokes the credential. A successfully adopted process retains its matching credential. User-configured MCP servers stay in the driver session configuration.
+
+The migration preserves existing session and work IDs, assigns old ungrouped rounds a persistent group, preserves historical source-chat links and closes outstanding conversion proposals. A session with ambiguous historical membership retains all historical references. Its live ownership follows the active execution claim or, absent one, the most recent existing group. Team notes are scoped to the author's group. Historical notes without an identifiable owner remain visible to the person.
+
 ## Unified Proxy and Egress Control Plane
 
 Network routing is centralized across the hub, drivers, and remote links:

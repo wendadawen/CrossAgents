@@ -29,9 +29,6 @@ pub(crate) enum Group {
     Lead,
     Assignee,
     Reviewer,
-    /// A conversation of its own (not a run's lead, not on anyone's team): may recruit
-    /// teammates for itself, within its policy.
-    Conversation,
     /// A finished run's lead can start its next round without holding a claim.
     ContinueRun,
 }
@@ -43,18 +40,16 @@ impl Group {
             Self::Lead => "lead",
             Self::Assignee => "assignee",
             Self::Reviewer => "reviewer",
-            Self::Conversation => "conversation",
             Self::ContinueRun => "continue_run",
         }
     }
 }
 
 /// The agent's groups; `held` is the role a run holds it in now, if any. Run tools come
-/// strictly from the active claim; conversations outside a run carry `Group::Conversation`.
-/// `Orchestrator::groups` also grants a finished lead the separate continuation permission.
-pub(crate) fn groups_of(agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
+/// strictly from the active claim. `Orchestrator::groups` grants continuation only to the
+/// lead of the persisted work group.
+pub(crate) fn groups_of(_agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
     let mut groups = vec![Group::Everyone];
-    let conversation = agent.config.get("spawned_by_run").is_none();
     let role = match held {
         Some(ClaimRole::Lead) => Some(Group::Lead),
         Some(ClaimRole::Worker) => Some(Group::Assignee),
@@ -62,40 +57,50 @@ pub(crate) fn groups_of(agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
         None => None,
     };
     groups.extend(role);
-    if conversation {
-        groups.push(Group::Conversation);
-    }
     groups
 }
 
 impl Orchestrator {
     /// [`groups_of`], with the role a run holds the agent in now.
     pub(crate) async fn groups(&self, agent: &Agent) -> Vec<Group> {
-        let held = match self.store.claim_of(agent.id).await {
-            Ok(claim) => claim.map(|c| c.role),
-            Err(err) => {
-                tracing::warn!(agent = %agent.id, error = %err, "cannot read the agent's claim");
-                return groups_of(agent, None);
-            }
+        if agent.archived_at.is_some()
+            || self.store.session_domain(agent.id).await.ok() != Some(crossagents_core::SessionDomain::Team)
+        {
+            return Vec::new();
+        }
+        let Ok(Some(work_id)) = self.store.team_work(agent.id).await else {
+            return Vec::new();
         };
-        let mut groups = groups_of(agent, held);
-        // A teammate on someone's team is not a conversation of its own: no run tools and no
-        // recruiting outside a claim.
-        if held.is_none() && self.is_teammate(agent.id).await {
-            return vec![Group::Everyone];
+        let Ok(work) = self.store.get_work(work_id).await else {
+            return Vec::new();
+        };
+        if work.archived_at.is_some() {
+            return Vec::new();
         }
-        if held.is_none() {
-            match self.run_of(agent.id).await {
-                Ok(Some((run, _))) if run.planner == agent.id && run.status.is_terminal() => {
-                    groups.push(Group::ContinueRun);
-                }
-                Err(err) => {
-                    tracing::warn!(agent = %agent.id, error = %err, "cannot read the agent's run");
-                }
-                _ => {}
+        let Ok(claim) = self.store.claim_of(agent.id).await else {
+            return Vec::new();
+        };
+        if let Some(claim) = claim
+            && let Ok(run) = self.store.get_run(claim.run_id).await
+            && run.work_id == Some(work_id)
+            && !run.status.is_terminal()
+        {
+            return groups_of(agent, Some(claim.role));
+        }
+        if work.lead == agent.id {
+            let mut groups = groups_of(agent, None);
+            if self.run_of(agent.id).await.ok().flatten().is_some_and(|(run, _)| {
+                run.planner == agent.id && run.status.is_terminal()
+            }) {
+                groups.push(Group::ContinueRun);
             }
+            return groups;
         }
-        groups
+        if work.team.contains(&agent.id) {
+            return groups_of(agent, None);
+        }
+        Vec::new()
+
     }
 }
 
@@ -166,8 +171,12 @@ impl Orchestrator {
         &self,
         agent: AgentId,
     ) -> Result<Option<(Run, Vec<Task>)>, CoreError> {
+        let work_id = self.store.team_work(agent).await?;
         let mut found = None;
         for run in self.store().list_runs().await? {
+            if run.work_id != work_id {
+                continue;
+            }
             let tasks = self.store().list_tasks(run.id).await?;
             let member = run.planner == agent
                 || tasks
@@ -257,7 +266,8 @@ impl Orchestrator {
             .map(|(run, _)| run)
             .filter(|run| !run.status.is_terminal());
         let about = |id: AgentId| sessions.iter().find(|s| s.agent.id == id).map(|s| s.json());
-        let everyone = self.store().list_agents().await?;
+        let everyone = self.collab_scope(caller).await?;
+        let scope: std::collections::HashSet<_> = everyone.iter().map(|a| a.id).collect();
         let relations = crate::relations::Relations::of(self.store().as_ref()).await?;
         let mut agents: Vec<Value> = Vec::new();
         for a in everyone {
@@ -291,7 +301,7 @@ impl Orchestrator {
         }
         for s in sessions
             .iter()
-            .filter(|s| s.state == "archived")
+            .filter(|s| s.state == "archived" && scope.contains(&s.agent.id))
             .take(crate::sessions::KICKOFF_SESSIONS)
         {
             let mut entry = s.json();

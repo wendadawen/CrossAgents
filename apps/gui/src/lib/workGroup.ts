@@ -27,16 +27,14 @@ export function workGroupMembers(works: readonly { lead: string }[], runs: reado
   return out;
 }
 
-type Named = { id: string; role?: string; config?: unknown };
+type Named = { id: string };
 
 /**
  * Whether the agent goes by its name: a work group's Leader or teammate, an agent made to plan
  * or review, or one another agent recruited. Anyone else is a one-person conversation.
  */
 export function goesByName(agent: Named, members: ReadonlySet<string>): boolean {
-  if (members.has(agent.id)) return true;
-  if (agent.role === "planner" || agent.role === "reviewer") return true;
-  return typeof (agent.config as Record<string, unknown> | null | undefined)?.spawned_by_agent === "string";
+  return members.has(agent.id);
 }
 
 /** What a one-person conversation is called: its topic, else 「新对话」. */

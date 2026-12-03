@@ -156,7 +156,7 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
             fresh: None,
             restore: false,
         };
-        let run: Run = client.post("/v1/runs", &req).await?;
+        let run: Run = client.post("/v1/works", &req).await?;
         if ctx.json {
             return print_json(&run);
         }

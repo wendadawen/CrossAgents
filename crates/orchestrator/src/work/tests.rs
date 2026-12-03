@@ -216,7 +216,7 @@ async fn setup_team_fixture(
     let ann = make_agent("Ann", &repo);
     let bob = make_agent("Bob", &repo);
     for a in [&lead, &ann, &bob] {
-        store.insert_agent(a).await.unwrap();
+        store.insert_team_agent(a).await.unwrap();
     }
     let now = Utc::now();
     let work = Work {
@@ -380,7 +380,7 @@ async fn concurrent_team_updates_serialize_on_work_lock_and_preserve_members() {
     let c = make_agent("Cara", &work.repo);
     let d = make_agent("Dan", &work.repo);
     for a in [&c, &d] {
-        store.insert_agent(a).await.unwrap();
+        store.insert_team_agent(a).await.unwrap();
     }
 
     let guard = orchestrator.lock_card(&format!("work:{}", work.id)).await;

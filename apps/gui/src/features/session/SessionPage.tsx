@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Run } from "@bindings/Run";
 import { CiteContext } from "./SessionMessage";
-import { TeamPanel } from "./RunSidePage";
 import { SessionBody } from "./SessionBody";
 import { SessionDock } from "./SessionDock";
 import { SessionHeader } from "./SessionHeader";
@@ -20,6 +19,8 @@ import workStyles from "./WorkSide.module.css";
  */
 export function SessionPage({
   name,
+  startRoundWorkId,
+  historyOnly = false,
   activeRun,
   onRunStopped,
   questionId,
@@ -33,6 +34,8 @@ export function SessionPage({
   rounds,
 }: {
   name: string;
+  startRoundWorkId?: string;
+  historyOnly?: boolean;
   activeRun?: Run;
   onRunStopped?: () => void;
   questionId?: string;
@@ -49,23 +52,8 @@ export function SessionPage({
   const [cite, setCite] = useState<{ n: number; text: string }>();
 
   const transcript = data.transcript;
-  const teamIds = transcript?.team ?? [];
-  const teamSide =
-    transcript?.work_id && teamIds.length > 0 ? (
-      <div className={`${workStyles.workSide} ${workStyles.workSideInRail}`}>
-        <TeamPanel
-          workId={transcript.work_id}
-          team={teamIds}
-          repo={transcript.agent.cwd}
-          lead={transcript.agent.id}
-          agents={data.agents.data}
-          resetKey={transcript.work_id}
-          spend={transcript.conversation_cost_usd}
-        />
-      </div>
-    ) : undefined;
-  const side = sideProp ?? teamSide;
-  const sideLabel = sideProp ? sideLabelProp : "团队";
+  const side = sideProp;
+  const sideLabel = sideLabelProp;
   const canonicalId = transcript?.agent.id ?? name;
   const shell = useSessionShell(canonicalId, Boolean(side));
 
@@ -128,7 +116,7 @@ export function SessionPage({
               execution={data.execution.data?.execution}
               runs={runs}
               members={data.members}
-              cancelTeamRun={data.cancelTeamRun}
+              cancelTeamRun={historyOnly ? undefined : data.cancelTeamRun}
               resumeOpen={data.resumeOpen}
               resumeData={data.resumeData}
               resumeError={data.resumeError}
@@ -175,8 +163,10 @@ export function SessionPage({
               sideLabel={sideLabel}
               onCloseDrawer={shell.closeDrawer}
             />
-            <SessionDock
+            {!historyOnly && <SessionDock
               name={agent.id}
+              team={data.members.has(agent.id)}
+              startRoundWorkId={startRoundWorkId}
               agent={agent}
               capabilities={capabilities}
               driver={transcript.driver}
@@ -199,7 +189,7 @@ export function SessionPage({
               onNewChat={data.actions.selectWorkspace}
               onAnswerQuestion={data.actions.answerHumanItem}
               onDismissQuestion={data.actions.dismissHumanItem}
-            />
+            />}
           </section>
         </SideSlot.Provider>
       </ToolDetailContext.Provider>

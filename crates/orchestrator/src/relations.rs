@@ -88,7 +88,7 @@ mod tests {
         let first = agent("w-1");
         let bob = agent("Bob");
         for a in [&first, &bob] {
-            store.insert_agent(a).await.unwrap();
+            store.insert_team_agent(a).await.unwrap();
         }
 
         let run = crossagents_core::RunId::new();

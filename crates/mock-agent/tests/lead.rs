@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 async fn start(t: &TestHub, planner: crossagents_core::AgentId, request: String) -> Value {
     let resp = t
         .post(
-            "/v1/runs",
+            "/v1/works",
             json!({ "request": request, "planner": planner }),
         )
         .await;
@@ -25,7 +25,7 @@ async fn start(t: &TestHub, planner: crossagents_core::AgentId, request: String)
 async fn start_in_place(t: &TestHub, planner: &str, request: String) -> Value {
     let resp = t
         .post(
-            "/v1/runs",
+            "/v1/works",
             json!({ "request": request, "planner": planner, "lead_place": "in_place" }),
         )
         .await;
@@ -84,7 +84,7 @@ async fn until_back(repo: &Path, dir: &Path, file: &str) {
 async fn start_fresh(t: &TestHub, planner: crossagents_core::AgentId, request: String) -> Value {
     let resp = t
         .post(
-            "/v1/runs",
+            "/v1/works",
             json!({ "request": request, "planner": planner, "fresh": true }),
         )
         .await;

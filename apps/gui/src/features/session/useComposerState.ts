@@ -17,6 +17,7 @@ import { useComposerMenus } from "./useComposerMenus";
 
 export function useComposerState(opts: {
   agent: Agent;
+  startRoundWorkId?: string;
   capabilities: Capabilities | null;
   driver: string | null;
   delivery: DeliveryStatus;
@@ -24,7 +25,7 @@ export function useComposerState(opts: {
   plans: RunDetail[];
   mates: Agent[];
 }) {
-  const { agent, capabilities, driver, delivery, cite, plans, mates } = opts;
+  const { agent, startRoundWorkId, capabilities, driver, delivery, cite, plans, mates } = opts;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [deferred, setDeferred] = useState<string[]>([]);
@@ -120,6 +121,21 @@ export function useComposerState(opts: {
     }
     setBusy(true);
     setError(undefined);
+    if (startRoundWorkId) {
+      try {
+        const attachments = held.map(({ name, mime, data }) => ({ name, mime, data }));
+        await api.startWorkRound(startRoundWorkId, { request: text, title: null, attachments });
+        setDraft("");
+        files.clear();
+        drafts.forget({ kind: "session", agent: agent.id });
+        setKeepNote(undefined);
+      } catch (err) {
+        setError(errorText(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     // Shown at once (outbox.ts); a failure puts the text and files back here.
     setDraft("");
     files.clear();
