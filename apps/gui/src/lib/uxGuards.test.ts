@@ -98,6 +98,7 @@ test("mobile focus guards suppress unwanted keyboard popups on touchscreens", ()
   assert.equal(menuTsx.includes("!touch"), true);
   assert.equal(composerTsx.includes("if (!touch && !plan)"), true);
   assert.equal(homeTsx.includes("autoFocus={!touch}"), true);
+  assert.match(readGui("ui/Composer.tsx"), /autoFocus=\{autoFocus\}/);
 });
 
 test("unified reasoning selector and non-wrapping composer/device layouts are intact", () => {
@@ -106,6 +107,7 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   const settingsCss = readGui("views/Settings.module.css");
   const sessionCss = readGui("styles/session.css");
   const mainTsx = readGui("main.tsx");
+  const composerCss = readGui("ui/Composer.module.css");
   assert.equal(existsSync(join(srcDir, "phone.css")), false);
   assert.equal(existsSync(join(srcDir, "mobile.css")), false);
   assert.equal(existsSync(join(srcDir, "styles.css")), false);
@@ -116,13 +118,15 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   assert.equal(mainTsx.includes("shell.css"), false);
   assert.equal(mainTsx.includes("./styles/session.css"), true);
   // Model and reasoning are one chip: the reasoning sits in the model menu's footer.
-  assert.equal(homeTsx.includes("footer={effortFooter}"), true);
+  assert.equal(homeTsx.includes("footer={ctrl.effortFooter}"), true);
   assert.equal(/usesVariantReasoning\(activePlugin\?\.name\)\s*&&\s*\(\s*<ReasoningPicks/.test(homeTsx), false);
   assert.equal(/\.device-level-select\)\s*\{[^}]*width:\s*auto;/.test(settingsCss), true);
-  assert.equal(/\.composer\s+\.bar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(sessionCss), true);
+  assert.match(composerCss, /\.bar\s*\{[^}]*flex-wrap:\s*nowrap;/);
   assert.equal(pagesCss.includes("@container app (max-width: 719px)"), true);
   assert.equal(/\.pane\s*>\s*\.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(pagesCss), true);
-  assert.equal(/\.home-composer\s+\.bar\s*\{[^}]*flex-direction:\s*row;/.test(sessionCss), true);
+  assert.match(composerCss, /@container app \(max-width: 719px\)\s*\{[\s\S]*grid-template-columns:\s*auto minmax\(0, 1fr\) auto;/);
+  assert.match(composerCss, /\.bar\s*\{[^}]*display:\s*contents;/);
+  assert.doesNotMatch(sessionCss, /\.composer\b|\.home-composer\b/);
   assert.equal(sessionCss.includes(".phase-models"), false);
 });
 
@@ -445,15 +449,29 @@ test("the current Hub card owns its surface and fenced prose owns its padding", 
   }
 });
 
-test("HomeComposer uses Cursor-style 3-tier layout (quiet context bar above, clean card, mode pills below)", () => {
-  const homeTsx = readGui("features/home/HomeComposer.tsx");
+test("Home and session use the single composer surface and expose setup progressively", () => {
+  const home = readGui("features/home/HomeComposer.tsx");
+  const session = readGui("features/session/SessionComposer.tsx");
+  const shared = readGui("ui/Composer.tsx");
   const homeCss = readGui("features/home/Home.module.css");
+  const sessionCss = readGui("features/session/Session.module.css");
 
-  assert.equal(homeTsx.includes("styles.contextBar"), true);
-  assert.equal(homeTsx.includes("styles.modeRow"), true);
-  assert.equal(homeTsx.includes("styles.modelPick"), true);
-  assert.equal(homeCss.includes(".contextBar"), true);
-  assert.equal(homeCss.includes(".modeRow"), true);
+  assert.match(home, /import .*Composer.* from "..\/..\/ui\/Composer"/);
+  assert.match(session, /import .*Composer.* from "..\/..\/ui\/Composer"/);
+  assert.match(home, /<Composer\s/);
+  assert.match(session, /<ComposerCard\s/);
+  assert.doesNotMatch(home + session, /<textarea\b|<HeldFiles\b|useAutoHeight\(/);
+  assert.match(shared, /<textarea[\s\S]*rows=\{1\}/);
+  assert.match(shared, /useAutoHeight\(inputRef, 240, \[value\]\)/);
+  assert.match(shared, /<HeldFiles files=\{files.held\} onRemove=\{files.remove\}/);
+  assert.match(shared, /menus.some\(\(menu\) => menu.onKeyDown\(event\)\)/);
+  assert.match(session, /<ModelEffortPicks agent=\{agent\} compact=\{narrow\}/);
+  assert.match(home, /variant=\{narrow \? "icon-only" : undefined\}/);
+  assert.match(home, /\{showContext && \(\s*<div className=\{styles.contextBar\}/);
+  assert.match(home, /aria-pressed=\{teamMode\}/);
+  assert.match(home, /ctrl.setMode\(teamMode \? "chat" : "run"\)/);
+  assert.doesNotMatch(homeCss, /\.home-composer\b|\.modeRow\b|\.modelPick\b/);
+  assert.doesNotMatch(sessionCss, /\.composerBarChips\b|\.composerBarActions\b|\.moreMenu\b|\.ticks\b/);
 });
 
 test("Conversation sidebar uses compact Cursor-style single-line rows with fade mask and folder-chevron morph", () => {

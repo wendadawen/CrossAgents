@@ -32,6 +32,7 @@ export function keepScroll(before: ScrollState, after: { height: number; client:
 function measure(el: HTMLTextAreaElement): number {
   const probe = el.cloneNode(false) as HTMLTextAreaElement;
   probe.value = el.value;
+  probe.placeholder = "";
   probe.removeAttribute("id");
   probe.setAttribute("aria-hidden", "true");
   probe.tabIndex = -1;
@@ -62,15 +63,26 @@ export function useAutoHeight(ref: RefObject<HTMLTextAreaElement | null>, max: n
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const next = fitHeight(measure(el), el.offsetHeight, max);
-    if (next === null) return;
-    const convo = scroller(el);
-    const before = convo && { top: convo.scrollTop, height: convo.scrollHeight, client: convo.clientHeight };
-    el.style.height = `${next}px`;
-    if (convo && before) {
-      const to = keepScroll(before, { height: convo.scrollHeight, client: convo.clientHeight });
-      if (Math.abs(convo.scrollTop - to) >= 1) convo.scrollTop = to;
+    function resize(input: HTMLTextAreaElement) {
+      const next = fitHeight(measure(input), input.offsetHeight, max);
+      if (next === null) return;
+      const convo = scroller(input);
+      const before = convo && { top: convo.scrollTop, height: convo.scrollHeight, client: convo.clientHeight };
+      input.style.height = `${next}px`;
+      if (convo && before) {
+        const to = keepScroll(before, { height: convo.scrollHeight, client: convo.clientHeight });
+        if (Math.abs(convo.scrollTop - to) >= 1) convo.scrollTop = to;
+      }
     }
+    resize(el);
+    let width = el.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.offsetWidth === width) return;
+      width = el.offsetWidth;
+      resize(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }

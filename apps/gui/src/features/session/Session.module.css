@@ -50,18 +50,6 @@
   padding: var(--space-2) var(--space-4);
 }
 
-.dock :global(.composer .send) {
-  border-radius: var(--radius-full);
-}
-
-@container app (max-width: 719px) {
-  .dock .composerBarChips {
-    padding-right: var(--space-4);
-    -webkit-mask-image: var(--mask-fade-x, none);
-    mask-image: var(--mask-fade-x, none);
-  }
-}
-
 .inspectorRail {
   display: flex;
   flex-direction: column;
@@ -413,85 +401,6 @@
   color: var(--color-text);
 }
 
-.moreMenu {
-  position: fixed;
-  z-index: var(--z-menu);
-  width: max-content;
-  min-width: min(240px, calc(100vw - var(--space-4)));
-  max-width: min(320px, calc(100vw - var(--space-4)));
-  max-height: min(65dvh, 420px);
-  overflow-y: auto;
-  padding: var(--space-1);
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  background: var(--glass-bg-strong);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-overlay), var(--glass-specular);
-  animation: more-pop-in var(--duration-fast) var(--ease-standard);
-}
-
-@keyframes more-pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(calc(-1 * var(--space-1))) scale(0.98);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .moreMenu {
-    animation: none;
-  }
-}
-
-.moreMenu > button {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  text-align: left;
-  font-size: var(--text-sm);
-  line-height: var(--leading-tight);
-}
-
-.moreMenu > button :global(.icon) {
-  margin-top: 1px;
-  flex-shrink: 0;
-  color: var(--color-text-secondary);
-}
-
-.moreMenu > button:hover:not(:disabled),
-.moreMenu > button:focus-visible {
-  background: var(--color-hover);
-  outline: none;
-}
-
-.moreMenu > button:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--color-focus);
-}
-
-.moreMenu > button:global(.danger),
-.moreMenu > button:global(.danger) :global(.icon) {
-  color: var(--color-danger);
-}
-
-.moreMenu kbd {
-  font: inherit;
-  font-size: var(--text-xs);
-  padding: 0 var(--space-1);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-tertiary);
-}
-
 :global(.working).liveTurn {
   flex-direction: column;
   align-items: flex-start;
@@ -619,27 +528,6 @@
 
 .composerWrap {
   padding: 0 var(--space-5) var(--space-4);
-}
-
-.composerBarChips {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-.composerBarChips::-webkit-scrollbar { display: none; }
-.composerBarChips > * { flex-shrink: 0; }
-
-.composerBarActions {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 
 .dockRecall {
