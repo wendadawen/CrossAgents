@@ -128,7 +128,7 @@ export function codeFailure(reason: string): CodeFailure {
   if (/无法安全保存 token/.test(reason)) {
     return { title: "这台电脑不能安全保存 token", next: "系统的加密存储不可用，所以没有配对。在有钥匙串（或 Windows 凭据保护）的账户下再试。" };
   }
-  if (/找不到主机|连不上主机|连不上 Hub|no addressing|timed out|超时|unreachable|中继/i.test(text)) {
+  if (/找不到 Hub|连不上 Hub|no addressing|timed out|超时|unreachable|中继/i.test(text)) {
     return {
       title: "连不上 Hub",
       next: "确认 Hub 已开启，设置 → 我的连接里内置打洞显示「在线」。国内网络两边常常都要代理才能连上中继：开系统代理后重试；两台机器在同一局域网时不经中继也能连。",

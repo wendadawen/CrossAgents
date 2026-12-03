@@ -59,8 +59,7 @@ export function checkAxis5(root, ratchet) {
  */
 /**
  * User-visible product copy must say Hub, not the retired name 主机.
- * Physical machines stay 机器/设备. A classifier may still match hub-process
- * errors that use the old word; those errors live outside this task's files.
+ * Physical machines stay 机器/设备.
  */
 const HUB_PRODUCT_COPY_DIRS = [
   "apps/gui/src/app",
@@ -89,14 +88,13 @@ const HUB_PRODUCT_COPY_FILES = [
   "apps/gui/src/views/Quota.tsx",
   "apps/gui/src/views/Services.tsx",
   "apps/gui/src/views/Settings.tsx",
+  "crates/hub/src/api/system.rs",
+  "crates/hub/src/transport/link.rs",
 ];
-
-const SERVER_HOST_CLASSIFIER =
-  /\/找不到主机\|连不上主机\|连不上 Hub\|no addressing\|timed out\|超时\|unreachable\|中继\/i/;
 
 export function checkHubProductCopy(src, file = "<input>", { isRust = false, isKt = false } = {}) {
   const prod = isRust ? rustProdCode(src) : src;
-  const clean = stripComments(prod, { backticks: !isRust && !isKt, rust: isRust }).replace(SERVER_HOST_CLASSIFIER, "");
+  const clean = stripComments(prod, { backticks: !isRust && !isKt, rust: isRust });
   const violations = [];
   const bannedRe = /主机/g;
   let m;
@@ -123,7 +121,7 @@ export function scanHubProductCopy(root) {
   for (const rel of HUB_PRODUCT_COPY_FILES) {
     const abs = resolve(root, rel);
     if (!existsSync(abs)) continue;
-    consider(rel, readFileSync(abs, "utf8"), { isRust: false });
+    consider(rel, readFileSync(abs, "utf8"), { isRust: rel.endsWith(".rs") });
   }
   return failures;
 }

@@ -256,7 +256,7 @@ async fn set_hub_name_updates_info_hostname_immediately() {
         Some("studio-mac")
     );
 
-    // Control characters are rejected with purified copy ("主机", not "中心").
+    // Control characters are rejected with the current Hub terminology.
     let bad = t
         .request(Method::POST, "/v1/hub/name", &t.hub.token)
         .json(&json!({ "name": "bad\nname" }))
@@ -265,7 +265,8 @@ async fn set_hub_name_updates_info_hostname_immediately() {
         .unwrap();
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
     let body = bad.text().await.unwrap();
-    assert!(body.contains("主机"), "{body}");
+    assert!(body.contains("Hub 名称不能包含控制字符"), "{body}");
+    assert!(!body.contains("主机"), "{body}");
     assert!(!body.contains("中心"), "{body}");
 
     t.finish().await;
