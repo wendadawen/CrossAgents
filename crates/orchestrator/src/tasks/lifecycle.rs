@@ -113,11 +113,12 @@ impl Orchestrator {
                 .map_err(|p| CoreError::Conflict(format!("invalid tasks:\n{p}")))?;
             // A `next` or `on_reject` that names nothing, itself, or a step the stage gate
             // could never release is refused before the task exists.
-            self.check_routes(&check)
+            self.check_routes(&run, &check)
                 .await
                 .map_err(|p| CoreError::Conflict(format!("invalid tasks:\n{p}")))?;
         }
-        let resolved = self.resolve_plan_inputs(&run, new).await?;
+        let mut resolved = self.resolve_plan_inputs(&run, new).await?;
+        self.bind_routes(&run, &mut resolved, &existing).await?;
         let now = Utc::now();
         let mut created = Vec::new();
         for planned in resolved {
@@ -221,7 +222,7 @@ impl Orchestrator {
                 entry.depends_on = deps.clone();
             }
         }
-        self.check_routes(&check)
+        self.check_routes(&run, &check)
             .await
             .map_err(|p| CoreError::Conflict(format!("#{} was not changed: {p}", task.key)))?;
         if let Some(title) = a.title {
@@ -233,6 +234,9 @@ impl Orchestrator {
         if let Some(deps) = a.depends_on {
             task.depends_on = deps;
         }
+        let keys: std::collections::HashSet<String> =
+            check.iter().map(|entry| entry.key.clone()).collect();
+        self.bind_route_fields(&run, &keys, &mut task.spec).await?;
         self.store_task(&mut task).await?;
         if let Some(worker) = task.assignee {
             let machine = crate::machine::current_async().await;
@@ -283,7 +287,29 @@ impl Orchestrator {
         let fresh = a.fresh.unwrap_or(true);
         // A teammate that has the task already goes on where it is unless told to start over.
         let carries_on = a.fresh != Some(true);
-        let to = self.agent_by_ref(&a.to).await?;
+        let scope = self.assignment_scope(&run).await?;
+        let to = match self.resolve_address(&a.to, &scope).await? {
+            crate::tools::address::Resolved::One(agent) => agent,
+            crate::tools::address::Resolved::OutOfScope(Some(agent)) => {
+                self.require_teammate(&run, &agent).await?;
+                return Err(CoreError::Conflict(format!(
+                    "{} is not on this run's team",
+                    agent.name
+                )));
+            }
+            crate::tools::address::Resolved::OutOfScope(None) => {
+                return Err(CoreError::NotFound {
+                    kind: "agent",
+                    id: a.to,
+                });
+            }
+            crate::tools::address::Resolved::Ambiguous(count) => {
+                return Err(CoreError::Conflict(format!(
+                    "{:?} names {count} teammates; pass an agent id",
+                    a.to.trim()
+                )));
+            }
+        };
         self.require_teammate(&run, &to).await?;
         if let Some(reason) =
             crate::approval::unusable_for(self.store.as_ref(), &to, Some(&run.config.policy))
@@ -372,11 +398,7 @@ impl Orchestrator {
         if before == Some(to.id) {
             let _ = self.host.interrupt(to.id).await;
             self.wait_idle(to.id).await;
-            crossagents_core::Handoff::end(
-                &mut task.handoffs,
-                before,
-                HandoffOutcome::Reassigned,
-            );
+            crossagents_core::Handoff::end(&mut task.handoffs, before, HandoffOutcome::Reassigned);
             task.assignee = None;
             if let Err(err) = self.let_go(run.id, to.id).await {
                 tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
