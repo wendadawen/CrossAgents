@@ -1,0 +1,46 @@
+.timeline, .notice, .body, .heading, .disclosure, .diagnostic, .detail {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.body { display: flex; flex-direction: column; }
+.heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.heading > :first-child { flex: 1 1 auto; min-width: 0; max-width: 100%; white-space: pre-wrap; }
+.meta { font-size: var(--text-xs); color: var(--muted); }
+
+.error { border-color: var(--danger); background: var(--danger-bg); color: var(--danger); }
+.warning { border-color: var(--warn-text); background: var(--warn-bg); color: var(--warn-text); }
+.info { background: var(--surface-sunk); color: var(--muted); }
+
+.disclosure { color: var(--muted); font-size: var(--text-xs); }
+.disclosure > summary {
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--hit);
+  align-content: center;
+}
+.diagnostic { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+.diagnostic + .diagnostic { margin-top: var(--space-2); border-top: 1px solid var(--border); padding-top: var(--space-2); }
+.detail { align-self: stretch; margin: 0; white-space: pre-wrap; font: inherit; font-family: var(--font-mono); user-select: text; }
+.control { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--hit); }
+
+.dock {
+  width: calc(100% - 2 * var(--space-5));
+  max-width: 780px;
+  margin: 0 auto var(--space-2);
+}
+
+@container app (max-width: 719px) {
+  .dock { width: calc(100% - 2 * var(--sp-3)); }
+}

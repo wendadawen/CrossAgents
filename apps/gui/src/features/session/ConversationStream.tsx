@@ -10,6 +10,7 @@ import type { WorkDecision } from "../../lib/workNotes";
 import { AgentImageContext, FileScopeProvider, useFileScope } from "../../ui/Prose";
 import { ScrollThumb } from "../../shell/scrollthumb";
 import { ConversationItem, conversationItemKey, mergeStreamNotes } from "./ConversationItem";
+import { groupTimelineNotices } from "./TimelineNoticeModel";
 import { ConversationEmpty, type RoundMark } from "./ConversationNotes";
 import { TurnMap, type MapEntry } from "./TurnMap";
 import { HISTORY_PAGE, byTime, sessionScroll } from "./model";
@@ -371,10 +372,11 @@ export function ConversationStream({
           <FileScopeProvider value={fileScope}>
             <AgentImageContext.Provider value={agent.id}>
               <CwdContext.Provider value={agent.cwd}>
-                {byTime(visible, shownNotes).map((x) => (
+                {groupTimelineNotices(byTime(visible, shownNotes)).map(({ item, attempts }) => (
                   <ConversationItem
-                    key={conversationItemKey(x)}
-                    item={x}
+                    key={conversationItemKey(item)}
+                    item={item}
+                    attempts={attempts}
                     agent={agent}
                     agents={agents}
                     tree={tree}

@@ -12,6 +12,8 @@
 
 .turnNoteEnd {
   align-self: flex-end;
+  max-width: 100%;
+  min-width: 0;
   gap: var(--space-2);
 }
 
@@ -609,52 +611,6 @@
   text-align: center;
 }
 
-.timelineNotice {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-}
-
-.timelineNoticeBody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  word-break: break-word;
-}
-
-.timelineNoticeDetail {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
-
-.timelineNoticeWarn {
-  border-color: var(--warn-text);
-  background: var(--warn-bg);
-  color: var(--warn-text);
-}
-
-.timelineNoticeErr {
-  border-color: var(--danger);
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-
-.timelineNoticeInfo {
-  border-color: var(--border);
-  background: var(--surface-sunk);
-  color: var(--muted);
-}
-
 .composerWrap {
   padding: 0 var(--space-5) var(--space-4);
 }
@@ -709,21 +665,6 @@
   font-size: var(--text-sm);
 }
 .archivedBar button { margin-left: auto; }
-
-.errorBar {
-  max-width: 780px;
-  margin: 0 auto var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--edge-danger);
-  background: var(--danger-bg);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  font-size: var(--text-sm);
-  color: var(--text);
-}
-.errorBarMono { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .chatWhoLink { cursor: pointer; }
 .chatWhoLink:hover { text-decoration: underline; }
