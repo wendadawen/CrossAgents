@@ -27,13 +27,20 @@ button.file-link.code {
 }
 button.file-link.code:hover { background: var(--color-link-bg-hover); }
 
-.prose { font-family: var(--font-voice); font-size: var(--text-md); line-height: 1.65; word-break: break-word; }
+.prose { min-width: 0; font-family: var(--font-voice); font-size: var(--text-md); line-height: 1.65; word-break: break-word; }
 .prose p { margin: 0 0 0.6em; white-space: pre-wrap; }
 .prose p:last-child { margin-bottom: 0; }
 .prose pre {
   font-size: var(--mono-size);
   line-height: 1.5;
   margin: 0.4em 0 0.8em;
+  padding: var(--space-2) var(--space-3);
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
   background: var(--color-code-bg);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-sm);
@@ -103,10 +110,9 @@ button.file-link.code:hover { background: var(--color-link-bg-hover); }
 .prose-doc h2 { font-size: 1.25em; padding-bottom: 0.25em; border-bottom: 1px solid var(--color-line); }
 .prose-doc h3 { font-size: 1.1em; }
 .prose-doc h4 { font-size: 1em; }
-.prose-doc pre { overflow-x: auto; }
 
 @container app (max-width: 719px) {
-  .prose { overflow-wrap: anywhere; min-width: 0; }
+  .prose { overflow-wrap: anywhere; }
   .prose :not(pre) > code { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
   .prose img, .prose video, .prose svg { max-width: 100%; height: auto; }
 }
