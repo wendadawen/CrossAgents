@@ -243,57 +243,10 @@ fn stored_path(dir: &Path, id: &str) -> Option<PathBuf> {
 
 /// The type of stored bytes, from their extension and first bytes.
 pub(crate) fn sniff_with_path(path: &Path, head: &[u8]) -> &'static str {
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        match ext.to_ascii_lowercase().as_str() {
-            "png" => return "image/png",
-            "jpg" | "jpeg" => return "image/jpeg",
-            "gif" => return "image/gif",
-            "webp" => return "image/webp",
-            "bmp" => return "image/bmp",
-            "svg" => {
-                if crate::workspace::image::looks_like_svg(head) {
-                    return "image/svg+xml";
-                }
-            }
-            "pdf" => return "application/pdf",
-            "json" => return "application/json",
-            "md" => return "text/markdown",
-            "csv" => return "text/csv",
-            "html" | "htm" => return "text/html",
-            "css" => return "text/css",
-            "mp3" => return "audio/mpeg",
-            "wav" => return "audio/wav",
-            "m4a" => return "audio/mp4",
-            "ogg" | "oga" => return "audio/ogg",
-            "opus" => return "audio/opus",
-            "weba" => return "audio/webm",
-            "flac" => return "audio/flac",
-            "aac" => return "audio/aac",
-            "mp4" => return "video/mp4",
-            "webm" => return "video/webm",
-            "mov" => return "video/quicktime",
-            "m4v" => return "video/x-m4v",
-            "ogv" => return "video/ogg",
-            "mkv" => return "video/x-matroska",
-            "zip" => return "application/zip",
-            "gz" => return "application/gzip",
-            "tar" => return "application/x-tar",
-            "doc" => return "application/msword",
-            "docx" => {
-                return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-            }
-            "xls" => return "application/vnd.ms-excel",
-            "xlsx" => {
-                return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-            }
-            "ppt" => return "application/vnd.ms-powerpoint",
-            "pptx" => {
-                return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-            }
-            "rtf" => return "application/rtf",
-            "epub" => return "application/epub+zip",
-            _ => {}
-        }
+    if let Some(spec) = crossagents_core::attachment::type_for_path(path)
+        && (spec.mime != "image/svg+xml" || crate::workspace::image::looks_like_svg(head))
+    {
+        return spec.mime;
     }
     sniff(head)
 }

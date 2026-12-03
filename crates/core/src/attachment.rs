@@ -135,6 +135,79 @@ impl AttachmentKind {
     }
 }
 
+/// Canonical MIME type and [`AttachmentKind`] for a supported file extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileTypeSpec {
+    pub mime: &'static str,
+    pub kind: AttachmentKind,
+}
+
+/// Resolves a file extension (case-insensitive, with or without leading `.`) to its canonical
+/// MIME type and [`AttachmentKind`].
+pub fn type_for_ext(ext: &str) -> Option<FileTypeSpec> {
+    let ext = ext.strip_prefix('.').unwrap_or(ext).to_ascii_lowercase();
+    let (mime, kind) = match ext.as_str() {
+        "png" => ("image/png", AttachmentKind::Image),
+        "jpg" | "jpeg" => ("image/jpeg", AttachmentKind::Image),
+        "gif" => ("image/gif", AttachmentKind::Image),
+        "webp" => ("image/webp", AttachmentKind::Image),
+        "bmp" => ("image/bmp", AttachmentKind::Image),
+        "svg" => ("image/svg+xml", AttachmentKind::Image),
+        "mp3" => ("audio/mpeg", AttachmentKind::Audio),
+        "wav" => ("audio/wav", AttachmentKind::Audio),
+        "m4a" => ("audio/mp4", AttachmentKind::Audio),
+        "ogg" | "oga" => ("audio/ogg", AttachmentKind::Audio),
+        "opus" => ("audio/opus", AttachmentKind::Audio),
+        "weba" => ("audio/webm", AttachmentKind::Audio),
+        "flac" => ("audio/flac", AttachmentKind::Audio),
+        "aac" => ("audio/aac", AttachmentKind::Audio),
+        "mp4" => ("video/mp4", AttachmentKind::Video),
+        "webm" => ("video/webm", AttachmentKind::Video),
+        "mov" => ("video/quicktime", AttachmentKind::Video),
+        "m4v" => ("video/x-m4v", AttachmentKind::Video),
+        "ogv" => ("video/ogg", AttachmentKind::Video),
+        "mkv" => ("video/x-matroska", AttachmentKind::Video),
+        "pdf" => ("application/pdf", AttachmentKind::Pdf),
+        "txt" | "log" | "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go"
+        | "java" | "c" | "h" | "cpp" | "cc" | "hpp" | "toml" | "yaml" | "yml" | "sh"
+        | "ps1" | "sql" | "ini" | "cfg" | "env" => ("text/plain", AttachmentKind::Text),
+        "md" | "markdown" => ("text/markdown", AttachmentKind::Text),
+        "json" => ("application/json", AttachmentKind::Text),
+        "csv" => ("text/csv", AttachmentKind::Text),
+        "xml" => ("application/xml", AttachmentKind::Text),
+        "html" | "htm" => ("text/html", AttachmentKind::Text),
+        "css" => ("text/css", AttachmentKind::Text),
+        "rtf" => ("application/rtf", AttachmentKind::Text),
+        "zip" => ("application/zip", AttachmentKind::File),
+        "gz" => ("application/gzip", AttachmentKind::File),
+        "tar" => ("application/x-tar", AttachmentKind::File),
+        "doc" => ("application/msword", AttachmentKind::File),
+        "docx" => (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            AttachmentKind::File,
+        ),
+        "xls" => ("application/vnd.ms-excel", AttachmentKind::File),
+        "xlsx" => (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            AttachmentKind::File,
+        ),
+        "ppt" => ("application/vnd.ms-powerpoint", AttachmentKind::File),
+        "pptx" => (
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            AttachmentKind::File,
+        ),
+        "epub" => ("application/epub+zip", AttachmentKind::File),
+        _ => return None,
+    };
+    Some(FileTypeSpec { mime, kind })
+}
+
+/// Resolves `path`'s extension to its canonical MIME type and [`AttachmentKind`].
+pub fn type_for_path(path: &Path) -> Option<FileTypeSpec> {
+    let ext = path.extension()?.to_str()?;
+    type_for_ext(ext)
+}
+
 /// The extension a stored file is kept under, from its type: images, audio, video, PDF and JSON
 /// by their `mime`, text and generic files by the suffix their name carries (`txt`/`bin` when
 /// missing). Only the extension is taken from the name, never the name itself, so nothing a
@@ -436,5 +509,43 @@ mod tests {
                 AttachmentKind::Text
             ]
         );
+    }
+
+    #[test]
+    fn canonical_extension_table_covers_all_media_and_document_types() {
+        for (ext, mime, kind) in [
+            ("PNG", "image/png", AttachmentKind::Image),
+            ("jpeg", "image/jpeg", AttachmentKind::Image),
+            ("bmp", "image/bmp", AttachmentKind::Image),
+            ("svg", "image/svg+xml", AttachmentKind::Image),
+            ("mp3", "audio/mpeg", AttachmentKind::Audio),
+            ("oga", "audio/ogg", AttachmentKind::Audio),
+            ("weba", "audio/webm", AttachmentKind::Audio),
+            ("mp4", "video/mp4", AttachmentKind::Video),
+            ("mkv", "video/x-matroska", AttachmentKind::Video),
+            ("pdf", "application/pdf", AttachmentKind::Pdf),
+            ("xml", "application/xml", AttachmentKind::Text),
+            ("markdown", "text/markdown", AttachmentKind::Text),
+            ("cc", "text/plain", AttachmentKind::Text),
+            ("env", "text/plain", AttachmentKind::Text),
+            ("rtf", "application/rtf", AttachmentKind::Text),
+            (
+                "docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                AttachmentKind::File,
+            ),
+            ("epub", "application/epub+zip", AttachmentKind::File),
+        ] {
+            let spec = type_for_ext(ext).expect(ext);
+            assert_eq!(spec, FileTypeSpec { mime, kind }, "{ext}");
+            assert_eq!(AttachmentKind::of_mime(spec.mime), Some(spec.kind), "{ext}");
+            assert_eq!(
+                type_for_path(Path::new(&format!("sample.{ext}"))),
+                Some(spec),
+                "{ext}"
+            );
+        }
+        assert!(type_for_ext("exe").is_none());
+        assert!(type_for_path(Path::new("README")).is_none());
     }
 }

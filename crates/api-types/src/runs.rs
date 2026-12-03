@@ -2,8 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[allow(unused_imports)]
-use crate::agents::{AttachmentUpload, SendMessageRequest};
+use crate::agents::AttachmentUpload;
 use crossagents_core::{Agent, AgentId, CheckResult, Handoff, MessageId, StopReason};
 
 /// Checks rerun in the person's directory after applying merged files.
@@ -54,7 +53,7 @@ pub struct CreateRunRequest {
     #[ts(optional)]
     pub lead_place: Option<crossagents_core::LeadPlace>,
     /// Files that come with the request (screenshots, specs), handed to the lead with its
-    /// kickoff; the same limits as [`SendMessageRequest::attachments`].
+    /// kickoff; the same limits as [`crate::agents::SendMessageRequest::attachments`].
     #[serde(default)]
     #[ts(optional)]
     pub attachments: Option<Vec<AttachmentUpload>>,

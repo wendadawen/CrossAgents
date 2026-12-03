@@ -2,7 +2,7 @@ use chrono::Utc;
 use crossagents_core::{Credits, LimitGroup, RateWindow};
 
 use crate::accounts::Health;
-use crate::accounts::judge::{judge, judge_for_model, judge_for_model_with_top};
+use crate::accounts::judge::{ModelJudgeInput, judge, judge_for_model, judge_for_model_with_top};
 
 fn window(name: &str, used: f64) -> RateWindow {
     RateWindow {
@@ -35,16 +35,16 @@ fn cursor_api_pool_full_leaves_other_models_usable() {
         cursor_group("pooled", Some("团队共享池"), 94.0),
     ];
     let health = |model| {
-        judge_for_model_with_top(
-            &windows,
-            &groups,
-            Some(model),
-            None,
-            None,
-            Some("all"),
-            None,
-            "cursor",
-        )
+        judge_for_model_with_top(ModelJudgeInput {
+            windows: &windows,
+            groups: &groups,
+            model: Some(model),
+            reached: None,
+            credits: None,
+            top_group: Some("all"),
+            refusal: None,
+            provider: "cursor",
+        })
     };
     assert!(!matches!(
         health("grok-4.7-xhigh-fast"),
@@ -60,16 +60,16 @@ fn cursor_all_pool_full_blocks_the_account() {
         cursor_group("all", None, 100.0),
         cursor_group("api", Some("API"), 20.0),
     ];
-    let health = judge_for_model_with_top(
-        &windows,
-        &groups,
-        Some("grok-4.7-xhigh-fast"),
-        Some("limit reached"),
-        None,
-        Some("all"),
-        None,
-        "cursor",
-    );
+    let health = judge_for_model_with_top(ModelJudgeInput {
+        windows: &windows,
+        groups: &groups,
+        model: Some("grok-4.7-xhigh-fast"),
+        reached: Some("limit reached"),
+        credits: None,
+        top_group: Some("all"),
+        refusal: None,
+        provider: "cursor",
+    });
     assert!(matches!(health, Health::Exhausted(why) if why.contains("limit group all")));
 }
 
@@ -81,16 +81,16 @@ fn cursor_auto_pool_full_only_blocks_auto() {
         cursor_group("auto", Some("Auto"), 100.0),
     ];
     let health = |model| {
-        judge_for_model_with_top(
-            &windows,
-            &groups,
-            Some(model),
-            None,
-            None,
-            Some("all"),
-            None,
-            "cursor",
-        )
+        judge_for_model_with_top(ModelJudgeInput {
+            windows: &windows,
+            groups: &groups,
+            model: Some(model),
+            reached: None,
+            credits: None,
+            top_group: Some("all"),
+            refusal: None,
+            provider: "cursor",
+        })
     };
     assert!(matches!(health("auto"), Health::Exhausted(why) if why.contains("limit group auto (Auto)")));
     assert!(!matches!(
@@ -144,48 +144,48 @@ fn scoped_limits_do_not_block_unrelated_explicit_models() {
             };
             for model in ["hy3", "gpt-6"] {
                 assert_eq!(
-                    judge_for_model_with_top(
-                        &[],
-                        std::slice::from_ref(&group),
-                        Some(model),
-                        None,
-                        None,
-                        None,
-                        None,
-                        "claude"
-                    ),
+                    judge_for_model_with_top(ModelJudgeInput {
+                        windows: &[],
+                        groups: std::slice::from_ref(&group),
+                        model: Some(model),
+                        reached: None,
+                        credits: None,
+                        top_group: None,
+                        refusal: None,
+                        provider: "claude",
+                    }),
                     Health::Ok,
                     "{scope} must not block {model}"
                 );
             }
             assert!(
                 matches!(
-                    judge_for_model_with_top(
-                        &[],
-                        std::slice::from_ref(&group),
-                        Some(&format!("claude-{scope}-4")),
-                        None,
-                        None,
-                        None,
-                        None,
-                        "claude"
-                    ),
+                    judge_for_model_with_top(ModelJudgeInput {
+                        windows: &[],
+                        groups: std::slice::from_ref(&group),
+                        model: Some(&format!("claude-{scope}-4")),
+                        reached: None,
+                        credits: None,
+                        top_group: None,
+                        refusal: None,
+                        provider: "claude",
+                    }),
                     Health::Exhausted(_)
                 ),
                 "matching family must remain exhausted for {scope}"
             );
             assert!(
                 matches!(
-                    judge_for_model_with_top(
-                        &[],
-                        &[group],
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        "claude"
-                    ),
+                    judge_for_model_with_top(ModelJudgeInput {
+                        windows: &[],
+                        groups: &[group],
+                        model: None,
+                        reached: None,
+                        credits: None,
+                        top_group: None,
+                        refusal: None,
+                        provider: "claude",
+                    }),
                     Health::Exhausted(_)
                 ),
                 "unresolved default must remain conservative for {scope}"
@@ -248,60 +248,69 @@ fn scoped_groups_and_top_level_ownership() {
     ];
     let top = &groups[0].windows;
     assert_eq!(
-        judge_for_model_with_top(
-            top,
-            &groups,
-            Some("gpt-6"),
-            Some("rate_limited"),
-            None,
-            Some("luna"),
-            None,
-            "codex"
-        ),
+        judge_for_model_with_top(ModelJudgeInput {
+            windows: top,
+            groups: &groups,
+            model: Some("gpt-6"),
+            reached: Some("rate_limited"),
+            credits: None,
+            top_group: Some("luna"),
+            refusal: None,
+            provider: "codex",
+        }),
         Health::Ok
     );
     assert!(
-        matches!(judge_for_model_with_top(top, &groups, Some("gpt-6-luna"), Some("rate_limited"), None, Some("luna"), None, "codex"), Health::Exhausted(reason) if reason.contains("luna") && reason.contains("luna plan"))
+        matches!(judge_for_model_with_top(ModelJudgeInput {
+            windows: top,
+            groups: &groups,
+            model: Some("gpt-6-luna"),
+            reached: Some("rate_limited"),
+            credits: None,
+            top_group: Some("luna"),
+            refusal: None,
+            provider: "codex",
+        }), Health::Exhausted(reason) if reason.contains("luna") && reason.contains("luna plan"))
     );
     assert!(matches!(
-        judge_for_model_with_top(
-            top,
-            &groups,
-            Some("gpt-6"),
-            Some("rate_limited"),
-            None,
-            Some("luna"),
-            Some("refused"),
-            "codex"
-        ),
+        judge_for_model_with_top(ModelJudgeInput {
+            windows: top,
+            groups: &groups,
+            model: Some("gpt-6"),
+            reached: Some("rate_limited"),
+            credits: None,
+            top_group: Some("luna"),
+            refusal: Some("refused"),
+            provider: "codex",
+        }),
         Health::Exhausted(_)
     ));
     let provider = "claude";
     let group = make("fable", None, 100.0, true);
     assert!(matches!(
-        judge_for_model_with_top(
-            &[],
-            std::slice::from_ref(&group),
-            Some("claude-fable-4"),
-            None,
-            None,
-            None,
-            None,
-            provider
-        ),
+        judge_for_model_with_top(ModelJudgeInput {
+            windows: &[],
+            groups: std::slice::from_ref(&group),
+            model: Some("claude-fable-4"),
+            reached: None,
+            credits: None,
+            top_group: None,
+            refusal: None,
+            provider,
+        }),
         Health::Exhausted(_)
     ));
     assert_eq!(
-        judge_for_model_with_top(
-            &[],
-            &[group],
-            Some("claude-sonnet-4"),
-            None,
-            None,
-            None,
-            None,
-            provider
-        ),
+        judge_for_model_with_top(ModelJudgeInput {
+            windows: &[],
+            groups: &[group],
+            model: Some("claude-sonnet-4"),
+            reached: None,
+            credits: None,
+            top_group: None,
+            refusal: None,
+            provider,
+        }),
         Health::Ok
     );
 }
@@ -324,16 +333,16 @@ fn reached_lives_until_all_known_windows_reset() {
     group.windows.push(window("secondary", 1.0));
     group.id = "all".into();
     assert_eq!(
-        judge_for_model_with_top(
-            &[],
-            &[group.clone()],
-            Some("gpt"),
-            None,
-            None,
-            None,
-            None,
-            "claude"
-        ),
+        judge_for_model_with_top(ModelJudgeInput {
+            windows: &[],
+            groups: &[group.clone()],
+            model: Some("gpt"),
+            reached: None,
+            credits: None,
+            top_group: None,
+            refusal: None,
+            provider: "claude",
+        }),
         Health::Ok
     );
     assert!(matches!(

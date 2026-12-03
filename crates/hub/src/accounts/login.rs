@@ -83,6 +83,16 @@ impl Drop for LoginSlotGuard {
     }
 }
 
+struct ServeLogin {
+    account: Account,
+    provider: Arc<dyn AccountProvider>,
+    pid: Option<u32>,
+    guard: LoginSlotGuard,
+    lines: mpsc::UnboundedReceiver<String>,
+    page: Option<String>,
+    display: String,
+}
+
 impl Accounts {
     /// Starts the provider's login tool for this account and returns the page to open.
     /// The outcome arrives later as `account.login_finished`.
@@ -186,30 +196,30 @@ impl Accounts {
         let mut guard = LoginSlotGuard::new(self.logins.clone(), id.to_owned(), pid);
         if let Some(page) = login.serves.clone() {
             return self
-                .serve_login(
+                .serve_login(ServeLogin {
                     account,
-                    provider.clone(),
+                    provider: provider.clone(),
                     pid,
                     guard,
-                    lines_rx,
-                    Some(page),
+                    lines: lines_rx,
+                    page: Some(page),
                     display,
-                )
+                })
                 .await;
         }
         // The tool opened the browser itself: there is no page to hand out, only the
         // account to watch.
         if login.opens_browser {
             return self
-                .serve_login(
+                .serve_login(ServeLogin {
                     account,
-                    provider.clone(),
+                    provider: provider.clone(),
                     pid,
                     guard,
-                    lines_rx,
-                    None,
+                    lines: lines_rx,
+                    page: None,
                     display,
-                )
+                })
                 .await;
         }
 
@@ -302,17 +312,16 @@ impl Accounts {
     /// `page` is `None` for a tool that opens the browser itself
     /// (`LoginCommand::opens_browser`): nothing to wait for and nothing to show, so the
     /// watching starts at once.
-    #[allow(clippy::too_many_arguments)]
-    async fn serve_login(
-        &self,
-        account: Account,
-        provider: Arc<dyn AccountProvider>,
-        pid: Option<u32>,
-        mut guard: LoginSlotGuard,
-        lines: mpsc::UnboundedReceiver<String>,
-        page: Option<String>,
-        display: String,
-    ) -> Result<LoginStarted, CoreError> {
+    async fn serve_login(&self, req: ServeLogin) -> Result<LoginStarted, CoreError> {
+        let ServeLogin {
+            account,
+            provider,
+            pid,
+            mut guard,
+            lines,
+            page,
+            display,
+        } = req;
         let id = account.id.clone();
         let tail = keep_tail(lines);
         let address = page.as_deref().and_then(page_address);

@@ -295,7 +295,7 @@ pub(super) async fn run_trace(
     Path(key): Path<String>,
 ) -> ApiResult<Json<RunTrace>> {
     let id = resolve_run(&state, &key).await?;
-    let mut tracer = crate::workspace::trace::Tracer::new(id);
+    let mut tracer = crossagents_api_types::trace::Tracer::new(id);
     let mut after = 0;
     loop {
         let page = state.store().events_since(after, EVENT_PAGE).await?;

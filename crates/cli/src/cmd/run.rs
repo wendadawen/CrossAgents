@@ -492,7 +492,7 @@ fn print_task_report(task: &Task) {
 /// A run's trace from the event log on disk; `run` is its id or
 /// the start or end of it.
 fn trace_from_log(ctx: &Context, run: &str) -> Result<RunTrace> {
-    let events: Vec<Event> = crossagents_hub::trace::read_log(&ctx.paths.logs()).map_err(|e| {
+    let events: Vec<Event> = crossagents_api_types::trace::read_log(&ctx.paths.logs()).map_err(|e| {
         anyhow::anyhow!(
             "cannot read {}: {e}; is event logging on (`[hub] event_log`)?",
             ctx.paths.logs().display()
@@ -515,7 +515,7 @@ fn trace_from_log(ctx: &Context, run: &str) -> Result<RunTrace> {
         [] => anyhow::bail!("no run {run} in the event log"),
         _ => anyhow::bail!("{run} matches several runs; give more of its id"),
     };
-    let mut tracer = crossagents_hub::trace::Tracer::new(id);
+    let mut tracer = crossagents_api_types::trace::Tracer::new(id);
     for event in &events {
         tracer.push(event);
     }

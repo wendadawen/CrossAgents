@@ -4,12 +4,13 @@
 
 use std::collections::HashMap;
 
-use crossagents_api_types::{
-    CheckTrace, CommandTrace, DispatchTrace, LaneMark, LaneMarkKind, LaneTrace, RunTrace, Spent,
-    StatusTrace, TaskTrace, TurnTrace,
-};
 use crossagents_core::{
     AgentId, AgentStatus, Event, EventKind, HumanItem, HumanItemKind, RunId, StopReason, TaskId,
+};
+
+use crate::{
+    CheckTrace, CommandTrace, DispatchTrace, LaneMark, LaneMarkKind, LaneTrace, RunTrace, Spent,
+    StatusTrace, TaskTrace, TurnTrace,
 };
 
 /// A context below this many tokens is too small for a drop to mean a compaction.
@@ -431,6 +432,11 @@ fn tail(text: &str) -> String {
     )
 }
 
+fn date_of(name: &str) -> Option<chrono::NaiveDate> {
+    let date = name.strip_prefix("events-")?.strip_suffix(".jsonl")?;
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
+}
+
 /// Every event of `logs/` in order (`events-*.jsonl`, oldest day first). Lines that do not
 /// parse (one half-written by a running hub) are skipped.
 pub fn read_log(dir: &std::path::Path) -> std::io::Result<Vec<Event>> {
@@ -438,7 +444,7 @@ pub fn read_log(dir: &std::path::Path) -> std::io::Result<Vec<Event>> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            crate::runtime::event_log::date_of(&name).map(|date| (date, e.path()))
+            date_of(&name).map(|date| (date, e.path()))
         })
         .collect();
     files.sort();

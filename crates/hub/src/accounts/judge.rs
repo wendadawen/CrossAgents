@@ -224,6 +224,17 @@ pub(super) fn group_applies(
     false
 }
 
+pub(super) struct ModelJudgeInput<'a> {
+    pub windows: &'a [crossagents_core::RateWindow],
+    pub groups: &'a [crossagents_core::LimitGroup],
+    pub model: Option<&'a str>,
+    pub reached: Option<&'a str>,
+    pub credits: Option<&'a crossagents_core::Credits>,
+    pub top_group: Option<&'a str>,
+    pub refusal: Option<&'a str>,
+    pub provider: &'a str,
+}
+
 #[cfg(test)]
 pub(super) fn judge_for_model(
     windows: &[crossagents_core::RateWindow],
@@ -233,30 +244,29 @@ pub(super) fn judge_for_model(
     credits: Option<&crossagents_core::Credits>,
 ) -> Health {
     let top = matching_top_group(windows, groups);
-    judge_for_model_with_top(
+    judge_for_model_with_top(ModelJudgeInput {
         windows,
         groups,
         model,
         reached,
         credits,
-        top.as_deref(),
-        None,
-        "",
-    )
+        top_group: top.as_deref(),
+        refusal: None,
+        provider: "",
+    })
 }
 
-// The health decision combines independent account and model quota inputs.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn judge_for_model_with_top(
-    windows: &[crossagents_core::RateWindow],
-    groups: &[crossagents_core::LimitGroup],
-    model: Option<&str>,
-    reached: Option<&str>,
-    credits: Option<&crossagents_core::Credits>,
-    top_group: Option<&str>,
-    refusal: Option<&str>,
-    provider: &str,
-) -> Health {
+pub(super) fn judge_for_model_with_top(input: ModelJudgeInput<'_>) -> Health {
+    let ModelJudgeInput {
+        windows,
+        groups,
+        model,
+        reached,
+        credits,
+        top_group,
+        refusal,
+        provider,
+    } = input;
     let top = top_group.and_then(|id| groups.iter().find(|g| g.id == id));
     let label = |group: &crossagents_core::LimitGroup| match &group.name {
         Some(name) if name != &group.id => format!("limit group {} ({name})", group.id),

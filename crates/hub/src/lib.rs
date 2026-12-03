@@ -57,7 +57,6 @@ pub mod shims {
         crate::plugins::shims::real(name, skip)
     }
 }
-pub use workspace::trace;
 
 /// Acquires a `std::sync::Mutex`, recovering the inner value if poisoned.
 pub(crate) fn lock_unpoisoned<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {

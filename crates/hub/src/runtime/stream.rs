@@ -222,20 +222,33 @@ async fn remember_context_window(
     }
 }
 
+pub(super) struct ForwardEvents {
+    pub(super) bus: Arc<EventBus>,
+    pub(super) id: AgentId,
+    pub(super) events: mpsc::UnboundedReceiver<SessionEvent>,
+    pub(super) control: mpsc::UnboundedReceiver<Control>,
+    pub(super) live: LiveMap,
+    pub(super) generation: u64,
+    pub(super) rules: StreamRules,
+    pub(super) witness: Option<crate::plugins::cli_runs::Witness>,
+    pub(super) account: Option<String>,
+    pub(super) adopted: Option<MessageId>,
+}
+
 /// Turns session events and turn control into published events, coalescing output text.
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn forward_events(
-    bus: Arc<EventBus>,
-    id: AgentId,
-    mut events: mpsc::UnboundedReceiver<SessionEvent>,
-    mut control: mpsc::UnboundedReceiver<Control>,
-    live: LiveMap,
-    generation: u64,
-    mut rules: StreamRules,
-    mut witness: Option<crate::plugins::cli_runs::Witness>,
-    account: Option<String>,
-    adopted: Option<MessageId>,
-) {
+pub(super) async fn forward_events(ctx: ForwardEvents) {
+    let ForwardEvents {
+        bus,
+        id,
+        mut events,
+        mut control,
+        live,
+        generation,
+        mut rules,
+        mut witness,
+        account,
+        adopted,
+    } = ctx;
     let mut out = Coalescer::default();
     let mut tick = tokio::time::interval(FLUSH_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

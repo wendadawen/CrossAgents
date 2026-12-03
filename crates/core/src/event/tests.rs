@@ -643,3 +643,65 @@ fn type_name_matches_serde() {
     }
     assert!(seen.iter().all(|&ok| ok), "missing EventKind variant coverage");
 }
+
+#[test]
+fn run_id_covers_every_run_and_task_variant() {
+    fn expected_run_id(kind: &EventKind) -> Option<RunId> {
+        match kind {
+            EventKind::RunCreated { run } => Some(run.id),
+            EventKind::RunContinuationChanged { id, .. }
+            | EventKind::RunStatusChanged { id, .. }
+            | EventKind::RunPlanSubmitted { id, .. }
+            | EventKind::RunLanded { id, .. } => Some(*id),
+            EventKind::RunDeleted { run_id } => Some(*run_id),
+            EventKind::NoteWritten { run_id, .. } => *run_id,
+            EventKind::HumanAsked { item } | EventKind::HumanAnswered { item } => item.run_id,
+            EventKind::TaskStatusChanged { run_id, .. }
+            | EventKind::TaskChecked { run_id, .. }
+            | EventKind::TaskProgress { run_id, .. }
+            | EventKind::TaskRerouted { run_id, .. }
+            | EventKind::TaskRouted { run_id, .. }
+            | EventKind::TaskHandedOff { run_id, .. }
+            | EventKind::TaskReviewer { run_id, .. }
+            | EventKind::TaskCheckTimed { run_id, .. }
+            | EventKind::TaskReworkSession { run_id, .. }
+            | EventKind::AgentSegmentStarted { run_id, .. }
+            | EventKind::AgentSegmentEnded { run_id, .. }
+            | EventKind::TaskCommand { run_id, .. } => Some(*run_id),
+            _ => None,
+        }
+    }
+
+    for kind in all_event_kinds() {
+        assert_eq!(
+            kind.run_id(),
+            expected_run_id(&kind),
+            "run_id mismatch for {}",
+            kind.type_name()
+        );
+    }
+
+    let run = RunId::new();
+    let task = TaskId::new();
+    let agent = AgentId::new();
+    assert_eq!(
+        EventKind::TaskReviewer {
+            run_id: run,
+            id: task,
+            key: "a".into(),
+            reviewer: agent,
+        }
+        .run_id(),
+        Some(run)
+    );
+    assert_eq!(
+        EventKind::TaskCheckTimed {
+            run_id: run,
+            id: task,
+            key: "a".into(),
+            duration_ms: 10,
+        }
+        .run_id(),
+        Some(run)
+    );
+}

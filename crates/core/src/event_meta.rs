@@ -108,6 +108,8 @@ impl EventKind {
             | Self::TaskRerouted { run_id, .. }
             | Self::TaskRouted { run_id, .. }
             | Self::TaskHandedOff { run_id, .. }
+            | Self::TaskReviewer { run_id, .. }
+            | Self::TaskCheckTimed { run_id, .. }
             | Self::TaskReworkSession { run_id, .. }
             | Self::AgentSegmentStarted { run_id, .. }
             | Self::AgentSegmentEnded { run_id, .. }
