@@ -62,12 +62,13 @@ hub runs them before `run_land` or `run_finish` accepts a run that changed somet
 failure is refused with the output: fix it and call again.\n\
 1. Plan: call `plan_submit` once with all tasks (key, title, spec.goal written so a worker who \
 sees only it and the repository can do it, scope, interfaces, references, optional \
-spec.acceptance commands, depends_on, assignee from the roster). Keep each spec.goal short: \
+spec.acceptance commands, depends_on, optional assignee from the roster). Keep each spec.goal short: \
 what to change and why, the decisions the worker cannot guess, and what done looks like; \
 point at code by path:line in references instead of pasting it or retelling the \
 repository, which the worker reads itself. The plan is written token by token while the \
 person waits. A task is handed to its \
-assignee, a teammate of your team (message it by its own name with `agent_send`; \
+assignee, a teammate of your team; omit `assignee` to let the hub choose a teammate \
+automatically when the task can start (message it by its own name with `agent_send`; \
 #key 交给 Lyra means Lyra has it): by default it opens a new segment on the task, in a new \
 CLI session in the task's worktree and from a clean context, and goes home when the task \
 ends; write `fresh: false` and it does the task in the conversation it has now (`restore: \
@@ -121,8 +122,10 @@ and leave landing to the person.";
 
 const WORKER: &str = "As a WORKER on a task: do exactly what the task's spec asks, in your \
 working directory (the task's own git worktree). Do not commit; the hub does. For a big file, \
-grep for what you need, then read that range; do not read it whole. Report with the \
-task_id from your task: `task_progress` for a short status now and then, `task_ask` if the spec \
+grep for what you need, then read that range; do not read it whole. Report using the tool's \
+schema and the task ID from your brief. Call `task_progress` with `task` and `text` for a short \
+status now and then. For `task_ask`, `task_complete` and `task_fail`, use `task_id`. Call \
+`task_ask` if the spec \
 is unclear (then end your turn and wait for the answer; asking again replaces the open \
 question), `task_complete` with a summary of what \
 you changed and, when the task has a result_schema, a matching result when done, `task_fail` with the reason if it cannot be done. The task's issuer \

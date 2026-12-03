@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::messaging::Group;
+use crate::plan::{KEY_CHARS, KEY_MAX, KEY_MIN, KEY_RESERVED};
 
 pub(super) const ALL: &[Group] = &[Group::Everyone];
 /// Browser tools are available to standalone chats and work-group members.
@@ -31,7 +32,14 @@ pub(super) fn task_id_schema(extra: Value) -> Value {
 
 /// A task by key (`auth`, `#auth`) or id, plus optional `extra` fields.
 pub(super) fn task_schema(extra: Value) -> Value {
-    task_ref_schema("task", "Task key (e.g. \"auth\") or task id.", extra, false)
+    task_ref_schema("task", TASK_REF_DESCRIPTION, extra, false)
+}
+
+const TASK_REF_DESCRIPTION: &str = "Task key (e.g. \"auth\") or task id.";
+
+/// A task by key or id, plus required `extra` fields.
+pub(super) fn task_schema_required(extra: Value) -> Value {
+    task_ref_schema("task", TASK_REF_DESCRIPTION, extra, true)
 }
 
 fn task_ref_schema(key: &str, description: &str, extra: Value, require_extra: bool) -> Value {
@@ -52,11 +60,18 @@ pub(super) fn planned_task_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "key": { "type": "string", "description": "Short unique id: a-z, 0-9, -" },
+            "key": {
+                "type": "string",
+                "description": "Short unique task key.",
+                "minLength": KEY_MIN,
+                "maxLength": KEY_MAX,
+                "pattern": format!("^[{KEY_CHARS}]+$"),
+                "not": { "const": KEY_RESERVED }
+            },
             "title": { "type": "string" },
             "spec": spec_schema(),
             "depends_on": { "type": "array", "items": { "type": "string" } },
-            "assignee": { "type": "string", "description": "Name of the teammate who does this task: a member of this run's team (see your kickoff's roster and agent_list), or you yourself; omit for the default worker. The task is handed to that teammate itself, not to a copy of it" },
+            "assignee": { "type": "string", "description": "Name of the teammate who does this task: a member of this run's team (see your kickoff's roster and agent_list), or you yourself. Omit to let the hub automatically choose a teammate when the task can start. The task is handed to that teammate itself." },
             "fresh": { "type": "boolean", "description": "Default true: the assignee opens a new segment of its own on this task — it moves into the task's worktree in a new CLI session, from a clean context, and goes home when the task ends. false: it works on the task in the conversation it has now; refused (with the reason) when it is busy with a person or another run, archived, or cannot move. A teammate does one task at a time: while it is busy the task waits" },
             "restore": { "type": "boolean", "description": "With fresh: false, restore the assignee first if it is archived" },
             "reviewer": { "type": "string", "description": "Name of the teammate to review it (e.g. a security reviewer on your team)" },
