@@ -5,14 +5,14 @@ import { WORK_RENAMED_TOAST } from "../lib/WorkTitleEditor";
 import { useAgents } from "../state/agents";
 import { useHubData } from "../state/hub";
 import { waitingInRun } from "../state/notices";
-import { useRun } from "../lib/useRun";
+import { isRunTreeEvent } from "../state/runTree";
 import { useQuestions } from "../state/humanItems";
 
 export function useWorkPageData({ workId, roundId }: { workId: string; roundId?: string }) {
   const detail = useHubData(
     () => api.getWork(workId),
     [workId],
-    (e) => e.type.startsWith("run.") || e.type.startsWith("work."),
+    (e) => isRunTreeEvent(e) || e.type.startsWith("work."),
   );
   const agents = useAgents();
   const questions = useQuestions();
@@ -27,10 +27,18 @@ export function useWorkPageData({ workId, roundId }: { workId: string; roundId?:
     return { places, rounds };
   }, [detail.data]);
   const selected = rounds.find((r) => r.id === roundId) ?? rounds[rounds.length - 1];
-  const runDetail = useRun(selected?.id ?? "");
+  const selectedId = selected?.id;
+  const runDetail = useHubData(
+    () => selectedId ? api.getRun(selectedId) : Promise.resolve(undefined),
+    [selectedId],
+    isRunTreeEvent,
+  );
 
-  const currentRun = runDetail.data?.run ?? selected;
-  const tasks = runDetail.data?.tasks ?? [];
+  const currentDetail = runDetail.data?.run.id === selectedId ? runDetail.data : undefined;
+  const currentRun = currentDetail?.run ?? selected;
+  const tasks = currentDetail?.tasks ?? [];
+  const activity = currentDetail?.activity ?? places.find((place) => place.run_id === selectedId)?.activity;
+  const taskActivity = currentDetail?.task_activity;
   // Only what needs a hand counts as 等你; a notice (a run_finish summary) does not.
   const asks = currentRun ? waitingInRun(questions.data?.items ?? [], currentRun) : [];
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
@@ -66,6 +74,8 @@ export function useWorkPageData({ workId, roundId }: { workId: string; roundId?:
     selected,
     runDetail,
     currentRun,
+    activity,
+    taskActivity,
     tasks,
     asks,
     allEnded,

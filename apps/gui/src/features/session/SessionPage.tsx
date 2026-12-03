@@ -121,6 +121,8 @@ export function SessionPage({
             <SessionHeader
               agent={agent}
               capabilities={capabilities}
+              delivery={transcript.delivery}
+              waitsForPerson={Boolean(data.questions.data?.items.some((item) => item.from === agent.id && item.status === "open" && item.kind === "question"))}
               usage={usage}
               driver={transcript.driver}
               execution={data.execution.data?.execution}

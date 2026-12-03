@@ -51,3 +51,11 @@ test("agent.removed notifies subscribers whenever per-agent state is deleted eve
     off();
   }
 });
+
+
+test("a late roster or transcript snapshot cannot restore delivery from before a newer event", () => {
+  noteDelivery("a-2", { state: "turn", queued: 0 }, 20);
+  noteDelivery("a-2", { state: "idle", queued: 0 }, 21);
+  noteDelivery("a-2", { state: "turn", queued: 0 }, 20);
+  assert.equal(deliveryOf("a-2")?.state, "idle");
+});

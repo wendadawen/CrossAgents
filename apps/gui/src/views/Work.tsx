@@ -22,7 +22,7 @@ function marksOf(runs: Run[], places: WorkRound[]): RoundMark[] {
   const byId = new Map(runs.map((run) => [run.id, run]));
   return places.flatMap((place) => {
     const run = byId.get(place.run_id);
-    return run ? [{ id: run.id, n: place.round, title: run.title, status: run.status, at: run.created_at }] : [];
+    return run ? [{ id: run.id, n: place.round, title: run.title, status: run.status, activity: place.activity, at: run.created_at }] : [];
   });
 }
 
@@ -34,6 +34,8 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
     selected,
     runDetail,
     currentRun,
+    activity,
+    taskActivity,
     tasks,
     asks,
     allEnded,
@@ -107,7 +109,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
     </button>
   );
 
-  const word = currentRun ? headWord(currentRun, tasks) : undefined;
+  const word = currentRun ? headWord(currentRun, activity) : undefined;
   const below = (
     <>
       {toast && (
@@ -129,13 +131,13 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
   // Only the closing line (the Leader wrapping up) stands under the conversation; a finished round
   // shows nothing there (one that awaits a merge is in 「等你」 on the list).
   const bottom =
-    currentRun && currentRun.status === "running" && allEnded ? (
+    currentRun && currentRun.status === "running" && activity === "working" && allEnded ? (
       <Ending key={currentRun.id} run={currentRun} closing onDone={reloadAll} title={`第 ${roundNo} 轮在收尾`} />
     ) : undefined;
 
   const picker = <RoundPicker workId={workId} rounds={rounds} places={places} selected={selected} deleted={deleted} />;
   // No round yet: nothing to show beside the conversation, so it is a conversation like any other.
-  const side = currentRun ? <RunSide run={currentRun} tasks={tasks} agents={agents.data} asks={asks} picker={picker} selectedTask={selectedTask} /> : undefined;
+  const side = currentRun ? <RunSide run={currentRun} activity={activity} taskActivity={taskActivity} tasks={tasks} agents={agents.data} asks={asks} picker={picker} selectedTask={selectedTask} /> : undefined;
 
   const page = (
     <SessionView
@@ -150,7 +152,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
         pin: pinKey.work(work.id),
         menu,
         below,
-        sub: currentRun ? <ProgressStrip run={currentRun} tasks={tasks} agents={agents.data} inline waiting={asks.length > 0} /> : undefined,
+        sub: currentRun ? <ProgressStrip run={currentRun} taskActivity={taskActivity} tasks={tasks} agents={agents.data} inline waiting={asks.length > 0} /> : undefined,
       }}
       top={top}
       bottom={bottom}
@@ -164,7 +166,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
   return (
     <FileScopeProvider value={{ kind: "run", run: currentRun.id }}>
       {page}
-      {deleting && runDetail.data && (
+      {deleting && runDetail.data?.run.id === currentRun.id && (
         <DeleteRunDialog
           detail={runDetail.data}
           onClose={() => {

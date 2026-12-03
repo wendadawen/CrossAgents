@@ -32,7 +32,7 @@ export function RoundPicker({
   const items: MenuItem[] = [
     ...rounds
       .map((run): MenuItem => {
-        const word = runWord(run);
+        const word = runWord(run, places.find((place) => place.run_id === run.id)?.activity);
         return {
           kind: "item",
           key: run.id,

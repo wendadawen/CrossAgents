@@ -274,6 +274,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                             learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                             publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
                         }
+                        set_status(&bus, id, AgentStatus::Error).await;
                         return;
                     }
                 }
@@ -295,6 +296,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                                 learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                                 publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
                             }
+                            set_status(&bus, id, AgentStatus::Error).await;
                             return;
                         }
                     }
@@ -543,7 +545,6 @@ async fn handle_session_event(
             )
             .await;
             publish(bus, EventKind::AgentError { id, message }).await;
-            set_status(bus, id, AgentStatus::Error).await;
             return true;
         }
     };

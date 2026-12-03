@@ -4,6 +4,7 @@ import type { TimelineEntry } from "@bindings/TimelineEntry";
 import { errorHint } from "../../lib/errors";
 import { runHash } from "../../lib/routes";
 import { segmentAnchor, type SegmentMark } from "../../lib/segments";
+import { activityWord } from "../../lib/taskWord";
 import { runState } from "../../lib/taskState";
 import { displayName, firstLine } from "../../lib/text";
 import { clock, full as time } from "../../lib/time";
@@ -95,7 +96,9 @@ function MarkDivider({
 
 /** Where a round of the work group began or ended: 第 N 轮 · title · its state. */
 export function RoundDivider({ round }: { round: RoundMark & { round_id?: string; edge?: "start" | "end" } }) {
-  const state = runState(round.status);
+  const lifecycle = runState(round.status);
+  const live = round.status === "running" || round.status === "planning" ? activityWord(round.activity) : undefined;
+  const state = live ? { glyph: live.tone === "act" ? "●" : "○", word: live.word, tone: live.tone === "act" ? "accent" : live.tone === "back" || live.tone === "you" ? "warn" : "muted", detail: live.detail } : lifecycle;
   const word = state.tone === "ok" ? "完成" : state.word;
   const edge = round.edge ?? "start";
   return (
@@ -103,7 +106,7 @@ export function RoundDivider({ round }: { round: RoundMark & { round_id?: string
       anchor={{ id: `round-${edge}-${round.id}`, data: { "data-round": round.id } }}
       label={`第 ${round.n} 轮`}
       title={round.title}
-      state={{ glyph: state.glyph, word, tone: state.tone }}
+      state={{ ...state, word }}
       at={round.at}
     />
   );

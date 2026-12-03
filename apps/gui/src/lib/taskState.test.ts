@@ -90,3 +90,12 @@ test("checks say how many passed, and nothing before any ran", () => {
   assert.equal(checksPassed([check(true)]), "1/1 检查通过");
   assert.equal(checksPassed([check(true), check(false), check(true), check(true)]), "3/4 检查通过");
 });
+
+
+test("the task's activity and durable lifecycle can differ", () => {
+  const open = { ...task("running"), id: "a" };
+  assert.equal(taskState(open, undefined, "stalled").word, "卡住");
+  assert.equal(taskState(open, undefined, "retrying").word, "待重试");
+  assert.equal(taskState(open, undefined, "waiting_human").bucket, "needs_you");
+  assert.equal(progress([open, { ...task("running"), id: "b" }], { a: "stalled", b: "working" }), "0/2 完成 · 1 进行中");
+});

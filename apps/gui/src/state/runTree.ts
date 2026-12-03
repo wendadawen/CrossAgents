@@ -23,8 +23,13 @@ const RUN_TREE_KEY = "runTree";
 const DEBOUNCE_MS = 250;
 const MAX_WAIT_MS = 400;
 
+/** These events can change live execution even while the lifecycle stays the same. */
+export function isExecutionEvent(e: HubEvent): boolean {
+  return e.type === "agent.delivery_changed" || e.type === "agent.status_changed" || e.type === "agent.turn_completed" || e.type.startsWith("human.");
+}
+
 export function isRunTreeEvent(e: HubEvent): boolean {
-  return e.type.startsWith("run.") || e.type === "work.updated" || e.type === "task.status_changed" || e.type === "task.handed_off";
+  return e.type.startsWith("run.") || e.type === "work.updated" || e.type.startsWith("task.") || isExecutionEvent(e);
 }
 
 export function runIdFromEvent(e: HubEvent): string | undefined {
@@ -40,16 +45,23 @@ export function runIdFromEvent(e: HubEvent): string | undefined {
       return e.data.id;
     case "task.status_changed":
     case "task.handed_off":
+    case "task.progress":
+    case "task.checked":
       return e.data.run_id;
     default:
       return undefined;
   }
 }
 
+function recentOrActive<T>(rows: readonly T[], runOf: (row: T) => RunDetail["run"]): T[] {
+  return rows.slice().sort((a, b) => runOf(b).created_at.localeCompare(runOf(a).created_at))
+    .filter((row, index) => index < SIDEBAR_RUNS || isRunActive(runOf(row).status));
+}
+
 export function mergeRunDetail(list: readonly RunDetail[], detail: RunDetail): RunDetail[] {
   const idx = list.findIndex((d) => d.run.id === detail.run.id);
   const next = idx < 0 ? [detail, ...list] : list.map((d, i) => (i === idx ? detail : d));
-  return next.slice().sort((a, b) => b.run.created_at.localeCompare(a.run.created_at)).slice(0, SIDEBAR_RUNS);
+  return recentOrActive(next, (detail) => detail.run);
 }
 
 export function foldRunTreeEvent(list: readonly RunDetail[], e: HubEvent): RunDetail[] {
@@ -89,6 +101,7 @@ export function foldRunTreeEvent(list: readonly RunDetail[], e: HubEvent): RunDe
 }
 
 const pendingRunIds = new Set<string>();
+const refreshGeneration = new Map<string, number>();
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshDeadline: number | undefined;
 let started = false;
@@ -106,6 +119,7 @@ onHubReset(() => {
   resetGeneration += 1;
   clearScheduled();
   pendingRunIds.clear();
+  refreshGeneration.clear();
   if (stoppingRuns.size > 0) {
     stoppingRuns.clear();
     emitStopping();
@@ -131,12 +145,15 @@ async function flushPendingRuns() {
   }
   await Promise.allSettled(
     ids.map(async (id) => {
+      const generation = (refreshGeneration.get(id) ?? 0) + 1;
+      refreshGeneration.set(id, generation);
+      const isCurrent = () => isSameScope() && refreshGeneration.get(id) === generation;
       try {
         const detail = await api.getRun(id);
-        if (!isSameScope()) return;
+        if (!isCurrent()) return;
         patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) => (list ? mergeRunDetail(list, detail) : undefined));
       } catch (err) {
-        if (!isSameScope()) return;
+        if (!isCurrent()) return;
         if (err instanceof ApiError && err.status === 404) {
           patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) =>
             list ? list.filter((d) => d.run.id !== id) : undefined,
@@ -175,12 +192,24 @@ export function startRunTreeEvents() {
       const next = foldRunTreeEvent(list, e);
       return next === list ? undefined : next;
     });
+    if (isExecutionEvent(e)) {
+      for (const detail of current) {
+        if (!isRunActive(detail.run.status)) continue;
+        if (e.type === "agent.delivery_changed" || e.type === "agent.status_changed" || e.type === "agent.turn_completed") {
+          const id = e.data.id;
+          if (detail.run.planner !== id && !detail.tasks.some((t) => t.assignee === id || t.reviewer === id)) continue;
+        }
+        scheduleRunRefresh(detail.run.id);
+      }
+      return;
+    }
     if (e.type === "work.updated") {
       void refreshHubResource(RUN_TREE_KEY);
       return;
     }
     if (e.type === "run.deleted") {
       pendingRunIds.delete(e.data.run_id);
+      refreshGeneration.delete(e.data.run_id);
       return;
     }
     const runId = runIdFromEvent(e);
@@ -243,7 +272,7 @@ export function useRunTree() {
     RUN_TREE_KEY,
     async () => {
       const { runs } = await api.listRuns();
-      const recent = runs.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, SIDEBAR_RUNS);
+      const recent = recentOrActive(runs, (run) => run);
       return Promise.all(recent.map((r) => api.getRun(r.id)));
     },
     // Targeted per-run refreshes are handled by `startRunTreeEvents` above.
@@ -264,6 +293,6 @@ export function useRunsLedBy(agent: string | undefined) {
       const { runs } = await api.listRuns();
       return Promise.all(runs.filter((r) => r.planner === agent).map((r) => api.getRun(r.id)));
     },
-    (e) => e.type.startsWith("run.") || e.type === "task.handed_off",
+    (e) => isRunTreeEvent(e),
   );
 }

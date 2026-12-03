@@ -1,4 +1,6 @@
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type { DeliveryStatus } from "@bindings/DeliveryStatus";
+import { activityWord, stClass, type Word } from "../../lib/taskWord";
 import type { Agent } from "@bindings/Agent";
 import { agentModel, vendorName } from "../../lib/brands";
 import { agentStateWord } from "../../lib/conversationMeta";
@@ -15,7 +17,8 @@ export function SessionHeaderTitle({
   members,
   extras,
   task,
-  reviewing,
+  delivery,
+  waitsForPerson,
   onRenameAgent,
 }: {
   agent: Agent;
@@ -23,11 +26,12 @@ export function SessionHeaderTitle({
   narrow: boolean;
   members: Set<string>;
   extras?: HeaderExtras;
-  task?: { id: string; key: string; href?: string };
-  reviewing: boolean;
+  task?: { id: string; key: string; href?: string; word: Word };
+  delivery: DeliveryStatus;
+  waitsForPerson: boolean;
   onRenameAgent: (name: string) => Promise<unknown>;
 }) {
-  const own = agentStateWord(agent.status);
+  const own = waitsForPerson ? activityWord("waiting_human") : delivery.state === "turn" || delivery.state === "starting" ? activityWord("working") : agent.status === "error" ? agentStateWord(agent.status) : undefined;
   const state = extras?.state ?? own;
   const titled = !!extras?.title;
   const named = goesByName(agent, members);
@@ -88,20 +92,20 @@ export function SessionHeaderTitle({
       {task ? (
         task.href ? (
           <a
-            className="v3-st act"
+            className={`v3-st ${stClass(task.word.tone)}`}
             role="status"
             href={task.href}
-            title={`正在${reviewing ? "检查" : "做"}任务 #${task.key}，你的消息会排在后面`}
+            title={task.word.detail}
           >
-            {reviewing ? "检查" : "在做"} #{task.key}
+            {task.word.word} #{task.key}
           </a>
         ) : (
           <span
-            className="v3-st act"
+            className={`v3-st ${stClass(task.word.tone)}`}
             role="status"
-            title={`正在${reviewing ? "检查" : "做"}任务 #${task.key}，你的消息会排在后面`}
+            title={task.word.detail}
           >
-            {reviewing ? "检查" : "在做"} #{task.key}
+            {task.word.word} #{task.key}
           </span>
         )
       ) : (

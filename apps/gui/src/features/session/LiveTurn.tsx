@@ -19,10 +19,10 @@ function useTokenRate(agentId: string | undefined, now: number): string | undefi
  * What the session's live line under the running turn adds to its own `••• 2m 31s · 运行命令`:
  * the output speed, and the task this session works on for a run with that run's counts.
  */
-export function LiveExtras({ agentId, task, run: activeRun, siblings }: Pick<LiveTurn, "agentId" | "task" | "run" | "siblings">) {
+export function LiveExtras({ agentId, task, run: activeRun, siblings, taskActivity }: Pick<LiveTurn, "agentId" | "task" | "run" | "siblings" | "taskActivity">) {
   const now = useClockTick();
   const rate = useTokenRate(agentId, now);
-  const run = task && siblings?.length ? progress(siblings) : "";
+  const run = task && siblings?.length ? progress(siblings, taskActivity) : "";
   const checks = task ? checksPassed(task.report.checks) : "";
   const taskHref = activeRun && task ? runHash(activeRun, task.id) : undefined;
   const runHref = activeRun ? runHash(activeRun) : undefined;
@@ -38,12 +38,12 @@ export function LiveExtras({ agentId, task, run: activeRun, siblings }: Pick<Liv
         (taskHref ? (
           <a className={`chip ${styles.liveTask}`} href={taskHref} title={task.title}>
             <code className="bare">#{task.key}</code>
-            <StateWord state={taskState(task, siblings)} />
+            <StateWord state={taskState(task, siblings, taskActivity?.[task.id])} />
           </a>
         ) : (
           <span className={`chip ${styles.liveTask}`} title={task.title}>
             <code className="bare">#{task.key}</code>
-            <StateWord state={taskState(task, siblings)} />
+            <StateWord state={taskState(task, siblings, taskActivity?.[task.id])} />
           </span>
         ))}
       {task?.progress && (
@@ -99,7 +99,7 @@ export function LiveLine({
         </span>
         <span className="muted small">{duration(now - new Date(since).getTime())}</span>
         <span>· {liveActivity(items)}</span>
-        {info && <LiveExtras agentId={info.agentId} task={info.task} siblings={info.siblings} />}
+        {info && <LiveExtras agentId={info.agentId} task={info.task} siblings={info.siblings} taskActivity={info.taskActivity} run={info.run} />}
       </div>
       {current && (
         <div className="working-now" title={current.title}>

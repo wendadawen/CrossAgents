@@ -148,8 +148,15 @@ pub(super) async fn get_work(
             run_id: *run_id,
             round: place.round,
             deleted: !runs.iter().any(|run| run.id == *run_id),
+            activity: None,
         })
         .collect();
+    for round in &mut rounds {
+        if let Some(run) = runs.iter().find(|run| run.id == round.run_id).filter(|run| !run.status.is_terminal()) {
+            let tasks = state.store().list_tasks(run.id).await?;
+            round.activity = state.execution(run, &tasks).await?.activity;
+        }
+    }
     rounds.sort_by_key(|round| round.round);
     Ok(Json(WorkDetail {
         work,
