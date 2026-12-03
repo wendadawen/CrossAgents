@@ -4,7 +4,12 @@ use std::collections::{HashMap, HashSet};
 
 use crossagents_core::{AgentId, PlannedTask, Scope, Task, TaskSpec, TaskStatus};
 
-const KEY_MAX: usize = 24;
+pub(crate) const KEY_MIN: usize = 1;
+pub(crate) const KEY_MAX: usize = 24;
+/// ASCII characters allowed in task keys, also used in the public schema's character class.
+/// Keep the literal hyphen last so it cannot introduce a range in that class.
+pub(crate) const KEY_CHARS: &str = "abcdefghijklmnopqrstuvwxyz0123456789-";
+pub(crate) const KEY_RESERVED: &str = crate::workspace::SHARED_TARGETS;
 
 /// Wire shape accepted from LLM tool calls (`plan_submit`, `task_create`) where
 /// `assignee` and `reviewer` may be teammate names or agent ids before boundary resolution.
@@ -91,11 +96,11 @@ pub(crate) fn validate(tasks: &[PlannedTask]) -> Result<(), String> {
         let key = &task.key;
         if !valid_key(key) {
             problems.push(format!(
-                "task key {key:?} must be 1-{KEY_MAX} characters of a-z, 0-9 and -"
+                "task key {key:?} must be {KEY_MIN}-{KEY_MAX} characters of a-z, 0-9 and -"
             ));
         }
         // Its worktree would be `<run>/targets`, where every worktree of the run builds.
-        if key == crate::workspace::SHARED_TARGETS {
+        if key == KEY_RESERVED {
             problems.push(format!(
                 "task key {key:?} is taken by the build directories; choose another"
             ));
@@ -157,11 +162,7 @@ pub(crate) fn validate(tasks: &[PlannedTask]) -> Result<(), String> {
 }
 
 fn valid_key(key: &str) -> bool {
-    !key.is_empty()
-        && key.len() <= KEY_MAX
-        && key
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    (KEY_MIN..=KEY_MAX).contains(&key.len()) && key.chars().all(|c| KEY_CHARS.contains(c))
 }
 
 fn find_cycle(tasks: &[PlannedTask]) -> Option<Vec<String>> {

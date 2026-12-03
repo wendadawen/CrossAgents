@@ -1,7 +1,8 @@
 use serde_json::json;
 
 use super::schema::{
-    BROWSER, PLANNER, RECRUITERS, REVIEWER, ToolDef, WORKER, object, task_id_schema, task_schema,
+    BROWSER, PLANNER, RECRUITERS, REVIEWER, ToolDef, WORKER, object, task_id_schema,
+    task_schema_required,
 };
 
 pub(super) const TOOLS_EXTRA: &[ToolDef] = &[
@@ -94,7 +95,7 @@ pub(super) const TOOLS_EXTRA: &[ToolDef] = &[
         name: "task_progress",
         description: "One line on how your task is going; shown on the task card. Unless it addresses a teammate with @name, it also wakes the run's lead to look at it, so say what changed and what comes next.",
         groups: WORKER,
-        schema: || task_schema(json!({ "text": { "type": "string" } })),
+        schema: || task_schema_required(json!({ "text": { "type": "string" } })),
     },
     ToolDef {
         name: "task_complete",
