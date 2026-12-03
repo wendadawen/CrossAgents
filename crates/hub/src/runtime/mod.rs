@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use crossagents_core::{
     Agent, AgentId, AgentStatus, AttachmentSupport, Capabilities, CoreError, EventBus, EventKind,
-    MessageId, SessionEvent, StopReason, Store,
+    MessageId, SessionDomain, SessionEvent, StopReason, Store,
 };
 use crossagents_plugins::PluginRegistry;
 use tokio::sync::{Mutex, RwLock, mpsc};
@@ -50,11 +50,65 @@ use notices::NoticeState;
 pub(crate) use inbox::{Delivery, SteerFailure};
 pub(crate) use lifecycle::{SessionExtras, SessionSetup};
 
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) struct AgentToken {
+    pub agent: AgentId,
+    pub work: Option<crossagents_core::WorkId>,
+    pub execution: Option<TokenExecution>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct TokenExecution {
+    run: crossagents_core::RunId,
+    task: Option<crossagents_core::TaskId>,
+    role: crossagents_core::ClaimRole,
+    since: chrono::DateTime<chrono::Utc>,
+}
+
+impl From<&crossagents_core::AgentClaim> for TokenExecution {
+    fn from(claim: &crossagents_core::AgentClaim) -> Self {
+        Self { run: claim.run_id, task: claim.task_id, role: claim.role, since: claim.since }
+    }
+}
+
+impl AgentToken {
+    /// A solo session's credential carries only the platform browser capability. A team
+    /// credential is bound to its owning work and execution. Neither can enter the other domain.
+    pub(crate) fn matches_session(
+        &self,
+        domain: SessionDomain,
+        work: Option<crossagents_core::WorkId>,
+        claim: Option<&crossagents_core::AgentClaim>,
+    ) -> bool {
+        match domain {
+            SessionDomain::Solo => {
+                self.work.is_none()
+                    && self.execution.is_none()
+                    && work.is_none()
+                    && claim.is_none()
+            }
+            SessionDomain::Team => work.is_some() && self.work == work && self.matches_claim(claim),
+        }
+    }
+
+    pub(crate) fn matches_claim(&self, claim: Option<&crossagents_core::AgentClaim>) -> bool {
+        let current = claim.map(TokenExecution::from);
+        if self.execution == current {
+            return true;
+        }
+        // A physical lead session can remain open between rounds, with only work-group
+        // permissions. A new execution receives a new token when that session renews.
+        current.is_none() && self.execution.is_some_and(|execution| {
+            execution.role == crossagents_core::ClaimRole::Lead && execution.task.is_none()
+        })
+    }
+}
+
 /// Tokens identifying agents to the `/v1/me` API. One per live session. Kept in a file
 /// when given one: the tools of an agent taken over by the next hub keep their token.
 #[derive(Default)]
 pub(crate) struct AgentTokens {
-    by_token: RwLock<HashMap<String, AgentId>>,
+    by_token: RwLock<HashMap<String, AgentToken>>,
     write_lock: Mutex<()>,
     file: Option<PathBuf>,
 }
@@ -62,10 +116,8 @@ pub(crate) struct AgentTokens {
 impl AgentTokens {
     /// Tokens kept in `file`, starting with the ones a previous hub left there.
     pub(crate) fn load(file: PathBuf) -> Self {
-        let by_token = std::fs::read(&file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let bytes = std::fs::read(&file).unwrap_or_default();
+        let by_token = serde_json::from_slice(&bytes).unwrap_or_default();
         Self {
             by_token: RwLock::new(by_token),
             write_lock: Mutex::new(()),
@@ -86,7 +138,7 @@ impl AgentTokens {
     }
 
     /// Issues a fresh token for `agent`, revoking its previous one.
-    pub(crate) async fn issue(&self, agent: AgentId) -> String {
+    pub(crate) async fn issue(&self, agent: AgentId, work: Option<crossagents_core::WorkId>, claim: Option<&crossagents_core::AgentClaim>) -> String {
         let token = format!(
             "ca-agent-{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -94,24 +146,62 @@ impl AgentTokens {
         );
         {
             let mut map = self.by_token.write().await;
-            map.retain(|_, id| *id != agent);
-            map.insert(token.clone(), agent);
+            map.retain(|_, identity| identity.agent != agent);
+            map.insert(token.clone(), AgentToken { agent, work, execution: claim.map(TokenExecution::from) });
         }
         self.save().await;
         token
     }
 
-    /// Keeps only the tokens of `agents` (the ones still running).
-    pub(crate) async fn retain(&self, agents: &HashSet<AgentId>) {
+    /// Snapshot inherited credentials before recovery starts new processes.
+    pub(crate) async fn inherited(&self) -> HashSet<String> {
+        self.by_token.read().await.keys().cloned().collect()
+    }
+
+    /// Revoke inherited credentials whose process could not be adopted. Recovery may
+    /// already have opened new sessions; their newly issued tokens are untouched.
+    pub(crate) async fn retain_adopted(&self, inherited: &HashSet<String>, adopted: &HashSet<AgentId>) {
         {
             let mut map = self.by_token.write().await;
-            map.retain(|_, id| agents.contains(id));
+            map.retain(|token, identity| !inherited.contains(token) || adopted.contains(&identity.agent));
+        }
+        self.save().await;
+    }
+
+    pub(crate) async fn credential(&self, token: &str) -> Option<AgentToken> {
+        self.by_token.read().await.get(token).copied()
+    }
+
+    async fn for_agent(
+        &self,
+        agent: AgentId,
+        domain: SessionDomain,
+        work: Option<crossagents_core::WorkId>,
+        claim: Option<&crossagents_core::AgentClaim>,
+    ) -> Option<String> {
+        self.by_token.read().await.iter().find_map(|(token, identity)| {
+            (identity.agent == agent && identity.matches_session(domain, work, claim))
+                .then(|| token.clone())
+        })
+    }
+
+    async fn revoke(&self, token: &str) {
+        let removed = self.by_token.write().await.remove(token).is_some();
+        if removed {
+            self.save().await;
+        }
+    }
+
+    async fn revoke_agent(&self, agent: AgentId) {
+        {
+            let mut map = self.by_token.write().await;
+            map.retain(|_, identity| identity.agent != agent);
         }
         self.save().await;
     }
 
     pub(crate) async fn agent(&self, token: &str) -> Option<AgentId> {
-        self.by_token.read().await.get(token).copied()
+        self.credential(token).await.map(|identity| identity.agent)
     }
 }
 
@@ -187,6 +277,7 @@ struct Channels {
     control_tx: mpsc::UnboundedSender<Control>,
     control_rx: mpsc::UnboundedReceiver<Control>,
     generation: u64,
+    credential: Option<String>,
 }
 
 /// What a hub start found of the previous hub's agents (see [`Runtime::recover`]).
@@ -368,6 +459,18 @@ impl Runtime {
     /// the kinds it does not take instead of passing a reference the agent cannot use.
     /// Starting an agent whose answer is still unknown (an ACP agent) is what a message
     /// with files would do anyway.
+    /// Public chat/start entry requires an actual group for a team session.
+    pub(crate) async fn check_session_entry(&self, id: AgentId) -> Result<(), CoreError> {
+        if self.store().session_domain(id).await? == crossagents_core::SessionDomain::Team {
+            let work = self.store().team_work(id).await?
+                .ok_or_else(|| CoreError::Conflict("create the work group before starting its session".into()))?;
+            if self.store().get_work(work).await?.archived_at.is_some() {
+                return Err(CoreError::Conflict("restore the work group first".into()));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn attachment_support(
         &self,
         agent: &Agent,
@@ -388,15 +491,16 @@ impl Runtime {
         if let Some(support) = resolved.driver.capabilities().attachments {
             return Ok(Some(support));
         }
-        // An ACP agent declares its kinds at `initialize`, once its session starts.
+        // An ACP driver declares its kinds at initialize. A staged team session can
+        // probe capabilities before the group is created, without collaboration credentials.
+        let staged = self.store().session_domain(agent.id).await? == crossagents_core::SessionDomain::Team
+            && self.store().team_work(agent.id).await?.is_none();
         self.start(agent.id).await?;
-        Ok(self
-            .inner
-            .live
-            .lock()
-            .await
-            .get(&agent.id)
-            .and_then(|live| live.attachments))
+        let support = self.inner.live.lock().await.get(&agent.id).and_then(|live| live.attachments);
+        if staged {
+            self.stop(agent.id).await?;
+        }
+        Ok(support)
     }
 }
 

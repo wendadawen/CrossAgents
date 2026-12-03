@@ -1,6 +1,9 @@
+#[cfg(test)]
 use chrono::Utc;
+#[cfg(test)]
+use crossagents_core::Work;
 use crossagents_core::{
-    Agent, AgentId, CoreError, EventKind, Run, RunConfig, RunPolicy, Work, WorkId,
+    Agent, AgentId, CoreError, EventKind, Run, RunConfig, RunPolicy, WorkId,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,7 +42,7 @@ impl Orchestrator {
         if a.request.trim().is_empty() {
             return Err(CoreError::Conflict("the request is empty".into()));
         }
-        let mut run = self
+        let run = self
             .run_of(caller.id)
             .await?
             .map(|(r, _)| r)
@@ -50,9 +53,10 @@ impl Orchestrator {
                 "run_next requires a terminal run; this run is still in progress".into(),
             ));
         }
-        // Every run belongs to a work group. One without gets
-        // the group that carries it on, so the next round reuses its checkout and branch.
-        let work = self.work_of_run(&mut run).await?.id;
+        let work = run.work_id.ok_or_else(|| CoreError::Conflict("round has no work group".into()))?;
+        if self.store.team_work(caller.id).await? != Some(work) {
+            return Err(CoreError::Conflict("session does not own this work group".into()));
+        }
         let checkout = self.integration_path(&run);
         if run.works_in_checkout()
             && (caller.cwd != checkout || !checkout.exists())
@@ -113,6 +117,7 @@ impl Orchestrator {
                                 Some(a.title.clone()),
                                 a.from.as_deref(),
                                 Some((key.1, lead)),
+                                Vec::new(),
                             );
                             tokio::pin!(create);
                             let result = tokio::select! {
@@ -172,6 +177,7 @@ impl Orchestrator {
                 Some(a.title),
                 a.from.as_deref(),
                 Some((run.id, caller.id)),
+                Vec::new(),
             )
             .await?;
         Ok(json!({ "run_id": next.id, "work_id": work, "status": next.status }))
@@ -179,6 +185,7 @@ impl Orchestrator {
 
     /// Records a work group. Every run is in one: a group of its own when it starts, the
     /// same group as the rounds that follow it.
+    #[cfg(test)]
     pub(crate) async fn create_work_group(
         &self,
         title: &str,
@@ -202,34 +209,15 @@ impl Orchestrator {
         Ok(work)
     }
 
-    /// The group `run` is in, made for it when it has none (a run whose lead carries on
-    /// from it): the round that follows then reuses
-    /// its checkout and branch instead of starting over from the base branch.
-    /// `run` is left as the stored one, so recording the group never writes the fields a
-    /// caller read earlier over what the run has become since (its status, its lead).
-    pub async fn work_of_run(&self, run: &mut Run) -> Result<Work, CoreError> {
-        let _guard = self.lock(run.id).await;
-        let mut latest = self.store().get_run(run.id).await?;
-        let work = match latest.work_id {
-            Some(id) => self.store().get_work(id).await?,
-            None => {
-                let work = self
-                    .create_work_group(&latest.title, latest.repo.clone(), latest.planner)
-                    .await?;
-                let mut work = work;
-                if !latest.config.team.is_empty() {
-                    work.team = latest.config.team.clone();
-                    self.store().update_work(&work).await?;
-                }
-                latest.work_id = Some(work.id);
-                latest.updated_at = Utc::now();
-                self.store().update_run(&latest).await?;
-                self.publish(EventKind::WorkUpdated { work: work.clone() }).await;
-                work
-            }
-        };
-        *run = latest;
-        Ok(work)
+    /// Starts a round from the work group's explicit human entry point.
+    pub async fn start_work_round(
+        &self,
+        id: WorkId,
+        request: String,
+        title: Option<String>,
+        attachments: Vec<crossagents_core::Attachment>,
+    ) -> Result<Run, CoreError> {
+        self.create_work_round_checked(id, request, title, None, None, attachments).await
     }
 
     async fn create_work_round_checked(
@@ -239,6 +227,7 @@ impl Orchestrator {
         title: Option<String>,
         from: Option<&str>,
         source: Option<(crossagents_core::RunId, AgentId)>,
+        attachments: Vec<crossagents_core::Attachment>,
     ) -> Result<Run, CoreError> {
         if from.is_some_and(|from| from != "base") {
             return Err(CoreError::Conflict("from only accepts base".into()));
@@ -267,7 +256,6 @@ impl Orchestrator {
         }
         self.create_run_for_work_from_checked(
             NewRun {
-                origin_chat_id: None,
                 request,
                 title,
                 planner: work.lead,
@@ -279,7 +267,7 @@ impl Orchestrator {
                     .as_ref()
                     .map(|r| r.mode().lead)
                     .unwrap_or(crossagents_core::LeadPlace::Worktree),
-                attachments: Vec::new(),
+                attachments,
             },
             None,
             false,

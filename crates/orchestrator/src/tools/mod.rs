@@ -64,8 +64,12 @@ impl Orchestrator {
     /// and the run's teammates when one is in progress (their home may differ).
     pub(crate) async fn collab_scope(&self, caller: &Agent) -> Result<Vec<Agent>, CoreError> {
         let mut scope = Vec::new();
-        for agent in self.store.list_agents().await? {
-            if agent.home() == caller.home() {
+        let Some(work_id) = self.store.team_work(caller.id).await? else {
+            return Ok(scope);
+        };
+        let work = self.store.get_work(work_id).await?;
+        for id in std::iter::once(work.lead).chain(work.team) {
+            if let Ok(agent) = self.store.get_agent(id).await {
                 push_agent(&mut scope, agent);
             }
         }
@@ -85,7 +89,13 @@ impl Orchestrator {
                 }
             }
         }
-        Ok(scope)
+        let mut owned = Vec::new();
+        for agent in scope {
+            if self.store.team_work(agent.id).await? == Some(work_id) {
+                owned.push(agent);
+            }
+        }
+        Ok(owned)
     }
 
     /// A teammate `caller` may address, by name or id, in [`Self::collab_scope`].
@@ -97,7 +107,7 @@ impl Orchestrator {
         let scope = self.collab_scope(caller).await?;
         self.resolve_address(raw, &scope)
             .await?
-            .into_agent(raw, "your workspace")
+            .into_agent(raw, "your work group")
     }
 
     /// The tools `agent` may call, by its permission groups.
@@ -169,7 +179,6 @@ impl Orchestrator {
             "usage_get" => self.usage_get(caller).await,
             "human_ask" => self.human_ask(caller, input).await,
             "human_notify" => self.human_notify(caller, input).await,
-            "work_start" => self.work_start(caller, input).await,
             "run_next" => self.run_next(caller, input).await,
             "plan_submit" => {
                 #[derive(Deserialize)]
@@ -360,16 +369,20 @@ impl Orchestrator {
                     s.to_owned()
                 }
             });
-        let hits = self
-            .store
-            .search_sessions(&crossagents_core::SessionSearchQuery {
+        let limit = a.limit.unwrap_or(10).clamp(1, 30);
+        let mut hits = Vec::new();
+        let scope = self.collab_scope(caller).await?;
+        for member in scope.iter().filter(|member| agent.is_none_or(|id| id == member.id)) {
+            hits.extend(self.store.search_sessions(&crossagents_core::SessionSearchQuery {
                 query: query.clone(),
-                agent,
-                cwd,
+                agent: Some(member.id),
+                cwd: cwd.clone(),
                 include_archived: a.include_archived,
-                limit: a.limit.unwrap_or(10).clamp(1, 30),
-            })
-            .await?;
+                limit,
+            }).await?);
+        }
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.seq));
+        hits.truncate(limit);
         Ok(json!({
             "query": query,
             "count": hits.len(),
@@ -540,6 +553,7 @@ mod tests {
             assert!(names(Group::Reviewer).contains(name), "{name}");
         }
         for tool in all_tools() {
+            assert_eq!(tool.groups.contains(&Group::Browser), crate::browser::is_browser_tool(tool.name), "{}", tool.name);
             let schema = (tool.schema)();
             assert_eq!(schema["type"], "object", "{}", tool.name);
         }

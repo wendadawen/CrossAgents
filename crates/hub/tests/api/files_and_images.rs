@@ -201,7 +201,7 @@ async fn commit_graph_and_commit_diff() {
     let mut watcher_id = None;
     for name in ["planner", "watcher"] {
         let created = t
-            .post("/v1/agents")
+            .post("/v1/team-agents")
             .json(&json!({
                 "name": name, "plugin": "claude", "cwd": cwd,
             }))
@@ -221,7 +221,7 @@ async fn commit_graph_and_commit_diff() {
 
     // A run in a repository gets its own branch, in a checkout of its own.
     let created = t
-        .post("/v1/runs")
+        .post("/v1/works")
         .json(&json!({ "request": "look at the history", "planner": planner_id }))
         .send()
         .await

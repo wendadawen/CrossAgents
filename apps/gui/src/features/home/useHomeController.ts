@@ -24,7 +24,7 @@ export function useHomeController(opts: {
   narrow: boolean;
   noModelsText: string;
   onChatCreated: (agentId: string) => void;
-  onRunCreated: (workId: string | undefined, runId: string, plannerId: string) => void;
+  onRunCreated: (workId: string, runId: string) => void;
 }) {
   const { narrow, noModelsText, onChatCreated, onRunCreated } = opts;
   const agents = useAgents();

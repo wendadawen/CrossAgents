@@ -506,6 +506,7 @@ async fn busy_agent(
                 control_tx,
                 control_rx,
                 generation,
+                credential: None,
             },
             None,
             None,

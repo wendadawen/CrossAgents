@@ -44,6 +44,8 @@ class MockHubTransport implements HubTransport {
   readonly connectedRelay = "https://relay.example.com/";
   closed = false;
   sseCancelled = false;
+  cursors: Array<number | undefined> = [];
+  streams: Array<{ event: (raw: string) => void; error: (err: TransportError) => void }> = [];
   subscribeError: TransportError | null = null;
   requests: Array<{ method: HttpMethod; path: string; body?: unknown }> = [];
   private handlers = new Map<string, (body?: unknown) => HttpReply | Promise<HttpReply>>();
@@ -75,13 +77,15 @@ class MockHubTransport implements HubTransport {
   }
 
   async subscribeEvents(
-    _since: number | undefined,
+    since: number | undefined,
     onEvent: (rawJson: string) => void,
     onError: (err: TransportError) => void,
   ): Promise<EventHandle> {
+    this.cursors.push(since);
     if (this.subscribeError) throw this.subscribeError;
     this.onEv = onEvent;
     this.onErr = onError;
+    this.streams.push({ event: onEvent, error: onError });
     return {
       cancel: () => {
         this.sseCancelled = true;
@@ -355,4 +359,254 @@ test("destroy() detaches the browser lifecycle listeners and androidUpdater list
     if (origDoc) Object.defineProperty(globalThis, "document", origDoc);
     else Reflect.deleteProperty(globalThis, "document");
   }
+});
+
+function installLifecycle() {
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const win = new EventTarget();
+  Object.defineProperty(globalThis, "document", { value: page, configurable: true });
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+  return {
+    page, win,
+    hide() { page.visibilityState = "hidden"; page.dispatchEvent(new Event("visibilitychange")); },
+    show() { page.visibilityState = "visible"; page.dispatchEvent(new Event("visibilitychange")); },
+    dispose() { Reflect.deleteProperty(globalThis, "document"); Reflect.deleteProperty(globalThis, "window"); },
+  };
+}
+
+test("short Android resume joins one recovery before sending a new POST and resumes the delivered cursor", async () => {
+  const lifecycle = installLifecycle();
+  saveHubStore({ activeId: "mac-a", hubs: [makeRecord("mac-a", "Mac-A.local")] });
+  const stale = new MockHubTransport();
+  const fresh = new MockHubTransport();
+  let dials = 0;
+  const bridge = createRemoteBridge("android", { connectTransport: async () => ++dials === 1 ? stale : fresh });
+  try {
+    await flush();
+    const events: string[] = [];
+    bridge.onEvent(raw => events.push(raw));
+    stale.emitEvent({ seq: 42, type: "hub.started" });
+    let failProbe!: (err: Error) => void;
+    const probe = new Promise<HttpReply>((_, reject) => { failProbe = reject; });
+    probe.catch(() => {});
+    stale.on("GET", "/v1/info", () => probe);
+    lifecycle.hide();
+    lifecycle.show();
+    lifecycle.win.dispatchEvent(new Event("pageshow"));
+    lifecycle.win.dispatchEvent(new Event("online"));
+    const post = bridge.request("POST", "/v1/answer", "{}");
+    await flush();
+    assert.equal(stale.requests.filter(r => r.path === "/v1/answer").length, 0);
+    failProbe(new TransportError("transport", "stale QUIC path"));
+    assert.equal((await post).status, 200);
+    assert.equal(dials, 2);
+    assert.deepEqual(fresh.cursors, [42]);
+    stale.emitEvent({ seq: 43 });
+    fresh.emitEvent({ seq: 43 });
+    fresh.emitEvent({ seq: 43 });
+    assert.equal(events.length, 2);
+    assert.equal(fresh.requests.filter(r => r.path === "/v1/answer").length, 1);
+  } finally {
+    await bridge.connection!.forgetHost("mac-a");
+    bridge.destroy(); lifecycle.dispose();
+  }
+});
+
+test("resume replaces a silently stale SSE even when HTTP succeeds and revocation is terminal", async () => {
+  const lifecycle = installLifecycle();
+  saveHubStore({ activeId: "mac-a", hubs: [makeRecord("mac-a", "Mac-A.local")] });
+  const transport = new MockHubTransport();
+  const bridge = createRemoteBridge("android", { connectTransport: async () => transport });
+  try {
+    await flush();
+    transport.emitEvent({ seq: 8 });
+    lifecycle.hide(); lifecycle.show();
+    await flush();
+    assert.deepEqual(transport.cursors, [undefined, 8]);
+    assert.equal(transport.sseCancelled, true);
+    transport.streams[0].event(JSON.stringify({ seq: 100 }));
+    transport.streams[0].error(new TransportError("transport", "old stream closed late"));
+    transport.emitEvent({ seq: 9 });
+    assert.equal(bridge.remoteClient!.getSnapshot().phase, "connected");
+    transport.on("GET", "/v1/info", () => ({ status: 401, body: "{}" }));
+    lifecycle.hide(); lifecycle.show();
+    await flush();
+    assert.equal(bridge.remoteClient!.getSnapshot().phase, "unpaired");
+  } finally {
+    await bridge.connection!.forgetHost("mac-a");
+    bridge.destroy(); lifecycle.dispose();
+  }
+});
+
+test("a submitted POST with unknown outcome is never replayed, and its transport failure triggers recovery", async () => {
+  saveHubStore({ activeId: "mac-a", hubs: [makeRecord("mac-a", "Mac-A.local")] });
+  const stale = new MockHubTransport();
+  const fresh = new MockHubTransport();
+  stale.on("POST", "/v1/answer", () => { throw new TransportError("transport", "reply lost"); });
+  let dials = 0;
+  const bridge = createRemoteBridge("android", { connectTransport: async () => ++dials === 1 ? stale : fresh });
+  try {
+    await flush();
+    const response = await bridge.request("POST", "/v1/answer", "{}");
+    assert.equal(JSON.parse(response.body).error.code, "outcome_unknown");
+    assert.equal(bridge.remoteClient!.getSnapshot().phase, "offline");
+    await new Promise(r => setTimeout(r, 1700));
+    assert.equal(bridge.remoteClient!.getSnapshot().phase, "connected");
+    assert.equal(dials, 2);
+    assert.equal(fresh.requests.filter(r => r.path === "/v1/answer").length, 0);
+  } finally {
+    await bridge.connection!.forgetHost("mac-a");
+    bridge.destroy();
+  }
+});
+
+test("request-level HTTP 401 revokes the current credential and is not reported as unknown outcome", async () => {
+  saveHubStore({ activeId: "mac-a", hubs: [makeRecord("mac-a", "Mac-A.local")] });
+  const transport = new MockHubTransport();
+  transport.on("POST", "/v1/answer", () => ({ status: 401, body: "{}" }));
+  const bridge = createRemoteBridge("android", { connectTransport: async () => transport });
+  try {
+    await flush();
+    await assert.rejects(bridge.request("POST", "/v1/answer", "{}"), /授权已失效/);
+    assert.equal(bridge.remoteClient!.getSnapshot().phase, "unpaired");
+    assert.equal(transport.requests.filter(r => r.path === "/v1/answer").length, 1);
+  } finally { bridge.destroy(); }
+});
+
+test("long Android background pauses only inactive slots and resumes each from its own cursor", async (t) => {
+  const lifecycle = installLifecycle();
+  saveHubStore({ activeId: "mac-a", hubs: [makeRecord("mac-a", "Mac-A.local"), makeRecord("mac-b", "Mac-B.local")] });
+  const active = new MockHubTransport();
+  const inactive = new MockHubTransport();
+  const resumed = new MockHubTransport();
+  active.on("GET", "/v1/info", () => ({ status: 200, body: JSON.stringify({ hub_id: "hub-mac-a" }) }));
+  inactive.on("GET", "/v1/info", () => ({ status: 200, body: JSON.stringify({ hub_id: "hub-mac-b" }) }));
+  resumed.on("GET", "/v1/info", () => ({ status: 200, body: JSON.stringify({ hub_id: "hub-mac-b" }) }));
+  const dials: string[] = [];
+  const bridge = createRemoteBridge("android", {
+    connectTransport: async record => {
+      dials.push(record.id!);
+      return record.id === "mac-a" ? active : dials.filter(id => id === "mac-b").length === 1 ? inactive : resumed;
+    },
+  });
+  try {
+    await flush();
+    active.emitEvent({ seq: 2 });
+    inactive.emitEvent({ seq: 20 });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    lifecycle.hide();
+    t.mock.timers.tick(15_001);
+    assert.equal(inactive.closed, true);
+    assert.equal(active.closed, false);
+    lifecycle.show();
+    t.mock.timers.reset();
+    await flush();
+    assert.deepEqual(active.cursors, [undefined, 2]);
+    assert.deepEqual(resumed.cursors, [20]);
+    assert.deepEqual(dials, ["mac-a", "mac-b", "mac-b"]);
+    assert.deepEqual(bridge.remoteClient!.getSnapshot().hosts?.map(h => h.status), ["connected", "connected"]);
+  } finally {
+    bridge.destroy(); lifecycle.dispose();
+  }
+});
+
+test("a late failure from a submitted pre-resume request cannot tear down the validated stream", async () => {
+  const lifecycle = installLifecycle();
+  saveHubStore({ activeId: "mac-a", hubs: [makeRecord("mac-a", "Mac-A.local")] });
+  const transport = new MockHubTransport();
+  let rejectPost!: (err: Error) => void;
+  transport.on("POST", "/v1/answer", () => new Promise((_, reject) => { rejectPost = reject; }));
+  const bridge = createRemoteBridge("android", { connectTransport: async () => transport });
+  try {
+    await flush();
+    const post = bridge.request("POST", "/v1/answer", "{}");
+    await flush();
+    assert.equal(transport.requests.filter(r => r.path === "/v1/answer").length, 1);
+    lifecycle.hide(); lifecycle.show();
+    await flush();
+    assert.equal(transport.cursors.length, 2);
+    rejectPost(new TransportError("transport", "old request lost its response"));
+    assert.equal(JSON.parse((await post).body).error.code, "outcome_unknown");
+    assert.equal(bridge.remoteClient!.getSnapshot().phase, "connected");
+    assert.equal(transport.requests.filter(r => r.path === "/v1/answer").length, 1);
+  } finally { bridge.destroy(); lifecycle.dispose(); }
+});
+
+test("a queued request cannot cross credentials if the Hub is re-paired during recovery", async () => {
+  const lifecycle = installLifecycle();
+  const record = makeRecord("mac-a", "Mac-A.local");
+  saveHubStore({ activeId: "mac-a", hubs: [record] });
+  const old = new MockHubTransport();
+  const paired = new MockHubTransport();
+  let finishProbe!: (reply: HttpReply) => void;
+  const bridge = createRemoteBridge("android", { connectTransport: async rec => rec.token === record.token ? old : paired });
+  try {
+    await flush();
+    old.on("GET", "/v1/info", () => new Promise(resolve => { finishProbe = resolve; }));
+    lifecycle.hide(); lifecycle.show();
+    const pendingPost = bridge.request("POST", "/v1/answer", "{}");
+    const rejected = assert.rejects(pendingPost);
+    await flush();
+    await bridge.remoteClient!.pairWithRecord({ ...record, token: "new-token" });
+    finishProbe({ status: 200, body: "{}" });
+    await rejected;
+    assert.equal(bridge.remoteClient!.getSnapshot().phase, "connected");
+    assert.equal(old.requests.filter(r => r.path === "/v1/answer").length, 0);
+    assert.equal(paired.requests.filter(r => r.path === "/v1/answer").length, 0);
+  } finally { bridge.destroy(); lifecycle.dispose(); }
+});
+
+test("rapid SSE failures retain increasing backoff even after a seemingly successful attach", async t => {
+  saveHubStore({ activeId: "mac-a", hubs: [makeRecord("mac-a", "Mac-A.local")] });
+  const transports: MockHubTransport[] = [];
+  const bridge = createRemoteBridge("android", {
+    connectTransport: async () => {
+      const transport = new MockHubTransport();
+      transports.push(transport);
+      return transport;
+    },
+  });
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  try {
+    await flush();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    transports[0].emitError(new TransportError("transport", "first break"));
+    t.mock.timers.tick(1500);
+    await settle();
+    assert.equal(transports.length, 2);
+    assert.equal(bridge.remoteClient!.getSnapshot().phase, "connected");
+    transports[1].emitError(new TransportError("transport", "second break"));
+    t.mock.timers.tick(1500);
+    await settle();
+    assert.equal(transports.length, 2);
+    t.mock.timers.tick(1500);
+    await settle();
+    assert.equal(transports.length, 3);
+  } finally {
+    bridge.destroy();
+    t.mock.timers.reset();
+  }
+});
+
+test("a stream that fails during final connection publication never gets reported connected", async () => {
+  saveHubStore({ activeId: "mac-a", hubs: [makeRecord("mac-a", "Mac-A.local")] });
+  const transport = new MockHubTransport();
+  const bridge = createRemoteBridge("android", {
+    autoConnect: false, connectTransport: async () => transport,
+  });
+  const phases: string[] = [];
+  let interrupted = false;
+  bridge.remoteClient!.onSnapshot(snap => {
+    phases.push(snap.phase);
+    if (!interrupted && snap.phase === "connecting" && snap.pairing?.host === "default.local") {
+      interrupted = true;
+      transport.emitError(new TransportError("transport", "stream dropped during verification"));
+    }
+  });
+  try {
+    await bridge.remoteClient!.reconnectNow();
+    assert.equal(interrupted, true);
+    assert.equal(phases.includes("connected"), false);
+    assert.equal(bridge.remoteClient!.getSnapshot().phase, "offline");
+  } finally { bridge.destroy(); }
 });

@@ -190,6 +190,10 @@ impl Runtime {
         let Some(session_id) = self.store().last_session_id(agent.id).await? else {
             return Ok(false);
         };
+        let credential = match &self.inner.setup {
+            Some(setup) => setup.adoption_credential(agent).await?,
+            None => None,
+        };
         // The same environment as at its start: it names the process to take over.
         let env = match &self.inner.setup {
             Some(setup) => setup.environment(agent).await?,
@@ -234,6 +238,7 @@ impl Runtime {
                 control_tx,
                 control_rx,
                 generation,
+                credential,
             },
             diff_dir,
             running,

@@ -15,7 +15,6 @@ static BUILTIN: LazyLock<Vec<(String, PluginConfig)>> = LazyLock::new(|| {
         ("codebuddy", include_str!("../agents/codebuddy.toml")),
         ("cursor", include_str!("../agents/cursor.toml")),
         ("antigravity", include_str!("../agents/antigravity.toml")),
-        ("qoder", include_str!("../agents/qoder.toml")),
     ]
     .into_iter()
     .map(|(name, text)| {
@@ -62,8 +61,7 @@ mod tests {
                 "codex",
                 "codebuddy",
                 "cursor",
-                "antigravity",
-                "qoder"
+                "antigravity"
             ]
         );
         for (name, config) in all() {

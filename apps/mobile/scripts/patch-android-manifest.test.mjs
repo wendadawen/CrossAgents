@@ -137,6 +137,7 @@ test("applyAndroidPatches populates kotlin sources, xml paths, and substitutes r
       "ApkUpdater.kt",
       "KeepAliveService.kt",
       "KeepAliveBridge.kt",
+      "MediaSavePlugin.kt",
     ]) {
       assert.ok(existsSync(path.join(pkgDir, file)), `missing ${file}`);
     }

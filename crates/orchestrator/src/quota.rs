@@ -488,7 +488,7 @@ mod tests {
         let worker = make_agent("Rex", &repo);
         let backup = make_agent("Max", &repo);
         for a in [&lead, &worker, &backup] {
-            store.insert_agent(a).await.unwrap();
+            store.insert_team_agent(a).await.unwrap();
         }
         let host = Arc::new(SlowInterruptHost {
             busy: AtomicBool::new(true),

@@ -86,6 +86,7 @@ async fn set_model_forwards_effort_clear_and_drops_incompatible_effort() {
         agent.id,
         Arc::new(Live {
             generation: 1,
+            credential: None,
             session: session.clone(),
             inbox: Arc::new(Inbox::default()),
             control,
@@ -212,6 +213,7 @@ async fn set_model_stores_the_speed_and_forwards_it_to_the_live_session() {
         agent.id,
         Arc::new(Live {
             generation: 1,
+            credential: None,
             session: session.clone(),
             inbox: Arc::new(Inbox::default()),
             control,

@@ -18,6 +18,7 @@ import { TeamPanelView } from "./TeamPanel";
 /** Team management panel connected to hub mutations and caches. */
 export function TeamPanel({
   workId,
+  roundId,
   team,
   worker,
   repo,
@@ -28,6 +29,7 @@ export function TeamPanel({
   spend,
 }: {
   workId?: string | null;
+  roundId?: string;
   team: string[];
   worker?: string;
   repo: string;
@@ -41,6 +43,7 @@ export function TeamPanel({
   return (
     <TeamPanelView
       workId={workId}
+      roundId={roundId}
       team={team}
       worker={worker}
       repo={repo}
@@ -119,6 +122,7 @@ export function RunNeeds({
 export function RunSide({
   run,
   tasks,
+  tasksLoading,
   activity,
   taskActivity,
   agents,
@@ -128,6 +132,7 @@ export function RunSide({
 }: {
   run: Run;
   tasks: Task[];
+  tasksLoading: boolean;
   activity?: ExecutionActivity;
   taskActivity?: Record<string, ExecutionActivity | undefined>;
   agents?: Agent[];
@@ -139,6 +144,7 @@ export function RunSide({
     <RunSideView
       run={run}
       tasks={tasks}
+      tasksLoading={tasksLoading}
       activity={activity}
       taskActivity={taskActivity}
       agents={agents}
@@ -148,6 +154,7 @@ export function RunSide({
       teamPanel={
         <TeamPanel
           workId={run.work_id}
+          roundId={run.id}
           team={run.config.team}
           worker={run.config.worker}
           repo={run.repo}

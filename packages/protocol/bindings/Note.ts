@@ -2,9 +2,10 @@
 import type { AgentId } from "./AgentId";
 import type { NoteScope } from "./NoteScope";
 import type { RunId } from "./RunId";
+import type { WorkId } from "./WorkId";
 
 export type Note = { scope: NoteScope, 
 /**
  * For run notes.
  */
-run_id: RunId | null, key: string, text: string, author: AgentId, updated_at: string, };
+run_id: RunId | null, work_id: WorkId | null, key: string, text: string, author: AgentId, updated_at: string, };

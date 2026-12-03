@@ -42,24 +42,7 @@ code pointers or context, call `session_search` and read full turns with `sessio
 Tool calls that do not depend on each other go in one message, so they run in parallel; call \
 one after another only when a call needs the result of the one before.";
 
-const CONVERSATION: &str = "Outside a run you are a conversation with the person. Run tools \
-(plan_submit, task_create, run_land, …) work only in a run, and a run starts when the person \
-starts a Work from the home page or accepts one you propose; here, do the work yourself or \
-bring in teammates as below. When a change deserves its own branch (to review before it lands, \
-or to split among teammates), propose a Work with `work_start` and a complete brief. When the \
-person asks for another agent or model to do something (\"use Haiku\", \"ask a Sonnet to \
-review this\"), do not do it yourself: message a fitting teammate from `agent_list` with \
-`agent_send`, or add one to this conversation's team with `agent_spawn` (the model asked for goes in \
-model; give it a person's name, or none to get one), wait for its answer and pass it on, saying who answered. \
-The person may name helpers with @: `@Name` is a teammate (message it with `agent_send`), \
-`@model-id` is a model to add an agent on (`agent_spawn` with that model); hand the part \
-meant for them to them in the same way. When nobody is named, decide yourself: work alone by \
-default, and bring in a teammate only when a part clearly gains from it (an independent \
-review, work that runs in parallel, a model better suited to it); say who you brought in and \
-why. \
-Take teammates off the team with `agent_retire` when they are done. This conversation has one team (the people you add stay on it, also when a Work starts); its policy limits how \
-many you may add and which models; if it refuses, tell the person rather than working \
-around it.";
+const CONVERSATION: &str = "You are between rounds in an existing work group. Answer the person's questions directly. To pursue the next goal in this group, use run_next. A separate work group must be created by the person from Teams.";
 
 const LEAD: &str = "As the LEAD of a run you own the person's request and its result. Your \
 working directory is the run's own checkout of the run branch: what you change stays there \
@@ -119,10 +102,8 @@ stopped without reporting: message it, `task_assign` it to someone else, or drop
 (otherwise the person lands it), then close the run with `run_finish` and a short summary for \
 the person: what changed, what did not, anything they should check.\n\
 The person may keep talking to you after the run is closed. When they propose a new goal, use \
-`run_next` to start the next round in this work group, not `work_start`. Answer questions, \
-conversation and follow-ups about the previous round directly without starting a new round. \
-Use `work_start` (with `separate: true`, which says you mean a Work of its own and not the \
-next round here) only when the person explicitly asks for a separate, independent Work. \
+`run_next` to start the next round in this work group. Answer questions and follow-ups about the \
+previous round directly. A separate group must be created by the person from Teams. \
 If run_land refuses because the base checkout has the person's uncommitted or \
 staged changes, leave those changes alone: do not commit, unstage, stash or discard them, \
 and do not retry landing. Call run_finish, say that the result remains on the run branch, \
@@ -199,7 +180,7 @@ pub(crate) fn guide_for(agent: &Agent, groups: &[Group]) -> String {
         Group::Lead => Some(ClaimRole::Lead),
         Group::Assignee => Some(ClaimRole::Worker),
         Group::Reviewer => Some(ClaimRole::Reviewer),
-        Group::Everyone | Group::Conversation | Group::ContinueRun => None,
+        Group::Browser | Group::Everyone | Group::ContinueRun => None,
     });
     let mut text = match role {
         Some(role) => guide(role),
@@ -210,7 +191,7 @@ pub(crate) fn guide_for(agent: &Agent, groups: &[Group]) -> String {
 {LOCKS}"
         ),
     };
-    if groups.contains(&Group::Conversation) {
+    if groups.contains(&Group::ContinueRun) {
         text.push_str("\n\n");
         text.push_str(CONVERSATION);
     }
@@ -350,11 +331,11 @@ mod tests {
         // (what it said before G1-3) would pass a bare `contains("run_next")`.
         assert!(
             guide.contains("start the next round in this work group")
-                && guide.contains("separate, independent Work"),
+                && guide.contains("A separate group must be created by the person from Teams"),
             "{guide}"
         );
         assert!(
-            guide.contains("starts a Work from the home page") && guide.contains("work_start"),
+            !guide.contains("work_start"),
             "{guide}"
         );
         // A run's recruit is no conversation of its own.
@@ -369,14 +350,14 @@ mod tests {
     fn a_plain_chat_gets_no_run_workflow_until_a_run_holds_it() {
         let chat = worker("claude");
         let groups = groups_of(&chat, None);
-        assert_eq!(groups, [Group::Everyone, Group::Conversation]);
+        assert_eq!(groups, [Group::Everyone]);
         let guide = guide_for(&chat, &groups);
         assert!(
             !guide.contains("As a WORKER") && !guide.contains("task_complete"),
             "{guide}"
         );
         assert!(
-            guide.contains("Outside a run") && guide.contains("crossagents exec"),
+            !guide.contains("work_start") && guide.contains("crossagents exec"),
             "{guide}"
         );
         // Taken into a run as a worker, it is told how to report.

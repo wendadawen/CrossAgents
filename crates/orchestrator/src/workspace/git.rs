@@ -94,7 +94,7 @@ fn is_ai_attribution(line: &str) -> bool {
     let Some(rest) = lower.strip_prefix("co-authored-by:") else {
         return false;
     };
-    const MARKS: [&str; 13] = [
+    const MARKS: [&str; 12] = [
         "anthropic.com",
         "openai.com",
         "@google.com",
@@ -106,7 +106,6 @@ fn is_ai_attribution(line: &str) -> bool {
         "cursor",
         "antigravity",
         "codebuddy",
-        "qoder",
         "noreply@",
     ];
     MARKS.iter().any(|mark| rest.contains(mark))

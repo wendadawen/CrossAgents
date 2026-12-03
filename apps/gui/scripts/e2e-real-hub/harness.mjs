@@ -121,6 +121,10 @@ export function ensureBuiltGui() {
     );
   }
   assert.ok(existsSync(join(webDistDir, "index.html")), "Build the Web/PWA bundle with npm --prefix apps/web run build first");
+  const notices = readFileSync(join(repoRoot, "NOTICE"));
+  for (const dir of [distDir, webDistDir]) {
+    assert.ok(readFileSync(join(dir, "third-party-notices.txt")).equals(notices), `Third-party licenses should accompany ${dir}`);
+  }
 }
 
 /** Direct loopback HTTP client to the real Hub (never uses HTTP_PROXY / keep-alive leaks). */

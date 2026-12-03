@@ -93,18 +93,25 @@ pub(super) async fn transcript(
         .await
         .unwrap_or(initial);
     let driver_kind = state.runtime.driver_kind(&agent).await;
-    // The work group the conversation leads, and its team.
-    let work = state
-        .store()
-        .list_works()
-        .await?
-        .into_iter()
-        .find(|w| w.lead == agent.id);
-    let team = work.as_ref().map(|w| w.team.clone()).unwrap_or_default();
-    let work_id = work.as_ref().map(|w| w.id);
+    // Read the session's immutable group ownership rather than searching historical leads.
+    let work_id = state.store().team_work(agent.id).await?;
+    let work = match work_id {
+        Some(id) => Some(state.store().get_work(id).await?),
+        None => None,
+    };
+    let mut team = Vec::new();
+    if let Some(work) = &work {
+        for member in std::iter::once(work.lead).chain(work.team.iter().copied()) {
+            if member != agent.id && !team.contains(&member)
+                && state.store().team_work(member).await.ok().flatten() == Some(work.id) {
+                team.push(member);
+            }
+        }
+    }
+    let leads_group = work.as_ref().is_some_and(|work| work.lead == agent.id);
     // The conversation's spend includes its teammates': nothing is spent out of sight.
     // Skip scanning recruits on `slim=true` progressive requests to keep latency minimal.
-    let conversation_cost_usd = if slim {
+    let conversation_cost_usd = if slim || !leads_group {
         usage.as_ref().and_then(|u| u.cost_usd)
     } else {
         let mut costs = vec![usage.as_ref().and_then(|u| u.cost_usd)];
@@ -213,6 +220,7 @@ pub(super) async fn send_message(
     }
     // Archived and refused files are said with their reason, before the message is made.
     let stored = super::agent_by_key(&state, &key).await?;
+    state.runtime.check_session_entry(stored.id).await?;
     if stored.archived_at.is_some() {
         return Err(AppError::new(
             StatusCode::CONFLICT,

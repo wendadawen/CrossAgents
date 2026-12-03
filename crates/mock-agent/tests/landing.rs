@@ -49,7 +49,7 @@ async fn merged_run(
     );
     let resp = t
         .post(
-            "/v1/runs",
+            "/v1/works",
             json!({ "request": req, "planner": boss, "worker": coder, "policy": { "plan_approval": "auto" } }),
         )
         .await;

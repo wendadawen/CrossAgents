@@ -16,7 +16,7 @@ use super::{Accounts, PREFERRED_READ_WAIT, account_of, capitalize, migrate_map_k
 impl Accounts {
     /// Registers each machine-login vendor's own login (Antigravity, Cursor, CodeBuddy) as
     /// its one account, if it is logged in and no account uses that home yet (label
-    /// 「本机登录」). Claude, Codex and Qoder are not registered from their CLI's own
+    /// 「本机登录」). Claude and Codex are not registered from their CLI's own
     /// directory: their accounts are CrossAgents' own.
     pub(crate) async fn detect_defaults(&self) -> Result<(), CoreError> {
         use futures::{StreamExt, stream::FuturesUnordered};
@@ -198,7 +198,7 @@ impl Accounts {
                 None => self.root.join(&req.id),
             }
         };
-        // Every Claude, Codex and Qoder account has a home of CrossAgents' own: the CLI's
+        // Every Claude and Codex account has a home of CrossAgents' own: the CLI's
         // directory in the person's profile is never one's, whether it is named here or
         // reached by a link.
         if !machine_login

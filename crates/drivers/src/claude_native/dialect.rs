@@ -20,11 +20,8 @@ use crate::process::{
 
 /// Default handshake timeout for stream-json `initialize`.
 pub(super) const INIT_TIMEOUT: Duration = Duration::from_secs(60);
-/// `qodercli >= 1.1.101` silently ignores `control_request` (`initialize`) in headless
-/// `-p --input-format stream-json`, so probe briefly before falling back to no-control mode.
-const QODER_INIT_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Declarative protocol & launch capabilities for a stream-json CLI [`Flavor`].
+/// Declarative protocol capabilities for a stream-json CLI [`Flavor`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DialectCaps {
     /// Whether messages written mid-turn are read before the turn finishes.
@@ -33,18 +30,6 @@ pub(crate) struct DialectCaps {
     pub supports_context_usage: bool,
     /// Whether resuming a session replays historical messages followed by a closing `result`.
     pub replays_on_resume: bool,
-    /// Handshake timeout waiting for the `initialize` control response.
-    pub init_timeout: Duration,
-    /// Whether a silent `initialize` timeout with a live child enters no-control mode.
-    pub tolerate_silent_init: bool,
-    /// Whether `set_model` accepts combined `model` + `reasoning_effort` fields.
-    pub combined_set_model_effort: bool,
-    /// Whether rate-limit polling uses Qoder's `get_usage_info` control subtype.
-    pub qoder_usage_protocol: bool,
-    /// Whether `QODER_EXPOSE_TOKEN_USAGE=1` is needed to surface token counts.
-    pub expose_qoder_token_usage: bool,
-    /// Whether Claude-compatible `CLAUDE_CODE_*` checkpoint/entrypoint variables apply.
-    pub use_claude_checkpoint_env: bool,
 }
 
 impl Flavor {
@@ -55,34 +40,11 @@ impl Flavor {
                 steer: true,
                 supports_context_usage: true,
                 replays_on_resume: false,
-                init_timeout: INIT_TIMEOUT,
-                tolerate_silent_init: false,
-                combined_set_model_effort: false,
-                qoder_usage_protocol: false,
-                expose_qoder_token_usage: false,
-                use_claude_checkpoint_env: true,
             },
             Self::Codebuddy => DialectCaps {
                 steer: false,
                 supports_context_usage: false,
                 replays_on_resume: true,
-                init_timeout: INIT_TIMEOUT,
-                tolerate_silent_init: false,
-                combined_set_model_effort: false,
-                qoder_usage_protocol: false,
-                expose_qoder_token_usage: false,
-                use_claude_checkpoint_env: true,
-            },
-            Self::Qoder => DialectCaps {
-                steer: false,
-                supports_context_usage: true,
-                replays_on_resume: false,
-                init_timeout: QODER_INIT_TIMEOUT,
-                tolerate_silent_init: true,
-                combined_set_model_effort: true,
-                qoder_usage_protocol: true,
-                expose_qoder_token_usage: true,
-                use_claude_checkpoint_env: false,
             },
         }
     }

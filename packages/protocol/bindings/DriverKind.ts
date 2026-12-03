@@ -3,4 +3,4 @@
 /**
  * Which driver runs a Profile (`driver = "..."` in its configuration).
  */
-export type DriverKind = "codex-native" | "claude-native" | "codebuddy-native" | "cursor-native" | "antigravity-native" | "qoder-native" | "acp-generic";
+export type DriverKind = "codex-native" | "claude-native" | "codebuddy-native" | "cursor-native" | "antigravity-native" | "acp-generic";

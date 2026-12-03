@@ -42,7 +42,6 @@ pub(super) async fn create_run(
         store_uploads(&state, &planner_agent, req.attachments.unwrap_or_default()).await?;
     let new = NewRun {
         attachments,
-        origin_chat_id: None,
         request: req.request,
         title: req.title,
         planner,
@@ -60,12 +59,10 @@ pub(super) async fn create_run(
             policy: req.policy.unwrap_or_default(),
         },
     };
-    let mut run = state
+    let run = state
         .orchestrator
         .create_run_with_choice(new, req.fresh, req.restore)
         .await?;
-    // Every run belongs to a work group: its next round continues from this one.
-    state.orchestrator.work_of_run(&mut run).await?;
     Ok((StatusCode::CREATED, Json(run)))
 }
 

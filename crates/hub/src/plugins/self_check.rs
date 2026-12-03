@@ -605,10 +605,10 @@ mod tests {
                 .unwrap(),
         );
         let account = crossagents_core::Account {
-            id: "qoder-work".into(),
-            provider: "qoder".into(),
-            label: "qoder-work".into(),
-            home: PathBuf::from("/tmp/qoder-work"),
+            id: "codebuddy-work".into(),
+            provider: "codebuddy".into(),
+            label: "codebuddy-work".into(),
+            home: PathBuf::from("/tmp/codebuddy-work"),
             api: None,
             egress: None,
             proxy: None,
@@ -619,8 +619,8 @@ mod tests {
         let accounts = Arc::new(Accounts::new(bus.clone(), Vec::new(), std::env::temp_dir()));
         let runs = Arc::new(CliRuns::in_memory());
         runs.record_self_check(
-            "qoder",
-            "/usr/local/bin/qodercli",
+            "codebuddy",
+            "/usr/local/bin/codebuddy",
             "1.1.101",
             "auth_required",
             Some("Not logged in"),
@@ -652,7 +652,7 @@ mod tests {
             let mut saw_plugin_changed = false;
             while !saw_plugin_changed {
                 if let Ok(ev) = events.recv().await
-                    && matches!(ev.kind, EventKind::PluginChanged { ref name } if name == "qoder")
+                    && matches!(ev.kind, EventKind::PluginChanged { ref name } if name == "codebuddy")
                 {
                     saw_plugin_changed = true;
                 }
@@ -663,7 +663,7 @@ mod tests {
 
         assert!(check.account_state(&account.id).is_none());
         assert!(
-            runs.standing("qoder", "/usr/local/bin/qodercli", "1.1.101", false)
+            runs.standing("codebuddy", "/usr/local/bin/codebuddy", "1.1.101", false)
                 .self_check
                 .is_none()
         );

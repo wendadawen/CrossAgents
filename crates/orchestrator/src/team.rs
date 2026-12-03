@@ -12,10 +12,6 @@ use crate::tools::args;
 /// `config` key marking an agent recruited by a run.
 const SPAWNED_BY: &str = "spawned_by_run";
 
-/// `config` key naming the work group (by id) an agent was recruited for; teammates picked
-/// from existing conversations do not carry it.
-pub(crate) const RECRUITED_FOR: &str = "recruited_for";
-
 fn spawned_by(agent: &Agent) -> Option<String> {
     agent
         .config
@@ -61,16 +57,14 @@ impl Orchestrator {
     /// recruited by it.
     async fn run_member_agents(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
         let tasks = self.store.list_tasks(run.id).await?;
-        let run_id = run.id.to_string();
         let mut agents = Vec::new();
         for agent in self.store.list_agents().await? {
             let member = run.config.team.contains(&agent.id)
                 || run.config.worker == agent.id
-                || spawned_by(&agent).as_deref() == Some(run_id.as_str())
                 || tasks
                     .iter()
                     .any(|task| task.assignee == Some(agent.id) || task.reviewer == Some(agent.id));
-            if member {
+            if member && self.store.team_work(agent.id).await? == run.work_id {
                 agents.push(agent);
             }
         }
@@ -139,7 +133,7 @@ impl Orchestrator {
                 }
                 self.run_spawn(run, a).await
             }
-            _ => self.chat_spawn(caller, a).await,
+            _ => Err(CoreError::Conflict("only the lead of an open round can recruit".into())),
         }
     }
 
@@ -150,34 +144,10 @@ impl Orchestrator {
         run_id: crossagents_core::RunId,
         agent: &Agent,
     ) -> Result<(), CoreError> {
-        let work_id = self.store.get_run(run_id).await?.work_id;
-        let _work_guard = if let Some(id) = work_id {
-            Some(self.lock_card(&format!("work:{id}")).await)
-        } else {
-            None
-        };
-        {
-            let _guard = self.lock(run_id).await;
-            let mut run = self.store.get_run(run_id).await?;
-            if !run.config.team.contains(&agent.id) {
-                if run.config.team.is_empty() && run.config.worker != run.planner {
-                    run.config.team.push(run.config.worker);
-                }
-                run.config.team.push(agent.id);
-                run.updated_at = Utc::now();
-                self.store.update_run(&run).await?;
-            }
-        }
-        // The group's team follows, so the next round starts with the same people.
-        if let Some(id) = work_id {
-            let mut work = self.store.get_work(id).await?;
-            if !work.team.contains(&agent.id) {
-                work.team.push(agent.id);
-                work.updated_at = Utc::now();
-                self.store.update_work(&work).await?;
-            }
-        }
-        Ok(())
+        let run = self.store.get_run(run_id).await?;
+        let work_id = run.work_id.ok_or_else(|| CoreError::Conflict("round has no work group".into()))?;
+        self.add_to_work_team(work_id, agent.id).await
+
     }
 
     fn check_recruit_name(&self, name: Option<&str>) -> Result<(), CoreError> {
@@ -230,9 +200,6 @@ impl Orchestrator {
         let (plugin, model) = self.recruit_target(&default, &a).await?;
         let mut config = serde_json::Map::new();
         config.insert(SPAWNED_BY.into(), json!(run.id));
-        if let Some(work_id) = run.work_id {
-            config.insert(RECRUITED_FOR.into(), json!(work_id));
-        }
         let now = Utc::now();
         let agent = Agent {
             id: AgentId::new(),
@@ -308,113 +275,6 @@ impl Orchestrator {
                 offered.join("; ")
             }
         )))
-    }
-
-    async fn chat_spawn(&self, caller: &Agent, a: SpawnArgs) -> Result<Value, CoreError> {
-        if self.is_teammate(caller.id).await {
-            return Err(CoreError::Conflict(
-                "not recruited: you are a teammate on someone's team, and teammates do not recruit; tell your lead (agent_send) if more help is needed".into(),
-            ));
-        }
-        let policy = chat_policy(caller);
-        if !policy.spawn {
-            return Err(CoreError::Conflict(
-                "not recruited: recruiting is turned off for this conversation; tell the person, or do the work yourself".into(),
-            ));
-        }
-        // The conversation's team is its work group's: the one it leads, if it has one.
-        let work = self.work_led_by(caller.id).await?;
-        let mut recruits: Vec<Agent> = Vec::new();
-        if let Some(work) = &work {
-            for id in &work.team {
-                if let Ok(member) = self.store.get_agent(*id).await
-                    && member.archived_at.is_none()
-                {
-                    recruits.push(member);
-                }
-            }
-        }
-        // The same name asked again (a retried call) is the same teammate.
-        if let Some(name) = &a.name
-            && let Some(existing) = recruits
-                .iter()
-                .find(|r| r.name.to_lowercase() == name.to_lowercase())
-        {
-            return Ok(
-                json!({ "agent": existing.name, "id": existing.id, "model": existing.model, "repeated": true }),
-            );
-        }
-        if recruits.len() as u32 >= policy.max_agents {
-            let names: Vec<&str> = recruits.iter().map(|r| r.name.as_str()).collect();
-            return Err(CoreError::Conflict(format!(
-                "not recruited: this conversation's team may have at most {} teammates and has {} ({}); retire one with agent_retire, or ask the person to raise the limit",
-                policy.max_agents,
-                recruits.len(),
-                names.join(", ")
-            )));
-        }
-        let (plugin, model) = self.recruit_target(caller, &a).await?;
-        if let Some(model) = &model
-            && let Some(allowed) = &policy.spawn_models
-            && !allowed.contains(model)
-        {
-            return Err(CoreError::Conflict(format!(
-                "not recruited: model {model} is not on this conversation's list of models to recruit ({})",
-                allowed.join(", ")
-            )));
-        }
-        self.check_recruit_name(a.name.as_deref())?;
-        let mut config = serde_json::Map::new();
-        if plugin == caller.plugin
-            && let Some(account) = caller.config.get("account")
-        {
-            config.insert("account".into(), account.clone());
-        }
-        let now = Utc::now();
-        let agent = Agent {
-            id: AgentId::new(),
-            name: a.name.unwrap_or_default(),
-            name_source: crossagents_core::NameSource::Chosen,
-            topic: None,
-            archived_at: None,
-            home: caller.home().to_path_buf(),
-            plugin,
-            driver: None,
-            model,
-            cwd: caller.cwd.clone(),
-            config: Value::Object(config),
-            status: AgentStatus::Stopped,
-            created_at: now,
-            updated_at: now,
-        };
-        let agent = self.host.spawn_agent(agent).await?;
-        // The first one gives the conversation a work group (it leads it, no round yet);
-        // from then on everyone joins that group's team.
-        let work = match work {
-            Some(work) => work,
-            None => {
-                let title = caller.topic.clone().unwrap_or_else(|| caller.name.clone());
-                self.create_work_group(&title, caller.home().to_path_buf(), caller.id)
-                    .await?
-            }
-        };
-        let mut agent = agent;
-        if let Value::Object(config) = &mut agent.config {
-            config.insert(RECRUITED_FOR.into(), json!(work.id));
-            self.store
-                .update_agent_config(agent.id, &agent.config)
-                .await?;
-        }
-        self.add_to_work_team(work.id, agent.id).await?;
-        Ok(json!({
-            "agent": agent.name,
-            "id": agent.id,
-            "work_id": work.id,
-            "plugin": agent.plugin,
-            "model": agent.model,
-            "name_source": agent.name_source,
-            "next": format!("{} works in this conversation's folder; give it the work with agent_send(to = \"{}\")", agent.name, agent.id),
-        }))
     }
 
     pub(crate) async fn agent_retire(

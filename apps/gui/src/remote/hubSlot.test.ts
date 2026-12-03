@@ -100,6 +100,7 @@ test("refreshSlotHubStatus consumes only GET /v1/info summary and never fans out
     persist: () => {},
     onChange: () => { changedCalls += 1; },
     onUnauthorized: () => { assert.fail("should not be unauthorized"); },
+    onTransportFailure: () => { assert.fail("unexpected transport failure"); },
   });
 
   assert.deepEqual(transport.requestedPaths, ["/v1/info"]);
@@ -129,6 +130,7 @@ test("refreshSlotHubStatus defaults counts to 0 when /v1/info omits summary with
     },
     onChange: () => { changedCalls += 1; },
     onUnauthorized: () => { assert.fail("should not be unauthorized"); },
+    onTransportFailure: () => { assert.fail("unexpected transport failure"); },
   });
 
   assert.deepEqual(transport.requestedPaths, ["/v1/info"]);
@@ -158,6 +160,7 @@ test("refreshSlotPairingMeta auto-syncs clientName via POST /v1/devices/self/nam
       },
       onChange: () => {},
       onUnauthorized: () => { assert.fail("should not be unauthorized"); },
+      onTransportFailure: () => { assert.fail("unexpected transport failure"); },
     },
     "主力手机",
   );
@@ -178,6 +181,7 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
       persist: () => {},
       onChange: () => {},
       onUnauthorized: (r) => reasons.push(r),
+      onTransportFailure: () => { assert.fail("unexpected transport failure"); },
     });
     assert.deepEqual(reasons, ["token revoked"]);
   }
@@ -192,6 +196,7 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
       persist: () => {},
       onChange: () => {},
       onUnauthorized: (r) => reasons.push(r),
+      onTransportFailure: () => { assert.fail("unexpected transport failure"); },
     });
     assert.equal(reasons.length, 1);
   }
@@ -206,6 +211,7 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
       persist: () => {},
       onChange: () => {},
       onUnauthorized: (r) => reasons.push(r),
+      onTransportFailure: () => { assert.fail("unexpected transport failure"); },
     });
     assert.deepEqual(reasons, ["device revoked"]);
   }
@@ -221,6 +227,7 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
       persist: () => {},
       onChange: () => {},
       onUnauthorized: (r) => reasons.push(r),
+      onTransportFailure: () => { assert.fail("unexpected transport failure"); },
     });
     assert.equal(reasons.length, 1);
   }
@@ -243,4 +250,25 @@ test("applySlotInfoBody updates summary, hub_id, and hostname without poisoning 
   assert.equal(slot.runningCount, 2);
   assert.deepEqual(patches, [{ host: "MacBook-Air.local", hubId: "hub-uuid-99" }]);
   assert.equal(changed, false);
+});
+
+
+test("refreshSlotHubStatus reports a current HTTP failure and ignores a stale response", async () => {
+  const slot = createSlot(makeRecord());
+  const transport = new FakeTransport();
+  const failures: unknown[] = [];
+  let current = true;
+  const cb = {
+    isCurrent: () => current,
+    persist: () => {},
+    onChange: () => {},
+    onUnauthorized: () => { assert.fail("unexpected revocation"); },
+    onTransportFailure: (error: unknown) => failures.push(error),
+  };
+  transport.setError("/v1/info", new TransportError("transport", "request timed out"));
+  await refreshSlotHubStatus(slot, transport, cb);
+  assert.equal(failures.length, 1);
+  current = false;
+  await refreshSlotHubStatus(slot, transport, cb);
+  assert.equal(failures.length, 1);
 });

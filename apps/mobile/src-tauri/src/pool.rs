@@ -160,20 +160,35 @@ impl<S: PoolSession> LinkPool<S> {
                 if guard.is_empty() {
                     Err(json_err("disconnected", "尚未建立到 Hub 的连接"))
                 } else {
-                    Err(json_err("bad_config", "存在多个 Hub 连接，必须指定 sessionId"))
+                    Err(json_err(
+                        "bad_config",
+                        "存在多个 Hub 连接，必须指定 sessionId",
+                    ))
                 }
             }
         }
     }
 
-    pub(crate) fn register_sse(&self, session_id: u64) -> (u64, oneshot::Receiver<()>) {
+    pub(crate) async fn register_sse(
+        &self,
+        session_id: u64,
+    ) -> Result<(u64, oneshot::Receiver<()>), String> {
+        // Hold the sessions lock through registration so disconnect/replacement cannot miss
+        // a late subscription whose HTTP handshake completed against a retired session.
+        let sessions = self.sessions.lock().await;
+        if !sessions.contains_key(&session_id) {
+            return Err(json_err("disconnected", "实时连接所属会话已断开"));
+        }
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let id = self.next_sse_id.fetch_add(1, Ordering::Relaxed) + 1;
-        self.sse
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, SseEntry { session_id, cancel: cancel_tx });
-        (id, cancel_rx)
+        self.sse.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            id,
+            SseEntry {
+                session_id,
+                cancel: cancel_tx,
+            },
+        );
+        Ok((id, cancel_rx))
     }
 
     pub(crate) fn unsubscribe_sse(&self, id: u64) {
@@ -193,18 +208,18 @@ impl<S: PoolSession> LinkPool<S> {
 
     /// Cancels all in-flight dials, cancels all SSE streams, and drains/closes all sessions.
     pub(crate) async fn disconnect_all(&self) {
-        let (dial_txs, drained) = {
+        let (dial_txs, drained, sse_txs) = {
             let mut sessions_guard = self.sessions.lock().await;
             let dial_txs: Vec<_> = {
                 let mut dial_guard = self.dial_cancels.lock().unwrap_or_else(|e| e.into_inner());
                 dial_guard.drain().map(|(_, (_, tx))| tx).collect()
             };
             let drained: Vec<_> = sessions_guard.drain().map(|(_, s)| s).collect();
-            (dial_txs, drained)
-        };
-        let sse_txs: Vec<_> = {
-            let mut sse_guard = self.sse.lock().unwrap_or_else(|e| e.into_inner());
-            sse_guard.drain().map(|(_, entry)| entry.cancel).collect()
+            let sse_txs: Vec<_> = {
+                let mut sse_guard = self.sse.lock().unwrap_or_else(|e| e.into_inner());
+                sse_guard.drain().map(|(_, entry)| entry.cancel).collect()
+            };
+            (dial_txs, drained, sse_txs)
         };
         for tx in dial_txs {
             let _ = tx.send(true);
@@ -224,7 +239,9 @@ fn replace_slot_sessions<S: PoolSession>(
     let new_id = session.id();
     let old_ids: Vec<u64> = map
         .iter()
-        .filter_map(|(&id, existing)| (id != new_id && existing.slot_key() == slot_key).then_some(id))
+        .filter_map(|(&id, existing)| {
+            (id != new_id && existing.slot_key() == slot_key).then_some(id)
+        })
         .collect();
     let replaced = old_ids.into_iter().filter_map(|id| map.remove(&id)).collect();
     map.insert(new_id, session);
@@ -332,12 +349,16 @@ mod tests {
         assert!(pool.finish_dial("mac-b", b1));
     }
 
-    #[test]
-    fn cancel_sse_for_session_cancels_only_target_session_subscriptions() {
+    #[tokio::test]
+    async fn cancel_sse_for_session_cancels_only_target_session_subscriptions() {
         let pool = LinkPool::<FakeSession>::default();
-        let (_, mut rx1_a) = pool.register_sse(1);
-        let (_, mut rx1_b) = pool.register_sse(1);
-        let (_, mut rx2_a) = pool.register_sse(2);
+        pool.insert_session("mac-a", FakeSession::new(1, "mac-a"))
+            .await;
+        pool.insert_session("mac-b", FakeSession::new(2, "mac-b"))
+            .await;
+        let (_, mut rx1_a) = pool.register_sse(1).await.unwrap();
+        let (_, mut rx1_b) = pool.register_sse(1).await.unwrap();
+        let (_, mut rx2_a) = pool.register_sse(2).await.unwrap();
 
         pool.cancel_sse_for_session(1);
 
@@ -346,11 +367,13 @@ mod tests {
         assert!(is_pending(&mut rx2_a));
     }
 
-    #[test]
-    fn unsubscribe_sse_cancels_only_specified_subscription() {
+    #[tokio::test]
+    async fn unsubscribe_sse_cancels_only_specified_subscription() {
         let pool = LinkPool::<FakeSession>::default();
-        let (id1, mut rx1) = pool.register_sse(1);
-        let (_, mut rx2) = pool.register_sse(1);
+        pool.insert_session("mac-a", FakeSession::new(1, "mac-a"))
+            .await;
+        let (id1, mut rx1) = pool.register_sse(1).await.unwrap();
+        let (_, mut rx2) = pool.register_sse(1).await.unwrap();
 
         pool.unsubscribe_sse(id1);
 
@@ -384,8 +407,8 @@ mod tests {
         assert!(pool.commit_session("mac-a", FakeSession::new(1, "mac-a")).await.unwrap().is_empty());
         assert!(pool.commit_session("mac-b", FakeSession::new(2, "mac-b")).await.unwrap().is_empty());
 
-        let (_, mut rx1) = pool.register_sse(1);
-        let (_, mut rx2) = pool.register_sse(2);
+        let (_, mut rx1) = pool.register_sse(1).await.unwrap();
+        let (_, mut rx2) = pool.register_sse(2).await.unwrap();
 
         // Superseded dial is rejected atomically; newer dial replaces ONLY mac-a (session 1).
         let _rx_a3 = pool.register_dial("mac-a", 3);
@@ -397,8 +420,12 @@ mod tests {
         assert!(rx1.try_recv().is_ok());
         assert!(is_pending(&mut rx2));
         assert_eq!(pool.resolve_session(Some(4)).await.unwrap().id(), 4);
+        assert!(
+            pool.register_sse(1).await.is_err(),
+            "retired session cannot register a late SSE"
+        );
 
-        let (_, mut rx4) = pool.register_sse(4);
+        let (_, mut rx4) = pool.register_sse(4).await.unwrap();
         assert_eq!(pool.remove_session(2).await.unwrap().id(), 2);
         assert!(rx2.try_recv().is_ok());
         assert!(is_pending(&mut rx4));
@@ -414,8 +441,8 @@ mod tests {
         let s2 = FakeSession::new(2, "mac-b");
         pool.insert_session("mac-a", Arc::clone(&s1)).await;
         pool.insert_session("mac-b", Arc::clone(&s2)).await;
-        let (_, mut rx_sse1) = pool.register_sse(1);
-        let (_, mut rx_sse2) = pool.register_sse(2);
+        let (_, mut rx_sse1) = pool.register_sse(1).await.unwrap();
+        let (_, mut rx_sse2) = pool.register_sse(2).await.unwrap();
 
         pool.disconnect_all().await;
 

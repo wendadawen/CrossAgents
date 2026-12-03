@@ -164,17 +164,18 @@ async fn run_history_outlives_the_run() {
 
     use crossagents_api_types::{ListHistoryResponse, WorkDetail};
     use crossagents_core::{
-        AgentId, HistoryTask, RunConfig, RunHistory, RunStatus, TaskStatus, Work, WorkId,
+        HistoryTask, RunConfig, RunHistory, RunStatus, TaskStatus, Work, WorkId,
     };
 
     let t = TestHub::start().await;
     let store = t.hub.bus.store().clone();
     let now = chrono::Utc::now();
+    let lead: Agent = t.create_team("history-lead").await.json().await.unwrap();
     let work = Work {
         id: WorkId::new(),
         title: "登录页".into(),
         repo: PathBuf::from("/repo"),
-        lead: AgentId::new(),
+        lead: lead.id,
         team: Vec::new(),
         created_at: now,
         updated_at: now,
@@ -193,10 +194,10 @@ async fn run_history_outlives_the_run() {
         id: crossagents_core::RunId::new(),
         title: "登录页改版".into(),
         request: "登录页改版：布局和错误提示文案。".into(),
-        planner: AgentId::new(),
+        planner: lead.id,
         status: RunStatus::Completed,
         config: RunConfig {
-            worker: AgentId::new(),
+            worker: lead.id,
             reviewer: None,
             auto_approve: false,
             max_attempts: 3,

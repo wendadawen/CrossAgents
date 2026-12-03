@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { DEFAULT_ROOT, walkFiles } from "./arch-guard/common.mjs";
 import {
   checkApiRouteParity,
   checkApiVersionParity,
@@ -17,6 +18,43 @@ import {
   runArchGuard,
   rustProdCode,
 } from "./arch-guard.mjs";
+
+test("retired agent has no remaining integration and built-in registration matches wire drivers", () => {
+  const read = (file) => readFileSync(join(DEFAULT_ROOT, file), "utf8");
+  const retired = /qoder/i;
+  const codeFile = /\.(rs|ts|tsx|toml|md|mjs|js|json|yaml|yml|css)$/;
+  const files = ["README.md", "crossagents.toml", "Cargo.toml", ...["apps", "crates", "docs", "packages", ".github", ".cargo", "scripts"].flatMap((dir) =>
+    walkFiles(DEFAULT_ROOT, dir, (file) => retired.test(file) || codeFile.test(file))
+  )].filter((file) => file !== "scripts/arch-guard.test.mjs");
+  assert.deepEqual(files.filter((file) => retired.test(file) || retired.test(read(file))), [], "retired agent references");
+  const names = ["antigravity", "claude", "codebuddy", "codex", "cursor"];
+  const manifests = walkFiles(DEFAULT_ROOT, "crates/plugins/agents", (file) => file.endsWith(".toml"));
+  assert.deepEqual(manifests.map((file) => file.split("/").pop().replace(/\.toml$/, "")), names);
+  const builtins = read("crates/plugins/src/builtin.rs");
+  assert.deepEqual([...builtins.matchAll(/\("([a-z]+)", include_str!\("\.\.\/agents\/\1\.toml"\)\)/g)].map((m) => m[1]).sort(), names);
+  for (const file of manifests) {
+    const name = file.split("/").pop().replace(/\.toml$/, "");
+    assert.match(read(file), new RegExp(`^name = "${name}"$`, "m"));
+    assert.match(read(file), new RegExp(`^driver = "${name}-native"$`, "m"));
+  }
+  const accountModules = walkFiles(DEFAULT_ROOT, "crates/plugins/src", (file) => /\w+_account\.rs$/.test(file));
+  assert.deepEqual(accountModules.map((file) => file.split("/").pop().replace(/_account\.rs$/, "")), names);
+  const hub = read("crates/hub/src/lib.rs");
+  const registeredAccounts = [...hub.matchAll(/use crossagents_plugins::(\w+)_account::\w+Accounts;/g)].map((m) => m[1]).sort();
+  assert.deepEqual(registeredAccounts, names);
+  const accounts = hub.match(/Accounts::new\(\s*bus\.clone\(\),\s*vec!\[([\s\S]*?)\]/)?.[1];
+  assert.ok(accounts, "hub account registration");
+  assert.deepEqual([...accounts.matchAll(/Arc::new\((\w+)/g)].map((m) => m[1].replace(/_accounts$|Accounts$/, "").toLowerCase()).sort(), names);
+  const drivers = [...names.map((name) => `${name}-native`), "acp-generic"].sort();
+  const rust = read("crates/core/src/driver/mod.rs").split("impl fmt::Display for DriverKind")[0];
+  const bindings = read("packages/protocol/bindings/DriverKind.ts");
+  const rustDrivers = [...rust.matchAll(/Self::(\w+) => "([a-z-]+)",/g)];
+  assert.deepEqual(rustDrivers.map((m) => m[2]).sort(), drivers);
+  const allDrivers = rust.match(/pub const ALL:[^=]+ = \[([\s\S]*?)\];/)?.[1];
+  assert.ok(allDrivers, "DriverKind::ALL");
+  assert.deepEqual([...allDrivers.matchAll(/Self::(\w+)/g)].map((m) => m[1]).sort(), rustDrivers.map((m) => m[1]).sort());
+  assert.deepEqual([...bindings.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]).sort(), drivers);
+});
 
 function makeTempRepo(files) {
   const root = mkdtempSync(join(tmpdir(), "arch-guard-test-"));
@@ -33,7 +71,20 @@ test("checkTauriIpcContracts passes on the real repository", () => {
   assert.equal(res.ok, true, `unexpected IPC violations:\n${res.failures.join("\n")}`);
   assert.ok(res.checkedCalls >= 50, `expected >= 50 checked IPC calls, got ${res.checkedCalls}`);
   assert.ok(res.counts.desktop.registered >= 40, "expected desktop commands registered");
-  assert.ok(res.counts.android.registered >= 8, "expected android commands registered");
+  const android = readFileSync(join(DEFAULT_ROOT, "apps/mobile/src-tauri/src/lib.rs"), "utf8");
+  const handler = android.match(/tauri::generate_handler!\s*\[([\s\S]*?)\]/);
+  assert.ok(handler, "expected Android IPC handler registration");
+  const commands = handler[1].split(",").map(entry => entry.trim()).filter(Boolean);
+  assert.deepEqual(commands.sort(), [
+    "link_connect",
+    "link_decode_invite",
+    "link_disconnect",
+    "link_redeem_invite",
+    "link_request",
+    "link_subscribe_events",
+    "link_unsubscribe_events",
+    "media_save::media_save",
+  ], "Android IPC must expose precisely the active transport and media commands");
 });
 
 test("checkTauriIpcContracts catches missing required param, unknown command, and unknown param", () => {
@@ -80,6 +131,11 @@ test("checkTauriIpcContracts catches missing required param, unknown command, an
         return tauri.invoke("link_request", { method: "GET", path: "/v1/info" });
       }
     `,
+    "apps/gui/src/platform/media.ts": `
+      export async function save(core) {
+        await core.invoke("media_save", { request: {} });
+      }
+    `,
   });
 
   try {
@@ -97,7 +153,27 @@ test("checkTauriIpcContracts catches missing required param, unknown command, an
       res.failures.some((f) => f.includes("connection_switch_host") && f.includes("unknown param 'extraBogus'")),
       `expected unknown param failure, got:\n${res.failures.join("\n")}`,
     );
-    assert.equal(res.failures.length, 3, `expected exactly 3 failures, got:\n${res.failures.join("\n")}`);
+    assert.ok(
+      res.failures.some((f) => f.includes("platform/media.ts") && f.includes("media_save") && f.includes("not registered")),
+      `expected missing media registration failure, got:\n${res.failures.join("\n")}`,
+    );
+    assert.equal(res.failures.length, 4, `expected exactly 4 failures, got:\n${res.failures.join("\n")}`);
+
+    writeFileSync(join(root, "apps/mobile/src-tauri/src/lib.rs"), `
+      #[tauri::command]
+      async fn link_request(session_id: u64, method: String, path: String) -> Result<(), String> { Ok(()) }
+      #[tauri::command]
+      async fn media_save(request: SaveRequest) -> Result<(), String> { Ok(()) }
+      fn run() { tauri::generate_handler![link_request, media_save]; }
+    `);
+    writeFileSync(join(root, "apps/gui/src/platform/media.ts"), `
+      export async function save(core) {
+        await core.invoke("media_save", { payload: {} });
+      }
+    `);
+    const invalidMedia = checkTauriIpcContracts(root);
+    assert.ok(invalidMedia.failures.some((f) => f.includes("media_save") && f.includes("missing required param 'request'")));
+    assert.ok(invalidMedia.failures.some((f) => f.includes("media_save") && f.includes("unknown param 'payload'")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

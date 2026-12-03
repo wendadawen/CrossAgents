@@ -189,6 +189,7 @@ export const api = {
   /** `executions`: also the execution sessions cloned for a task before teammates did the work themselves. */
   listAgents: (executions = false) => request<ListAgentsResponse>("GET", executions ? "/v1/agents?executions=true" : "/v1/agents"),
   createAgent: (req: CreateAgentRequest) => request<Agent>("POST", "/v1/agents", req),
+  createTeamAgent: (req: CreateAgentRequest) => request<Agent>("POST", "/v1/team-agents", req),
   /** The workspace's sessions, most recently used first; availability is advisory (the hub
    * excludes what it knows is busy, archived or unable to move). */
   /** A workspace's sessions; without `repo`, the standalone chats. `run` names the plan they
@@ -298,7 +299,9 @@ export const api = {
   getIntegration: (key: string) => request<IntegrationStatus>("GET", `/v1/runs/${enc(key)}/integration`),
   applyRun: (key: string) => request<ApplyReport>("POST", `/v1/runs/${enc(key)}/apply`),
   getRun: (key: string) => request<RunDetail>("GET", `/v1/runs/${enc(key)}`),
-  createRun: (req: CreateRunRequest) => request<Run>("POST", "/v1/runs", req),
+  createRun: (req: CreateRunRequest) => request<Run>("POST", "/v1/works", req),
+  startWorkRound: (id: string, req: import("@bindings/StartWorkRoundRequest").StartWorkRoundRequest) =>
+    request<Run>("POST", `/v1/works/${enc(id)}/rounds`, req),
   approveRun: (key: string, req: ApproveRunRequest = { policy: null, assignees: null, overrides: null }) =>
     request<RunDetail>("POST", `/v1/runs/${enc(key)}/approve`, req),
   rejectRun: (key: string, req: RejectRunRequest) =>

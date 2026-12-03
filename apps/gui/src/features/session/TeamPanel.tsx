@@ -4,7 +4,7 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import type { Work } from "@bindings/Work";
 import { Avatar } from "../../ui/Avatar";
 import { displayName, sessionHref } from "../../lib/text";
-import { PERMISSION_OPTIONS, permissionOf, type PermissionChoice } from "../../lib/permission";
+import { PERMISSION_OPTIONS, cursorMcpWarning, permissionOf, type CursorMcpStatus, type PermissionChoice } from "../../lib/permission";
 import { nextMember, teamConcurrencyTip, teamLine, type Member } from "../../lib/team";
 import { PermissionPicks } from "../../ui/PermissionPicks";
 import { MemberRow, TeamFoot } from "../../ui/TeamEditor";
@@ -20,6 +20,7 @@ import workStyles from "./WorkSide.module.css";
  */
 export function TeamPanelView({
   workId,
+  roundId,
   team,
   worker,
   repo,
@@ -36,11 +37,12 @@ export function TeamPanelView({
   formatError = (err) => (err instanceof Error ? err.message : String(err)),
 }: {
   workId?: string | null;
+  roundId?: string;
   team: string[];
   worker?: string;
   repo: string;
   lead?: string;
-  agents?: Agent[];
+  agents?: (Agent & { cursor_mcp?: CursorMcpStatus })[];
   plugins?: PluginInfo[];
   resetKey: string;
   onChanged?: () => void;
@@ -235,6 +237,12 @@ export function TeamPanelView({
   const mixed = !pending && new Set(perms).size > 1;
   const permWord = (p: PermissionChoice) => PERMISSION_OPTIONS.find((o) => o.value === p)?.short ?? "";
   const shown: PermissionChoice | "mixed" = pending ? picked : mixed ? "mixed" : (perms[0] ?? null);
+  const cursorMembers = members.filter((agent) =>
+    (agent.driver ?? plugins?.find((plugin) => plugin.name === agent.plugin)?.driver ?? (agent.plugin === "cursor" ? "cursor-native" : undefined)) === "cursor-native",
+  );
+  const cursorWarning = cursorMembers.map((agent) =>
+    cursorMcpWarning(agents.find((entry) => entry.id === agent.id)?.cursor_mcp, pending ? picked : undefined),
+  ).find(Boolean);
   const setPermission = (p: PermissionChoice) => {
     const opEpoch = epochRef.current.current();
     setPicked(p);
@@ -278,7 +286,8 @@ export function TeamPanelView({
                 value={shown}
                 onChange={setPermission}
                 disabled={permBusy}
-                plugin={members.some((a) => a.plugin === "cursor") ? "cursor" : members[0]?.plugin}
+                cursorNative={cursorMembers.length > 0}
+                cursorWarning={cursorWarning}
               />
             </div>
           )}
@@ -288,7 +297,7 @@ export function TeamPanelView({
               plugins={plugins}
               value={pendingMembers[a.id] ?? memberOf(a)}
               who={
-                <a className={styles.member} href={sessionHref(a)} title={`打开 ${displayName(a)} 的对话`}>
+                <a className={styles.member} href={sessionHref(a, roundId)} title={`打开 ${displayName(a)} 的对话`}>
                   <Avatar agent={a} size={18} />
                   <span className="truncate">{displayName(a)}</span>
                 </a>

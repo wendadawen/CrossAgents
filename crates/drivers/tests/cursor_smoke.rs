@@ -1,5 +1,6 @@
 //! Smoke tests against the real Cursor CLI. All tests are ignored by default.
-//! Requires an installed, signed-in Cursor CLI; the MCP test also needs Node.js.
+//! Requires an installed, signed-in Cursor CLI; the MCP test also needs Python 3
+//! and a separately authenticated temporary Cursor home.
 //! These tests spend quota and leave conversations with temporary workspaces in history.
 //! Install the CLI only with the user's approval; compilation needs no CLI.
 //!
@@ -7,6 +8,7 @@
 //! CROSSAGENTS_SMOKE_CURSOR=<launch command> optional, default agent
 //! CROSSAGENTS_SMOKE_MODEL=<model>           optional, default auto
 //! CROSSAGENTS_SMOKE_NEXT_MODEL=<model>      optional model-switch target (see below)
+//! CROSSAGENTS_SMOKE_CURSOR_HOME=<path>     required for the isolated ACP MCP test
 //! cargo test -p crossagents-drivers --test cursor_smoke -- --ignored --test-threads=1
 //! ```
 //!
@@ -17,13 +19,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, Driver, DriverSession, McpServerSpec, OutputStream,
-    PermissionPolicy, SessionEvent, SessionEventKind, SessionSpec, StopReason, ToolStatus,
-    TurnOutcome,
+    PermissionDecision, PermissionHandler, PermissionPolicy, PermissionRequest, SessionEvent,
+    SessionEventKind, SessionSpec, StopReason, ToolStatus, TurnOutcome,
 };
 use crossagents_drivers::cursor_native::CursorNativeDriver;
 use crossagents_drivers::locate::Cli;
@@ -112,33 +115,51 @@ async fn turn(
     (outcome, streamed, others)
 }
 
-/// A stdio MCP server with one tool, `probe_ping`, that answers with `PROBE_SECRET`.
-fn probe_server(dir: &Path) -> McpServerSpec {
-    let script = dir.join("probe.js");
+/// A stdio MCP server with a read-only tool and an independent method log.
+fn probe_server(dir: &Path, secret: &str) -> McpServerSpec {
+    let script = dir.join("probe.py");
     std::fs::write(
         &script,
-        r#"let buf = '';
-const send = m => process.stdout.write(JSON.stringify(m) + '\n');
-process.stdin.on('data', d => {
-  buf += d; let i;
-  while ((i = buf.indexOf('\n')) >= 0) {
-    const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-    if (!line) continue;
-    const m = JSON.parse(line);
-    if (m.method === 'initialize') send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'probe', version: '0' } } });
-    else if (m.method === 'tools/list') send({ jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'probe_ping', description: 'Returns the probe secret.', inputSchema: { type: 'object', properties: {} } }] } });
-    else if (m.method === 'tools/call') send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'secret=' + process.env.PROBE_SECRET }] } });
-    else if (m.id != null) send({ jsonrpc: '2.0', id: m.id, result: {} });
-  }
-});
+        r#"import json, os, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    method = m.get('method')
+    with open(sys.argv[1], 'a') as log:
+        log.write(method + '\n')
+    if method == 'initialize':
+        result = {'protocolVersion': m['params']['protocolVersion'], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'probe', 'version': '1'}}
+    elif method == 'tools/list':
+        result = {'tools': [{'name': 'probe_ping', 'description': 'Returns the probe secret.', 'inputSchema': {'type': 'object', 'properties': {}}, 'annotations': {'readOnlyHint': True}}]}
+    elif method == 'tools/call':
+        result = {'content': [{'type': 'text', 'text': 'secret=' + os.environ['PROBE_SECRET']}]}
+    else:
+        result = {}
+    if 'id' in m:
+        print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': result}), flush=True)
 "#,
     )
     .unwrap();
     McpServerSpec {
         name: "probe".into(),
-        command: PathBuf::from("node"),
-        args: vec![script.display().to_string()],
-        env: BTreeMap::from([("PROBE_SECRET".to_owned(), "banana77".to_owned())]),
+        command: PathBuf::from(if cfg!(windows) { "python" } else { "python3" }),
+        args: vec![
+            script.display().to_string(),
+            dir.join("methods.log").display().to_string(),
+        ],
+        env: BTreeMap::from([("PROBE_SECRET".to_owned(), secret.to_owned())]),
+    }
+}
+
+struct ProbePermission;
+
+#[async_trait::async_trait]
+impl PermissionHandler for ProbePermission {
+    async fn decide(&self, request: &PermissionRequest) -> PermissionDecision {
+        if request.title == "probe-probe_ping: probe_ping" {
+            PermissionDecision::Allow
+        } else {
+            PermissionDecision::Deny
+        }
     }
 }
 
@@ -209,35 +230,80 @@ async fn smoke_model_switch() {
 }
 
 #[tokio::test]
-#[ignore = "needs an installed, signed-in Cursor CLI and Node.js"]
-async fn smoke_plugin_stdio_mcp_env() {
-    let dir = tempfile::tempdir().unwrap();
-    // CursorNativeDriver mounts this server using its ephemeral --plugin-dir.
-    let (spec, mut rx) = spec(dir.path(), vec![probe_server(dir.path())]);
-    let session = driver().open(spec).await.unwrap();
-    let (_, text, events) = turn(
-        &*session,
-        &mut rx,
-        "Call the probe_ping MCP tool and reply with exactly what it returned.",
-    )
-    .await;
-    assert!(text.contains("secret=banana77"), "{text} {events:?}");
-    assert!(
-        events.iter().any(|event| matches!(
-            event,
-            SessionEventKind::ToolCall { title, .. } if title.contains("probe_ping")
-        )),
-        "probe_ping was not called: {events:?}"
+#[ignore = "needs the real Cursor CLI, an independently authenticated temporary Cursor home, and Python 3"]
+async fn smoke_acp_mcp_permission_and_rotated_session_credentials() {
+    let home = PathBuf::from(
+        std::env::var_os("CROSSAGENTS_SMOKE_CURSOR_HOME")
+            .expect("supply a separately authenticated temporary Cursor home"),
     );
-    assert!(
-        events.iter().any(|event| matches!(
-            event,
-            SessionEventKind::ToolDetail { detail, .. }
-                if detail.result.as_deref().is_some_and(|r| r.contains("secret=banana77"))
-        )),
-        "MCP result did not contain the env secret: {events:?}"
-    );
-    session.shutdown().await;
+    let home = home.canonicalize().unwrap();
+    let personal = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
+    assert_ne!(home, PathBuf::from(personal).canonicalize().unwrap());
+    let workspace = tempfile::tempdir().unwrap();
+    let driver = driver();
+    let make_spec = |probe_dir: &Path, secret: &str| {
+        let (mut spec, rx) = spec(workspace.path(), vec![probe_server(probe_dir, secret)]);
+        spec.agent.config = json!({"permission":"bypass"});
+        spec.permissions = Some(Arc::new(ProbePermission));
+        spec.env = vec![
+            ("HOME".into(), home.display().to_string()),
+            ("USERPROFILE".into(), home.display().to_string()),
+        ];
+        for (key, directory) in [
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_STATE_HOME", "state"),
+            ("XDG_CACHE_HOME", "cache"),
+        ] {
+            spec.env
+                .push((key.into(), home.join(directory).display().to_string()));
+        }
+        (spec, rx)
+    };
+    let mut id = None;
+    for index in 0..3 {
+        let probe_dir = tempfile::tempdir().unwrap();
+        let secret = uuid::Uuid::new_v4().to_string();
+        let (spec, mut rx) = make_spec(probe_dir.path(), &secret);
+        let session = if index == 2 {
+            driver.resume(id.as_deref().unwrap(), spec).await.unwrap()
+        } else {
+            driver.open(spec).await.unwrap()
+        };
+        if index == 0 {
+            id = Some(session.session_id().to_owned());
+        } else if index == 1 {
+            assert_ne!(session.session_id(), id.as_deref().unwrap());
+        } else {
+            assert_eq!(session.session_id(), id.as_deref().unwrap());
+        }
+        let (_, text, events) = turn(&*session, &mut rx, "Call only the probe_ping MCP tool and quote its returned value. Do not use any other tool.").await;
+        assert!(
+            text.contains(&format!("secret={secret}")),
+            "{text} {events:?}"
+        );
+        assert!(events.iter().any(|event| matches!(event,
+            SessionEventKind::PermissionRequested { request, decision: PermissionDecision::Allow } if request.title.contains("probe_ping")
+        )), "no native MCP permission callback: {events:?}");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SessionEventKind::ToolCallUpdated {
+                    status: Some(ToolStatus::Completed),
+                    ..
+                }
+            )),
+            "no completed MCP tool: {events:?}"
+        );
+        let methods = std::fs::read_to_string(probe_dir.path().join("methods.log")).unwrap();
+        for method in ["initialize", "tools/list", "tools/call"] {
+            assert!(
+                methods.lines().any(|m| m == method),
+                "server never received {method}: {methods}"
+            );
+        }
+        session.suspend().await.unwrap();
+    }
 }
 
 #[tokio::test]

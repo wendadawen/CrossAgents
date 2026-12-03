@@ -156,15 +156,11 @@ pub fn api_key_hint(key: &str) -> Option<String> {
 /// another API or carry a credential or config directory of the person's own tools (cc
 /// switch, a shell profile, another CLI session): `ANTHROPIC_*`, `CLAUDE_CONFIG_DIR`,
 /// `CLAUDE_CODE_USE_BEDROCK` / `USE_VERTEX` / `USE_FOUNDRY` / `OAUTH_TOKEN`, `OPENAI_API_KEY`,
-/// `OPENAI_BASE_URL`, `CODEX_HOME`, and Qoder's `QODER_*` / `QODERCLI_*` / `QODERCN_*`
-/// config and credential variables. Case-insensitive, as Windows reads names.
+/// `OPENAI_BASE_URL`, `CODEX_HOME`, and relay routing variables. Case-insensitive, as Windows
+/// reads names.
 pub fn is_inherited_account_env_key(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();
-    upper.starts_with("ANTHROPIC_")
-        || upper.starts_with("QODER_")
-        || upper.starts_with("QODERCLI_")
-        || upper.starts_with("QODERCN_")
-        || ACCOUNT_ENV_NAMES.contains(&upper.as_str())
+    upper.starts_with("ANTHROPIC_") || ACCOUNT_ENV_NAMES.contains(&upper.as_str())
 }
 
 /// The fixed names among [`is_inherited_account_env_key`]'s: what a command written for a
@@ -187,9 +183,9 @@ pub(crate) const ACCOUNT_ENV_NAMES: [&str; 14] = [
 ];
 
 /// Names a command written for the person's own terminal unsets besides
-/// [`ACCOUNT_ENV_NAMES`]: the `ANTHROPIC_*` and `QODER_*` ones that are known by name (a prefix
+/// [`ACCOUNT_ENV_NAMES`]: the `ANTHROPIC_*` ones that are known by name (a prefix
 /// cannot be unset).
-const TERMINAL_UNSET_EXTRA: [&str; 15] = [
+const TERMINAL_UNSET_EXTRA: [&str; 9] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
@@ -199,12 +195,6 @@ const TERMINAL_UNSET_EXTRA: [&str; 15] = [
     "ANTHROPIC_DEFAULT_SONNET_MODEL",
     "ANTHROPIC_DEFAULT_HAIKU_MODEL",
     "ANTHROPIC_CUSTOM_HEADERS",
-    "QODER_CONFIG_DIR",
-    "QODER_PERSONAL_ACCESS_TOKEN",
-    "QODER_SERVICE_ACCOUNT_KEY",
-    "QODERCN_SERVICE_ACCOUNT_KEY",
-    "QODER_SDK_ACCESS_TOKEN",
-    "QODER_REGION",
 ];
 
 /// The variables a command for the person's own terminal unsets before it sets the account's
@@ -664,9 +654,6 @@ mod tests {
             "OPENAI_API_KEY",
             "OPENAI_BASE_URL",
             "CODEX_HOME",
-            "QODER_CONFIG_DIR",
-            "QODER_PERSONAL_ACCESS_TOKEN",
-            "QODERCN_SERVICE_ACCOUNT_KEY",
         ] {
             assert!(is_inherited_account_env_key(key), "{key}");
         }
@@ -697,7 +684,7 @@ mod tests {
         assert_eq!(account.egress, None);
         assert_eq!(account.egress_policy(), EgressPolicy::ProxyOnly);
         let old: Account = serde_json::from_value(serde_json::json!({
-            "id": "qoder", "provider": "qoder", "label": "old", "home": "/old",
+            "id": "custom", "provider": "custom", "label": "old", "home": "/old",
             "created_at": "2026-10-30T00:00:00Z"
         }))
         .unwrap();

@@ -110,9 +110,7 @@ fn tool_details_from_content_and_raw_io() {
     };
     assert_eq!(detail.command.as_deref(), Some("ls -la"));
     assert_eq!(detail.output.as_deref(), Some("a.txt"));
-    assert!(
-        parse_detail(&json!({ "sessionUpdate": "tool_call", "toolCallId": "x" })).is_none()
-    );
+    assert!(parse_detail(&json!({ "sessionUpdate": "tool_call", "toolCallId": "x" })).is_none());
 }
 
 #[tokio::test]
@@ -149,6 +147,8 @@ async fn guard_rejects_without_handler_and_delegates_with_handler() {
         events,
         permission: PermissionPolicy::Guard,
         permissions: Some(Arc::new(FixedHandler(PermissionDecision::Allow))),
+        once_only: false,
+        session_id: Default::default(),
     };
     let res = handler
         .request(
@@ -171,6 +171,89 @@ async fn guard_rejects_without_handler_and_delegates_with_handler() {
         event.kind,
         SessionEventKind::PermissionRequested {
             decision: PermissionDecision::Allow,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn ephemeral_authorizations_never_select_global_permissions() {
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let handler = ClientHandler {
+        events,
+        permission: PermissionPolicy::Bypass,
+        permissions: None,
+        once_only: true,
+        session_id: std::sync::OnceLock::from("fixture-chat".to_owned()),
+    };
+    let wrong_session = handler
+        .request(
+            method::SESSION_REQUEST_PERMISSION,
+            json!({
+                "sessionId": "other-chat",
+                "toolCall": { "toolCallId": "fixture", "title": "Read-only fixture" },
+                "options": [{ "optionId": "allow", "kind": "allow_once" }]
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong_session, json!({"outcome":{"outcome":"cancelled"}}));
+    assert!(rx.try_recv().is_err());
+    let reply = handler
+        .request(
+            method::SESSION_REQUEST_PERMISSION,
+            json!({
+                "sessionId": "fixture-chat",
+                "toolCall": { "toolCallId": "fixture", "title": "Read-only fixture" },
+                "options": [{ "optionId": "global", "kind": "allow_always" }]
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply, json!({"outcome":{"outcome":"cancelled"}}));
+    assert!(matches!(
+        rx.try_recv().unwrap().kind,
+        SessionEventKind::PermissionRequested {
+            decision: PermissionDecision::Cancel,
+            ..
+        }
+    ));
+
+    struct Deny;
+    #[async_trait]
+    impl PermissionHandler for Deny {
+        async fn decide(&self, _request: &PermissionRequest) -> PermissionDecision {
+            PermissionDecision::Deny
+        }
+    }
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let handler = ClientHandler {
+        events,
+        permissions: Some(Arc::new(Deny)),
+        ..handler
+    };
+    let reply = handler
+        .request(
+            method::SESSION_REQUEST_PERMISSION,
+            json!({
+                "sessionId": "fixture-chat",
+                "toolCall": { "toolCallId": "fixture", "title": "Read-only fixture" },
+                "options": [
+                    { "optionId": "allow", "kind": "allow_once" },
+                    { "optionId": "reject", "kind": "reject_once" }
+                ]
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reply,
+        json!({"outcome":{"outcome":"selected","optionId":"reject"}})
+    );
+    assert!(matches!(
+        rx.try_recv().unwrap().kind,
+        SessionEventKind::PermissionRequested {
+            decision: PermissionDecision::Deny,
             ..
         }
     ));
@@ -262,7 +345,10 @@ fn effort_option_matcher_covers_thinking_level_and_aliases() {
         assert!(is_effort_option(id, None), "{id} should match by id");
     }
     for cat in ["thought_level", "reasoning_effort", "effort", "thinking"] {
-        assert!(is_effort_option("custom", Some(cat)), "{cat} should match by category");
+        assert!(
+            is_effort_option("custom", Some(cat)),
+            "{cat} should match by category"
+        );
     }
     assert!(!is_effort_option("model", Some("model")));
 }

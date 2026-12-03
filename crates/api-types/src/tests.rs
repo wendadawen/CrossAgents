@@ -24,8 +24,11 @@ fn agent_roster_preserves_optional_unusable_reason() {
     };
     let response = ListAgentsResponse {
         agents: vec![agent.clone(), agent],
+        domains: vec![crossagents_core::SessionDomain::Solo, crossagents_core::SessionDomain::Team],
+        team_work_ids: vec![None, None],
         unusable: vec![Some("unavailable".into()), None],
         unguarded: vec![true, false],
+        cursor_mcp: vec![Some(CursorMcpStatus::HeadlessHistory), None],
         delivery: vec![crossagents_core::DeliveryStatus { state: crossagents_core::DeliveryState::Turn, queued: 2 }, Default::default()],
         now: vec![
             Some(crossagents_core::AgentNow {
@@ -39,6 +42,8 @@ fn agent_roster_preserves_optional_unusable_reason() {
     };
     let value = serde_json::to_value(&response).unwrap();
     assert_eq!(value["agents"][0]["unusable"], "unavailable");
+    assert_eq!(value["agents"][0]["cursor_mcp"], "headless_history");
+    assert!(value["agents"][1].get("cursor_mcp").is_none());
     assert!(value["agents"][1].get("unusable").is_none());
     assert_eq!(value["agents"][0]["now"]["kind"], "reviewing");
     assert_eq!(value["agents"][0]["now"]["task_key"], "auth");
@@ -68,17 +73,25 @@ fn agent_roster_wire_format_is_the_agent_plus_extras() {
     };
     let response = ListAgentsResponse {
         agents: vec![agent.clone(), agent.clone()],
+        domains: vec![crossagents_core::SessionDomain::Solo, crossagents_core::SessionDomain::Team],
+        team_work_ids: vec![None, None],
         unusable: vec![Some("unavailable".into())],
         unguarded: vec![true],
+        cursor_mcp: vec![Some(CursorMcpStatus::AcpEligible)],
         delivery: vec![Default::default()],
         now: Vec::new(),
     };
     let mut first = serde_json::to_value(&agent).unwrap();
+    first["session_domain"] = "solo".into();
+    first["team_work_id"] = serde_json::Value::Null;
     first["unusable"] = "unavailable".into();
     first["unguarded"] = true.into();
+    first["cursor_mcp"] = "acp_eligible".into();
     first["delivery"] = serde_json::json!({"state":"idle","queued":0});
     first["now"] = serde_json::Value::Null;
     let mut second = serde_json::to_value(&agent).unwrap();
+    second["session_domain"] = "team".into();
+    second["team_work_id"] = serde_json::Value::Null;
     second["unguarded"] = false.into();
     second["delivery"] = serde_json::json!({"state":"idle","queued":0});
     second["now"] = serde_json::Value::Null;

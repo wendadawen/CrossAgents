@@ -36,8 +36,6 @@ pub(super) struct Shared {
     pub(super) exited: AtomicBool,
     /// We are stopping the process: its exit is not a failure.
     pub(super) closing: AtomicBool,
-    /// `qodercli >= 1.1.101` silently ignores `control_request` in headless stream-json.
-    pub(super) control_unsupported: AtomicBool,
     /// The CLI's name, for messages.
     pub(super) program: &'static str,
     pub(super) flavor: Flavor,
@@ -140,7 +138,6 @@ impl Shared {
             permissions: spec.permissions.clone(),
             exited: AtomicBool::new(false),
             closing: AtomicBool::new(false),
-            control_unsupported: AtomicBool::new(false),
             program: flavor.program(),
             flavor,
             replay: Mutex::default(),

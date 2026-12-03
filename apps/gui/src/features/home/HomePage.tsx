@@ -25,13 +25,13 @@ export function HomePage() {
     narrow,
     noModelsText: t("home.noModels"),
     onChatCreated: (agentId) => replaceNavigate("s", agentId),
-    onRunCreated: (workId, runId, plannerId) => {
-      if (workId) replaceNavigate("work", workId, runId);
-      else replaceNavigate("s", plannerId);
-    },
+    onRunCreated: (workId, runId) => replaceNavigate("work", workId, runId),
   });
 
   useAutoHeight(ctrl.textareaRef, 320, [ctrl.request]);
+  const cursorLead = ctrl.mode === "run" && ctrl.pluginsData?.some(
+    (plugin) => plugin.name === ctrl.lead?.plugin && plugin.driver === "cursor-native",
+  );
 
   const dirPicker = ctrl.dirPickerOpen ? (
     <RemoteDirPicker
@@ -102,7 +102,15 @@ export function HomePage() {
           ready={ctrl.ready}
           onSubmit={() => void ctrl.submit()}
         />
-        <div className={styles.homeNote}>{ctrl.missing ? <span>{ctrl.missing}</span> : null}</div>
+        <div className={styles.homeNote}>
+          {ctrl.missing && <span>{ctrl.missing}</span>}
+          {ctrl.missing && cursorLead && " · "}
+          {cursorLead && (
+            <span title="新团队的 Leader 采用默认权限，Cursor 可能无法调用协作 MCP 工具。队员权限仅作用于队员。">
+              Cursor Leader 默认权限下 MCP 受限
+            </span>
+          )}
+        </div>
         {ctrl.options && ctrl.mode === "run" && (
           <HomeWorkOptions
             plugins={ctrl.pluginsData}

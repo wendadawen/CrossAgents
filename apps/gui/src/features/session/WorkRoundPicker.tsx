@@ -13,12 +13,14 @@ import workStyles from "./WorkSide.module.css";
  */
 export function RoundPicker({
   workId,
+  agentId,
   rounds,
   places,
   selected,
   deleted,
 }: {
   workId: string;
+  agentId?: string;
   rounds: Run[];
   places: WorkRound[];
   selected?: Run;
@@ -46,7 +48,7 @@ export function RoundPicker({
           subDir: "ltr",
           searchText: run.title,
           on: run.id === selected.id,
-          onPick: () => navigate("work", workId, run.id),
+          onPick: () => agentId ? navigate("s", agentId, "round", run.id) : navigate("work", workId, run.id),
         };
       })
       .reverse(),

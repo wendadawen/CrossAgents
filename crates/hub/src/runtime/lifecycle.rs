@@ -22,6 +22,12 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(90);
 pub(crate) trait SessionSetup: Send + Sync {
     async fn prepare(&self, agent: &Agent) -> Result<SessionExtras, CoreError>;
 
+    async fn revoke_credential(&self, _token: &str) {}
+    async fn revoke_agent_credentials(&self, _agent: AgentId) {}
+    async fn adoption_credential(&self, _agent: &Agent) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
+
     /// Only the environment of [`Self::prepare`], for taking a running session over
     /// (nothing new is issued for it).
     async fn environment(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
@@ -50,6 +56,7 @@ pub(crate) trait SessionSetup: Send + Sync {
 #[derive(Default, Clone)]
 pub(crate) struct SessionExtras {
     pub mcp_servers: Vec<McpServerSpec>,
+    pub credential: Option<String>,
     pub instructions: Option<String>,
     /// Extra environment for the agent process (e.g. its account's home).
     pub env: Vec<(String, String)>,
@@ -61,6 +68,7 @@ pub(crate) struct SessionExtras {
 
 pub(super) struct Live {
     pub(super) generation: u64,
+    pub(super) credential: Option<String>,
     pub(super) session: Arc<dyn DriverSession>,
     pub(super) inbox: Arc<Inbox>,
     pub(super) control: mpsc::UnboundedSender<Control>,
@@ -94,6 +102,12 @@ impl Drop for StartingGuard {
 }
 
 impl Runtime {
+    pub(super) async fn revoke_credential(&self, token: Option<&str>) {
+        if let (Some(setup), Some(token)) = (&self.inner.setup, token) {
+            setup.revoke_credential(token).await;
+        }
+    }
+
     /// Takes back every message still waiting in a session that goes away.
     pub(super) async fn withdraw_waiting(&self, id: AgentId, live: &Live) {
         self.withdraw_queue(id, &live.inbox).await;
@@ -314,15 +328,8 @@ impl Runtime {
             .get(RESUME_SESSION)
             .and_then(|v| v.as_str())
             .map(str::to_owned);
-        let previous = if resolved.driver.capabilities().resume && lost.is_none() && !renewed {
-            match pinned.clone() {
-                Some(id) => Some(id),
-                None => self
-                    .store()
-                    .last_session_id(agent.id)
-                    .await
-                    .unwrap_or_default(),
-            }
+        let previous = if resolved.driver.capabilities().resume {
+            self.previous_session(&agent).await.unwrap_or_default()
         } else {
             None
         };
@@ -369,6 +376,7 @@ impl Runtime {
         let session: Arc<dyn DriverSession> = match opened {
             Ok(session) => Arc::from(session),
             Err(err) => {
+                self.revoke_credential(extras.credential.as_deref()).await;
                 publish(
                     &self.inner.bus,
                     EventKind::AgentError {
@@ -417,6 +425,7 @@ impl Runtime {
                 control_tx,
                 control_rx,
                 generation,
+                credential: extras.credential,
             },
             diff_dir,
             None,
@@ -435,12 +444,16 @@ impl Runtime {
         self.inner.clients.lock().await.forget(agent.id);
         // A renewed or starting session that never opened goes with it, its waiting messages withdrawn.
         self.withdraw_carried(agent.id).await;
+        if let Some(setup) = &self.inner.setup {
+            setup.revoke_agent_credentials(agent.id).await;
+        }
         let Some(live) = self.inner.live.lock().await.remove(&agent.id) else {
             // Even without a live session, clear any stale Starting/queued indicator on clients.
             set_status(&self.inner.bus, agent.id, AgentStatus::Stopped).await;
             self.announce_delivery(agent.id).await;
             return Ok(());
         };
+        self.revoke_credential(live.credential.as_deref()).await;
         self.withdraw_waiting(agent.id, &live).await;
         let _ = live.session.interrupt().await;
         live.session.shutdown().await;
@@ -497,6 +510,7 @@ impl Runtime {
         let marked = self.mark_new_session(agent.id).await;
         if let Some(live) = live {
             self.inner.live.lock().await.remove(&agent.id);
+            self.revoke_credential(live.credential.as_deref()).await;
             let _ = live.session.interrupt().await;
             live.session.shutdown().await;
             let _ = live.control.send(Control::Stopped);

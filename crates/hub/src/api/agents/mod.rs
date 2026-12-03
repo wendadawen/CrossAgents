@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use super::{ApiResult, AppError, AppState};
 
+mod mcp;
 mod settings;
 
 pub(super) use settings::*;
@@ -94,15 +95,24 @@ pub(super) async fn list_agents(
     );
     let unusable_map: HashMap<UnusableKey, Option<String>> = unusable_res?.into_iter().collect();
     let relations = relations_res?;
+    let mut domains = Vec::with_capacity(agents.len());
+    let mut team_work_ids = Vec::with_capacity(agents.len());
     let mut unusable = Vec::with_capacity(agents.len());
     let mut unguarded = Vec::with_capacity(agents.len());
+    let mut cursor_mcp = Vec::with_capacity(agents.len());
     let mut now = Vec::with_capacity(agents.len());
     let mut delivery = Vec::with_capacity(agents.len());
     for agent in &agents {
+        domains.push(state.store().session_domain(agent.id).await?);
+        team_work_ids.push(state.store().team_work(agent.id).await?);
         unguarded.push(crossagents_orchestrator::approval::unguarded(
             agent,
             policy.as_ref(),
         ));
+        cursor_mcp.push(
+            mcp::cursor_mcp_status(&state.runtime, agent, &state.orchestrator, policy.as_ref())
+                .await?,
+        );
         unusable.push(if agent.archived_at.is_some() {
             None
         } else {
@@ -113,8 +123,11 @@ pub(super) async fn list_agents(
     }
     Ok(Json(ListAgentsResponse {
         agents,
+        domains,
+        team_work_ids,
         unusable,
         unguarded,
+        cursor_mcp,
         delivery,
         now,
     }))
@@ -183,7 +196,20 @@ pub(super) async fn session_candidates(
         None
     };
     let mut sessions = Vec::new();
+    let requested_work = if let Some(run) = &query.run {
+        let run = state.store().get_run(run.parse().map_err(|_| CoreError::Conflict("invalid run id".into()))?).await?;
+        run.work_id
+    } else { None };
     for candidate in candidates {
+        let domain = state.store().session_domain(candidate.agent.id).await?;
+        if let Some(work) = requested_work {
+            if domain != crossagents_core::SessionDomain::Team
+                || state.store().team_work(candidate.agent.id).await? != Some(work) {
+                continue;
+            }
+        } else if domain != crossagents_core::SessionDomain::Solo {
+            continue;
+        }
         let unusable = crossagents_orchestrator::approval::unusable_for(
             state.store().as_ref(),
             &candidate.agent,
@@ -213,6 +239,26 @@ pub(super) async fn create_agent(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CreateAgentRequest>,
 ) -> ApiResult<(StatusCode, Json<Agent>)> {
+    create_session(&state, req, crossagents_core::SessionDomain::Solo).await
+}
+
+pub(super) async fn create_team_agent(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CreateAgentRequest>,
+) -> ApiResult<(StatusCode, Json<Agent>)> {
+    create_session(&state, req, crossagents_core::SessionDomain::Team).await
+}
+
+async fn create_session(
+    state: &AppState,
+    req: CreateAgentRequest,
+    domain: crossagents_core::SessionDomain,
+) -> ApiResult<(StatusCode, Json<Agent>)> {
+    if domain == crossagents_core::SessionDomain::Team
+        && (req.cwd.trim().is_empty() || req.worktree == Some(true))
+    {
+        return Err(AppError::bad_request("team sessions need the work group's directory"));
+    }
     if cfg!(windows)
         && req.plugin == "cursor"
         && req.config.get("permission").and_then(|v| v.as_str()) == Some("guard")
@@ -262,6 +308,11 @@ pub(super) async fn create_agent(
     }
     let id = AgentId::new();
     let mut config = req.config;
+    if let Some(config) = config.as_object_mut() {
+        // Recruiting metadata belongs to the hub and cannot be supplied by a client.
+        config.remove("spawned_by_run");
+        config.remove("recruited_for");
+    }
     if let Some(raw_proxy) = config.get("proxy").map(|v| v.as_str().map(str::to_owned))
         && let Some(obj) = config.as_object_mut()
     {
@@ -391,7 +442,10 @@ pub(super) async fn create_agent(
         created_at: now,
         updated_at: now,
     };
-    state.store().insert_agent(&agent).await?;
+    match domain {
+        crossagents_core::SessionDomain::Solo => state.store().insert_agent(&agent).await?,
+        crossagents_core::SessionDomain::Team => state.store().insert_team_agent(&agent).await?,
+    }
     state
         .bus
         .publish(EventKind::AgentCreated {
@@ -439,6 +493,9 @@ pub(super) async fn delete_agent(
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
     let agent = super::agent_by_key(&state, &key).await?;
+    if state.store().team_work(agent.id).await?.is_some() {
+        return Err(CoreError::Conflict("archive the team session to preserve its work history".into()).into());
+    }
     state.runtime.stop(agent.id).await?;
     // A lead keeping an ended run's checkout: the checkout goes with it.
     if let Err(err) = state.orchestrator.lead_left(&agent).await {

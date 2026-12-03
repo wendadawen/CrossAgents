@@ -4,7 +4,7 @@
 
 use crossagents_core::{
     AgentStatus, ClaimRole, CoreError, DeviceLevel, HumanItemStatus, NameSource, RunStatus,
-    TaskStatus,
+    SessionDomain, TaskStatus,
 };
 
 use crate::storage;
@@ -38,6 +38,11 @@ macro_rules! sql_enum {
         }
     };
 }
+
+sql_enum!(SessionDomain {
+    Solo => "solo",
+    Team => "team",
+});
 
 sql_enum!(AgentStatus {
     Stopped => "stopped",

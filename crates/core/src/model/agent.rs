@@ -85,7 +85,7 @@ impl Agent {
     pub fn identity(&self) -> String {
         let model = self.model.as_deref().unwrap_or("its default model");
         format!(
-            "You are {name}, an agent in CrossAgents running on {model} ({plugin}). People and teammates call you {name}; refer to teammates by their names, not by their models.",
+            "You are {name}, an agent in CrossAgents running on {model} ({plugin}). People call you {name}.",
             name = self.name,
             plugin = self.plugin,
         )

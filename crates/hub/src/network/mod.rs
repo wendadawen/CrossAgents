@@ -299,7 +299,7 @@ mod tests {
         assert!(net.cn_guard_enabled("antigravity"));
         assert!(!net.cn_guard_enabled("codebuddy"));
         assert!(!net.cn_guard_enabled("cursor"));
-        assert!(!net.cn_guard_enabled("qoder"));
+        assert!(!net.cn_guard_enabled("custom"));
     }
 
     #[tokio::test]

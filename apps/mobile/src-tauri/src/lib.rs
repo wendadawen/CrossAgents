@@ -1,18 +1,21 @@
 mod dial;
+mod media_save;
 mod pool;
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossagents_link_wasm::http1::{
-    SseError, build_http1_request, read_http1_response, stream_http1_sse,
+    HttpSseStream, SseError, build_http1_request, read_http1_response,
 };
 use crossagents_link_wasm::protocol::{
     Hello, PairedRecord, decode_invite, parse_target, parsed_invite_target, read_reply_line,
     sanitized_relay_string, write_hello_line,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{State, Webview, WebviewUrl, WebviewWindowBuilder, ipc::Channel, webview::NewWindowResponse};
+use tauri::{
+    State, Webview, WebviewUrl, WebviewWindowBuilder, ipc::Channel, webview::NewWindowResponse,
+};
 use tokio::io::BufReader;
 
 use crate::dial::{NativeSession, REQUEST_TIMEOUT, dial_hub, is_direct, json_err, parse_addrs};
@@ -436,7 +439,7 @@ async fn link_subscribe_events(
     ensure_main_webview(&webview)?;
     let session = state.resolve_session(session_id).await?;
     let path = match since {
-        Some(seq) if seq > 0 => format!("/v1/events?since={seq}"),
+        Some(seq) => format!("/v1/events?since={seq}"),
         _ => "/v1/events?live=true".to_owned(),
     };
     let req_bytes = build_http1_request(
@@ -448,25 +451,29 @@ async fn link_subscribe_events(
         Some("text/event-stream"),
     )
     .map_err(|e| json_err("bad_config", &e))?;
-    let (send, recv) = match tokio::time::timeout(
-        REQUEST_TIMEOUT,
-        session.open_pipelined_tunnel(&req_bytes),
-    )
-    .await
-    {
-        Ok(res) => res?,
-        Err(_) => {
-            return Err(json_err("disconnected", "打开实时事件流超时"));
-        }
+    let opening = async {
+        let (send, recv) = session.open_pipelined_tunnel(&req_bytes).await?;
+        let stream = HttpSseStream::open(recv).await.map_err(|err| {
+            let code = if err.status == 401 {
+                "unauthorized"
+            } else {
+                "transport"
+            };
+            json_err(code, &err.message)
+        })?;
+        Ok::<_, String>((send, stream))
     };
+    let (send, stream) = tokio::time::timeout(REQUEST_TIMEOUT, opening)
+        .await
+        .map_err(|_| json_err("disconnected", "打开实时事件流超时"))??;
 
-    let (id, cancel_rx) = state.register_sse(session.id());
+    let (id, cancel_rx) = state.register_sse(session.id()).await?;
     let cleanup = state.cleanup_handle();
     let watch_conn = session.watch_conn();
     tokio::spawn(async move {
         let mut keep_send = send;
         let res = tokio::select! {
-            res = stream_http1_sse(recv, cancel_rx, |payload| {
+            res = stream.stream(cancel_rx, |payload| {
                 let _ = frames.send(NativeSseFrame::Event { data: payload });
             }) => res,
             _ = watch_conn.closed() => Err(SseError {
@@ -502,19 +509,6 @@ fn link_unsubscribe_events(webview: Webview, state: State<'_, LinkPool>, id: u64
 }
 
 #[tauri::command]
-async fn link_is_closed(
-    webview: Webview,
-    state: State<'_, LinkPool>,
-    session_id: Option<u64>,
-) -> Result<bool, String> {
-    ensure_main_webview(&webview)?;
-    match state.resolve_session(session_id).await {
-        Ok(session) => Ok(session.is_closed()),
-        Err(_) => Ok(true),
-    }
-}
-
-#[tauri::command]
 async fn link_disconnect(
     webview: Webview,
     state: State<'_, LinkPool>,
@@ -543,10 +537,11 @@ pub fn run() {
         link_request,
         link_subscribe_events,
         link_unsubscribe_events,
-        link_is_closed,
         link_disconnect,
+        media_save::media_save,
     ];
     let builder = tauri::Builder::default()
+        .plugin(media_save::init())
         .manage(LinkPool::<NativeSession>::default())
         .invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
             if invoke.message.webview_ref().label() == "main" {

@@ -1,4 +1,4 @@
-//! `crossagents mcp`: the stdio MCP server mounted into every agent session. It is a thin
+//! `crossagents mcp`: the stdio MCP server mounted into solo and team sessions. It is a thin
 //! proxy; tool definitions and logic live in the hub (`/v1/me/tools`).
 
 use std::sync::Arc;
@@ -66,7 +66,7 @@ impl McpProxy {
             return Ok(json!({
                 "content": [{
                     "type": "text",
-                    "text": "This process has no CrossAgents session credentials, so collaboration tools are not available."
+                    "text": "This process has no CrossAgents session credentials, so Hub tools are not available."
                 }],
                 "isError": true
             }));
@@ -126,7 +126,7 @@ impl RpcHandler for McpProxy {
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL_VERSION),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "crossagents", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "CrossAgents collaboration and built-in browser tools: talk to teammates, submit plans, report task results, and drive the desktop window's built-in browser or connected Chrome tabs via `browser_*`."
+                "instructions": "CrossAgents Hub tools. Use only the tools listed for your session. Browser tools drive a desktop window's built-in browser or connected Chrome tabs via `browser_*` and require that desktop window to be connected to this Hub. Solo sessions have browser tools only."
             })),
             "ping" => Ok(json!({})),
             "tools/list" => self.list_tools().await,
@@ -232,7 +232,9 @@ mod tests {
             // The test harness also writes its own progress to stdout.
             if let Ok(response) = serde_json::from_str::<Value>(&line) {
                 assert_eq!(response["id"], id);
-                assert!(response.get("error").is_none(), "{response}");
+                if let Some(error) = response.get("error") {
+                    return json!({"error": error});
+                }
                 return response["result"].clone();
             }
         }
@@ -366,7 +368,12 @@ mod tests {
         let conversation = make("Mina", json!({}));
         let teammate = make("Nico", json!({ "spawned_by_run": "run-1" }));
         store.insert_agent(&conversation).await.unwrap();
-        store.insert_agent(&teammate).await.unwrap();
+        store.insert_team_agent(&teammate).await.unwrap();
+        store.insert_work(&crossagents_core::Work {
+            id: crossagents_core::WorkId::new(), title: "Team".into(), repo: teammate.cwd.clone(),
+            lead: teammate.id, team: vec![], created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(), archived_at: None,
+        }).await.unwrap();
         let conversation_token = hub.issue_agent_token(conversation.id).await;
         let teammate_token = hub.issue_agent_token(teammate.id).await;
         assert_ne!(conversation_token, teammate_token);
@@ -394,19 +401,12 @@ mod tests {
 
         let (init, tools, who) = conversation_turn;
         assert_eq!(init["serverInfo"]["name"], "crossagents");
-        assert!(tool_names(&tools).contains(&"whoami"));
-        assert!(tool_names(&tools).contains(&"agent_spawn"), "{tools}");
-        assert!(tool_names(&tools).contains(&"work_start"), "{tools}");
-        let who: Value =
-            serde_json::from_str(who.unwrap()["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(who["name"], "Mina");
-        assert!(
-            who["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|tool| tool.as_str() == Some("agent_spawn"))
-        );
+        let names = tool_names(&tools);
+        assert_eq!(names.len(), 13, "{tools}");
+        assert!(names.iter().all(|name| name.starts_with("browser_")), "{tools}");
+        let who = who.unwrap();
+        assert_eq!(who["isError"], true);
+        assert!(who["content"][0]["text"].as_str().unwrap().contains("not available"));
 
         let (_, teammate_tools, teammate_who) = teammate_turn;
         assert!(tool_names(&teammate_tools).contains(&"whoami"));

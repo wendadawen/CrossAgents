@@ -175,9 +175,8 @@ impl Orchestrator {
         if !matches!(previous, HumanItemStatus::Open | HumanItemStatus::Defaulted) {
             return Err(CoreError::Conflict(format!("{id} is already answered")));
         }
-        // Started before the card closes: if the Work cannot start, the card stays.
         if item.action == Some(HumanAction::Work) {
-            self.work_decided(&mut item, Some(&answer)).await?;
+            return Err(CoreError::Conflict("this historical proposal cannot start a work group".into()));
         }
         let default = item.answer.clone();
         item.status = HumanItemStatus::Answered;
@@ -187,9 +186,6 @@ impl Orchestrator {
         self.publish(EventKind::HumanAnswered { item: item.clone() })
             .await;
 
-        if item.action == Some(HumanAction::Work) {
-            return Ok(item);
-        }
         // The agent waits on its own request; the answer goes there, not as a message.
         if item.action == Some(HumanAction::Approval) {
             self.approval_decided(&item.id, Some(&answer));
@@ -235,9 +231,6 @@ impl Orchestrator {
         self.store().put_human_item(&item).await?;
         if item.action == Some(HumanAction::Approval) {
             self.approval_decided(&item.id, None);
-        }
-        if item.action == Some(HumanAction::Work) {
-            self.work_decided(&mut item, None).await?;
         }
         self.publish(EventKind::HumanDismissed { id: id.to_owned() })
             .await;

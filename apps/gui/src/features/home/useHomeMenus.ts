@@ -56,8 +56,6 @@ export function useHomeMenus(opts: {
     setFolder,
     current,
     fallbackScopePath,
-    cwd,
-    here,
     browseTargetLabel,
     setDirPickerOpen,
     setPathEntry,
@@ -104,6 +102,7 @@ export function useHomeMenus(opts: {
     value: chatPermission,
     onChange: setChatPerm,
     plugin: chatModel?.plugin,
+    cursorNative: activePlugin?.driver === "cursor-native",
     header: t("home.permission"),
   });
 
@@ -129,7 +128,7 @@ export function useHomeMenus(opts: {
   const mention = useMention(
     textareaRef,
     setRequest,
-    mentionsFor(cwd ? here.filter((a) => !a.config || !(a.config as Record<string, unknown>).spawned_by_agent) : [], offered),
+    mentionsFor([], offered),
   );
 
   return {

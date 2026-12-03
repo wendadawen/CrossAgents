@@ -91,6 +91,398 @@ async fn create_agent_cursor_permission() {
 }
 
 #[tokio::test]
+async fn cursor_mcp_roster_uses_driver_permission_and_persisted_protocol() {
+    use crossagents_core::{DriverKind, EventKind, NEW_SESSION, RESUME_SESSION};
+
+    // A real hub, with the Cursor driver registered under a different plugin name.
+    // No authenticated vendor CLI is needed to exercise the persisted state and API.
+    let t = TestHub::start_with(|config| {
+        config.plugins.insert(
+            "cursor-fixture".into(),
+            crossagents_plugins::PluginConfig {
+                driver: Some(DriverKind::CursorNative),
+                native_command: vec!["missing-cursor-fixture".into()],
+                ..Default::default()
+            },
+        );
+    })
+    .await;
+    let store = t.hub.bus.store();
+    let cases = [
+        (
+            "explicit-new",
+            json!({"permission":"bypass"}),
+            None,
+            "acp_eligible",
+        ),
+        ("default-new", json!({}), None, "explicit_bypass_required"),
+        ("deny-new", json!({"permission":"deny"}), None, "controlled"),
+        (
+            "guard-new",
+            json!({"permission":"guard"}),
+            None,
+            "controlled",
+        ),
+        (
+            "old-headless",
+            json!({"permission":"bypass"}),
+            Some("old-chat"),
+            "headless_history",
+        ),
+        (
+            "acp-resume",
+            json!({"permission":"bypass"}),
+            Some("cursor-acp:ready"),
+            "acp_eligible",
+        ),
+        (
+            "acp-deny",
+            json!({"permission":"deny"}),
+            Some("cursor-acp:ready"),
+            "acp_resume_restricted",
+        ),
+        (
+            "acp-default",
+            json!({}),
+            Some("cursor-acp:ready"),
+            "acp_resume_restricted",
+        ),
+        (
+            "pinned-old",
+            json!({"permission":"bypass", (RESUME_SESSION):"old-chat"}),
+            Some("cursor-acp:ready"),
+            "headless_history",
+        ),
+        (
+            "renewed",
+            json!({"permission":"bypass", (NEW_SESSION):true}),
+            Some("old-chat"),
+            "acp_eligible",
+        ),
+        (
+            "invalid-id",
+            json!({"permission":"bypass"}),
+            Some("cursor-acp:"),
+            "invalid_acp_id",
+        ),
+    ];
+    let mut members = Vec::new();
+    for (name, config, previous, expected) in cases {
+        let agent: Agent = t.post("/v1/team-agents")
+            .json(&json!({"name":name,"plugin":"cursor-fixture","cwd":t._home.path(),"config":config}))
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        if let Some(session_id) = previous {
+            store
+                .append_event(EventKind::AgentSessionStarted {
+                    id: agent.id,
+                    session_id: session_id.into(),
+                })
+                .await
+                .unwrap();
+        }
+        let roster: Value = t
+            .get("/v1/agents")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let entry = roster["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == agent.id.to_string())
+            .unwrap();
+        assert_eq!(entry["cursor_mcp"], expected, "{name}: {entry}");
+        assert_eq!(entry["config"], config, "permission was mutated for {name}");
+        members.push(agent);
+    }
+    // A prospective guarded run changes only the inherited effective policy, never the
+    // stored override.
+    let lead: Agent = t.create_team("roster-lead").await.json().await.unwrap();
+    let mut run = t
+        .hub
+        .orchestrator
+        .create_run_with_choice(
+            crossagents_orchestrator::NewRun {
+                planner: lead.id,
+                title: Some("Cursor roster".into()),
+                request: "fixture run".into(),
+                config: crossagents_core::RunConfig {
+                    worker: members[0].id,
+                    reviewer: None,
+                    auto_approve: false,
+                    max_attempts: 1,
+                    team: members[..5].iter().map(|a| a.id).collect(),
+                    policy: crossagents_core::RunPolicy::default(),
+                },
+                repo: None,
+                base_branch: None,
+                lead_place: crossagents_core::LeadPlace::InPlace,
+                attachments: vec![],
+            },
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    for (approval, default_status) in [
+        (crossagents_core::ApprovalPolicy::Guard, "controlled"),
+        (
+            crossagents_core::ApprovalPolicy::Off,
+            "explicit_bypass_required",
+        ),
+    ] {
+        run.config.policy.approvals = approval;
+        store.update_run(&run).await.unwrap();
+        let roster: Value = t
+            .get(&format!("/v1/agents?run={}", run.id))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let entry = |name: &str| {
+            roster["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["name"] == name)
+                .unwrap()
+        };
+        assert_eq!(entry("default-new")["cursor_mcp"], default_status);
+        assert_eq!(entry("default-new")["config"], json!({}));
+        assert_eq!(entry("explicit-new")["cursor_mcp"], "acp_eligible");
+        assert_eq!(entry("old-headless")["cursor_mcp"], "headless_history");
+    }
+    let solo: Agent = t.create("non-cursor").await.json().await.unwrap();
+    let roster: Value = t
+        .get("/v1/agents")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let entry = roster["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == solo.id.to_string())
+        .unwrap();
+    assert!(entry.get("cursor_mcp").is_none());
+}
+
+/// Cross the real Hub, runtime and driver boundary with a deterministic CLI subprocess.
+#[tokio::test]
+async fn cursor_mcp_mode_matches_real_hub_mock_launch_and_resume() {
+    use crossagents_core::{DriverKind, McpServerSpec, Work, WorkId};
+
+    let log = tempfile::tempdir().unwrap();
+    let cli_log = log.path().join("cli.jsonl");
+    let script = r#"
+import json, sys
+log = sys.argv[1]
+def record(value):
+    with open(log, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(value) + '\n')
+def send(value):
+    print(json.dumps(value), flush=True)
+mode = sys.argv[2]
+if mode == '--version':
+    print('2026.12.1')
+elif mode == 'create-chat':
+    record({'method':'create-chat'})
+    print('headless-chat', flush=True)
+elif mode == 'acp':
+    for line in sys.stdin:
+        req = json.loads(line)
+        method = req.get('method')
+        if method == 'initialize':
+            result = {'protocolVersion':1,'agentCapabilities':{'loadSession':True}}
+        elif method in ['session/new','session/load']:
+            record({'method':method,'servers':[s['name'] for s in req['params']['mcpServers']]})
+            result = {'sessionId': 'acp-chat'}
+        elif method == 'session/prompt':
+            send({'jsonrpc':'2.0','id':100,'method':'session/request_permission','params':{'sessionId':'acp-chat','toolCall':{'toolCallId':'fixture-tool','title':'probe: ping','kind':'other'},'options':[{'optionId':'allow-once','kind':'allow_once'},{'optionId':'reject-once','kind':'reject_once'}]}})
+            reply = json.loads(sys.stdin.readline())
+            record({'method':'permission','outcome':reply['result']['outcome']})
+            result = {'stopReason':'end_turn'}
+        else:
+            continue
+        send({'jsonrpc':'2.0','id':req['id'],'result':result})
+else:
+    print(json.dumps({'type':'result','subtype':'success','result':'done','is_error':False}), flush=True)
+"#;
+    let t = TestHub::start_with(|config| {
+        config.plugins.insert(
+            "cursor-fixture".into(),
+            crossagents_plugins::PluginConfig {
+                driver: Some(DriverKind::CursorNative),
+                native_command: vec![
+                    "python3".into(),
+                    "-u".into(),
+                    "-c".into(),
+                    script.into(),
+                    cli_log.display().to_string(),
+                ],
+                ..Default::default()
+            },
+        );
+        config.mcp_command = Some(vec!["fixture-collab".into()]);
+        config.mcp_servers.push(McpServerSpec {
+            name: "extra".into(),
+            command: "fixture-extra".into(),
+            args: vec![],
+            env: Default::default(),
+        });
+    })
+    .await;
+    let create = |name: &str, config: Value, team: bool| {
+        let req = t.post(if team { "/v1/team-agents" } else { "/v1/agents" })
+            .json(&json!({"name":name,"plugin":"cursor-fixture","cwd":t._home.path(),"config":config}));
+        async move {
+            req.send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Agent>()
+                .await
+                .unwrap()
+        }
+    };
+    let acp = create("acp-team", json!({"permission":"bypass"}), true).await;
+    let default = create("default-team", json!({}), true).await;
+    let solo = create("acp-solo", json!({"permission":"bypass"}), false).await;
+    let mut controlled = Vec::new();
+    if !cfg!(windows) {
+        controlled.push(create("guard-team", json!({"permission":"guard"}), true).await);
+        controlled.push(create("deny-team", json!({"permission":"deny"}), true).await);
+    }
+    let store = t.hub.bus.store();
+    let now = chrono::Utc::now();
+    store
+        .insert_work(&Work {
+            id: WorkId::new(),
+            title: "Cursor fixture".into(),
+            repo: acp.cwd.clone(),
+            lead: acp.id,
+            team: std::iter::once(default.id)
+                .chain(controlled.iter().map(|a| a.id))
+                .collect(),
+            created_at: now,
+            updated_at: now,
+            archived_at: None,
+        })
+        .await
+        .unwrap();
+
+    let start = |agent: &Agent| t.post(&format!("/v1/agents/{}/start", agent.id)).send();
+    let stop = |agent: &Agent| t.post(&format!("/v1/agents/{}/stop", agent.id)).send();
+    for (agent, expected) in [
+        (&acp, "cursor-acp:acp-chat"),
+        (&default, "headless-chat"),
+        (&solo, "cursor-acp:acp-chat"),
+    ]
+    .into_iter()
+    .chain(controlled.iter().map(|agent| (agent, "headless-chat")))
+    {
+        start(agent).await.unwrap().error_for_status().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if store.last_session_id(agent.id).await.unwrap().as_deref() == Some(expected) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    // Resume explicitly opted-in ACP and preserve a historical headless ID even after
+    // explicit bypass is chosen. A settings change may stop the idle session itself.
+    stop(&acp).await.unwrap().error_for_status().unwrap();
+    start(&acp).await.unwrap().error_for_status().unwrap();
+    stop(&default).await.unwrap().error_for_status().unwrap();
+    t.post(&format!("/v1/agents/{}/settings", default.id))
+        .json(&json!({"permission":"bypass"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    start(&default).await.unwrap().error_for_status().unwrap();
+    t.post(&format!("/v1/agents/{}/messages", acp.id))
+        .json(&json!({"text":"Call the fixture probe."}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if std::fs::read_to_string(&cli_log)
+                .unwrap()
+                .contains("allow-once")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let roster: Value = t
+        .get("/v1/agents")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let entry = |name: &str| {
+        roster["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(entry("acp-team")["cursor_mcp"], "acp_eligible");
+    assert_eq!(entry("default-team")["cursor_mcp"], "headless_history");
+    assert!(entry("acp-solo")["team_work_id"].is_null());
+
+    let lines: Vec<Value> = std::fs::read_to_string(&cli_log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let mut expected = vec![
+        json!({"method":"session/new","servers":["crossagents","extra"]}),
+        json!({"method":"create-chat"}),
+        json!({"method":"session/new","servers":["crossagents","extra"]}),
+    ];
+    expected.extend(controlled.iter().map(|_| json!({"method":"create-chat"})));
+    expected.extend([
+        json!({"method":"session/load","servers":["crossagents","extra"]}),
+        json!({"method":"permission","outcome":{"outcome":"selected","optionId":"allow-once"}}),
+    ]);
+    assert_eq!(lines, expected);
+    for agent in [&acp, &default, &solo].into_iter().chain(controlled.iter()) {
+        stop(agent).await.unwrap().error_for_status().unwrap();
+    }
+}
+
+#[tokio::test]
 async fn agent_lifecycle() {
     let t = TestHub::start().await;
     let created = t.create("alice").await;
@@ -350,4 +742,125 @@ async fn shutdown_over_api_stops_hub_and_removes_hub_file() {
         .expect("hub did not stop")
         .unwrap();
     assert!(!t.paths.hub_file().exists());
+}
+
+#[tokio::test]
+async fn solo_chat_cannot_enter_team_protocol() {
+    let t = TestHub::start().await;
+    let response = t.create("solo-boundary").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let agent: Agent = response.json().await.unwrap();
+    let request = json!({"planner": agent.id, "request": "team boundary", "auto_approve": false});
+    let response = t.post("/v1/runs").json(&request).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    let response = t.post("/v1/works").json(&request).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let token = t.hub.issue_agent_token(agent.id).await;
+    let response = t.client.get(t.url("/v1/me/tools"))
+        .bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let tools: Value = response.json().await.unwrap();
+    let names = tools["tools"].as_array().unwrap().iter()
+        .map(|tool| tool["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names, std::collections::BTreeSet::from([
+        "browser_open", "browser_snapshot", "browser_click", "browser_type", "browser_select",
+        "browser_press", "browser_scroll", "browser_wait", "browser_navigate", "browser_screenshot",
+        "browser_console", "browser_tabs", "browser_close",
+    ]));
+    for tool in [
+        "whoami", "agent_list", "agent_get", "agent_send", "message_withdraw", "session_search",
+        "session_read", "remind_set", "remind_list", "remind_cancel", "watch", "human_ask", "human_notify",
+        "note_write", "note_read", "note_list", "usage_get", "watch_list", "watch_cancel", "run_next",
+        "plan_submit", "task_create", "task_list", "task_get", "task_update", "task_assign", "task_cancel",
+        "task_answer", "workspace_diff", "workspace_read", "workspace_run", "gui_screenshot", "checks_run",
+        "review_request", "task_accept", "task_verify", "task_rework", "handoff_preview", "task_drop",
+        "branch_sync", "agent_spawn", "agent_retire", "agent_set_model", "agent_interrupt", "run_land",
+        "run_finish", "run_apply", "task_progress", "task_complete", "task_fail", "task_ask", "review_submit",
+    ] {
+        let response = t.client.post(t.url(&format!("/v1/me/tools/{tool}")))
+            .bearer_auth(&token).json(&json!({})).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{tool}");
+        let body: Value = response.json().await.unwrap();
+        assert!(body["error"]["message"].as_str().unwrap().contains("not available"), "{tool}: {body}");
+    }
+    let response = t.client.get(t.url("/v1/agents"))
+        .bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = t.client.get(t.url("/v1/me"))
+        .bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+
+#[tokio::test]
+async fn explicit_team_work_rejects_solo_and_foreign_members() {
+    let t = TestHub::start().await;
+    let lead: Agent = t.create_team("team-lead").await.json().await.unwrap();
+    let mate: Agent = t.create_team("team-mate").await.json().await.unwrap();
+    let solo: Agent = t.create("solo-mate").await.json().await.unwrap();
+    let request = json!({"planner": lead.id, "request": "team boundary", "team": [mate.id]});
+    let wrong = t.post("/v1/works")
+        .json(&json!({"planner": lead.id, "request": "team boundary", "team": [solo.id]}))
+        .send().await.unwrap();
+    assert_eq!(wrong.status(), StatusCode::CONFLICT);
+    let response = t.post("/v1/works").json(&request).send().await.unwrap();
+    let status = response.status();
+    let body = response.text().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let run: crossagents_core::Run = serde_json::from_str(&body).unwrap();
+    let work = run.work_id.expect("first round has a work group");
+    let store = t.hub.bus.store();
+    assert_eq!(store.team_work(lead.id).await.unwrap(), Some(work));
+    assert_eq!(store.team_work(mate.id).await.unwrap(), Some(work));
+    assert_eq!(store.team_work(solo.id).await.unwrap(), None);
+    assert_eq!(store.session_domain(solo.id).await.unwrap(), crossagents_core::SessionDomain::Solo);
+    let token = t.hub.issue_agent_token(lead.id).await;
+    let response = t.client.get(t.url("/v1/me/tools")).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let tools: Value = response.json().await.unwrap();
+    assert!(tools["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "whoami"));
+    assert!(!tools["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "work_start"));
+    let response = t.client.post(t.url("/v1/me/tools/agent_get")).bearer_auth(&token)
+        .json(&json!({"name": solo.id})).send().await.unwrap();
+    assert!(!response.status().is_success());
+    let another: Agent = t.create_team("other-lead").await.json().await.unwrap();
+    let response = t.post("/v1/works")
+        .json(&json!({"planner": another.id, "request": "new group", "team": [mate.id]}))
+        .send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    let second_work = crossagents_core::Work {
+        id: crossagents_core::WorkId::new(), title: "Independent group".into(),
+        repo: another.cwd.clone(), lead: another.id, team: vec![],
+        created_at: chrono::Utc::now(), updated_at: chrono::Utc::now(), archived_at: None,
+    };
+    store.insert_work(&second_work).await.unwrap();
+    let second_token = t.hub.issue_agent_token(another.id).await;
+    let note_url = t.url("/v1/me/tools/note_write");
+    t.client.post(&note_url).bearer_auth(&token).json(&json!({"scope":"team","key":"decision","text":"first"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let response = t.client.post(t.url("/v1/me/tools/note_read")).bearer_auth(&second_token)
+        .json(&json!({"scope":"team","key":"decision"})).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    t.client.post(&note_url).bearer_auth(&second_token).json(&json!({"scope":"team","key":"decision","text":"second"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let notes: Value = t.get("/v1/notes?scope=team").send().await.unwrap().json().await.unwrap();
+    assert_eq!(notes["notes"].as_array().unwrap().len(), 2);
+    let roster: Value = t.get("/v1/agents").send().await.unwrap().json().await.unwrap();
+    let solo_entry = roster["agents"].as_array().unwrap().iter().find(|entry| entry["id"] == json!(solo.id)).unwrap();
+    assert_eq!(solo_entry["session_domain"], "solo");
+    assert_eq!(solo_entry["team_work_id"], Value::Null);
+
+    let task = crossagents_core::TaskId::new();
+    let claim = crossagents_core::AgentClaim::new(mate.id, run.id, Some(task), crossagents_core::ClaimRole::Worker, false);
+    store.claim_agent(&claim).await.unwrap();
+    let task_token = t.hub.issue_agent_token(mate.id).await;
+    assert_eq!(t.client.get(t.url("/v1/me/tools")).bearer_auth(&task_token).send().await.unwrap().status(), StatusCode::OK);
+    store.release_agent(mate.id, run.id).await.unwrap();
+    assert_eq!(t.client.get(t.url("/v1/me/tools")).bearer_auth(&task_token).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    t.post(&format!("/v1/works/{work}/archive")).json(&json!({"archived":true}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let response = t.client.get(t.url("/v1/me/tools")).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }

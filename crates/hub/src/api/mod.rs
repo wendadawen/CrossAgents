@@ -110,6 +110,7 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
         .route("/v1/hub/name", post(system::set_hub_name))
         .route("/v1/dirs", get(files::list_dirs))
         .route("/v1/agents", get(agents::list_agents).post(agents::create_agent))
+        .route("/v1/team-agents", post(agents::create_team_agent))
         .route("/v1/session-candidates", get(agents::session_candidates))
         .route(
             "/v1/agents/{key}",
@@ -195,18 +196,14 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
             get(network::get_network).post(network::update_network),
         )
         .route("/v1/network/probe", post(network::probe_network))
-        .route("/v1/works", get(works::list_works))
+        .route("/v1/works", get(works::list_works).post(runs::create_run).layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)))
         .route("/v1/works/{id}", get(works::get_work))
+        .route("/v1/works/{id}/rounds", post(works::start_round).layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)))
         .route("/v1/works/{id}/title", post(works::rename_work))
         .route("/v1/works/{id}/archive", post(works::archive_work))
         .route("/v1/works/{id}/team", put(works::update_work_team))
         .route("/v1/history", get(works::list_history))
-        .route(
-            "/v1/runs",
-            get(runs::list_runs)
-                .post(runs::create_run)
-                .layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)),
-        )
+        .route("/v1/runs", get(runs::list_runs))
         .route("/v1/runs/{key}", get(runs::get_run).delete(runs::delete_run))
         .route("/v1/runs/{key}/approve", post(runs::approve_run))
         .route("/v1/runs/{key}/reject", post(runs::reject_run))

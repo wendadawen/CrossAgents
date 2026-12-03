@@ -61,10 +61,10 @@ export function usePlanApproval(run: Run, busy: boolean) {
   const [reasoning, setReasoning] = useState<Record<string, ReasoningChoice>>({});
   const [perms, setPerms] = useState<Record<string, PermissionChoice>>({});
 
-  const everyone = agents.data ?? [];
+  const everyone = (agents.data ?? []).filter((agent) => agent.team_work_id === run.work_id && agent.session_domain === "team");
   const fallback = everyone.find((a) => a.id === run.config.worker);
   const teamIds = run.config.team.length ? run.config.team : [run.config.worker, run.config.reviewer].filter((id): id is string => !!id);
-  const teammates = teamIds.map((id) => everyone.find((a) => a.id === id)).filter((a): a is Agent => !!a && a.id !== run.planner && !a.archived_at);
+  const teammates = teamIds.map((id) => everyone.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a && a.id !== run.planner && !a.archived_at);
   const planned = (task: PlannedTask) => {
     const agent = task.assignee ? everyone.find((a) => a.id === task.assignee) : undefined;
     return agent ? agent.id : "";

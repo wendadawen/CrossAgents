@@ -4,7 +4,7 @@ import type { PlannedTask } from "@bindings/PlannedTask";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { t } from "../lib/i18n";
 import { vendorLabel } from "../lib/models";
-import type { PermissionChoice } from "../lib/permission";
+import { cursorMcpWarning, permissionOf, type CursorMcpStatus, type PermissionChoice } from "../lib/permission";
 import { displayName } from "../lib/text";
 import { useModelChoices } from "./ModelChoices";
 import { PermissionPicks } from "./PermissionPicks";
@@ -16,6 +16,14 @@ import rw from "./RunWidgets.module.css";
 
 import type { ReasoningChoice, TaskApprovalRowProps, TeammateOption } from "../lib/usePlanApproval";
 export type { ReasoningChoice, TeammateOption };
+
+function mcpStatus(agent?: Agent & { cursor_mcp?: CursorMcpStatus }): CursorMcpStatus | undefined {
+  return agent?.cursor_mcp;
+}
+
+function mcpMark(warning?: string) {
+  return warning ? <span className="chip small warn" title={warning}>MCP 受限</span> : null;
+}
 
 const unguardedMark = (
   <span className="chip small warn" title="本次执行不经确认：危险操作将直接执行">
@@ -34,6 +42,7 @@ export function renderTaskApprovalRow(props: TaskApprovalRowProps): ReactNode {
       <span title={opt.why}>
         {displayName(opt.agent)}
         {opt.unguarded && <> {unguardedMark}</>}
+        {mcpMark(cursorMcpWarning(mcpStatus(opt.agent), permissionOf(opt.agent), task.fresh))}
       </span>
     ),
     // Greyed out and unselectable, with the reason where the model and state would be.
@@ -123,6 +132,8 @@ export function TaskApprovalRow({
         value={perm}
         onChange={onPermChange}
         plugin={who?.plugin}
+        cursorNative={mcpStatus(who) !== undefined || (who?.driver ?? plugin?.driver) === "cursor-native"}
+        cursorWarning={cursorMcpWarning(mcpStatus(who), perm, task.fresh)}
         disabled={busy}
       />
       {guardRun && perm === "bypass" && unguardedMark}

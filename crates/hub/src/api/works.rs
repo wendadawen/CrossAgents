@@ -90,25 +90,43 @@ pub(super) async fn archive_work(
         .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
     let at = req.archived.then(Utc::now);
     let work = state.store().archive_work(id, at).await?;
-    match state.runtime.archive(work.lead, req.archived).await {
-        Ok(lead) => {
-            let checkout = if req.archived {
-                state.orchestrator.lead_left(&lead).await
-            } else {
-                state.orchestrator.lead_returned(&lead).await
-            };
-            if let Err(err) = checkout {
-                tracing::warn!(agent = %lead.name, error = %err, "cannot update the run checkout");
+    if state.store().team_work(work.lead).await.ok().flatten() == Some(work.id) {
+        match state.runtime.archive(work.lead, req.archived).await {
+            Ok(lead) => {
+                let checkout = if req.archived {
+                    state.orchestrator.lead_left(&lead).await
+                } else {
+                    state.orchestrator.lead_returned(&lead).await
+                };
+                if let Err(err) = checkout {
+                    tracing::warn!(agent = %lead.name, error = %err, "cannot update the run checkout");
+                }
             }
+            Err(CoreError::NotFound { .. }) => {}
+            Err(err) => return Err(err.into()),
         }
-        Err(CoreError::NotFound { .. }) => {}
-        Err(err) => return Err(err.into()),
     }
     let _ = state
         .bus
         .publish(EventKind::WorkUpdated { work: work.clone() })
         .await;
     Ok(Json(work))
+}
+
+/// The person can start a round in an existing work group, including a group whose
+/// prior rounds were deleted or whose first round did not start.
+pub(super) async fn start_round(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(req): Json<crossagents_api_types::StartWorkRoundRequest>,
+) -> ApiResult<(axum::http::StatusCode, Json<crossagents_core::Run>)> {
+    let id = id.parse::<crossagents_core::WorkId>()
+        .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
+    let work = state.store().get_work(id).await?;
+    let lead = state.store().get_agent(work.lead).await?;
+    let attachments = super::transcript::store_uploads(&state, &lead, req.attachments).await?;
+    let run = state.orchestrator.start_work_round(id, req.request, req.title, attachments).await?;
+    Ok((axum::http::StatusCode::CREATED, Json(run)))
 }
 
 pub(super) async fn list_works(

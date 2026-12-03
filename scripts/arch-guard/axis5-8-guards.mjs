@@ -311,6 +311,7 @@ export function checkCiWorkflows(root = DEFAULT_ROOT) {
       { label: "CLI tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-cli\b/ },
       { label: "Hub tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-hub\b/ },
       { label: "Mock-agent integration tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-mock-agent\b/ },
+      { label: "Session-domain guard tests", re: /node\s+--test[^\n]*\bscripts\/session-domain-guard\.test\.mjs\b/ },
       { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+crates\/link-wasm\/Cargo\.toml\b/ },
       { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/mobile\/src-tauri\/Cargo\.toml\b/ },
       { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/desktop\/src-tauri\/Cargo\.toml\b/ },
@@ -329,6 +330,16 @@ export function checkCiWorkflows(root = DEFAULT_ROOT) {
     for (const check of requiredChecks) {
       if (!check.re.test(ci)) {
         failures.push(`Baseline CI wiring: .github/workflows/ci.yml must run ${check.label}`);
+      }
+    }
+    const native = ci.split("\n  tauri-desktop-native:\n")[1]?.split(/\n  [\w-]+:\n/)[0] ?? "";
+    for (const check of [
+      { label: "Cursor ACP tests", re: /^ +cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp:: *$/m },
+      { label: "session identity migration tests", re: /^ +cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion *$/m },
+      { label: "real collaboration process tests", re: /^ +cargo test -p crossagents-mock-agent --test work_start --locked *$/m },
+    ]) {
+      if (!check.re.test(native)) {
+        failures.push(`Baseline CI wiring: native desktop matrix must run ${check.label}`);
       }
     }
   }

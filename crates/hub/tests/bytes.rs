@@ -113,13 +113,13 @@ async fn raw_reads_run_and_task_by_key_and_id() {
     let hub = crossagents_hub::start(config).await.unwrap();
     let base = format!("http://{}", hub.addr);
     let client = Client::new();
-    let created = client.post(format!("{base}/v1/agents")).bearer_auth(&hub.token)
+    let created = client.post(format!("{base}/v1/team-agents")).bearer_auth(&hub.token)
         .json(&json!({"name":"planner", "plugin":"claude", "cwd":workspace.path().display().to_string()}))
         .send().await.unwrap();
     assert_eq!(created.status(), StatusCode::CREATED);
     let planner: crossagents_api_types::Agent = created.json().await.unwrap();
     let created = client
-        .post(format!("{base}/v1/runs"))
+        .post(format!("{base}/v1/works"))
         .bearer_auth(&hub.token)
         .json(&json!({"request":"read files", "planner": planner.id}))
         .send()

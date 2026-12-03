@@ -12,16 +12,16 @@ use crate::tools::args;
 const NOTE_MAX: usize = 16 * 1024;
 
 impl Orchestrator {
-    /// The run a run-scoped note belongs to: the caller's.
-    async fn note_run(&self, caller: &Agent, scope: NoteScope) -> Result<Option<RunId>, CoreError> {
+    /// The caller's explicitly owned note location.
+    async fn note_context(&self, caller: &Agent, scope: NoteScope)
+        -> Result<(Option<RunId>, Option<crossagents_core::WorkId>), CoreError> {
         match scope {
-            NoteScope::Team => Ok(None),
-            NoteScope::Run => match self.run_of(caller.id).await? {
-                Some((run, _)) => Ok(Some(run.id)),
-                None => Err(CoreError::Conflict(
-                    "you are in no run; use scope \"team\" for notes that outlast runs".into(),
-                )),
-            },
+            NoteScope::Team => self.store.team_work(caller.id).await?
+                .map(|work| (None, Some(work)))
+                .ok_or_else(|| CoreError::Conflict("you have no work group".into())),
+            NoteScope::Run => self.run_of(caller.id).await?
+                .map(|(run, _)| (Some(run.id), None))
+                .ok_or_else(|| CoreError::Conflict("you are in no round".into())),
         }
     }
 
@@ -43,8 +43,8 @@ impl Orchestrator {
         if key.is_empty() || key.len() > 120 {
             return Err(CoreError::Conflict("a note key is 1-120 characters".into()));
         }
-        let run_id = self.note_run(caller, a.scope).await?;
-        let existing = self.store.get_note(a.scope, run_id, &key).await?;
+        let (run_id, work_id) = self.note_context(caller, a.scope).await?;
+        let existing = self.store.get_note(a.scope, run_id, work_id, &key).await?;
         match a.text {
             None => {
                 let Some(note) = existing else {
@@ -54,14 +54,17 @@ impl Orchestrator {
                 // only its author may delete it — the role says nothing about who may.
                 let lead = match run_id {
                     Some(run) => self.store.get_run(run).await?.planner == caller.id,
-                    None => false,
+                    None => match work_id {
+                        Some(id) => self.store.get_work(id).await?.lead == caller.id,
+                        None => false,
+                    },
                 };
                 if note.author != caller.id && !lead {
                     return Err(CoreError::Conflict(
                         "only the note's author or a lead can delete it".into(),
                     ));
                 }
-                self.store.delete_note(a.scope, run_id, &key).await?;
+                self.store.delete_note(a.scope, run_id, work_id, &key).await?;
                 self.publish(EventKind::NoteWritten {
                     scope: a.scope,
                     run_id,
@@ -84,6 +87,7 @@ impl Orchestrator {
                 let note = Note {
                     scope: a.scope,
                     run_id,
+                    work_id,
                     key: key.clone(),
                     text: text.clone(),
                     author: caller.id,
@@ -116,10 +120,10 @@ impl Orchestrator {
             None => vec![NoteScope::Run, NoteScope::Team],
         };
         for scope in scopes {
-            let Ok(run_id) = self.note_run(caller, scope).await else {
+            let Ok((run_id, work_id)) = self.note_context(caller, scope).await else {
                 continue;
             };
-            if let Some(note) = self.store.get_note(scope, run_id, a.key.trim()).await? {
+            if let Some(note) = self.store.get_note(scope, run_id, work_id, a.key.trim()).await? {
                 return Ok(json!({ "note": note }));
             }
         }
@@ -144,10 +148,10 @@ impl Orchestrator {
         };
         let mut notes = Vec::new();
         for scope in scopes {
-            let Ok(run_id) = self.note_run(caller, scope).await else {
+            let Ok((run_id, work_id)) = self.note_context(caller, scope).await else {
                 continue;
             };
-            for note in self.store.list_notes(scope, run_id, &a.prefix).await? {
+            for note in self.store.list_notes(scope, run_id, work_id, &a.prefix).await? {
                 // A listing shows the start; note_read gives the whole text.
                 let preview: String = note.text.chars().take(200).collect();
                 notes.push(json!({ "scope": note.scope, "key": note.key, "preview": preview, "author": note.author, "updated_at": note.updated_at }));

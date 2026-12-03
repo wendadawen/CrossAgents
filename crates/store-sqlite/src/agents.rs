@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Agent, AgentClaim, AgentId, AgentStatus, CoreError, NameSource, RunId,
+    Agent, AgentClaim, AgentId, AgentStatus, CoreError, NameSource, RunId, SessionDomain,
 };
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -76,10 +76,10 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub(super) async fn insert_agent_impl(&self, agent: &Agent) -> Result<(), CoreError> {
+    pub(super) async fn insert_agent_impl(&self, agent: &Agent, domain: SessionDomain) -> Result<(), CoreError> {
         let result = sqlx::query(
-            "INSERT INTO agents (id, name, plugin, driver, model, cwd, config, status, created_at, updated_at, name_source, topic, archived_at, home)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO agents (id, name, plugin, driver, model, cwd, config, status, created_at, updated_at, name_source, topic, archived_at, home, session_domain)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(agent.id.to_string())
         .bind(&agent.name)
@@ -95,6 +95,7 @@ impl SqliteStore {
         .bind(&agent.topic)
         .bind(agent.archived_at.map(|t| t.to_rfc3339()))
         .bind(agent.home().to_string_lossy().into_owned())
+        .bind(domain.sql_word())
         .execute(&self.pool)
         .await;
         match result {
@@ -104,6 +105,26 @@ impl SqliteStore {
             )),
             Err(e) => Err(storage(e)),
         }
+    }
+
+    pub(super) async fn session_domain_impl(&self, id: AgentId) -> Result<SessionDomain, CoreError> {
+        let domain: String = sqlx::query_scalar("SELECT session_domain FROM agents WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?
+            .ok_or_else(|| not_found(id))?;
+        enum_from(&domain)
+    }
+
+    pub(super) async fn team_work_impl(&self, id: AgentId) -> Result<Option<crossagents_core::WorkId>, CoreError> {
+        let work: Option<String> = sqlx::query_scalar("SELECT team_work_id FROM agents WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?
+            .ok_or_else(|| not_found(id))?;
+        work.map(|work| work.parse().map_err(storage)).transpose()
     }
 
     pub(super) async fn get_agent_impl(&self, id: AgentId) -> Result<Agent, CoreError> {
@@ -174,6 +195,9 @@ impl SqliteStore {
         &self,
         claim: &AgentClaim,
     ) -> Result<Option<AgentClaim>, CoreError> {
+        if self.session_domain_impl(claim.agent_id).await? != SessionDomain::Team {
+            return Err(CoreError::Conflict("solo sessions cannot hold execution claims".into()));
+        }
         // One statement: the primary key decides between two runs taking the agent at once.
         let result = sqlx::query(
             "INSERT INTO agent_claims (agent_id, run_id, task_id, role, fresh, since)

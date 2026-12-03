@@ -39,11 +39,7 @@ pub async fn unusable_for(
 /// Whether an explicit bypass removes approvals from a guarded run.
 pub fn unguarded(agent: &Agent, policy: Option<&RunPolicy>) -> bool {
     policy.is_some_and(|p| p.approvals == ApprovalPolicy::Guard)
-        && agent
-            .config
-            .get("permission")
-            .and_then(|v| serde_json::from_value::<PermissionPolicy>(v.clone()).ok())
-            == Some(PermissionPolicy::Bypass)
+        && configured_permission(agent) == Some(PermissionPolicy::Bypass)
 }
 
 fn unusable_on_platform(
@@ -51,14 +47,7 @@ fn unusable_on_platform(
     policy: Option<&RunPolicy>,
     windows: bool,
 ) -> Option<String> {
-    let permission = agent
-        .config
-        .get("permission")
-        .and_then(|p| serde_json::from_value::<PermissionPolicy>(p.clone()).ok())
-        .unwrap_or_else(|| match policy.map(|p| p.approvals) {
-            Some(ApprovalPolicy::Guard) => PermissionPolicy::Guard,
-            _ => PermissionPolicy::Bypass,
-        });
+    let permission = permission_for(agent, policy);
     if windows && agent.plugin == "cursor" && permission != PermissionPolicy::Bypass {
         Some("Cursor cannot use this permission on Windows: set this agent's permission to 自动执行 (bypass), or set the run's approvals to off (全托管).".into())
     } else {
@@ -196,28 +185,43 @@ fn direct_ci_read(command: &CommandInvocation) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
 }
 
-fn guards_with_run(agent: &Agent, guarded_run: bool) -> bool {
-    match agent
+/// The user's stored override, before applying a run or the default.
+fn configured_permission(agent: &Agent) -> Option<PermissionPolicy> {
+    agent
         .config
         .get("permission")
-        .and_then(|p| serde_json::from_value::<PermissionPolicy>(p.clone()).ok())
-    {
-        Some(policy) => policy == PermissionPolicy::Guard,
-        None => guarded_run,
-    }
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+}
+
+fn permission_with_guard(agent: &Agent, guarded_run: bool) -> PermissionPolicy {
+    configured_permission(agent).unwrap_or(if guarded_run {
+        PermissionPolicy::Guard
+    } else {
+        PermissionPolicy::default()
+    })
+}
+
+/// Effective permission in a proposed worker assignment (or standalone default).
+fn permission_for(agent: &Agent, policy: Option<&RunPolicy>) -> PermissionPolicy {
+    permission_with_guard(
+        agent,
+        policy.is_some_and(|p| p.approvals == ApprovalPolicy::Guard),
+    )
 }
 
 impl Orchestrator {
-    /// Whether `agent` asks before dangerous actions: as its `config.permission` says, else
-    /// when it works on a task of a run whose policy guards its workers.
-    pub async fn guards(&self, agent: &Agent) -> bool {
-        if agent
-            .config
-            .get("permission")
-            .and_then(|p| serde_json::from_value::<PermissionPolicy>(p.clone()).ok())
-            .is_some()
-        {
-            return guards_with_run(agent, false);
+    /// Effective permission for a prospective worker assignment when a policy is supplied.
+    /// Otherwise uses the agent's current execution, where only workers inherit a run's guard.
+    pub async fn effective_permission(
+        &self,
+        agent: &Agent,
+        prospective: Option<&RunPolicy>,
+    ) -> PermissionPolicy {
+        if prospective.is_some() {
+            return permission_for(agent, prospective);
+        }
+        if let Some(permission) = configured_permission(agent) {
+            return permission;
         }
         let guarded_run = match self.task_for_agent(agent.id).await {
             Some((run, task)) => {
@@ -226,7 +230,7 @@ impl Orchestrator {
             }
             None => false,
         };
-        guards_with_run(agent, guarded_run)
+        permission_with_guard(agent, guarded_run)
     }
 
     /// Puts `agent`'s dangerous request to the person and waits for the answer: `true` to
@@ -356,8 +360,8 @@ mod tests {
         let reason = unusable_on_platform(&agent, Some(&policy), true).unwrap();
         assert!(reason.contains("自动执行 (bypass)") && reason.contains("off"));
         assert!(!unguarded(&agent, Some(&policy)));
-        assert!(guards_with_run(&agent, true));
-        assert!(!guards_with_run(&agent, false));
+        assert_eq!(permission_with_guard(&agent, true), PermissionPolicy::Guard);
+        assert_eq!(permission_with_guard(&agent, false), PermissionPolicy::Bypass);
         assert!(unusable_on_platform(&agent, None, true).is_none());
         assert!(unusable_on_platform(&agent, Some(&policy), false).is_none());
         policy.approvals = ApprovalPolicy::Off;
@@ -365,10 +369,10 @@ mod tests {
         policy.approvals = ApprovalPolicy::Guard;
         agent.config = serde_json::json!({"permission": "bypass"});
         assert!(unguarded(&agent, Some(&policy)));
-        assert!(!guards_with_run(&agent, true));
+        assert_eq!(permission_with_guard(&agent, true), PermissionPolicy::Bypass);
         assert!(unusable_on_platform(&agent, Some(&policy), true).is_none());
         agent.config = serde_json::json!({"permission": "guard"});
-        assert!(guards_with_run(&agent, false));
+        assert_eq!(permission_with_guard(&agent, false), PermissionPolicy::Guard);
         policy.approvals = ApprovalPolicy::Off;
         assert!(!unguarded(&agent, Some(&policy)));
         assert!(unusable_on_platform(&agent, Some(&policy), true).is_some());

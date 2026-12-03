@@ -23,13 +23,16 @@ export function HomeWorkOptions({
   fallback?: Member;
   onTeam: (team: Member[]) => void;
 }) {
+  const cursorTeam = team.some((member) => plugins?.some(
+    (plugin) => plugin.name === member.plugin && plugin.driver === "cursor-native",
+  ));
   return (
     <div className={`card ${homeStyles.homeOptions} ${styles.options}`} aria-label="团队选项">
       <div className={styles.section}>
         <span className={styles.label} title="队员做事时，危险操作怎么处理">
           队员权限
         </span>
-        <PermissionPicks variant="compact" label="队员权限" value={permission} onChange={onPermission} plugin={team[0]?.plugin} />
+        <PermissionPicks variant="compact" label="队员权限" value={permission} onChange={onPermission} plugin={team[0]?.plugin} cursorNative={cursorTeam} />
       </div>
       <div className={styles.section}>
         <span className={styles.label} title="每人一次做一个任务，几人就最多同时做几个">

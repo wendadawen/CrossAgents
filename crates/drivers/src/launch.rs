@@ -431,8 +431,6 @@ mod tests {
                 "OPENAI_API_KEY",
                 "OPENAI_BASE_URL",
                 "CODEX_HOME",
-                "QODER_CONFIG_DIR",
-                "QODER_PERSONAL_ACCESS_TOKEN",
                 "HTTPS_PROXY",
             ]
             .map(str::to_owned),
@@ -458,8 +456,6 @@ mod tests {
             "OPENAI_API_KEY",
             "OPENAI_BASE_URL",
             "CODEX_HOME",
-            "QODER_CONFIG_DIR",
-            "QODER_PERSONAL_ACCESS_TOKEN",
         ] {
             assert!(spec.env_remove.iter().any(|k| k == key), "{key} not withheld");
         }

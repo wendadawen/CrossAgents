@@ -3,11 +3,15 @@
 // local Blob ObjectURLs so local desktop, remote desktop and web all work identically.
 
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Download, Eye, FileAudio, FileText, FileVideo, Film, File as FileIcon, Loader2, Play, X } from "lucide-react";
 import { CopyButton } from "./CopyControls";
+import { PdfPreview } from "./PdfPreview";
 import styles from "./MediaCard.module.css";
 import { bytes, type Kind } from "../lib/attachments";
 import { useEscapeKey } from "../lib/useEscapeKey";
+import { useBackHandler } from "../lib/useBackHandler";
+import { downloadMedia } from "../platform/media";
 import {
   attachmentCacheKey,
   getCachedMedia,
@@ -15,7 +19,6 @@ import {
   loadAttachmentBlob,
   mediaCacheKey,
   mediaErrorText,
-  triggerDownload,
   type LoadedMedia,
 } from "../lib/mediaLoader";
 
@@ -42,30 +45,34 @@ function fileNameOf(pathOrName: string): string {
   return clean.split(/[\\/]/).pop() || clean;
 }
 
-export function MediaCard({
-  source,
-  mediaKind,
-  label,
-  sizeHint,
-}: {
+type MediaCardProps = {
   source: MediaSource;
   mediaKind: Exclude<Kind, "image">;
   label: string;
   sizeHint?: number;
-}) {
-  const cacheKey =
-    source.kind === "agentMedia"
-      ? mediaCacheKey(source.agent, source.path)
-      : attachmentCacheKey(source.agent, source.id);
+};
 
+export function MediaCard(props: MediaCardProps) {
+  const { source } = props;
+  const cacheKey = source.kind === "agentMedia"
+    ? mediaCacheKey(source.agent, source.path)
+    : attachmentCacheKey(source.agent, source.id);
+  return <MediaCardContent key={cacheKey} cacheKey={cacheKey} {...props} />;
+}
+
+function MediaCardContent({ source, mediaKind, label, sizeHint, cacheKey }: MediaCardProps & { cacheKey: string }) {
   const [loaded, setLoaded] = useState<LoadedMedia | undefined>(() => getCachedMedia(cacheKey));
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<string>();
+  const [saveError, setSaveError] = useState<string>();
   const [textOpen, setTextOpen] = useState(false);
 
   useEscapeKey(pdfOpen && !!loaded, () => setPdfOpen(false));
+  useBackHandler(pdfOpen && !!loaded, () => setPdfOpen(false));
 
   const displayName = loaded?.name || fileNameOf(source.kind === "agentMedia" ? source.path : label);
   const titleText = label && label !== displayName ? label : displayName;
@@ -74,6 +81,7 @@ export function MediaCard({
   const fetchMedia = useCallback(async (): Promise<LoadedMedia | undefined> => {
     const cached = getCachedMedia(cacheKey);
     if (cached) {
+      setError(undefined);
       setLoaded(cached);
       return cached;
     }
@@ -114,9 +122,27 @@ export function MediaCard({
   }, [cacheKey, error, fetchMedia, loaded, loading, mediaKind, sizeHint]);
 
   const handleDownload = async () => {
-    const res = loaded ?? (await fetchMedia());
-    if (res) triggerDownload(res.url, res.name || displayName);
+    if (saving || loading) return;
+    setSaving(true);
+    setSaveError(undefined);
+    setSaveStatus(undefined);
+    try {
+      const res = loaded ?? (await fetchMedia());
+      if (!res) return;
+      const result = await downloadMedia(res.blob, res.name || displayName, (got, total) => {
+        setSaveStatus(got === total ? "等待系统保存…" : `准备保存 ${Math.round(got / total * 100)}%`);
+      });
+      setSaveStatus(result === "saved" ? "已保存" : result === "cancelled" ? undefined : "已发起下载");
+    } catch (err) {
+      setSaveStatus(undefined);
+      setSaveError(mediaErrorText(err));
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const downloadStatus = saveError ? <div className={styles.mediaError} role="alert">{saveError}</div>
+    : saveStatus ? <div className={styles.mediaStatus} role="status">{saveStatus}</div> : null;
 
   const handlePreviewPdf = async () => {
     const res = loaded ?? (await fetchMedia());
@@ -156,7 +182,7 @@ export function MediaCard({
                 <span>加载</span>
               </button>
             )}
-            <button type="button" className="ghost icon" onClick={() => void handleDownload()} title="下载音频" aria-label="下载音频">
+            <button type="button" className="ghost icon" onClick={() => void handleDownload()} disabled={saving || loading} title="下载音频" aria-label="下载音频">
               <Download size={14} />
             </button>
           </div>
@@ -177,7 +203,8 @@ export function MediaCard({
             )}
           </div>
         )}
-        {error && <div className={styles.mediaError}>{error}</div>}
+        {error && <div className={styles.mediaError} role="alert">{error}</div>}
+        {downloadStatus}
       </div>
     );
   }
@@ -203,7 +230,7 @@ export function MediaCard({
                 <span>加载播放</span>
               </button>
             )}
-            <button type="button" className="ghost icon" onClick={() => void handleDownload()} title="下载视频" aria-label="下载视频">
+            <button type="button" className="ghost icon" onClick={() => void handleDownload()} disabled={saving || loading} title="下载视频" aria-label="下载视频">
               <Download size={14} />
             </button>
           </div>
@@ -224,7 +251,8 @@ export function MediaCard({
             )}
           </div>
         )}
-        {error && <div className={styles.mediaError}>{error}</div>}
+        {error && <div className={styles.mediaError} role="alert">{error}</div>}
+        {downloadStatus}
       </div>
     );
   }
@@ -246,22 +274,21 @@ export function MediaCard({
                 {loading ? <Loader2 size={13} className="spin" /> : <Eye size={13} />}
                 <span>预览</span>
               </button>
-              <button type="button" className="ghost icon" onClick={() => void handleDownload()} title="下载 PDF" aria-label="下载 PDF">
+              <button type="button" className="ghost icon" onClick={() => void handleDownload()} disabled={saving || loading} title="下载 PDF" aria-label="下载 PDF">
                 <Download size={14} />
               </button>
             </div>
           </div>
-          {loading && pct !== undefined && (
-            <div className={styles.mediaStatus}>
-              <span>加载中 {pct}%</span>
-              <span className={styles.mediaBar}>
-                <span ref={fillWidth(pct)} />
-              </span>
+          {loading && (
+            <div className={styles.mediaStatus} role="status">
+              <span>加载中{pct !== undefined ? ` ${pct}%` : "…"}</span>
+              {pct !== undefined && <span className={styles.mediaBar}><span ref={fillWidth(pct)} /></span>}
             </div>
           )}
-          {error && <div className={styles.mediaError}>{error}</div>}
+          {error && <div className={styles.mediaError} role="alert">{error}</div>}
+          {downloadStatus}
         </div>
-        {pdfOpen && loaded && (
+        {pdfOpen && loaded && createPortal(
           <div
             className={styles.mediaModal}
             role="dialog"
@@ -280,7 +307,7 @@ export function MediaCard({
               <div className={styles.mediaModalBar}>
                 <span className={styles.mediaModalTitle}>{displayName}</span>
                 <div className={styles.mediaActions}>
-                  <button type="button" className="ghost small" onClick={() => triggerDownload(loaded.url, loaded.name || displayName)}>
+                  <button type="button" className="ghost small" onClick={() => void handleDownload()} disabled={saving || loading}>
                     <Download size={13} />
                     <span>下载</span>
                   </button>
@@ -289,9 +316,10 @@ export function MediaCard({
                   </button>
                 </div>
               </div>
-              <iframe className={styles.mediaPdfFrame} src={loaded.url} title={displayName} />
+              {downloadStatus && <div className={styles.mediaModalStatus}>{downloadStatus}</div>}
+              <PdfPreview blob={loaded.blob} />
             </div>
-          </div>
+          </div>, document.body,
         )}
       </>
     );
@@ -316,11 +344,14 @@ export function MediaCard({
               {loading ? <Loader2 size={13} className="spin" /> : <Eye size={13} />}
               <span>{textOpen ? "收起" : "预览"}</span>
             </button>
-            <button type="button" className="ghost icon" onClick={() => void handleDownload()} title="下载文件" aria-label="下载文件">
+            <button type="button" className="ghost icon" onClick={() => void handleDownload()} disabled={saving || loading} title="下载文件" aria-label="下载文件">
               <Download size={14} />
             </button>
           </div>
         </div>
+        {loading && (
+          <div className={styles.mediaStatus} role="status">加载中{pct !== undefined ? ` ${pct}%` : "…"}</div>
+        )}
         {textOpen && loaded && (
           <div className={styles.mediaTextBody}>
             {loaded.text !== undefined ? (
@@ -335,7 +366,8 @@ export function MediaCard({
             )}
           </div>
         )}
-        {error && <div className={styles.mediaError}>{error}</div>}
+        {error && <div className={styles.mediaError} role="alert">{error}</div>}
+        {downloadStatus}
       </div>
     );
   }
@@ -355,21 +387,20 @@ export function MediaCard({
           </span>
         </div>
         <div className={styles.mediaActions}>
-          <button type="button" className="ghost small" onClick={() => void handleDownload()} disabled={loading}>
+          <button type="button" className="ghost small" onClick={() => void handleDownload()} disabled={saving || loading}>
             {loading ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
             <span>下载</span>
           </button>
         </div>
       </div>
-      {loading && pct !== undefined && (
-        <div className={styles.mediaStatus}>
-          <span>下载中 {pct}%</span>
-          <span className={styles.mediaBar}>
-            <span ref={fillWidth(pct)} />
-          </span>
+      {loading && (
+        <div className={styles.mediaStatus} role="status">
+          <span>加载中{pct !== undefined ? ` ${pct}%` : "…"}</span>
+          {pct !== undefined && <span className={styles.mediaBar}><span ref={fillWidth(pct)} /></span>}
         </div>
       )}
-      {error && <div className={styles.mediaError}>{error}</div>}
+      {error && <div className={styles.mediaError} role="alert">{error}</div>}
+      {downloadStatus}
     </div>
   );
 }

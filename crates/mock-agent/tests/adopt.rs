@@ -54,7 +54,7 @@ async fn start(home: tempfile::TempDir) -> TestHub {
     let paths = Paths::new(home.path());
     let permit = hub_permit().await;
     let hub = crossagents_hub::start(config(&paths)).await.unwrap();
-    common::seed_accounts(&hub, home.path(), &["claude", "codex", "qoder"]).await;
+    common::seed_accounts(&hub, home.path(), &["claude", "codex"]).await;
     let base = format!("http://{}", hub.addr);
     TestHub {
         hub,

@@ -358,9 +358,6 @@ impl Orchestrator {
         self.store.update_run(&run).await?;
         // The landing is part of what the run did: its history says so too.
         self.record_history(&run).await;
-        if run.status.is_terminal() {
-            self.tell_origin_later(&run).await;
-        }
         self.publish(EventKind::RunLanded {
             id,
             landing: landing.clone(),
@@ -392,7 +389,6 @@ impl Orchestrator {
                 landing: carried_landing,
             })
             .await;
-            self.tell_origin_later(&parent).await;
         }
         Ok((LandOutcome::Landed(landing), landed_ids))
     }

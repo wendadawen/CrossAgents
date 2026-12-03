@@ -18,7 +18,7 @@ export interface EventHandle {
 }
 
 export class TransportError extends Error {
-  code: "relay_unreachable" | "hub_offline" | "unauthorized" | "http" | "transport" | "bad_config" | "cancelled";
+  code: "relay_unreachable" | "hub_offline" | "unauthorized" | "disconnected" | "http" | "transport" | "bad_config" | "cancelled";
   status: number;
 
   constructor(
@@ -38,8 +38,8 @@ export interface HubTransport {
   readonly linkStatus?: LinkStatus;
   onLinkStatusChange?(cb: (status: LinkStatus) => void): () => void;
   onClosed?(cb: () => void): () => void;
-  wakeCheck?(): Promise<"alive" | "dead">;
   request(method: HttpMethod, path: string, body?: unknown): Promise<HttpReply>;
+  /** Resolves only after the Hub has accepted the HTTP event stream. */
   subscribeEvents(
     since: number | undefined,
     onEvent: (rawJson: string) => void,

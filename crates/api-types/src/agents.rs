@@ -34,17 +34,37 @@ pub struct CreateAgentRequest {
     pub worktree: Option<bool>,
 }
 
+/// Whether the native Cursor driver can select ACP for an MCP-equipped session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CursorMcpStatus {
+    Controlled,
+    ExplicitBypassRequired,
+    HeadlessHistory,
+    InvalidAcpId,
+    /// An ACP conversation requires the same explicit unrestricted permission on resume.
+    AcpResumeRestricted,
+    /// Protocol and policy permit ACP. CLI, login and individual tool success are not implied.
+    AcpEligible,
+}
+
 #[derive(Debug, Clone, PartialEq, TS)]
 #[ts(export)]
 pub struct ListAgentsResponse {
     #[ts(
-        type = "Array<import('./Agent').Agent & { unusable?: string, unguarded: boolean, delivery: import('./DeliveryStatus').DeliveryStatus, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
+        type = "Array<import('./Agent').Agent & { session_domain: 'solo' | 'team', team_work_id: string | null, unusable?: string, unguarded: boolean, cursor_mcp?: 'controlled' | 'explicit_bypass_required' | 'headless_history' | 'invalid_acp_id' | 'acp_resume_restricted' | 'acp_eligible', delivery: import('./DeliveryStatus').DeliveryStatus, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
     )]
     pub agents: Vec<Agent>,
+    #[ts(skip)]
+    pub domains: Vec<crossagents_core::SessionDomain>,
+    #[ts(skip)]
+    pub team_work_ids: Vec<Option<crossagents_core::WorkId>>,
     #[ts(skip)]
     pub unusable: Vec<Option<String>>,
     #[ts(skip)]
     pub unguarded: Vec<bool>,
+    #[ts(skip)]
+    pub cursor_mcp: Vec<Option<CursorMcpStatus>>,
     #[ts(skip)]
     pub delivery: Vec<crossagents_core::DeliveryStatus>,
     /// What each agent is doing now (its claim), `None` when idle.
@@ -58,10 +78,14 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
         struct Entry {
             #[serde(flatten)]
             agent: Agent,
+            session_domain: crossagents_core::SessionDomain,
+            team_work_id: Option<crossagents_core::WorkId>,
             #[serde(default)]
             unusable: Option<String>,
             #[serde(default)]
             unguarded: bool,
+            #[serde(default)]
+            cursor_mcp: Option<CursorMcpStatus>,
             delivery: crossagents_core::DeliveryStatus,
             #[serde(default)]
             now: Option<crossagents_core::AgentNow>,
@@ -73,15 +97,21 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
         let entries = Response::deserialize(deserializer)?.agents;
         let mut out = Self {
             agents: Vec::new(),
+            domains: Vec::new(),
+            team_work_ids: Vec::new(),
             unusable: Vec::new(),
             unguarded: Vec::new(),
+            cursor_mcp: Vec::new(),
             delivery: Vec::new(),
             now: Vec::new(),
         };
         for e in entries {
             out.agents.push(e.agent);
+            out.domains.push(e.session_domain);
+            out.team_work_ids.push(e.team_work_id);
             out.unusable.push(e.unusable);
             out.unguarded.push(e.unguarded);
+            out.cursor_mcp.push(e.cursor_mcp);
             out.delivery.push(e.delivery);
             out.now.push(e.now);
         }
@@ -95,9 +125,13 @@ impl Serialize for ListAgentsResponse {
         struct Entry<'a> {
             #[serde(flatten)]
             agent: &'a Agent,
+            session_domain: crossagents_core::SessionDomain,
+            team_work_id: Option<crossagents_core::WorkId>,
             #[serde(skip_serializing_if = "Option::is_none")]
             unusable: Option<&'a str>,
             unguarded: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            cursor_mcp: Option<CursorMcpStatus>,
             delivery: crossagents_core::DeliveryStatus,
             now: Option<&'a crossagents_core::AgentNow>,
         }
@@ -105,14 +139,20 @@ impl Serialize for ListAgentsResponse {
         struct Response<'a> {
             agents: Vec<Entry<'a>>,
         }
+        if self.domains.len() != self.agents.len() || self.team_work_ids.len() != self.agents.len() {
+            return Err(serde::ser::Error::custom("agent roster is missing session identity"));
+        }
         let agents = self
             .agents
             .iter()
             .enumerate()
             .map(|(i, agent)| Entry {
                 agent,
+                session_domain: self.domains[i],
+                team_work_id: self.team_work_ids[i],
                 unusable: self.unusable.get(i).and_then(Option::as_deref),
                 unguarded: self.unguarded.get(i).copied().unwrap_or(false),
+                cursor_mcp: self.cursor_mcp.get(i).copied().flatten(),
                 delivery: self.delivery.get(i).copied().unwrap_or_default(),
                 now: self.now.get(i).and_then(Option::as_ref),
             })

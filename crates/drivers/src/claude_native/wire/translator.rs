@@ -39,11 +39,6 @@ pub(crate) struct Translator {
     pub(super) turn_requests: CodebuddyCounts,
     pub(super) message_request: CodebuddyCounts,
     pub(super) session_reported: Option<CodebuddyCounts>,
-    /// Qoder only: the latest single-request raw `input_tokens` and `context_usage_ratio`
-    /// (`input_tokens / contextWindow`), used to recover `context_size` because Qoder
-    /// hardcodes `modelUsage[*].contextWindow = 0`.
-    pub(super) turn_last_raw_input: Option<u64>,
-    pub(super) context_usage_ratio: Option<f64>,
     /// The model the session runs, from the launch and then from `system/init` and each
     /// request's `message_start`. Claude Code says the window only in a turn's `result`, so
     /// until then the window is the model's best-known one (crate::context_window).
@@ -140,12 +135,7 @@ impl Translator {
         }
     }
 
-    /// Last known context window size in tokens (0 if not yet observed).
-    pub(crate) fn context_size(&self) -> u64 {
-        self.context_size
-    }
-
-    /// The window to report. Claude Code (Qoder and CodeBuddy recover theirs their own way):
+    /// The window to report. Claude Code (CodeBuddy recovers its own way):
     /// the one this process's CLI said for the current model, else the one this account's CLI
     /// reported before for that model (or for the launch name), else the model's best-known
     /// one, else 0.
@@ -234,47 +224,6 @@ impl Translator {
             return usage.iter().next();
         }
         None
-    }
-
-    /// Qoder writes `contextWindow: 0` in `modelUsage` but includes
-    /// `context_usage_ratio = raw_input / contextWindow` on stream usage frames and
-    /// `result.usage`. Invert the ratio against a single request's raw `input_tokens`
-    /// (never the multi-request turn sum) to recover the window size.
-    pub(super) fn note_qoder_ratio(&mut self, usage: &Value, single_request: bool) {
-        if self.flavor != Flavor::Qoder {
-            return;
-        }
-        if let Some(ratio) = usage.get("context_usage_ratio").and_then(Value::as_f64)
-            && ratio.is_finite()
-            && ratio > 0.0
-        {
-            self.context_usage_ratio = Some(ratio);
-        }
-        let raw_input = usage
-            .get("input_tokens")
-            .and_then(Value::as_u64)
-            .filter(|&n| n > 0);
-        if single_request && raw_input.is_some() {
-            self.turn_last_raw_input = raw_input;
-        }
-        let sample_input = if single_request {
-            self.turn_last_raw_input
-        } else {
-            // `result.usage.input_tokens` sums all requests in a turn while its
-            // `context_usage_ratio` belongs to the last request; only fall back to it
-            // when no streamed request reported a single-request input count.
-            self.turn_last_raw_input.or(raw_input)
-        };
-        if let (Some(input), Some(ratio)) = (sample_input, self.context_usage_ratio) {
-            if ratio > 0.0 && ratio < 1.0 {
-                let inferred = (input as f64 / ratio).round() as u64;
-                if inferred >= input {
-                    self.context_size = inferred;
-                }
-            } else if ratio >= 1.0 && self.context_size == 0 {
-                self.context_size = input;
-            }
-        }
     }
 
     /// CodeBuddy: the turn's own usage. The difference of two session totals once one is

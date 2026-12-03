@@ -23,7 +23,7 @@ test("createSseParser frames \\n\\n events across chunks, joins multi-line data,
   assert.equal(parser.getLastEventId(), "43");
 });
 
-test("DirectHttpTransport subscribeEvents parses SSE frames, records id, and sends Last-Event-ID on reconnect", async () => {
+test("DirectHttpTransport subscribeEvents parses SSE frames, sends the caller’s delivered cursor as Last-Event-ID on reconnect", async () => {
   const origFetch = globalThis.fetch;
   const origNav = globalThis.navigator;
   Object.defineProperty(globalThis, "navigator", {
@@ -51,7 +51,7 @@ test("DirectHttpTransport subscribeEvents parses SSE frames, records id, and sen
         }
       },
     });
-    return new Response(body, { status: 200 });
+    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
   }) as typeof fetch;
 
   try {
@@ -74,18 +74,16 @@ test("DirectHttpTransport subscribeEvents parses SSE frames, records id, and sen
       );
     });
     assert.deepEqual(events1, ['{"seq":99,"type":"hub.started"}']);
-    assert.equal(transport.getLastEventId(), "99");
 
     const events2: string[] = [];
     await new Promise<void>((resolve) => {
       void transport.subscribeEvents(
-        undefined,
+        99,
         (raw) => events2.push(raw),
         () => resolve(),
       );
     });
     assert.deepEqual(events2, ['{"seq":100}']);
-    assert.equal(transport.getLastEventId(), "100");
     assert.equal(requests[1]?.url, "https://hub.example.test/v1/events?since=99");
     assert.equal((requests[1]?.headers as Record<string, string>)["Last-Event-ID"], "99");
   } finally {

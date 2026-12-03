@@ -28,6 +28,7 @@ impl Runtime {
             }
         };
         if let Some(live) = live {
+            self.revoke_credential(live.credential.as_deref()).await;
             live.session.shutdown().await;
             let _ = live.control.send(Control::Stopped);
             set_status(&self.inner.bus, agent.id, AgentStatus::Stopped).await;

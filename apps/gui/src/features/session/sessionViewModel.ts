@@ -8,7 +8,6 @@ import { latestErrorOf, turnsOf } from "../../lib/transcriptFold.ts";
 import type { LiveTurn } from "./liveTurnModel";
 import { taskWord } from "../../lib/taskWord.ts";
 import { isRunActive } from "../../lib/taskState.ts";
-import { homeOf, isChat, wsKey } from "../../lib/projectView.ts";
 import { moderationTurn, selectWorkingTask } from "./model.ts";
 
 /** Computes derived view state for SessionPage from raw transcript, runs, and agents. */
@@ -28,7 +27,7 @@ export function deriveSessionViewState({
   const latestErr = latestErrorOf(transcript);
   const teamIds = transcript.team ?? [];
   const pendingPlans = runs.filter(
-    (d) => (d.run.planner === agent.id || d.run.origin_chat_id === agent.id) && d.run.status === "awaiting_approval" && planWaitsForPerson(d.run),
+    (d) => d.run.planner === agent.id && d.run.status === "awaiting_approval" && planWaitsForPerson(d.run),
   );
   const associated = [...new Map([...runs, ...led].map((d) => [d.run.id, d])).values()];
   const tasks = associated.flatMap((d) =>
@@ -63,14 +62,7 @@ export function deriveSessionViewState({
   const activeLedRun =
     runs.find((d) => d.run.planner === agent.id && isRunActive(d.run.status))?.run ??
     led.find((d) => isRunActive(d.run.status))?.run;
-  const mates = [
-    ...recruits,
-    ...(isChat(agent)
-      ? []
-      : everyone.filter(
-          (a) => a.id !== agent.id && !a.archived_at && !recruits.includes(a) && wsKey(homeOf(a)) === wsKey(homeOf(agent)),
-        )),
-  ];
+  const mates = recruits;
 
   return {
     turns,

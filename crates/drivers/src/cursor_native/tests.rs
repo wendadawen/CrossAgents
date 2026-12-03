@@ -1,3 +1,5 @@
+mod acp;
+
 use super::files::parse_model_windows;
 use super::*;
 use crate::locate::{Install, Locator};
@@ -372,8 +374,7 @@ async fn plugin_is_private_and_shutdown_removes_it() {
             .starts_with("crossagents-cursor-")
     );
     let manifest: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("plugin.json")).unwrap())
-            .unwrap();
+        serde_json::from_str(&std::fs::read_to_string(dir.join("plugin.json")).unwrap()).unwrap();
     assert_eq!(
         manifest,
         json!({
@@ -384,6 +385,20 @@ async fn plugin_is_private_and_shutdown_removes_it() {
     );
     let mcp: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("mcp.json")).unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            dir.join("mcp.json")
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
     let server = server();
     assert_eq!(
         mcp,
@@ -451,8 +466,7 @@ fn a_resolved_shim_keeps_a_newline_and_a_long_prompt_still_goes_in_a_file() {
     let root = tempfile::tempdir().unwrap();
     let cmd = cursor_install(root.path(), "2026.11.05-86047df");
     let (spec, _rx) = spec(root.path());
-    let session =
-        CursorSession::new("chat".into(), vec![cmd.display().to_string()], spec).unwrap();
+    let session = CursorSession::new("chat".into(), vec![cmd.display().to_string()], spec).unwrap();
     assert_eq!(
         session.prompt_text(&Prompt::text("one\ntwo")).unwrap(),
         "one\ntwo"
@@ -478,8 +492,7 @@ fn an_unresolved_batch_file_still_puts_a_newline_in_a_file() {
     let cmd = root.path().join("agent.cmd");
     std::fs::write(&cmd, b"@echo off\r\n").unwrap();
     let (spec, _rx) = spec(root.path());
-    let session =
-        CursorSession::new("chat".into(), vec![cmd.display().to_string()], spec).unwrap();
+    let session = CursorSession::new("chat".into(), vec![cmd.display().to_string()], spec).unwrap();
     let text = session.prompt_text(&Prompt::text("one\r\ntwo")).unwrap();
     assert!(text.contains("treat it as the message itself"));
     let written = std::fs::read_dir(&session.files.dir)
@@ -495,10 +508,13 @@ fn an_unresolved_batch_file_still_puts_a_newline_in_a_file() {
 
 #[tokio::test]
 async fn absent_cli_is_not_installed_and_open_returns_agent_error() {
-    let locator: Locator = toml::from_str(r#"
+    let locator: Locator = toml::from_str(
+        r#"
         commands = ["crossagents-definitely-no-such-cli"]
         paths = ["~/crossagents-definitely-no-such-directory/crossagents-definitely-no-such-cli"]
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     let driver = CursorNativeDriver::new(
         "cursor",
         Cli::new(vec![], locator, Install::default()),

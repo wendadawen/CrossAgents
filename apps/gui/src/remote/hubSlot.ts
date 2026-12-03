@@ -3,7 +3,7 @@ import type { RemotePhase } from "../bridge";
 import type { HostLinkStatus, HostOs, HostSummary } from "../state/hostTypes";
 import { isUnauthorizedError, type SlotPhase } from "./slotMachine.ts";
 import { cleanHostName } from "./storage.ts";
-import type { EventHandle, HubTransport } from "./transport/index.ts";
+import { TransportError, type EventHandle, type HubTransport } from "./transportContract.ts";
 import type { LinkStatus, PairingRecord } from "./types.ts";
 
 export const STATUS_REFRESH_EVENTS = new Set([
@@ -30,17 +30,17 @@ export interface HubSlot {
   detail: string;
   transport: HubTransport | null;
   sseHandle: EventHandle | null;
-  sseRetryTimer: ReturnType<typeof setTimeout> | null;
+  streamEpoch: number;
   linkUnsub: (() => void) | null;
   closeUnsub: (() => void) | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   linkStatus?: LinkStatus;
   connectedRelay?: string;
   backoffIdx: number;
-  sseRetryAttempt: number;
+  connectedSince?: number;
   epoch: number;
   lastSeq?: number;
-  wakeChecking: boolean;
+  recovery: Promise<void> | null;
   pausedByBackground: boolean;
   os?: HostOs;
   waitingCount: number;
@@ -108,14 +108,13 @@ export function createSlot(record: PairingRecord): HubSlot {
     detail: "正在连接 Hub…",
     transport: null,
     sseHandle: null,
-    sseRetryTimer: null,
+    streamEpoch: 0,
     linkUnsub: null,
     closeUnsub: null,
     reconnectTimer: null,
     backoffIdx: 0,
-    sseRetryAttempt: 0,
     epoch: 0,
-    wakeChecking: false,
+    recovery: null,
     pausedByBackground: false,
     waitingCount: 0,
     runningCount: 0,
@@ -130,14 +129,16 @@ export function clearSlotTimers(slot: HubSlot): void {
     globalThis.clearTimeout(slot.reconnectTimer);
     slot.reconnectTimer = null;
   }
-  if (slot.sseRetryTimer !== null) {
-    globalThis.clearTimeout(slot.sseRetryTimer);
-    slot.sseRetryTimer = null;
-  }
   if (slot.statusRefreshTimer !== null) {
     globalThis.clearTimeout(slot.statusRefreshTimer);
     slot.statusRefreshTimer = null;
   }
+}
+
+export function cancelSlotEvents(slot: HubSlot): void {
+  slot.streamEpoch += 1;
+  slot.sseHandle?.cancel();
+  slot.sseHandle = null;
 }
 
 export async function teardownSlot(slot: HubSlot): Promise<void> {
@@ -150,8 +151,7 @@ export async function teardownSlot(slot: HubSlot): Promise<void> {
   slot.closeUnsub = null;
   slot.linkStatus = undefined;
   slot.connectedRelay = undefined;
-  slot.sseHandle?.cancel();
-  slot.sseHandle = null;
+  cancelSlotEvents(slot);
   const prev = slot.transport;
   slot.transport = null;
   if (prev) {
@@ -213,6 +213,7 @@ export interface SlotSyncCallbacks {
   persist: (patch: Partial<PairingRecord>) => void;
   onChange: () => void;
   onUnauthorized: (reason: string) => void;
+  onTransportFailure: (err: unknown) => void;
 }
 
 export async function refreshSlotHubStatus(
@@ -252,6 +253,8 @@ export async function refreshSlotHubStatus(
           changed = true;
         }
         if (changed) cb.onChange();
+      } else {
+        cb.onTransportFailure(new TransportError("http", `Hub 状态 HTTP ${infoRes.status}`, infoRes.status));
       }
     } catch (err) {
       if (!cb.isCurrent()) return;
@@ -259,14 +262,14 @@ export async function refreshSlotHubStatus(
         cb.onUnauthorized(errMsg(err));
         return;
       }
+      cb.onTransportFailure(err);
     }
   } finally {
-    slot.statusRefreshInFlight = false;
-    if (slot.statusRefreshPending && cb.isCurrent() && !t.isClosed()) {
+    if (cb.isCurrent()) {
+      const refreshAgain = slot.statusRefreshPending && !t.isClosed();
+      slot.statusRefreshInFlight = false;
       slot.statusRefreshPending = false;
-      void refreshSlotHubStatus(slot, t, cb);
-    } else {
-      slot.statusRefreshPending = false;
+      if (refreshAgain) void refreshSlotHubStatus(slot, t, cb);
     }
   }
 }

@@ -27,16 +27,14 @@ export function workGroupMembers(works: readonly { lead: string }[], runs: reado
   return out;
 }
 
-type Named = { id: string; role?: string; config?: unknown };
+type Named = { id: string };
 
 /**
  * Whether the agent goes by its name: a work group's Leader or teammate, an agent made to plan
  * or review, or one another agent recruited. Anyone else is a one-person conversation.
  */
 export function goesByName(agent: Named, members: ReadonlySet<string>): boolean {
-  if (members.has(agent.id)) return true;
-  if (agent.role === "planner" || agent.role === "reviewer") return true;
-  return typeof (agent.config as Record<string, unknown> | null | undefined)?.spawned_by_agent === "string";
+  return members.has(agent.id);
 }
 
 /** What a one-person conversation is called: its topic, else 「新对话」. */
@@ -47,4 +45,38 @@ export function conversationName(agent: Named & { name: string; topic?: string |
   const topic = agent.topic?.trim();
   if (topic) return topic;
   return goesByName(agent, members) ? agent.name : "新对话";
+}
+
+type WorkIdentity = { id: string; session_domain: "solo" | "team"; team_work_id: string | null };
+
+type WorkRouteContext = {
+  workId?: string;
+  agentId?: string;
+  roundId?: string;
+  segmentId?: string;
+  questionId?: string;
+  loading: boolean;
+};
+
+/** The persisted session identity is the sole membership authority. */
+export function workRouteContext(route: readonly string[], agents?: readonly WorkIdentity[]): WorkRouteContext {
+  const [section, id, focus, focusId, focusRound] = route;
+  if (section === "work") return { workId: id, roundId: focus, loading: false };
+  if (section !== "s" || !id) return { loading: false };
+  const agent = agents?.find(candidate => candidate.id === id);
+  return {
+    agentId: id,
+    workId: agent?.session_domain === "team" ? agent.team_work_id ?? undefined : undefined,
+    roundId: focus === "round" ? focusId : focus === "segment" ? focusRound : undefined,
+    segmentId: focus === "segment" ? focusId : undefined,
+    questionId: focus === "questions" ? focusId : undefined,
+    loading: agents === undefined,
+  };
+}
+
+/** Round positions are authoritative, including gaps left by deleted rounds. */
+export function selectWorkRound<T extends { id: string }>(work: { runs: readonly T[]; rounds: readonly { run_id: string; round: number; deleted: boolean }[] }, roundId?: string): T | undefined {
+  if (roundId) return work.runs.find(run => run.id === roundId && work.rounds.some(place => place.run_id === roundId && !place.deleted));
+  const latest = work.rounds.filter(place => !place.deleted).reduce<(typeof work.rounds)[number] | undefined>((last, place) => !last || place.round > last.round ? place : last, undefined);
+  return work.runs.find(run => run.id === latest?.run_id);
 }

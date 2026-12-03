@@ -146,35 +146,35 @@ async fn model_refresh_clears_only_the_models_returned_for_the_account() {
     .await;
     let store = bus.store();
     store
-        .record_unavailable_model("qoder", &account.id, "restored", "invalid model")
+        .record_unavailable_model("test-provider", &account.id, "restored", "invalid model")
         .await
         .unwrap();
     store
-        .record_unavailable_model("qoder", &account.id, "still-missing", "invalid model")
+        .record_unavailable_model("test-provider", &account.id, "still-missing", "invalid model")
         .await
         .unwrap();
     store
-        .record_unavailable_model("qoder", "other", "restored", "invalid model")
+        .record_unavailable_model("test-provider", "other", "restored", "invalid model")
         .await
         .unwrap();
     accounts.models(&account.id).await.unwrap();
     assert!(
         store
-            .unavailable_model("qoder", &account.id, "restored")
+            .unavailable_model("test-provider", &account.id, "restored")
             .await
             .unwrap()
             .is_none()
     );
     assert!(
         store
-            .unavailable_model("qoder", &account.id, "still-missing")
+            .unavailable_model("test-provider", &account.id, "still-missing")
             .await
             .unwrap()
             .is_some()
     );
     assert!(
         store
-            .unavailable_model("qoder", "other", "restored")
+            .unavailable_model("test-provider", "other", "restored")
             .await
             .unwrap()
             .is_some()
@@ -184,7 +184,7 @@ async fn model_refresh_clears_only_the_models_returned_for_the_account() {
 #[tokio::test]
 async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
     let provider = Arc::new(GatedModels {
-        name: "qoder",
+        name: "test-provider",
         home: None,
         status_gate: None,
         reads: std::sync::atomic::AtomicUsize::new(0),
@@ -194,7 +194,7 @@ async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
     let started = Instant::now();
     for _ in 0..10 {
         assert!(
-            tokio::time::timeout(Duration::from_secs(1), accounts.offered_models("qoder"))
+            tokio::time::timeout(Duration::from_secs(1), accounts.offered_models("test-provider"))
                 .await
                 .unwrap()
                 .is_empty()
@@ -205,7 +205,7 @@ async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
     // Editing the account must not accept the old in-flight result.
     account.label = "new-account-model".into();
     bus.store().update_account(&account).await.unwrap();
-    assert!(accounts.offered_models("qoder").await.is_empty());
+    assert!(accounts.offered_models("test-provider").await.is_empty());
     wait_for(|| provider.reads.load(Ordering::SeqCst) == 2).await;
     provider.gate.add_permits(2);
     wait_for(|| {
@@ -219,17 +219,17 @@ async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
     })
     .await;
     assert_eq!(
-        accounts.offered_models("qoder").await,
+        accounts.offered_models("test-provider").await,
         ["new-account-model"]
     );
     assert_eq!(
-        accounts.offered_model_efforts("qoder").await,
+        accounts.offered_model_efforts("test-provider").await,
         BTreeMap::from([(
             "new-account-model".to_owned(),
             vec!["low".to_owned(), "high".to_owned()]
         )])
     );
-    let speeds = accounts.offered_model_speeds("qoder").await;
+    let speeds = accounts.offered_model_speeds("test-provider").await;
     assert_eq!(speeds["new-account-model"][0].id, "priority");
     assert_eq!(speeds["new-account-model"][0].name, "Fast");
     assert_eq!(provider.reads.load(Ordering::SeqCst), 2);
@@ -237,7 +237,7 @@ async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
     // prior models remain visible while the background re-probe runs.
     for kind in [
         EventKind::PluginChanged {
-            name: "qoder".into(),
+            name: "test-provider".into(),
         },
         EventKind::AccountLoginFinished {
             id: account.id.clone(),
@@ -248,7 +248,7 @@ async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
         let event = bus.publish(kind).await.unwrap();
         accounts.on_event(&event).await;
         assert_eq!(
-            accounts.offered_models("qoder").await,
+            accounts.offered_models("test-provider").await,
             ["new-account-model"]
         );
         provider.gate.add_permits(1);
@@ -263,15 +263,15 @@ async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
         })
         .await;
         assert_eq!(
-            accounts.offered_models("qoder").await,
+            accounts.offered_models("test-provider").await,
             ["new-account-model"]
         );
     }
     accounts.remove(&account.id).await.unwrap();
-    assert!(accounts.offered_models("qoder").await.is_empty());
+    assert!(accounts.offered_models("test-provider").await.is_empty());
     // A different hub owns a different cache, even with the same account id.
     let (other, _, _other_dir, _) = accounts_with_any(provider.clone()).await;
-    assert!(other.offered_models("qoder").await.is_empty());
+    assert!(other.offered_models("test-provider").await.is_empty());
 }
 
 #[tokio::test]
@@ -440,7 +440,7 @@ async fn a_slow_model_provider_does_not_hold_back_another_provider() {
         dir.path().to_path_buf(),
     );
     assert!(accounts.offered_models("slow").await.is_empty());
-    assert!(accounts.offered_models("qoder").await.is_empty());
+    assert!(accounts.offered_models("test-provider").await.is_empty());
     wait_for(|| {
         accounts
             .model_reads
@@ -451,7 +451,7 @@ async fn a_slow_model_provider_does_not_hold_back_another_provider() {
             .is_some_and(|r| !r.loading)
     })
     .await;
-    assert_eq!(accounts.offered_models("qoder").await, ["restored"]);
+    assert_eq!(accounts.offered_models("test-provider").await, ["restored"]);
     assert!(accounts.offered_models("slow").await.is_empty());
     slow.gate.add_permits(1);
 }
@@ -468,7 +468,7 @@ async fn a_risk_hit_pauses_the_account_and_stops_its_agents() {
         id: AgentId::new(),
         name: "worker".into(),
         name_source: Default::default(),
-        plugin: "qoder".into(),
+        plugin: "test-provider".into(),
         driver: None,
         model: None,
         home: _dir.path().join("worker"),
@@ -856,7 +856,7 @@ async fn a_login_clears_cached_logged_out_status_before_checking() {
     }
 
     let logged_in = Arc::new(AtomicBool::new(false));
-    let url = "https://qoder.com/device/selectAccounts?challenge=xyz";
+    let url = "https://login.example.com/device/selectAccounts?challenge=xyz";
     let (accounts, bus, _dir, account) = accounts_with_any(Arc::new(CachedLogin {
         logged_in: logged_in.clone(),
         cached_logged_in: std::sync::Mutex::new(None),

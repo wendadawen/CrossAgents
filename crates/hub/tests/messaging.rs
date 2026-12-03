@@ -44,7 +44,7 @@ impl TestHub {
     async fn create(&self, name: &str, cwd: &Path) -> crossagents_core::Agent {
         let resp = self
             .client
-            .post(self.url("/v1/agents"))
+            .post(self.url("/v1/team-agents"))
             .bearer_auth(&self.hub.token)
             .json(&json!({
                 "name": name,
@@ -86,6 +86,11 @@ async fn mcp_tools_resolve_a_workspace_name_and_refuse_another_workspace() {
     let alice = t.create("Alice", &here).await;
     let bob = t.create("Bob", &here).await;
     let zed = t.create("Zed", &there).await;
+    t.hub.bus.store().insert_work(&crossagents_core::Work {
+        id: crossagents_core::WorkId::new(), title: "Group".into(), repo: here.clone(),
+        lead: alice.id, team: vec![bob.id], created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(), archived_at: None,
+    }).await.unwrap();
     let token = t.hub.issue_agent_token(alice.id).await;
 
     let detail = t.call(&token, "agent_get", json!({ "name": "bob" })).await;
@@ -187,7 +192,7 @@ async fn mcp_tools_resolve_a_workspace_name_and_refuse_another_workspace() {
             body["error"]["message"]
                 .as_str()
                 .unwrap_or("")
-                .contains("not in your workspace"),
+                .contains("not in your work group"),
             "{tool}: {body}"
         );
     }
@@ -202,7 +207,7 @@ async fn mcp_plan_submission_resolves_names_to_stored_ids() {
     let worker = t.create("Bob", &here).await;
     let reviewer = t.create("Ivy", &here).await;
     let outsider = t.create("Zed", &here).await;
-    let created = t.client.post(t.url("/v1/runs"))
+    let created = t.client.post(t.url("/v1/works"))
         .bearer_auth(&t.hub.token)
         .json(&json!({"request": "write a plan", "planner": lead.id, "worker": worker.id, "reviewer": reviewer.id, "fresh": false}))
         .send().await.unwrap();

@@ -20,6 +20,12 @@ pub(crate) enum Grant {
     },
 }
 
+impl Grant {
+    pub(crate) fn can_serve_browser(&self) -> bool {
+        matches!(self, Self::Level(level) | Self::Device { level, .. } if *level >= Level::Write)
+    }
+}
+
 #[cfg(test)]
 impl Grant {
     pub(crate) fn is_person(&self) -> bool {
@@ -136,7 +142,7 @@ mod tests {
             (Method::DELETE, "/v1/devices/{id}", Level::Admin),
             (Method::POST, "/v1/devices/self/name", Level::Read),
             (Method::POST, "/v1/hub/name", Level::Admin),
-            (Method::POST, "/v1/runs", Level::Write),
+            (Method::POST, "/v1/works", Level::Write),
             (Method::POST, "/v1/agents/{key}/settings", Level::Admin),
             (Method::GET, "/v1/terminals/{id}/output", Level::Admin),
         ];
@@ -178,7 +184,7 @@ mod tests {
             required(&Method::POST, "/v1/agents/{key}/settings"),
             Level::Admin
         );
-        assert_eq!(required(&Method::POST, "/v1/runs"), Level::Write);
+        assert_eq!(required(&Method::POST, "/v1/works"), Level::Write);
         assert_eq!(
             required(&Method::POST, "/v1/accounts/{id}/login"),
             Level::Admin
@@ -244,7 +250,7 @@ mod tests {
     fn refusals_name_the_missing_level() {
         let read = Grant::Level(Level::Read);
         assert_eq!(refusal(&read, &Method::GET, "/v1/runs"), None);
-        let why = refusal(&read, &Method::POST, "/v1/runs").unwrap();
+        let why = refusal(&read, &Method::POST, "/v1/works").unwrap();
         assert!(
             why.contains("read level") && why.contains("needs write"),
             "{why}"

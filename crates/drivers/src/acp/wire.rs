@@ -9,6 +9,7 @@ pub(crate) const PROTOCOL_VERSION: u16 = 1;
 pub(crate) mod method {
     pub(crate) const INITIALIZE: &str = "initialize";
     pub(crate) const SESSION_NEW: &str = "session/new";
+    pub(crate) const SESSION_LOAD: &str = "session/load";
     pub(crate) const SESSION_RESUME: &str = "session/resume";
     pub(crate) const SESSION_CLOSE: &str = "session/close";
     pub(crate) const SESSION_SET_MODE: &str = "session/set_mode";
@@ -60,6 +61,8 @@ pub(crate) struct PromptCapabilities {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AgentCapabilities {
+    #[serde(default)]
+    pub load_session: bool,
     #[serde(default)]
     pub prompt_capabilities: PromptCapabilities,
     #[serde(default)]
@@ -195,6 +198,8 @@ pub(crate) struct CancelNotification {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SessionNotification {
+    #[serde(default)]
+    pub session_id: Option<String>,
     /// Parsed by `sessionUpdate` in the session handler; unknown kinds are skipped.
     pub update: Value,
 }
@@ -209,6 +214,8 @@ pub(crate) struct PermissionOption {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RequestPermissionRequest {
+    #[serde(default)]
+    pub session_id: Option<String>,
     #[serde(default)]
     pub tool_call: Value,
     pub options: Vec<PermissionOption>,

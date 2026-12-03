@@ -258,7 +258,7 @@ async fn messages_sessions_and_watches_resolve_a_name_inside_one_scope() {
             .await
             .unwrap_err();
         assert!(
-            err.to_string().contains("not in your workspace"),
+            err.to_string().contains("not in your work group"),
             "{tool}: {err}"
         );
     }

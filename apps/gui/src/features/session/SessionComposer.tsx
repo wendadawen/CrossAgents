@@ -12,6 +12,7 @@ import styles from "./Session.module.css";
 
 export function Composer({
   agent,
+  startRoundWorkId,
   capabilities,
   driver,
   delivery,
@@ -21,6 +22,7 @@ export function Composer({
   mates,
 }: {
   agent: Agent;
+  startRoundWorkId?: string;
   capabilities: Capabilities | null;
   driver: string | null;
   /** The hub's delivery state: the one word on whether a message would wait. */
@@ -32,7 +34,7 @@ export function Composer({
   /** Agents @ offers, besides the models. */
   mates: Agent[];
 }) {
-  const s = useComposerState({ agent, capabilities, driver, delivery, cite, plans, mates });
+  const s = useComposerState({ agent, startRoundWorkId, capabilities, driver, delivery, cite, plans, mates });
   const { ref, touch, plan } = s;
 
   useEffect(() => {

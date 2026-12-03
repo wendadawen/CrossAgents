@@ -28,11 +28,14 @@ pub enum AgentCommand {
 #[derive(Debug, Args)]
 pub struct AddArgs {
     pub name: String,
+    /// Prepare a new session for a work group.
+    #[arg(long)]
+    pub team: bool,
     /// Plugin that runs the agent, e.g. `claude`, `codex` or `codebuddy`.
     #[arg(long)]
     pub plugin: String,
     /// Driver to use: `codex-native`, `claude-native`, `codebuddy-native`,
-    /// `cursor-native`, `antigravity-native`, `qoder-native` or `acp-generic`;
+    /// `cursor-native`, `antigravity-native` or `acp-generic`;
     /// defaults to the plugin's `driver` (native for built-in plugins, `acp-generic` otherwise).
     #[arg(long)]
     pub driver: Option<String>,
@@ -72,7 +75,8 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                 },
                 worktree: None,
             };
-            let agent: Agent = client.post("/v1/agents", &req).await?;
+            let path = if args.team { "/v1/team-agents" } else { "/v1/agents" };
+            let agent: Agent = client.post(path, &req).await?;
             if ctx.json {
                 return print_json(&agent);
             }

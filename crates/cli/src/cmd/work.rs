@@ -116,7 +116,7 @@ async fn ls(ctx: &Context, client: &Client) -> Result<()> {
         return print_json(&rows);
     }
     if rows.is_empty() {
-        println!("no work groups; a run started from the app or `work_start` makes one");
+        println!("no work groups; create one in Teams or with the run command");
         return Ok(());
     }
     let table: Vec<Vec<String>> = rows
