@@ -9,7 +9,7 @@ CrossAgents connects to vendor coding CLIs through `crates/drivers` and manages 
 | `claude-native` | `claude_native` | Claude Code `stream-json` control protocol | One persistent process per session (`DialectCaps` + `StreamJsonHooks`) |
 | `codebuddy-native` | `codebuddy_native` | CodeBuddy CLI over `stream-json` (`Flavor::Codebuddy`) | Shares `ClaudeNativeDriver::with_dialect` (`replays_on_resume = true`, `steer = false`, `supports_context_usage = false`) |
 | `codex-native` | `codex_native` | `codex app-server` JSON-RPC | One process per profile, threads per session |
-| `cursor-native` | `cursor_native` | Cursor `agent -p` | One process per turn, resumed by chat ID |
+| `cursor-native` | `cursor_native` | Cursor `agent -p` / `agent acp` | Headless per-turn processes or session ACP, resumed by protocol-specific ID |
 | `antigravity-native` | `antigravity_native` | Antigravity `agy` `stream-json` | One process per session, resumed by conversation ID |
 | `acp-generic` | `acp` | Any Agent Client Protocol (ACP) agent | One process per session; usable from `config.toml` or custom `plugin.toml` without Rust changes |
 
@@ -35,6 +35,16 @@ Verified on macOS with CodeBuddy 2.187.0: `docker info` returned exit 1 because 
   - Direct children on Windows are placed inside a Windows Job Object owned by the hub so child trees terminate cleanly with the hub.
 - **`PATH` Augmentation (`crates/drivers/src/process/`)**:
   - Desktop/daemon environments often start with a minimal `PATH`. `apply_cli_path`, `apply_cli_path_with_env`, and `ensure_cli_path_in_env` augment `PATH` with discovered CLI/toolchain locations across `locate`, `install`, `launch`, `host::serve`, and `accounts` probes.
+
+### Cursor MCP and session permissions
+
+The Cursor driver's static MCP capability describes server discovery and mounting. Cursor's headless CLI may still reject individual tool calls. On macOS and Linux, Guard and Deny retain the existing sandbox. Inherited/default bypass also uses headless. A new MCP-equipped session uses native ACP only when its effective permission is bypass and the person has explicitly stored that choice for the agent. ACP has no verified equivalent of the headless sandbox. The Hub's collaboration server remains scoped to an owned team session. Solo sessions can mount separately configured MCP servers.
+
+Cursor ACP session IDs are stored with the `cursor-acp:` protocol prefix. The Hub passes current server configuration and credentials when resuming through ACP. Continuing an ACP conversation still requires effective and explicit bypass. Unprefixed IDs retain headless behavior, including after a permission change. The roster reports protocol eligibility and limitations using the effective Hub policy and persisted identity. Eligibility alone does not prove a CLI login, successful tool invocation or vendor resume. An ACP identity is unavailable in the terminal resume-command feature until interoperability is verified.
+
+On macOS on 2026-12-03, Cursor CLI `2026.12.02-8b70b6c` was tested in a temporary workspace with a synthetic read-only MCP probe. Headless discovery reached `tools/list` and returned the tool schema, but the call reported `User rejected MCP` and the probe never received `tools/call`. In a separate native `agent acp` dialogue, the CLI advertised `loadSession: true` in `initialize`, accepted session-specific `mcpServers` in `session/new`, and issued `session/request_permission`. The test client selected the CLI-provided `Allow once` for the synthetic probe, and the probe received a successful `tools/call`. No human approval or real Hub permission handler was exercised in that CLI probe.
+
+A change in the personal Cursor configuration hash was observed during testing. Further live CLI tests were stopped because a separately authenticated test home was unavailable. Real Cursor-to-Hub calls, actual user/Hub approval and a real vendor `session/load` in a new CLI process remain unverified. The real Hub with a mock Cursor subprocess covers protocol selection, mounted server boundaries, ACP permissions and load versus historical headless IDs. Driver tests also cover rotated per-session MCP configuration.
 
 ### Antigravity collaboration tools
 

@@ -1,8 +1,22 @@
-use crossagents_core::{Agent, AgentId, CoreError, EventKind, MessageId, PermissionPolicy};
+use crossagents_core::{
+    Agent, AgentId, CoreError, EventKind, MessageId, NEW_SESSION, PermissionPolicy, RESUME_SESSION,
+};
 
 use super::{Control, Runtime, publish};
 
 impl Runtime {
+    /// The persisted conversation to resume on the next open, for a resumable driver.
+    /// Explicit segment pins take precedence over the last emitted session ID.
+    pub(crate) async fn previous_session(&self, agent: &Agent) -> Result<Option<String>, CoreError> {
+        if agent.context_lost().is_some() || agent.config.get(NEW_SESSION).is_some() {
+            return Ok(None);
+        }
+        if let Some(id) = agent.config.get(RESUME_SESSION).and_then(|v| v.as_str()) {
+            return Ok(Some(id.to_owned()));
+        }
+        self.store().last_session_id(agent.id).await
+    }
+
     /// Takes back a message that is still waiting for its turn.
     pub(crate) async fn withdraw(&self, id: AgentId, message_id: MessageId) -> Result<(), CoreError> {
         let agent = self.store().get_agent(id).await?;

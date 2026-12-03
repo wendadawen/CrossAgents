@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use super::{ApiResult, AppError, AppState};
 
+mod mcp;
 mod settings;
 
 pub(super) use settings::*;
@@ -98,6 +99,7 @@ pub(super) async fn list_agents(
     let mut team_work_ids = Vec::with_capacity(agents.len());
     let mut unusable = Vec::with_capacity(agents.len());
     let mut unguarded = Vec::with_capacity(agents.len());
+    let mut cursor_mcp = Vec::with_capacity(agents.len());
     let mut now = Vec::with_capacity(agents.len());
     let mut delivery = Vec::with_capacity(agents.len());
     for agent in &agents {
@@ -107,6 +109,10 @@ pub(super) async fn list_agents(
             agent,
             policy.as_ref(),
         ));
+        cursor_mcp.push(
+            mcp::cursor_mcp_status(&state.runtime, agent, &state.orchestrator, policy.as_ref())
+                .await?,
+        );
         unusable.push(if agent.archived_at.is_some() {
             None
         } else {
@@ -121,6 +127,7 @@ pub(super) async fn list_agents(
         team_work_ids,
         unusable,
         unguarded,
+        cursor_mcp,
         delivery,
         now,
     }))

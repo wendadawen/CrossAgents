@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PERMISSION_OPTIONS, configWithPermission, cursorCannotGuard, permissionOf } from "./permission.ts";
+import { PERMISSION_OPTIONS, configWithPermission, cursorCannotGuard, cursorMcpWarning, permissionHint, permissionOf } from "./permission.ts";
 
 test("permissionOf reads the three stored states and treats anything else as follow-the-run", () => {
   assert.equal(permissionOf({ config: { permission: "guard" } }), "guard");
@@ -33,4 +33,22 @@ test("Cursor cannot guard on Windows, and only there", () => {
   assert.equal(cursorCannotGuard({ plugin: "cursor" }, true), true);
   assert.equal(cursorCannotGuard({ plugin: "cursor" }, false), false);
   assert.equal(cursorCannotGuard({ plugin: "claude" }, true), false);
+});
+
+test("Cursor MCP warnings distinguish explicit bypass, controlled and historical sessions", () => {
+  assert.equal(cursorMcpWarning(undefined), undefined);
+  assert.equal(cursorMcpWarning("acp_eligible"), undefined);
+  assert.match(cursorMcpWarning("controlled")!, /沙箱/);
+  assert.match(cursorMcpWarning("explicit_bypass_required")!, /明确/);
+  assert.match(cursorMcpWarning("headless_history")!, /旧会话/);
+  assert.match(cursorMcpWarning("invalid_acp_id")!, /会话 ID/);
+  assert.match(cursorMcpWarning("acp_resume_restricted", null)!, /才可恢复/);
+  assert.equal(cursorMcpWarning("acp_resume_restricted", "bypass"), undefined);
+  assert.match(cursorMcpWarning("headless_history", "bypass", false)!, /旧会话/);
+  assert.equal(cursorMcpWarning("headless_history", "bypass", true), undefined);
+  assert.equal(cursorMcpWarning("controlled", "bypass"), undefined);
+  assert.match(cursorMcpWarning("acp_eligible", null)!, /明确/);
+  assert.match(permissionHint("bypass", true)!, /无同等沙箱/);
+  assert.match(permissionHint(null, true)!, /调用受限/);
+  assert.doesNotMatch(permissionHint("bypass")!, /Cursor/);
 });

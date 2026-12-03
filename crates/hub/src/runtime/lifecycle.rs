@@ -328,15 +328,8 @@ impl Runtime {
             .get(RESUME_SESSION)
             .and_then(|v| v.as_str())
             .map(str::to_owned);
-        let previous = if resolved.driver.capabilities().resume && lost.is_none() && !renewed {
-            match pinned.clone() {
-                Some(id) => Some(id),
-                None => self
-                    .store()
-                    .last_session_id(agent.id)
-                    .await
-                    .unwrap_or_default(),
-            }
+        let previous = if resolved.driver.capabilities().resume {
+            self.previous_session(&agent).await.unwrap_or_default()
         } else {
             None
         };

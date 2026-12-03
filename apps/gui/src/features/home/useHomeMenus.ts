@@ -102,6 +102,7 @@ export function useHomeMenus(opts: {
     value: chatPermission,
     onChange: setChatPerm,
     plugin: chatModel?.plugin,
+    cursorNative: activePlugin?.driver === "cursor-native",
     header: t("home.permission"),
   });
 

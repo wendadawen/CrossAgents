@@ -193,6 +193,11 @@ fn command(
     let Some(id) = &f.session_id else {
         return Err(format!("{name} 还没开过会话，没有可以恢复的 session id"));
     };
+    if kind == DriverKind::CursorNative
+        && id.starts_with(crossagents_drivers::cursor_native::ACP_ID_PREFIX)
+    {
+        return Err("Cursor ACP 会话尚未验证可用终端恢复命令，请在 CrossAgents 中继续对话".into());
+    }
     if let Some(why) = &f.context_lost {
         return Err(format!("原来的上下文已经带不回来：{why}"));
     }
@@ -624,6 +629,17 @@ mod tests {
         let r = build(&f, Shell::Sh);
         let command = r.command.unwrap();
         assert!(command.ends_with("'agent' --resume '0b5c-11'"), "{command}");
+    }
+
+    #[test]
+    fn cursor_acp_id_is_not_a_terminal_resume_command() {
+        let mut f = claude(Path::new("/w"));
+        f.kind = Some(DriverKind::CursorNative);
+        f.program = Some(vec!["agent".into()]);
+        f.session_id = Some("cursor-acp:fixture".into());
+        let r = build(&f, Shell::Sh);
+        assert!(r.command.is_none());
+        assert!(r.unavailable.unwrap().contains("ACP"));
     }
 
     #[test]

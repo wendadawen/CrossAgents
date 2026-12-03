@@ -4,7 +4,9 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use crossagents_core::{Agent, PermissionDecision, PermissionHandler, PermissionRequest};
+use crossagents_core::{
+    Agent, PermissionDecision, PermissionHandler, PermissionPolicy, PermissionRequest,
+};
 use crossagents_orchestrator::Orchestrator;
 use crossagents_orchestrator::approval::danger;
 
@@ -24,7 +26,7 @@ impl PermissionHandler for Guard {
         let Some(orchestrator) = self.orchestrator.get() else {
             return PermissionDecision::Deny;
         };
-        if !orchestrator.guards(&self.agent).await {
+        if orchestrator.effective_permission(&self.agent, None).await != PermissionPolicy::Guard {
             return PermissionDecision::Allow;
         }
         if orchestrator
