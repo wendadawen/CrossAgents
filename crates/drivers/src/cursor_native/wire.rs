@@ -556,6 +556,22 @@ mod tests {
     }
 
     #[test]
+    fn headless_mcp_rejection_reports_missing_approval_callback() {
+        let mut turn = Turn::default();
+        let Line::Events(events) = turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"mcp-1","tool_call":{"mcpToolCall":{"args":{"toolName":"probe_ping"},"result":{"error":{"message":"User rejected MCP"}}}}}"#) else { panic!("tool completion"); };
+        assert!(matches!(
+            &events[0].kind,
+            SessionEventKind::ToolCallUpdated {
+                status: Some(ToolStatus::Failed),
+                ..
+            }
+        ));
+        assert!(
+            matches!(&events[2].kind, SessionEventKind::Warning { message } if message.contains("no per-tool approval callback"))
+        );
+    }
+
+    #[test]
     fn non_timestamped_assistant_and_result_only_turns_emit_fallback_without_duplication() {
         // Case 1: Grok-like non-timestamped assistant followed by result -> emits once.
         let mut turn = Turn::default();

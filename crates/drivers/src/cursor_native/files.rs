@@ -49,7 +49,8 @@ impl SessionFiles {
                 ("plugin.json", manifest),
                 ("mcp.json", json!({"mcpServers":entries})),
             ] {
-                std::fs::write(files.dir.join(name), content.to_string())
+                files
+                    .write(name, content.to_string().as_bytes())
                     .map_err(|e| CoreError::Agent(format!("cannot write Cursor {name}: {e}")))?;
             }
         }
@@ -57,8 +58,28 @@ impl SessionFiles {
     }
 
     fn create(&self) -> Result<(), CoreError> {
-        std::fs::create_dir_all(&self.dir)
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder
+            .create(&self.dir)
             .map_err(|e| CoreError::Agent(format!("cannot create {}: {e}", self.dir.display())))
+    }
+
+    fn write(&self, name: &str, content: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(self.dir.join(name))?.write_all(content)
     }
 
     pub(super) fn plugin(&self) -> Option<&Path> {
@@ -67,10 +88,9 @@ impl SessionFiles {
 
     pub(super) fn message(&self, text: &str) -> Result<String, CoreError> {
         self.create()?;
-        let path = self
-            .dir
-            .join(format!("message-{}.md", uuid::Uuid::new_v4()));
-        std::fs::write(&path, text)
+        let name = format!("message-{}.md", uuid::Uuid::new_v4());
+        let path = self.dir.join(&name);
+        self.write(&name, text.as_bytes())
             .map_err(|e| CoreError::Agent(format!("cannot write {}: {e}", path.display())))?;
         Ok(format!(
             "The message is in the file {}. Read all of it and treat it as the message itself.",
