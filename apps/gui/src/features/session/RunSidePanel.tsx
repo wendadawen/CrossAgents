@@ -12,18 +12,19 @@ import { Avatar } from "../../ui/Avatar";
 import { Icon } from "../../ui";
 import { displayName, firstSentence } from "../../lib/text";
 import { InlineNeeds } from "./InlineNeeds";
-import { canReset, isExhausted } from "../../lib/continuation";
+import { canReset, isExhausted, isWaitingForUser } from "../../lib/continuation";
 import { stClass, type Word } from "../../lib/taskWord";
 import { RailSection } from "./RailSection";
 import { RoundSettings } from "./RoundSettings";
-import { linesOf, runWord, terminalRunNote } from "./runModel";
+import { linesOf, roundProgress, runWord, terminalRunNote } from "./runModel";
 import { useSideSlot } from "./sessionContext";
 import type { Line } from "./types";
 import workTasks from "../../ui/WorkTasks.module.css";
 import styles from "./Session.module.css";
 import workStyles from "./WorkSide.module.css";
 
-const TICK_TONE: Record<string, string> = {
+const SEGMENT_TONE: Record<Word["tone"], string> = {
+  wait: "",
   act: workStyles.toneAct,
   check: workStyles.toneCheck,
   back: workStyles.toneBack,
@@ -32,10 +33,39 @@ const TICK_TONE: Record<string, string> = {
   off: workStyles.toneOff,
 };
 
-function StateWordV3({ word, className = "" }: { word: Word; className?: string }) {
+function StateWordV3({ word }: { word: Word }) {
   return (
-    <span className={`v3-st ${stClass(word.tone)} ${className}`.trim()} title={word.detail}>
+    <span className={`v3-st ${stClass(word.tone)}`} title={word.detail}>
       {word.word}
+    </span>
+  );
+}
+
+/** One row of flexible segments. The header button uses non-interactive copies. */
+function ProgressSegments({ lines, linked = false }: { lines: Line[]; linked?: boolean }) {
+  if (!lines.length) return null;
+  return (
+    <span
+      className={workStyles.progressSegments}
+      aria-hidden={linked ? undefined : true}
+    >
+      {lines.map((line) => {
+        const className = `${workStyles.progressSegment} ${SEGMENT_TONE[line.word.tone]}`.trim();
+        const label = `${line.title}：${line.word.word}`;
+        return linked && line.href ? (
+          <a key={line.key} className={className} href={line.href} title={label} aria-label={label} />
+        ) : (
+          <span key={line.key} className={className} title={linked ? label : undefined} />
+        );
+      })}
+    </span>
+  );
+}
+
+function ProgressCount({ progress }: { progress: ReturnType<typeof roundProgress> }) {
+  return (
+    <span className={workStyles.progressCount} aria-label={`完成 ${progress.done} 个，共 ${progress.total} 个`}>
+      {progress.label}
     </span>
   );
 }
@@ -43,67 +73,33 @@ function StateWordV3({ word, className = "" }: { word: Word; className?: string 
 function Progress({
   run,
   word,
+  tasks,
   lines,
   picker,
-  narrow,
 }: {
   run: Run;
   word: Word;
+  tasks: Task[];
   lines: Line[];
   picker?: ReactNode;
-  narrow: boolean;
 }) {
-  const done = lines.filter((l) => l.word.tone === "ok").length;
-  const terminal = ["completed", "failed", "cancelled"].includes(run.status);
-  const rawNote = terminalRunNote(run);
-  const statusNote = rawNote ? firstSentence(rawNote) : undefined;
+  const progress = roundProgress(tasks, run.plan.length);
+  const note = terminalRunNote(run);
+  const statusWord = note ? { ...word, detail: note } : word;
+  // A real failure/cancellation reason is available in the collapsible body as well as the tooltip.
+  const reason = note && run.note && note === run.note ? note : undefined;
   return (
     <div className={workStyles.workProg}>
-      <div className={workStyles.workProgTop}>
-        <div className={workStyles.workProgPick}>{picker ?? <span className={workStyles.workProgTitle}>当前任务</span>}</div>
-        {terminal && <StateWordV3 word={word} />}
-      </div>
+      {picker && <div className={workStyles.workProgTop}>{picker}</div>}
       <RailSection
         id="run-progress"
-        title="本轮状态"
-        aside={lines.length > 0 ? `${done} / ${lines.length}` : word.word}
+        title={<StateWordV3 word={statusWord} />}
+        aside={progress.label && <ProgressCount progress={progress} />}
         defaultOpen
-        className={styles.railSubSection}
+        compact
       >
-        {(narrow || statusNote || !terminal) && (
-          <p className={workStyles.workNowSay} title={statusNote ?? word.detail}>
-            {statusNote ? (
-              <span className={workStyles.workNowText}>{statusNote}</span>
-            ) : (
-              <>
-                <StateWordV3 word={word} />{" "}
-                <span className={workStyles.workNowText}>{firstSentence(word.detail)}</span>
-              </>
-            )}
-          </p>
-        )}
-        {lines.length > 0 && (
-          <>
-            <div className={workStyles.workProgN} aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
-              {done} / {lines.length} 完成
-            </div>
-            <div className={`${workStyles.workTicks} ${styles.ticks}`}>
-              {lines.map((l) =>
-                l.href ? (
-                  <a
-                    key={l.key}
-                    className={`${workStyles.workTick} ${TICK_TONE[l.word.tone] ?? ""}`.trim()}
-                    href={l.href}
-                    title={`${l.title}：${l.word.word}`}
-                    aria-label={`${l.title}，${l.word.word}`}
-                  />
-                ) : (
-                  <span key={l.key} className={`${workStyles.workTick} ${TICK_TONE[l.word.tone] ?? ""}`.trim()} title={`${l.title}：${l.word.word}`} />
-                ),
-              )}
-            </div>
-          </>
-        )}
+        <ProgressSegments lines={lines} linked />
+        {reason && <p className={workStyles.progressReason} title={reason}>{firstSentence(reason)}</p>}
       </RailSection>
     </div>
   );
@@ -231,6 +227,14 @@ export function RunNeedsView({
             </div>
           </div>
         )}
+        {isWaitingForUser(run) && (
+          <div className="v3-ask">
+            <div className="q">
+              <b>等待指令</b>
+              <span title={run.continuation?.next_step}>{firstSentence(run.continuation?.next_step ?? "等待你的进一步指令")}</span>
+            </div>
+          </div>
+        )}
         <LeaderStopped run={run} onContinue={onContinue} />
         {asks.length > 0 && <InlineNeeds items={asks} agents={agents ?? []} onAnswer={onAnswer} onDismiss={onDismiss} />}
         {allowApply && <ApplyButton run={run} />}
@@ -277,13 +281,13 @@ export function RunSideView({
   const selected = tasks.find((t) => t.id === selectedTask || t.key === selectedTask)?.id;
 
   return (
-    <div className={`${workStyles.workSide} ${narrow ? workStyles.workSideNarrow : workStyles.workSideInRail}`.trim()}>
+    <div className={`${workStyles.workSide} ${narrow ? "" : workStyles.workSideInRail}`.trim()}>
       <Progress
         run={run}
         word={word}
+        tasks={tasks}
         lines={lines}
         picker={picker}
-        narrow={narrow}
       />
       {!narrow && (
         <RunNeedsView
@@ -328,9 +332,9 @@ export function ProgressStrip({
   const { narrow, open, toggle } = useSideSlot();
   if (!narrow) return null;
   const lines = linesOf(run, tasks, agents, taskActivity);
-  const done = lines.filter((l) => l.word.tone === "ok").length;
-  const you = waiting || lines.some((l) => l.word.tone === "you");
-  const label = `${lines.length > 0 ? `进度 ${done}/${lines.length}` : "进度"}${you ? " · 等你" : ""}`;
+  const progress = roundProgress(tasks, run.plan.length);
+  const you = waiting || lines.some((line) => line.word.tone === "you");
+  const label = `${progress.label ?? "进度"}${you ? " · 等你" : ""}`;
   return (
     <button
       type="button"
@@ -338,16 +342,11 @@ export function ProgressStrip({
       onClick={toggle}
       aria-expanded={open}
       aria-label={label}
+      title={label}
     >
-      {lines.length > 0 && (
-        <span className={workStyles.workMini} aria-hidden="true">
-          {lines.map((l) => (
-            <i key={l.key} className={TICK_TONE[l.word.tone]} />
-          ))}
-        </span>
-      )}
-      <span className={workStyles.workStripX}>{lines.length > 0 ? `${done} / ${lines.length}` : "进度"}</span>
-      {you && <span className={workStyles.workStripYou}>等你</span>}
+      <ProgressSegments lines={lines} />
+      {progress.label ? <ProgressCount progress={progress} /> : <span>进度</span>}
+      {you && <span className={workStyles.workStripYou} aria-hidden="true" />}
       <Icon name="chevron" size={inline ? 12 : 14} />
     </button>
   );

@@ -5,6 +5,7 @@ use crate::ids::AgentId;
 
 /// Persisted supervisor checkpoint. Attempts are reserved before delivery, so a crash
 /// cannot replay a reserved wakeup. A lost delivery consumes an attempt conservatively.
+/// The `waiting_user` phase persists the instruction to keep the round open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ContinuationState {
@@ -31,6 +32,36 @@ pub struct ContinuationState {
     ///; a paused run is not woken again.
     #[serde(default, skip_serializing_if = "Health::is_empty")]
     pub health: Health,
+}
+
+impl ContinuationState {
+    const WAITING_USER: &'static str = "waiting_user";
+
+    pub fn new(owner: AgentId) -> Self {
+        Self {
+            owner,
+            phase: String::new(),
+            next_step: String::new(),
+            attempts: 0,
+            next_at: None,
+            last_attempt_at: None,
+            delivery_error: None,
+            exhausted_notified: false,
+            delivery_error_notified: false,
+            health: Health::default(),
+        }
+    }
+
+    /// An explicit instruction to keep the round open, independent of the wakeup policy.
+    pub fn is_waiting_for_user(&self) -> bool {
+        self.phase == Self::WAITING_USER
+    }
+
+    pub fn wait_for_user(&mut self, reason: String) {
+        self.phase = Self::WAITING_USER.into();
+        self.next_step = reason;
+        self.next_at = None;
+    }
 }
 
 /// One run of an automation: when, and whether it did what it was for.

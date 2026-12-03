@@ -177,3 +177,74 @@ async fn round_outcomes_keep_delivery_task_and_check_states_distinct() {
         }
     }
 }
+
+#[tokio::test]
+async fn explicit_wait_survives_idle_and_clock_ticks_until_resumed() {
+    use crossagents_core::{ContinuationPolicy, ContinuationState};
+    use serde_json::json;
+
+    let f = Fixture::new(&[]).await;
+    let mut run = f.run().await;
+    run.config.policy.continuation = Some(ContinuationPolicy {
+        max_attempts: 3,
+        interval_seconds: 1,
+    });
+    let mut state = ContinuationState::new(run.planner);
+    state.phase = "finalize".into();
+    state.attempts = 2;
+    state.next_at = Some(chrono::Utc::now() - chrono::Duration::seconds(60));
+    run.continuation = Some(Box::new(state));
+    f.store.update_run(&run).await.unwrap();
+    let wait = json!({ "reason": "Keep this round open for discussion" });
+    // A wait is no substitute for settling open tasks, nor may a worker park the lead's run.
+    assert!(f.orchestrator.call_tool(&f.lead, "run_wait", wait.clone()).await.is_err());
+    assert!(f.orchestrator.call_tool(&f.worker, "run_wait", wait.clone()).await.is_err());
+    let mut task = f.task().await;
+    task.status = TaskStatus::Merged;
+    f.store.update_task(&task).await.unwrap();
+    run.status = RunStatus::AwaitingApproval;
+    f.store.update_run(&run).await.unwrap();
+    assert!(f.orchestrator.call_tool(&f.lead, "run_wait", wait.clone()).await.is_err());
+    run.status = RunStatus::Running;
+    f.store.update_run(&run).await.unwrap();
+
+    f.orchestrator.call_tool(&f.lead, "run_wait", wait.clone()).await.unwrap();
+    let parked = f.run().await;
+    assert_eq!(parked.status, RunStatus::Running);
+    let state = parked.continuation.as_ref().unwrap();
+    assert_eq!(state.phase, "waiting_user");
+    assert_eq!(state.next_step, "Keep this round open for discussion");
+    assert_eq!(state.next_at, None);
+    assert_eq!(state.attempts, 2);
+    f.orchestrator.call_tool(&f.lead, "run_wait", wait).await.unwrap();
+    // A discussion answer can run another ordinary turn without losing the wait.
+    f.host.busy.store(true, std::sync::atomic::Ordering::SeqCst);
+    f.orchestrator.continue_runs().await;
+    f.host.busy.store(false, std::sync::atomic::Ordering::SeqCst);
+    f.orchestrator.settle_continuation(f.lead.id).await;
+    f.orchestrator.continue_runs().await;
+    assert_eq!(f.run().await, parked);
+    assert!(f.host.notices.lock().await.is_empty());
+    let error = f.orchestrator.call_tool(&f.lead, "task_create", json!({ "tasks": [] })).await.unwrap_err();
+    assert!(error.to_string().contains("run_resume"));
+
+    f.orchestrator.call_tool(&f.lead, "run_resume", json!({})).await.unwrap();
+    let resumed = f.run().await;
+    assert_eq!(resumed.continuation.as_ref().unwrap().phase, "finalize");
+    assert_eq!(resumed.continuation.as_ref().unwrap().attempts, 0);
+    assert!(resumed.continuation.as_ref().unwrap().next_at.is_some());
+    f.orchestrator.call_tool(&f.lead, "run_resume", json!({})).await.unwrap();
+    assert_eq!(f.run().await, resumed);
+
+    // A tripped breaker remains a separate human decision even after a discussion.
+    let mut run = resumed;
+    let state = run.continuation.as_deref_mut().unwrap();
+    state.health.pause(chrono::Utc::now(), "repeated delivery failure".into());
+    f.store.update_run(&run).await.unwrap();
+    f.orchestrator.call_tool(&f.lead, "run_wait", json!({ "reason": "Discuss failures" })).await.unwrap();
+    f.orchestrator.call_tool(&f.lead, "run_resume", json!({})).await.unwrap();
+    let state = f.run().await.continuation.unwrap();
+    assert_eq!(state.phase, "automation_paused");
+    assert!(state.health.is_paused());
+    assert_eq!(state.next_at, None);
+}

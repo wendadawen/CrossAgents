@@ -129,7 +129,9 @@ impl AppState {
                     .any(|activity| *activity == Working)
             {
                 Working
-            } else if !waiting.is_empty() {
+            } else if !waiting.is_empty()
+                || (run.is_waiting_for_user() && tasks.iter().all(|task| task.status.is_terminal()))
+            {
                 WaitingHuman
             } else if can_retry
                 || execution

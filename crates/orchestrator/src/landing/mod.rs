@@ -195,6 +195,12 @@ impl Orchestrator {
         }
         let a: A = args(input)?;
         let run = self.led_run(caller).await?;
+        let run = {
+            let _guard = self.lock(run.id).await;
+            let mut run = self.store.get_run(run.id).await?;
+            self.resume_user_wait_locked(&mut run).await?;
+            run
+        };
         // What the lead changed itself and did not commit, under its message.
         let message = a
             .message
@@ -268,6 +274,7 @@ impl Orchestrator {
         if run.status.is_terminal() {
             return Ok((run, false));
         }
+        self.resume_user_wait_locked(&mut run).await?;
         if open > 0 {
             for task_row in self.store.list_tasks(id).await? {
                 if task_row.status.is_terminal() {

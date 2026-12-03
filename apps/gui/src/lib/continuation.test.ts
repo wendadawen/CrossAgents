@@ -4,7 +4,7 @@ import type { Run } from "@bindings/Run";
 import type { RunPolicy } from "@bindings/RunPolicy";
 import { DEFAULT_POLICY } from "./policy.ts";
 import { t } from "./i18n.ts";
-import { canReset, failureText, isExhausted, resetBody } from "./continuation.ts";
+import { canReset, failureText, isExhausted, isWaitingForUser, resetBody } from "./continuation.ts";
 
 /** A run with only what these functions read: its policy and its continuation state. */
 function runWith(policy: Partial<RunPolicy>, continuation: Run["continuation"] = null): Run {
@@ -40,4 +40,12 @@ test("a refusal says why, and the hub's words are kept", () => {
   // Other failures are shown as the hub sent them.
   assert.equal(failureText(400, "say what to change"), "say what to change");
   assert.equal(failureText(0, "unreachable"), "unreachable");
+});
+
+test("a deliberate discussion wait is distinct from exhausted wakeups", () => {
+  const parked = { ...runWith({}, state("waiting_user", 3)), status: "running" } as Run;
+  assert.equal(isWaitingForUser(parked), true);
+  assert.equal(isExhausted(parked), false);
+  assert.equal(canReset(parked), false);
+  assert.equal(isWaitingForUser({ ...parked, status: "completed" }), false);
 });
