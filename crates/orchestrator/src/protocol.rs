@@ -180,7 +180,7 @@ pub(crate) fn guide_for(agent: &Agent, groups: &[Group]) -> String {
         Group::Lead => Some(ClaimRole::Lead),
         Group::Assignee => Some(ClaimRole::Worker),
         Group::Reviewer => Some(ClaimRole::Reviewer),
-        Group::Everyone | Group::ContinueRun => None,
+        Group::Browser | Group::Everyone | Group::ContinueRun => None,
     });
     let mut text = match role {
         Some(role) => guide(role),

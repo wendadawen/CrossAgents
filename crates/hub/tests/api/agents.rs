@@ -469,7 +469,7 @@ else:
     let mut expected = vec![
         json!({"method":"session/new","servers":["crossagents","extra"]}),
         json!({"method":"create-chat"}),
-        json!({"method":"session/new","servers":["extra"]}),
+        json!({"method":"session/new","servers":["crossagents","extra"]}),
     ];
     expected.extend(controlled.iter().map(|_| json!({"method":"create-chat"})));
     expected.extend([
@@ -757,8 +757,38 @@ async fn solo_chat_cannot_enter_team_protocol() {
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let token = t.hub.issue_agent_token(agent.id).await;
     let response = t.client.get(t.url("/v1/me/tools"))
-        .bearer_auth(token).send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        .bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let tools: Value = response.json().await.unwrap();
+    let names = tools["tools"].as_array().unwrap().iter()
+        .map(|tool| tool["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names, std::collections::BTreeSet::from([
+        "browser_open", "browser_snapshot", "browser_click", "browser_type", "browser_select",
+        "browser_press", "browser_scroll", "browser_wait", "browser_navigate", "browser_screenshot",
+        "browser_console", "browser_tabs", "browser_close",
+    ]));
+    for tool in [
+        "whoami", "agent_list", "agent_get", "agent_send", "message_withdraw", "session_search",
+        "session_read", "remind_set", "remind_list", "remind_cancel", "watch", "human_ask", "human_notify",
+        "note_write", "note_read", "note_list", "usage_get", "watch_list", "watch_cancel", "run_next",
+        "plan_submit", "task_create", "task_list", "task_get", "task_update", "task_assign", "task_cancel",
+        "task_answer", "workspace_diff", "workspace_read", "workspace_run", "gui_screenshot", "checks_run",
+        "review_request", "task_accept", "task_verify", "task_rework", "handoff_preview", "task_drop",
+        "branch_sync", "agent_spawn", "agent_retire", "agent_set_model", "agent_interrupt", "run_land",
+        "run_finish", "run_apply", "task_progress", "task_complete", "task_fail", "task_ask", "review_submit",
+    ] {
+        let response = t.client.post(t.url(&format!("/v1/me/tools/{tool}")))
+            .bearer_auth(&token).json(&json!({})).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{tool}");
+        let body: Value = response.json().await.unwrap();
+        assert!(body["error"]["message"].as_str().unwrap().contains("not available"), "{tool}: {body}");
+    }
+    let response = t.client.get(t.url("/v1/agents"))
+        .bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = t.client.get(t.url("/v1/me"))
+        .bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 

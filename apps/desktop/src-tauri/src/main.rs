@@ -170,6 +170,16 @@ struct DeviceEventEnvelope {
     data: DeviceEventData,
 }
 
+fn browser_host_events_url(base: &Url, live_only: bool) -> Result<Url, String> {
+    let mut url = base.join("/v1/events").map_err(|err| err.to_string())?;
+    // This relay belongs to the desktop window which installs the native browser bridge.
+    url.query_pairs_mut().append_pair("browser", "true");
+    if live_only {
+        url.query_pairs_mut().append_pair("live", "true");
+    }
+    Ok(url)
+}
+
 async fn stream_hub_events(
     app: &tauri::AppHandle,
     client: &Client,
@@ -178,10 +188,7 @@ async fn stream_hub_events(
     frames: Channel<StreamFrame>,
 ) -> Result<(), String> {
     let hub = remote.hub().await?;
-    let mut url = hub.base.join("/v1/events").map_err(|err| err.to_string())?;
-    if last_id.is_none() {
-        url.set_query(Some("live=true"));
-    }
+    let url = browser_host_events_url(&hub.base, last_id.is_none())?;
     let mut request = client
         .get(url)
         .bearer_auth(&hub.token)
@@ -478,6 +485,16 @@ mod tests {
         assert!(hub.endpoint("/v1/events").is_err());
         assert!(hub.endpoint("/health").is_err());
         assert!(hub.endpoint("https://evil.example/v1/agents").is_err());
+    }
+
+    #[test]
+    fn desktop_browser_capability_is_declared_on_initial_and_resumed_streams() {
+        let base = Url::parse("http://127.0.0.1:4123").unwrap();
+        let initial = browser_host_events_url(&base, true).unwrap();
+        let resumed = browser_host_events_url(&base, false).unwrap();
+        assert_eq!(initial.path(), "/v1/events");
+        assert_eq!(initial.query(), Some("browser=true&live=true"));
+        assert_eq!(resumed.query(), Some("browser=true"));
     }
 
     #[test]
