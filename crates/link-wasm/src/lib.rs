@@ -20,7 +20,7 @@ mod wasm_api {
     use tokio::sync::{oneshot, watch};
     use wasm_bindgen::prelude::*;
 
-    use crate::http1::{build_http1_request, read_http1_response, stream_http1_sse};
+    use crate::http1::{HttpSseStream, build_http1_request, read_http1_response};
     use crate::protocol::{
         ALPN, FALLBACK_WAVE_SIZE, Hello, PairedRecord, QUIC_HANDSHAKE_TIMEOUT, QUIC_KEEP_ALIVE,
         TunnelConfig,
@@ -528,7 +528,7 @@ mod wasm_api {
             on_error: js_sys::Function,
         ) -> Result<WasmEventSubscription, JsValue> {
             let path = match since {
-                Some(seq) if seq > 0.0 => format!("/v1/events?since={}", seq as u64),
+                Some(seq) if seq >= 0.0 => format!("/v1/events?since={}", seq as u64),
                 _ => "/v1/events?live=true".to_owned(),
             };
             let req_bytes = build_http1_request(
@@ -540,17 +540,32 @@ mod wasm_api {
                 Some("text/event-stream"),
             )
             .map_err(|e| js_err("bad_config", &e))?;
-            let (send, recv) = self.open_pipelined_tunnel(&req_bytes).await?;
+            let opening = async {
+                let (send, recv) = self.open_pipelined_tunnel(&req_bytes).await?;
+                let stream = HttpSseStream::open(recv).await.map_err(|err| {
+                    let code = if err.status == 401 {
+                        "unauthorized"
+                    } else {
+                        "transport"
+                    };
+                    js_err(code, &err.message)
+                })?;
+                Ok::<_, JsValue>((send, stream))
+            };
+            let (send, stream) = time::timeout(REQUEST_TIMEOUT, opening)
+                .await
+                .map_err(|_| js_err("transport", "打开实时事件流超时"))??;
 
             let (cancel_tx, cancel_rx) = oneshot::channel();
             wasm_bindgen_futures::spawn_local(async move {
                 // Keep `send` alive for the lifetime of the SSE stream so the hub's loopback
                 // hyper connection isn't half-closed.
                 let mut keep_send = send;
-                let res = stream_http1_sse(recv, cancel_rx, |payload| {
-                    let _ = on_event.call1(&JsValue::NULL, &JsValue::from_str(&payload));
-                })
-                .await;
+                let res = stream
+                    .stream(cancel_rx, |payload| {
+                        let _ = on_event.call1(&JsValue::NULL, &JsValue::from_str(&payload));
+                    })
+                    .await;
                 let _ = keep_send.finish();
                 if let Err(err) = res {
                     let code = if err.status == 401 {

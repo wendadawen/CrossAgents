@@ -62,6 +62,10 @@ export function isCancelledError(err: unknown): boolean {
   return (err as { code?: unknown }).code === "cancelled";
 }
 
+export function isBadConfigError(err: unknown): boolean {
+  return !!err && typeof err === "object" && (err as { code?: unknown }).code === "bad_config";
+}
+
 export function slotStatusString(active: { phase: SlotPhase; detail: string } | null): string {
   if (!active) return "offline: 尚未连接 Hub";
   switch (active.phase) {

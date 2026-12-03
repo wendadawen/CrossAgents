@@ -30,8 +30,8 @@ test("bindBrowserLifecycle returns a disposer that removes every listener it add
 
   const host = { platform: "android", slots: new Map() } as unknown as SlotLifecycleHost;
   const dispose = bindBrowserLifecycle(host, () => {});
-  assert.deepEqual([...registry.keys()].sort(), ["document:visibilitychange", "window:online", "window:pageshow"]);
-  assert.equal(live(registry), 3);
+  assert.deepEqual([...registry.keys()].sort(), ["document:visibilitychange", "window:focus", "window:offline", "window:online", "window:pageshow"]);
+  assert.equal(live(registry), 5);
 
   dispose();
   assert.equal(live(registry), 0);

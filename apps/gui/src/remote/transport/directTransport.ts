@@ -78,7 +78,7 @@ export class DirectHttpTransport implements HubTransport {
   private baseUrl: string;
   private token: string;
   private closed = false;
-  private lastEventId: string | undefined;
+  private controllers = new Set<AbortController>();
 
   constructor(record: PairingRecord) {
     if (!record.baseUrl) {
@@ -88,14 +88,17 @@ export class DirectHttpTransport implements HubTransport {
     this.token = record.token;
   }
 
-  getLastEventId(): string | undefined {
-    return this.lastEventId;
+  private openRequest(): AbortController {
+    if (this.closed) throw new TransportError("disconnected", "连接已断开");
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    return controller;
   }
 
   async request(method: HttpMethod, path: string, body?: unknown): Promise<HttpReply> {
-    let res: Response;
+    const controller = this.openRequest();
     try {
-      res = await fetch(`${this.baseUrl}${path}`, {
+      const res = await fetch(`${this.baseUrl}${path}`, {
         method,
         headers: {
           Authorization: `Bearer ${this.token}`,
@@ -103,15 +106,17 @@ export class DirectHttpTransport implements HubTransport {
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+        cache: "no-store",
       });
+      if (res.status === 401) throw new TransportError("unauthorized", "客户端授权已失效或被 Hub 吊销", 401);
+      return { status: res.status, body: await res.text() };
     } catch (err) {
+      if (err instanceof TransportError) throw err;
       throw new TransportError("hub_offline", `无法访问 Hub 地址：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.controllers.delete(controller);
     }
-    const text = await res.text();
-    if (res.status === 401) {
-      throw new TransportError("unauthorized", "客户端授权已失效或被 Hub 吊销", 401);
-    }
-    return { status: res.status, body: text };
   }
 
   async subscribeEvents(
@@ -119,61 +124,57 @@ export class DirectHttpTransport implements HubTransport {
     onEvent: (rawJson: string) => void,
     onError: (err: TransportError) => void,
   ): Promise<EventHandle> {
-    const controller = new AbortController();
-    const resumeId = since && since > 0 ? String(since) : this.lastEventId;
+    const controller = this.openRequest();
+    const resumeId = since !== undefined ? String(since) : undefined;
     const query = resumeId ? `since=${encodeURIComponent(resumeId)}` : "live=true";
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}/v1/events?${query}`, {
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          "x-crossagents-client-os": detectClientOs(),
+          Accept: "text/event-stream",
+          ...(resumeId ? { "Last-Event-ID": resumeId } : {}),
+        },
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      if (res.status === 401) throw new TransportError("unauthorized", "客户端授权已失效或被 Hub 吊销", 401);
+      if (res.status !== 200 || !res.body || res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "text/event-stream") {
+        throw new TransportError("http", `事件流 HTTP ${res.status}`, res.status);
+      }
+    } catch (err) {
+      controller.abort();
+      this.controllers.delete(controller);
+      if (err instanceof TransportError) throw err;
+      throw new TransportError("hub_offline", err instanceof Error ? err.message : String(err));
+    }
 
-    (async () => {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    const parser = createSseParser();
+    void (async () => {
       try {
-        const res = await fetch(`${this.baseUrl}/v1/events?${query}`, {
-          headers: {
-            Authorization: `Bearer ${this.token}`,
-            "x-crossagents-client-os": detectClientOs(),
-            Accept: "text/event-stream",
-            ...(resumeId ? { "Last-Event-ID": resumeId } : {}),
-          },
-          signal: controller.signal,
-        });
-        if (res.status === 401) {
-          onError(new TransportError("unauthorized", "客户端授权已失效或被 Hub 吊销", 401));
-          return;
-        }
-        if (!res.ok || !res.body) {
-          onError(new TransportError("http", `事件流 HTTP ${res.status}`, res.status));
-          return;
-        }
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        const parser = createSseParser();
-        while (true) {
+        while (!controller.signal.aborted) {
           const { done, value } = await reader.read();
           if (done) break;
-          const frames = parser.push(decoder.decode(value, { stream: true }));
-          const id = parser.getLastEventId();
-          if (id !== undefined) this.lastEventId = id;
-          for (const frame of frames) {
-            onEvent(frame.data);
+          for (const frame of parser.push(decoder.decode(value, { stream: true }))) {
+            if (!controller.signal.aborted) onEvent(frame.data);
           }
         }
-        const tailFrames = parser.push(decoder.decode());
-        const tailId = parser.getLastEventId();
-        if (tailId !== undefined) this.lastEventId = tailId;
-        for (const frame of tailFrames) {
-          onEvent(frame.data);
-        }
         if (!controller.signal.aborted) {
+          for (const frame of parser.push(decoder.decode())) onEvent(frame.data);
           onError(new TransportError("transport", "事件流已断开"));
         }
       } catch (err) {
-        if (!controller.signal.aborted) {
-          onError(new TransportError("hub_offline", err instanceof Error ? err.message : String(err)));
-        }
+        if (!controller.signal.aborted) onError(new TransportError("hub_offline", err instanceof Error ? err.message : String(err)));
+      } finally {
+        this.controllers.delete(controller);
+        reader.releaseLock();
       }
     })();
 
-    return {
-      cancel: () => controller.abort(),
-    };
+    return { cancel: () => controller.abort() };
   }
 
   isClosed(): boolean {
@@ -182,5 +183,7 @@ export class DirectHttpTransport implements HubTransport {
 
   async close(): Promise<void> {
     this.closed = true;
+    for (const controller of this.controllers) controller.abort();
+    this.controllers.clear();
   }
 }

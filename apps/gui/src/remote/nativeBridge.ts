@@ -52,6 +52,7 @@ function toTransportError(err: unknown): TransportError {
     if (code === "cancelled") return new TransportError("cancelled", message);
     if (code === "relay_unreachable") return new TransportError("relay_unreachable", message);
     if (code === "hub_offline") return new TransportError("hub_offline", message);
+    if (code === "disconnected") return new TransportError("disconnected", message);
     if (code === "bad_config") return new TransportError("bad_config", message);
     return new TransportError("transport", message, parsed.status ?? 0);
   } catch {
@@ -219,35 +220,10 @@ export class TauriNativeIrohTransport implements HubTransport {
     }
   }
 
-  async wakeCheck(): Promise<"alive" | "dead"> {
-    if (this.closed) return "dead";
-    const tauri = getTauriCore();
-    if (!tauri) return "dead";
-    try {
-      const closed = await tauri.invoke<boolean>("link_is_closed", { sessionId: this.sessionId });
-      if (closed) {
-        this.markClosed();
-        return "dead";
-      }
-      let timer = 0;
-      const timeout = new Promise<"dead">((resolve) => {
-        timer = window.setTimeout(() => resolve("dead"), 6000);
-      });
-      const probe = this.request("GET", "/v1/info")
-        .then((res) => (res.status === 200 ? ("alive" as const) : ("dead" as const)))
-        .catch(() => "dead" as const);
-      const outcome = await Promise.race([probe, timeout]);
-      window.clearTimeout(timer);
-      return outcome;
-    } catch {
-      return "dead";
-    }
-  }
-
   async request(method: HttpMethod, path: string, body?: unknown): Promise<HttpReply> {
     const tauri = getTauriCore();
     if (!tauri || this.closed) {
-      throw new TransportError("hub_offline", "连接已断开");
+      throw new TransportError("disconnected", "连接已断开");
     }
     try {
       const jsonBody = body === undefined ? null : JSON.stringify(body);
@@ -259,7 +235,7 @@ export class TauriNativeIrohTransport implements HubTransport {
       });
     } catch (err) {
       const te = toTransportError(err);
-      if (te.code === "unauthorized" || String(err).includes('"disconnected"')) {
+      if (te.code === "disconnected") {
         this.markClosed();
       }
       throw te;
@@ -273,7 +249,7 @@ export class TauriNativeIrohTransport implements HubTransport {
   ): Promise<EventHandle> {
     const tauri = getTauriCore();
     if (!tauri || this.closed) {
-      throw new TransportError("hub_offline", "连接已断开");
+      throw new TransportError("disconnected", "连接已断开");
     }
     let cancelled = false;
     let subId: number | undefined;
@@ -284,7 +260,6 @@ export class TauriNativeIrohTransport implements HubTransport {
         onEvent(frame.data);
       } else if (frame.type === "error") {
         if (frame.code === "unauthorized") {
-          this.markClosed();
           onError(new TransportError("unauthorized", frame.message, 401));
         } else {
           onError(new TransportError("transport", frame.message, frame.status));
@@ -299,7 +274,9 @@ export class TauriNativeIrohTransport implements HubTransport {
         frames,
       });
     } catch (err) {
-      throw toTransportError(err);
+      const te = toTransportError(err);
+      if (te.code === "disconnected") this.markClosed();
+      throw te;
     }
 
     if (cancelled) {
