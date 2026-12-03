@@ -9,7 +9,7 @@ use super::{
         resolved_active_host_id, route_identity, validate_client_name, validate_direct_url,
         write_saved_bytes,
     },
-    types::{Connection, HostSummary, Pairing, Route, SavedHost, Tunnel},
+    types::{Connection, HostSummary, Pairing, Route, Saved, SavedHost, Tunnel},
 };
 
 #[derive(Clone, Debug, Default)]
