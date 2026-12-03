@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { AppWindow, PanelRight } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
+import type { DeliveryStatus } from "@bindings/DeliveryStatus";
+import { activityWord, taskWord } from "../../lib/taskWord";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import type { RunDetail } from "@bindings/RunDetail";
@@ -25,6 +27,8 @@ import styles from "./Session.module.css";
 export function SessionHeader({
   agent,
   capabilities,
+  delivery,
+  waitsForPerson,
   usage,
   driver,
   execution: x,
@@ -44,6 +48,8 @@ export function SessionHeader({
 }: {
   agent: Agent;
   capabilities: Capabilities | null;
+  delivery: DeliveryStatus;
+  waitsForPerson: boolean;
   usage: TranscriptUsage | null;
   driver: string | null;
   execution?: Execution;
@@ -68,14 +74,16 @@ export function SessionHeader({
   const { narrow, toggles, items: view } = useViewItems(pin);
   const kind = relationKind(agent);
   const leading = kind ? kind === "lead" : x?.role === "lead";
-  const reviewing = kind ? kind === "reviewing" : x?.role === "reviewer";
-  const taskRun = x ? runs.find((d) => d.run.id === x.run_id)?.run : undefined;
+  const taskDetail = x ? runs.find((d) => d.run.id === x.run_id) : undefined;
+  const taskRun = taskDetail?.run;
+  const assignedTask = taskDetail?.tasks.find((t) => t.id === x?.task_id);
   const task =
     x && !leading && x.task_id && x.task_key
       ? {
           id: x.task_id,
           key: x.task_key,
           href: taskRun ? runHash(taskRun, x.task_id) : undefined,
+          word: assignedTask && taskDetail ? taskWord(assignedTask, taskDetail.tasks, taskDetail.task_activity?.[assignedTask.id]) : activityWord(undefined),
         }
       : undefined;
   const external = agent.plugin === "external";
@@ -104,7 +112,8 @@ export function SessionHeader({
           members={members}
           extras={extras}
           task={task}
-          reviewing={reviewing}
+          delivery={delivery}
+          waitsForPerson={waitsForPerson}
           onRenameAgent={onRenameAgent}
         />
         <ContextUsageButton agent={agent} usage={usage} variant="topbar" />

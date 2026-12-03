@@ -378,6 +378,7 @@ export function ConversationStream({
                     agent={agent}
                     agents={agents}
                     tree={tree}
+                    rounds={rounds}
                     onSendNow={onSendNow}
                     onWithdraw={onWithdraw}
                   />

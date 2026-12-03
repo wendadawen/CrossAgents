@@ -6,7 +6,7 @@ import type { Work } from "@bindings/Work";
 import { api } from "../../api";
 import { onConvSearch } from "../../lib/convSearch";
 import { usePinned } from "../../lib/pins";
-import { deliveryOf, useUnread } from "../../state/activity";
+import { deliveryOf, useDeliveryRevision, useUnread } from "../../state/activity";
 import { toConversationListView, type ConversationListInput } from "./model";
 
 /** How long the list waits after the last key before asking the hub to search the content. */
@@ -25,6 +25,7 @@ export function useConversationSearch(opts: {
   const { route, agents, works, runs, waits, order, gOrder, now } = opts;
   const pinned = usePinned();
   const unread = useUnread();
+  const deliveryRevision = useDeliveryRevision();
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -65,12 +66,10 @@ export function useConversationSearch(opts: {
     const set = new Set<string>();
     for (const a of agents) {
       const delivery = deliveryOf(a.id);
-      if (delivery ? delivery.state !== "idle" : a.status === "running") set.add(a.id);
+      if (delivery && (delivery.state === "turn" || delivery.state === "starting")) set.add(a.id);
     }
     return set;
-    // `unread` changes with the same notifications as the delivery states.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agents, unread]);
+  }, [agents, deliveryRevision]);
   const failedAgentIds = useMemo(() => new Set(Object.keys(unread).filter((id) => unread[id]?.kind === "error")), [unread]);
 
   const currentRoute = useMemo(() => {

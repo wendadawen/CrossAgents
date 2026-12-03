@@ -57,7 +57,8 @@ const rates = new Map<string, RateSample[]>();
  * each transcript): the only source of "忙" outside the conversation itself.
  */
 const deliveries = new Map<string, DeliveryStatus>();
-const deliveryUpdatedAt = new Map<string, number>();
+let deliveryRevision = 0;
+const deliverySequence = new Map<string, number>();
 const fromHuman = new Set<string>(); // message ids of messages a person sent
 let unread: Record<string, Unread> = load();
 let viewing: string[] = [];
@@ -90,7 +91,8 @@ function clearLiveActivity() {
   pulses.clear();
   rates.clear();
   deliveries.clear();
-  deliveryUpdatedAt.clear();
+  deliverySequence.clear();
+  deliveryRevision += 1;
   fromHuman.clear();
 }
 
@@ -110,30 +112,21 @@ registerHostScoped({
 });
 
 /** Keeps the hub's delivery state for `id`; the transcript and `agent.delivery_changed` both call it. */
-export function noteDelivery(id: string, delivery: DeliveryStatus) {
-  deliveryUpdatedAt.set(id, Date.now());
+export function noteDelivery(id: string, delivery: DeliveryStatus, seq?: number) {
+  if (seq !== undefined) {
+    if (seq < (deliverySequence.get(id) ?? 0)) return;
+    deliverySequence.set(id, seq);
+  }
   const had = deliveries.get(id);
   if (had && had.state === delivery.state && had.queued === delivery.queued) return;
   deliveries.set(id, delivery);
+  deliveryRevision += 1;
   changed();
 }
 
-/** Clears stale non-idle delivery entries once REST `/v1/agents` confirms the agent settled. */
-function reconcileDeliveriesWithAgents(agents: readonly { id: string; status: string }[]) {
-  const now = Date.now();
-  let dirty = false;
-  for (const agent of agents) {
-    if (agent.status !== "idle" && agent.status !== "stopped") continue;
-    const entry = deliveries.get(agent.id);
-    if (!entry || entry.state === "idle") continue;
-    const updatedAt = deliveryUpdatedAt.get(agent.id) ?? 0;
-    if (now - updatedAt > 3000) {
-      deliveries.delete(agent.id);
-      deliveryUpdatedAt.delete(agent.id);
-      dirty = true;
-    }
-  }
-  if (dirty) changed();
+/** REST snapshots seed delivery on initial load and every reconnect. */
+export function useDeliveryRevision(): number {
+  return useSyncExternalStore(subscribe, () => deliveryRevision);
 }
 
 /** A session's delivery state, or undefined before the hub has said anything about it. */
@@ -192,8 +185,8 @@ export function startActivity() {
     clearLiveActivity();
     changed();
   });
-  onAgentsLoaded((agents) => {
-    reconcileDeliveriesWithAgents(agents);
+  onAgentsLoaded((agents, seq) => {
+    for (const agent of agents) noteDelivery(agent.id, agent.delivery, seq);
   });
   onHubEvent((e) => {
     switch (e.type) {
@@ -201,7 +194,7 @@ export function startActivity() {
         if (isPerson(e.data.from)) fromHuman.add(e.data.message_id);
         return;
       case "agent.delivery_changed":
-        noteDelivery(e.data.id, e.data.delivery);
+        noteDelivery(e.data.id, e.data.delivery, e.seq);
         return;
       case "agent.tool_call":
         activity.set(e.data.id, stepLine({ type: "tool_call", ...e.data }));
@@ -288,7 +281,8 @@ export function startActivity() {
         const hadPulse = pulses.delete(e.data.id);
         const hadRates = rates.delete(e.data.id);
         const hadDelivery = deliveries.delete(e.data.id);
-        deliveryUpdatedAt.delete(e.data.id);
+        deliverySequence.delete(e.data.id);
+        if (hadDelivery) deliveryRevision += 1;
         if (unread[e.data.id]) {
           markSeen(e.data.id);
         } else if (hadActivity || hadPulse || hadRates || hadDelivery) {

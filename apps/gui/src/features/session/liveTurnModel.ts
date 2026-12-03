@@ -1,3 +1,4 @@
+import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
@@ -39,4 +40,5 @@ export type LiveTurn = {
   task?: Task;
   run?: Run;
   siblings?: Task[];
+  taskActivity?: Record<string, ExecutionActivity | undefined>;
 };

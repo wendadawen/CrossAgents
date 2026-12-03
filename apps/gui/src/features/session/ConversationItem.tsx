@@ -1,6 +1,7 @@
 import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
 import type { RunDetail } from "@bindings/RunDetail";
+import { activityWord, taskWord } from "../../lib/taskWord";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import { HandoffLine } from "../../ui/Handoff";
 import type { SegmentMark } from "../../lib/segments";
@@ -55,6 +56,7 @@ export function ConversationItem({
   agent,
   agents,
   tree,
+  rounds,
   onSendNow,
   onWithdraw,
 }: {
@@ -62,6 +64,7 @@ export function ConversationItem({
   agent: Agent;
   agents: Agent[];
   tree: RunDetail[];
+  rounds?: readonly RoundMark[];
   onSendNow: (messageId: string) => Promise<unknown>;
   onWithdraw: (messageId: string) => Promise<unknown>;
 }) {
@@ -103,9 +106,11 @@ export function ConversationItem({
     );
   }
   if (item.kind === "round_started") {
+    const mark = rounds?.find((round) => round.id === item.run_id);
+    const detail = tree.find((entry) => entry.run.id === item.run_id);
     return (
       <div data-entry={item.id}>
-        <RoundDivider round={{ id: item.run_id, n: item.round, title: item.title, status: "running", at: item.at, edge: "start" }} />
+        <RoundDivider round={{ id: item.run_id, n: item.round, title: item.title, status: mark?.status ?? detail?.run.status ?? "running", activity: mark?.activity ?? detail?.activity, at: item.at, edge: "start" }} />
       </div>
     );
   }
@@ -118,6 +123,9 @@ export function ConversationItem({
   }
   if (item.kind === "segment_started") {
     const role = item.role === "reviewer" ? "reviewer" : "worker";
+    const detail = tree.find((entry) => entry.run.id === item.run_id);
+    const task = detail?.tasks.find((task) => task.id === item.task_id);
+    const word = task && detail ? taskWord(task, detail.tasks, detail.task_activity?.[task.id]) : activityWord(undefined);
     return (
       <div data-entry={item.id}>
         <SegmentDivider
@@ -129,7 +137,7 @@ export function ConversationItem({
             role,
             at: item.at,
             edge: "start",
-            word: { tone: "act", word: role === "reviewer" ? "检查中" : "进行中", detail: "" },
+            word,
           }}
         />
       </div>

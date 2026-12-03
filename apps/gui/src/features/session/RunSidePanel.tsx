@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
+import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { LandPolicy } from "@bindings/LandPolicy";
@@ -69,7 +70,7 @@ function Progress({
         defaultOpen
         className={styles.railSubSection}
       >
-        {(narrow || statusNote) && (
+        {(narrow || statusNote || !terminal) && (
           <p className={workStyles.workNowSay} title={statusNote ?? word.detail}>
             {statusNote ? (
               <span className={workStyles.workNowText}>{statusNote}</span>
@@ -242,6 +243,8 @@ export function RunNeedsView({
 export function RunSideView({
   run,
   tasks,
+  activity,
+  taskActivity,
   agents,
   asks,
   picker,
@@ -254,6 +257,8 @@ export function RunSideView({
 }: {
   run: Run;
   tasks: Task[];
+  activity?: ExecutionActivity;
+  taskActivity?: Record<string, ExecutionActivity | undefined>;
   agents?: Agent[];
   asks: HumanItem[];
   picker?: ReactNode;
@@ -265,8 +270,8 @@ export function RunSideView({
   onDismiss: (itemId: string) => Promise<void>;
 }) {
   const { narrow } = useSideSlot();
-  const lines = linesOf(run, tasks, agents);
-  const word = runWord(run, tasks);
+  const lines = linesOf(run, tasks, agents, taskActivity);
+  const word = runWord(run, activity);
   const selected = tasks.find((t) => t.id === selectedTask || t.key === selectedTask)?.id;
 
   return (
@@ -294,7 +299,7 @@ export function RunSideView({
           {lines.length > 0 ? (
             <TaskLines lines={lines} selected={selected} narrow={narrow} />
           ) : (
-            <p className={workStyles.workEmpty}>{run.status === "planning" ? "Leader 正在拆解计划，暂未生成任务" : "暂无任务"}</p>
+            <p className={workStyles.workEmpty}>{run.status === "planning" && activity === "working" ? "Leader 正在拆解计划，暂未生成任务" : "暂无任务"}</p>
           )}
         </RailSection>
       )}
@@ -308,19 +313,21 @@ export function RunSideView({
 export function ProgressStrip({
   run,
   tasks,
+  taskActivity,
   agents,
   inline = false,
   waiting = false,
 }: {
   run: Run;
   tasks: Task[];
+  taskActivity?: Record<string, ExecutionActivity | undefined>;
   agents?: Agent[];
   inline?: boolean;
   waiting?: boolean;
 }) {
   const { narrow, open, toggle } = useSideSlot();
   if (!narrow) return null;
-  const lines = linesOf(run, tasks, agents);
+  const lines = linesOf(run, tasks, agents, taskActivity);
   const done = lines.filter((l) => l.word.tone === "ok").length;
   const you = waiting || lines.some((l) => l.word.tone === "you");
   const label = `${lines.length > 0 ? `进度 ${done}/${lines.length}` : "进度"}${you ? " · 等你" : ""}`;

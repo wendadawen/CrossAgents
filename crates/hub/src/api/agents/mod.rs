@@ -97,6 +97,7 @@ pub(super) async fn list_agents(
     let mut unusable = Vec::with_capacity(agents.len());
     let mut unguarded = Vec::with_capacity(agents.len());
     let mut now = Vec::with_capacity(agents.len());
+    let mut delivery = Vec::with_capacity(agents.len());
     for agent in &agents {
         unguarded.push(crossagents_orchestrator::approval::unguarded(
             agent,
@@ -108,11 +109,13 @@ pub(super) async fn list_agents(
             unusable_map.get(&unusable_key(agent)).cloned().flatten()
         });
         now.push(relations.now.get(&agent.id).cloned());
+        delivery.push(state.runtime.delivery_state(agent).await);
     }
     Ok(Json(ListAgentsResponse {
         agents,
         unusable,
         unguarded,
+        delivery,
         now,
     }))
 }

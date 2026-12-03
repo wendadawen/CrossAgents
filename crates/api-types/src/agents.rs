@@ -38,13 +38,15 @@ pub struct CreateAgentRequest {
 #[ts(export)]
 pub struct ListAgentsResponse {
     #[ts(
-        type = "Array<import('./Agent').Agent & { unusable?: string, unguarded: boolean, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
+        type = "Array<import('./Agent').Agent & { unusable?: string, unguarded: boolean, delivery: import('./DeliveryStatus').DeliveryStatus, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
     )]
     pub agents: Vec<Agent>,
     #[ts(skip)]
     pub unusable: Vec<Option<String>>,
     #[ts(skip)]
     pub unguarded: Vec<bool>,
+    #[ts(skip)]
+    pub delivery: Vec<crossagents_core::DeliveryStatus>,
     /// What each agent is doing now (its claim), `None` when idle.
     #[ts(skip)]
     pub now: Vec<Option<crossagents_core::AgentNow>>,
@@ -60,6 +62,7 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
             unusable: Option<String>,
             #[serde(default)]
             unguarded: bool,
+            delivery: crossagents_core::DeliveryStatus,
             #[serde(default)]
             now: Option<crossagents_core::AgentNow>,
         }
@@ -72,12 +75,14 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
             agents: Vec::new(),
             unusable: Vec::new(),
             unguarded: Vec::new(),
+            delivery: Vec::new(),
             now: Vec::new(),
         };
         for e in entries {
             out.agents.push(e.agent);
             out.unusable.push(e.unusable);
             out.unguarded.push(e.unguarded);
+            out.delivery.push(e.delivery);
             out.now.push(e.now);
         }
         Ok(out)
@@ -93,6 +98,7 @@ impl Serialize for ListAgentsResponse {
             #[serde(skip_serializing_if = "Option::is_none")]
             unusable: Option<&'a str>,
             unguarded: bool,
+            delivery: crossagents_core::DeliveryStatus,
             now: Option<&'a crossagents_core::AgentNow>,
         }
         #[derive(Serialize)]
@@ -107,6 +113,7 @@ impl Serialize for ListAgentsResponse {
                 agent,
                 unusable: self.unusable.get(i).and_then(Option::as_deref),
                 unguarded: self.unguarded.get(i).copied().unwrap_or(false),
+                delivery: self.delivery.get(i).copied().unwrap_or_default(),
                 now: self.now.get(i).and_then(Option::as_ref),
             })
             .collect();

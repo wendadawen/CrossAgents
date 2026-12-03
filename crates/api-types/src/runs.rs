@@ -383,6 +383,17 @@ pub struct ListWorksResponse {
     pub works: Vec<crossagents_core::Work>,
 }
 
+/// Live execution of an unfinished run or task, independent of its durable lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionActivity {
+    Working,
+    Retrying,
+    WaitingHuman,
+    Stalled,
+}
+
 /// One round's place in its work. The number stays when the round is deleted, so a later
 /// round does not reuse it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -393,6 +404,9 @@ pub struct WorkRound {
     pub round: u32,
     /// The run is gone. The place stays so later rounds keep their numbers.
     pub deleted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub activity: Option<ExecutionActivity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -432,6 +446,12 @@ pub struct RunDetail {
     #[ts(optional)]
     pub round: Option<u32>,
     pub tasks: Vec<crossagents_core::Task>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub activity: Option<ExecutionActivity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task_activity: Option<std::collections::BTreeMap<crossagents_core::TaskId, ExecutionActivity>>,
 }
 
 /// What the person settles with the approval. Every field is
