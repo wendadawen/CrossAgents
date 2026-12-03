@@ -125,3 +125,26 @@ test("stopProjectRun does not merge stale api.cancelRun response after host swit
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("work membership changes refresh the server round number", async () => {
+  startRunTreeEvents();
+  const initial = makeDetail("run-a");
+  initial.run.work_id = null;
+  const grouped = { ...initial, run: { ...initial.run, work_id: "w-1" }, round: 3 };
+  hubStore.cache.getOrCreate<RunDetail[]>("runTree", async () => [grouped], { pinned: true }).seed([initial]);
+  const status = hubEventBus.getStatus();
+  hubEventBus.setStatus("connected");
+  hubEventBus.dispatch(JSON.stringify({
+    seq: 10,
+    id: "ev-work",
+    ts: "2026-12-01T00:00:02Z",
+    schema: 1,
+    type: "work.updated",
+    data: { work: { id: "w-1" } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const [run] = peekHubResource<RunDetail[]>("runTree") ?? [];
+  hubEventBus.setStatus(status);
+  assert.equal(run?.run.work_id, "w-1");
+  assert.equal(run?.round, 3);
+});

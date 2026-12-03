@@ -10,6 +10,8 @@ mod agents;
 mod files_and_images;
 #[path = "api/runs_and_plugins.rs"]
 mod runs_and_plugins;
+#[path = "api/works.rs"]
+mod works;
 
 pub(crate) struct TestHub {
     pub(crate) hub: RunningHub,

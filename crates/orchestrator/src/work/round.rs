@@ -220,12 +220,11 @@ impl Orchestrator {
                 if !latest.config.team.is_empty() {
                     work.team = latest.config.team.clone();
                     self.store().update_work(&work).await?;
-                    self.publish(EventKind::WorkUpdated { work: work.clone() })
-                        .await;
                 }
                 latest.work_id = Some(work.id);
                 latest.updated_at = Utc::now();
                 self.store().update_run(&latest).await?;
+                self.publish(EventKind::WorkUpdated { work: work.clone() }).await;
                 work
             }
         };

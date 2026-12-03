@@ -931,6 +931,11 @@ fn folds_lead_rounds_handoffs_and_segments_in_exact_seq_order() {
         other_fold.push(event);
     }
     assert_eq!(lead_fold.entries.iter().map(TimelineEntry::seq).collect::<Vec<_>>(), vec![1, 3, 7, 8, 10]);
+    let places = crossagents_core::round_places(&[
+        crossagents_core::RoundSeat { run_id: r1, work_id: w1, created_at: now },
+        crossagents_core::RoundSeat { run_id: r2, work_id: w1, created_at: now + chrono::Duration::seconds(1) },
+    ]);
+    apply_round_places(&mut lead_fold.entries, &places);
     assert!(matches!(&lead_fold.entries[0], TimelineEntry::RoundStarted { round: 1, work_id: Some(w), .. } if *w == w1));
     assert!(matches!(&lead_fold.entries[3], TimelineEntry::RoundEnded { round: 1, status: RunStatus::Completed, note: Some(n), .. } if n == "merged"));
     assert!(matches!(&lead_fold.entries[4], TimelineEntry::RoundStarted { round: 2, run_id, .. } if *run_id == r2));
@@ -946,3 +951,6 @@ fn folds_lead_rounds_handoffs_and_segments_in_exact_seq_order() {
     assert_eq!(page.iter().map(TimelineEntry::seq).collect::<Vec<_>>(), vec![5, 6]);
     assert!(worker_fold.approx_bytes() > 0 && lead_fold.approx_bytes() > 0);
 }
+
+#[path = "round_tests.rs"]
+mod round_tests;

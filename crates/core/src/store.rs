@@ -281,6 +281,12 @@ pub trait Store: Send + Sync {
     async fn get_run(&self, id: RunId) -> Result<Run, CoreError>;
     /// Newest first.
     async fn list_runs(&self) -> Result<Vec<Run>, CoreError>;
+    /// Current membership and immutable order, including the seats of deleted rounds.
+    async fn round_index(&self) -> Result<std::collections::HashMap<RunId, crate::RoundPlace>, CoreError> {
+        let runs = self.list_runs().await?;
+        let history = self.list_run_history(None).await?;
+        Ok(crate::round_places(&crate::seats_of(&runs, &history)))
+    }
     /// Replaces the stored run with `run` (matched by id).
     async fn update_run(&self, run: &Run) -> Result<(), CoreError>;
     /// Deletes the run and everything the store keeps for it: its tasks, the human items and

@@ -78,8 +78,11 @@ pub(super) async fn list_runs(
 }
 
 async fn run_detail(state: &AppState, id: RunId) -> ApiResult<Json<RunDetail>> {
+    let run = state.store().get_run(id).await?;
+    let round = state.store().round_index().await?.get(&id).map(|place| place.round);
     Ok(Json(RunDetail {
-        run: state.store().get_run(id).await?,
+        round: round.or_else(|| run.work_id.is_none().then_some(1)),
+        run,
         tasks: state.store().list_tasks(id).await?,
     }))
 }

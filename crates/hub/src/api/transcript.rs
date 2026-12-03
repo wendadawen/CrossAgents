@@ -76,7 +76,7 @@ pub(super) async fn transcript(
     let last_seq = slot.scanned.max(fold.last_seq);
     let slim = query.slim.unwrap_or(false);
     let paginated = query.limit.is_some() || query.before.is_some() || slim;
-    let (entries, total_entries, has_more) = if paginated {
+    let (mut entries, total_entries, has_more) = if paginated {
         let (entries, total, more) = fold.page(query.limit, query.before, slim);
         (entries, Some(total), Some(more))
     } else {
@@ -84,6 +84,9 @@ pub(super) async fn transcript(
     };
     let usage = fold.usage.clone();
     drop(slot);
+    // Round numbers come from the store, not from the `run.created` snapshot the fold kept.
+    let places = state.store().round_index().await?;
+    crate::runtime::transcript::apply_round_places(&mut entries, &places);
     let agent = state
         .store()
         .get_agent(initial.id)

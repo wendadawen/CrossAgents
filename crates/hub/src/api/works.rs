@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use chrono::Utc;
 use crossagents_api_types::{
     ArchiveWorkRequest, ListHistoryResponse, ListWorksResponse, RenameWorkRequest,
-    UpdateWorkTeamRequest, WorkDetail,
+    UpdateWorkTeamRequest, WorkDetail, WorkRound,
 };
 use crossagents_core::{AgentId, CoreError, EventKind, RunId};
 use serde::Deserialize;
@@ -127,26 +127,35 @@ pub(super) async fn get_work(
         .parse::<crossagents_core::WorkId>()
         .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
     let work = state.store().get_work(id).await?;
-    let runs = state
-        .store()
-        .list_runs()
-        .await?
+    let all_runs = state.store().list_runs().await?;
+    let all_history = state.store().list_run_history(None).await?;
+    let places = crossagents_core::round_places(&crossagents_core::seats_of(&all_runs, &all_history));
+    let mut runs: Vec<_> = all_runs
         .into_iter()
         .filter(|r| r.work_id == Some(id))
         .collect();
+    runs.sort_by_key(|run| places.get(&run.id).map_or(u32::MAX, |place| place.round));
     // Its rounds that ended, including the ones since deleted: what the group did outlives
     // the runs in it.
-    let history = state
-        .store()
-        .list_run_history(None)
-        .await?
+    let history: Vec<_> = all_history
         .into_iter()
         .filter(|entry| entry.work_id == Some(id))
         .collect();
+    let mut rounds: Vec<WorkRound> = places
+        .iter()
+        .filter(|(_, place)| place.work_id == id)
+        .map(|(run_id, place)| WorkRound {
+            run_id: *run_id,
+            round: place.round,
+            deleted: !runs.iter().any(|run| run.id == *run_id),
+        })
+        .collect();
+    rounds.sort_by_key(|round| round.round);
     Ok(Json(WorkDetail {
         work,
         runs,
         history,
+        rounds,
     }))
 }
 

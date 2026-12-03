@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { Run } from "@bindings/Run";
 import { DEFAULT_POLICY, presetPolicy } from "../../lib/policy.ts";
-import { doneWordFor, roundNumber, toWaitItems, visibleWaits, waitCount, waitResult, type WaitInput, type WaitRun } from "./model.ts";
+import { doneWordFor, toWaitItems, visibleWaits, waitCount, waitResult, type WaitInput, type WaitRun } from "./model.ts";
 
 const now = Date.parse("2026-11-01T12:00:00Z");
 const at = (hour: number) => `2026-11-01T${String(hour).padStart(2, "0")}:00:00Z`;
@@ -102,15 +102,20 @@ test("待合并的轮：做完、没合并；已合并、原目录里做的、�
 test("团队对话：轮号按同一个 work 的创建时间排；对话标题和路由用 work", () => {
   const first = run({ id: "a", work_id: "w1", status: "completed", created_at: at(1), updated_at: at(6) });
   const second = run({ id: "b", work_id: "w1", status: "completed", created_at: at(5), updated_at: at(9) });
-  const runs = [{ run: second, tasks: [] }, { run: first, tasks: [] }];
-  assert.equal(roundNumber(second, runs), 2);
-  assert.equal(roundNumber(first, runs), 1);
+  const runs = [{ run: second, tasks: [], round: 2 }, { run: first, tasks: [], round: 1 }];
   const out = derive([], runs);
   assert.deepEqual(out.map((i) => i.text), ["第 1 轮做完了，等你合并", "第 2 轮做完了，等你合并"]);
   assert.deepEqual(out[0].conversation, { title: "做登录页", route: "#/work/w1" });
   // 「看看」带上轮的 id，已在该工作组页时也真的切到那一轮。
   assert.equal(out[0].route, "#/work/w1/a");
   assert.equal(out[1].route, "#/work/w1/b");
+
+});
+
+test("删除、分页和侧栏截断不会改变等你列表中的权威轮号", () => {
+  const later = run({ id: "c", work_id: "w1", status: "completed", created_at: at(5) });
+  const [item] = derive([], [{ run: later, tasks: [], round: 3 }]);
+  assert.equal(item.text, "第 3 轮做完了，等你合并");
 });
 
 test("work 标题为空时用 Leader 的对话标题；没有 planner 退回列表页", () => {

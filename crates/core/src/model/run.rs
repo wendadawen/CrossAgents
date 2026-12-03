@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -333,6 +334,92 @@ pub struct RunHistory {
     pub deleted: bool,
 }
 
+/// One round as the store knows it now: which work it belongs to, and when it was created.
+///
+/// This is not the `work_id` frozen on `run.created`. That event is written before a run
+/// without a group is placed in one, and it is never rewritten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoundSeat {
+    pub run_id: RunId,
+    pub work_id: WorkId,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Where a round sits in its work. `round` is 1-based and does not move when another
+/// round of the same work is deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoundPlace {
+    pub work_id: WorkId,
+    pub round: u32,
+}
+
+/// The seats that decide round order: every live run that is in a work, plus a deleted
+/// run's history when the run itself is gone. A history row for a run that still exists
+/// is ignored, and so is a run that was never placed in a work.
+pub fn seats_of(runs: &[Run], history: &[RunHistory]) -> Vec<RoundSeat> {
+    let mut seen = HashSet::new();
+    let mut seats = Vec::new();
+    for run in runs {
+        if !seen.insert(run.id) {
+            continue;
+        }
+        let Some(work_id) = run.work_id else {
+            continue;
+        };
+        seats.push(RoundSeat {
+            run_id: run.id,
+            work_id,
+            created_at: run.created_at,
+        });
+    }
+    for entry in history {
+        if !entry.deleted || seen.contains(&entry.run_id) {
+            continue;
+        }
+        let Some(work_id) = entry.work_id else {
+            continue;
+        };
+        seen.insert(entry.run_id);
+        seats.push(RoundSeat {
+            run_id: entry.run_id,
+            work_id,
+            created_at: entry.created_at,
+        });
+    }
+    seats
+}
+
+/// Numbers each work's seats from 1 in `(created_at, run_id)` order. The first seat for a
+/// run id wins when the same run is listed twice.
+pub fn round_places(seats: &[RoundSeat]) -> HashMap<RunId, RoundPlace> {
+    let mut by_run = HashMap::new();
+    for seat in seats {
+        by_run.entry(seat.run_id).or_insert(*seat);
+    }
+    let mut by_work: HashMap<WorkId, Vec<RoundSeat>> = HashMap::new();
+    for seat in by_run.into_values() {
+        by_work.entry(seat.work_id).or_default().push(seat);
+    }
+    let mut places = HashMap::new();
+    for (work_id, mut group) in by_work {
+        group.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then(a.run_id.cmp(&b.run_id))
+        });
+        for (index, seat) in group.into_iter().enumerate() {
+            places.insert(
+                seat.run_id,
+                RoundPlace {
+                    work_id,
+                    round: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                },
+            );
+        }
+    }
+    places
+}
+
 /// One task as a workspace's history keeps it (`RunHistory.tasks`): the name and model of who
 /// did it, not the id, because the agents may be gone by the time the history is read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,4 +433,138 @@ pub struct HistoryTask {
     #[serde(default)]
     pub model: Option<String>,
     pub status: TaskStatus,
+}
+
+#[cfg(test)]
+mod round_order_tests {
+    use std::path::PathBuf;
+
+    use chrono::{DateTime, Utc};
+
+    use crate::ids::AgentId;
+    use crate::policy::RunPolicy;
+
+    use super::*;
+
+    fn rid(n: u8) -> RunId {
+        format!("00000000-0000-7000-8000-00000000000{n}")
+            .parse()
+            .unwrap()
+    }
+
+    fn wid() -> WorkId {
+        "00000000-0000-7000-8000-0000000000aa".parse().unwrap()
+    }
+
+    fn at(sec: u32) -> DateTime<Utc> {
+        format!("2026-12-01T00:00:{sec:02}Z").parse().unwrap()
+    }
+
+    fn seat(n: u8, sec: u32) -> RoundSeat {
+        RoundSeat {
+            run_id: rid(n),
+            work_id: wid(),
+            created_at: at(sec),
+        }
+    }
+
+    #[test]
+    fn numbers_one_work_by_time_then_id_and_keeps_a_deleted_place() {
+        let places = round_places(&[seat(1, 0), seat(3, 1), seat(2, 1)]);
+        assert_eq!(places[&rid(1)].round, 1);
+        assert_eq!(places[&rid(2)].round, 2);
+        assert_eq!(places[&rid(3)].round, 3);
+        assert_eq!(places[&rid(3)].work_id, wid());
+    }
+
+    #[test]
+    fn the_first_seat_for_a_run_wins() {
+        let places = round_places(&[seat(1, 0), seat(1, 9), seat(2, 1)]);
+        assert_eq!(places[&rid(1)].round, 1);
+        assert_eq!(places[&rid(2)].round, 2);
+    }
+
+    fn bare_run(id: RunId, work_id: Option<WorkId>, created_at: DateTime<Utc>) -> Run {
+        let who = AgentId::new();
+        Run {
+            origin_chat_id: None,
+            work_id,
+            continuation: None,
+            id,
+            title: "round".into(),
+            request: "do it".into(),
+            planner: who,
+            status: RunStatus::Cancelled,
+            config: RunConfig {
+                worker: who,
+                reviewer: None,
+                auto_approve: false,
+                max_attempts: 3,
+                team: Vec::new(),
+                policy: RunPolicy::default(),
+            },
+            repo: PathBuf::from("/repo"),
+            base_branch: "main".into(),
+            branch: String::new(),
+            mode: RunMode::in_place(WorkspaceVcs::None),
+            note: None,
+            plan: Vec::new(),
+            lead_note: None,
+            landed: None,
+            summary: None,
+            checks: Vec::new(),
+            checks_state: None,
+            checks_snapshot: None,
+            checks_commit: None,
+            nothing_to_land: false,
+            created_at,
+            updated_at: created_at,
+        }
+    }
+
+    fn history(
+        id: RunId,
+        work_id: Option<WorkId>,
+        created_at: DateTime<Utc>,
+        deleted: bool,
+    ) -> RunHistory {
+        RunHistory {
+            run_id: id,
+            work_id,
+            repo: PathBuf::from("/repo"),
+            title: "round".into(),
+            request: String::new(),
+            status: RunStatus::Cancelled,
+            summary: None,
+            note: None,
+            base_branch: "main".into(),
+            branch: String::new(),
+            landed: None,
+            tasks: Vec::new(),
+            merged_commits: Vec::new(),
+            created_at,
+            ended_at: Some(created_at),
+            deleted,
+        }
+    }
+
+    #[test]
+    fn a_live_run_outranks_its_history_and_a_deleted_round_keeps_its_seat() {
+        let work = wid();
+        let runs = vec![
+            bare_run(rid(1), Some(work), at(0)),
+            bare_run(rid(3), Some(work), at(2)),
+            bare_run(rid(4), None, at(3)),
+        ];
+        let history = vec![
+            history(rid(1), Some(work), at(8), false),
+            history(rid(2), Some(work), at(1), true),
+            history(rid(4), Some(work), at(3), true),
+        ];
+        let places = round_places(&seats_of(&runs, &history));
+        assert_eq!(places[&rid(1)].round, 1);
+        assert_eq!(places[&rid(2)].round, 2);
+        assert_eq!(places[&rid(3)].round, 3);
+        assert!(!places.contains_key(&rid(4)));
+    }
 }
