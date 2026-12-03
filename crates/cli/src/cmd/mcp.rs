@@ -1,4 +1,4 @@
-//! `crossagents mcp`: the stdio MCP server mounted into team sessions. It is a thin
+//! `crossagents mcp`: the stdio MCP server mounted into solo and team sessions. It is a thin
 //! proxy; tool definitions and logic live in the hub (`/v1/me/tools`).
 
 use std::sync::Arc;
@@ -66,7 +66,7 @@ impl McpProxy {
             return Ok(json!({
                 "content": [{
                     "type": "text",
-                    "text": "This process has no CrossAgents session credentials, so collaboration tools are not available."
+                    "text": "This process has no CrossAgents session credentials, so Hub tools are not available."
                 }],
                 "isError": true
             }));
@@ -126,7 +126,7 @@ impl RpcHandler for McpProxy {
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL_VERSION),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "crossagents", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "CrossAgents collaboration and built-in browser tools: talk to teammates, submit plans, report task results, and drive the desktop window's built-in browser or connected Chrome tabs via `browser_*`."
+                "instructions": "CrossAgents Hub tools. Use only the tools listed for your session. Browser tools drive a desktop window's built-in browser or connected Chrome tabs via `browser_*` and require that desktop window to be connected to this Hub. Solo sessions have browser tools only."
             })),
             "ping" => Ok(json!({})),
             "tools/list" => self.list_tools().await,
@@ -401,8 +401,12 @@ mod tests {
 
         let (init, tools, who) = conversation_turn;
         assert_eq!(init["serverInfo"]["name"], "crossagents");
-        assert!(tools["error"]["message"].as_str().unwrap_or_default().contains("401"), "{tools}");
-        assert_eq!(who.unwrap()["isError"], true);
+        let names = tool_names(&tools);
+        assert_eq!(names.len(), 13, "{tools}");
+        assert!(names.iter().all(|name| name.starts_with("browser_")), "{tools}");
+        let who = who.unwrap();
+        assert_eq!(who["isError"], true);
+        assert!(who["content"][0]["text"].as_str().unwrap().contains("not available"));
 
         let (_, teammate_tools, teammate_who) = teammate_turn;
         assert!(tool_names(&teammate_tools).contains(&"whoami"));

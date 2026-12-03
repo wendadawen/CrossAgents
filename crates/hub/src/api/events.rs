@@ -29,6 +29,8 @@ pub(super) struct EventsQuery {
     follow: Option<bool>,
     /// `true` skips history and sends only events published after the response starts.
     live: Option<bool>,
+    /// The desktop's native browser bridge is available to claim browser requests.
+    browser: Option<bool>,
     /// Only events about this agent (name or id), see `EventKind::agent_id`.
     agent: Option<String>,
 }
@@ -77,10 +79,14 @@ pub(super) async fn events(
     // later event is guaranteed to reach it.
     let live = state.bus.subscribe();
     let (tx, rx) = mpsc::channel(256);
-    // A stream is a viewer: the browser tools answer "open a window" at once when there is
-    // none, instead of waiting 30 s for a GUI that is not running.
-    let viewer = state.orchestrator.viewers().attach();
     let follow = query.follow.unwrap_or(true);
+    // Only a live, unfiltered, write-capable desktop browser host can serve requests.
+    // Ordinary event subscribers (including phones and CLI watchers) do not.
+    let browser_host = query.browser.unwrap_or(false)
+        && follow
+        && agent.is_none()
+        && grant.can_serve_browser();
+    let viewers = state.orchestrator.viewers().clone();
     let filter_device_id = device_id.clone();
     if query.live.unwrap_or(false) {
         let latest = match state.store().latest_event_seq().await {
@@ -109,6 +115,9 @@ pub(super) async fn events(
             device_cancel,
         ));
     }
+    // Declare the host only after its live cursor is established. A request arriving
+    // while the cursor is still being read could otherwise be skipped by a live stream.
+    let viewer = browser_host.then(|| viewers.attach());
     let stream = ReceiverStream::new(rx)
         .filter(move |event| {
             agent.is_none()

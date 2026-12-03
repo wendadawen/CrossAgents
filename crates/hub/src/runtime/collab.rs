@@ -1,5 +1,5 @@
 //! Glue between the runtime and the orchestrator: per-session agent tokens, mounting the
-//! `crossagents mcp` server into owned team sessions, and the [`AgentHost`] the orchestrator
+//! `crossagents mcp` server into solo and owned team sessions, and the [`AgentHost`] the orchestrator
 //! uses to manage agents.
 
 use std::collections::{BTreeMap, HashSet};
@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use crossagents_core::{
     Agent, AgentId, CoreError, EGRESS_ENV, Envelope, EventBus, EventKind, McpServerSpec, MessageId,
-    MessageSource, RunId,
+    MessageSource, RunId, SessionDomain,
 };
 use crossagents_orchestrator::workspace::worktree_env;
 use crossagents_orchestrator::{AgentHost, RouteDecision, RouteMode};
@@ -20,7 +20,7 @@ use crate::runtime::{Runtime, SessionExtras, SessionSetup};
 
 pub(crate) use super::AgentTokens;
 
-/// Mounts collaboration MCP only for a team session owned by a work group.
+/// Mounts the Hub's browser tools for solo sessions and collaboration tools for owned teams.
 pub(crate) struct CollabSetup {
     pub tokens: Arc<AgentTokens>,
     pub accounts: Arc<crate::accounts::Accounts>,
@@ -131,7 +131,8 @@ impl SessionSetup for CollabSetup {
         self.accounts.check_fingerprint(agent, &agent_env).await?;
         let (permission, permissions) = self.permissions(agent).await;
         let store = self.accounts.store();
-        let work = if store.session_domain(agent.id).await? == crossagents_core::SessionDomain::Team {
+        let domain = store.session_domain(agent.id).await?;
+        let work = if domain == SessionDomain::Team {
             store.team_work(agent.id).await?
         } else {
             None
@@ -153,8 +154,8 @@ impl SessionSetup for CollabSetup {
             .plugins
             .driver(&agent.plugin, agent.driver.as_deref())
             .is_ok_and(|resolved| resolved.driver.capabilities().mcp);
-        let attach_collab_mcp = supports_mcp && team;
-        let Some((program, args)) = attach_collab_mcp
+        let attach_hub_mcp = supports_mcp && (domain == SessionDomain::Solo || team);
+        let Some((program, args)) = attach_hub_mcp
             .then(|| self.mcp_command.split_first())
             .flatten()
         else {
@@ -203,22 +204,18 @@ impl SessionSetup for CollabSetup {
 
     async fn adoption_credential(&self, agent: &Agent) -> Result<Option<String>, CoreError> {
         let store = self.accounts.store();
-        if store.session_domain(agent.id).await? == crossagents_core::SessionDomain::Solo {
-            if self.tokens.legacy_agents.contains(&agent.id) {
-                return Err(CoreError::Conflict("restart required for a migrated solo session".into()));
-            }
+        let domain = store.session_domain(agent.id).await?;
+        let work = store.team_work(agent.id).await?;
+        if domain == SessionDomain::Team && work.is_none() {
             return Ok(None);
         }
-        let Some(work) = store.team_work(agent.id).await? else {
-            return Ok(None);
-        };
         if self.mcp_command.is_empty() || !self.plugins.driver(&agent.plugin, agent.driver.as_deref())
             .is_ok_and(|resolved| resolved.driver.capabilities().mcp) {
             return Ok(None);
         }
         let claim = store.claim_of(agent.id).await?;
-        self.tokens.for_agent(agent.id, work, claim.as_ref()).await.map(Some)
-            .ok_or_else(|| CoreError::Conflict("restart required for a migrated team credential".into()))
+        self.tokens.for_agent(agent.id, domain, work, claim.as_ref()).await.map(Some)
+            .ok_or_else(|| CoreError::Conflict("restart required for a session without its current tool credential".into()))
     }
 
     async fn context_windows(
@@ -754,11 +751,12 @@ mod tests {
             archived_at: None,
         };
 
-        // A solo chat has no collaboration server.
+        // Solo and team use the same MCP transport with different Hub permissions.
         let solo = make_agent("solo-agy", "antigravity", serde_json::json!({}));
         store.insert_agent(&solo).await.unwrap();
         let solo_extras = setup.prepare(&solo).await.unwrap();
-        assert!(solo_extras.mcp_servers.is_empty());
+        assert_eq!(solo_extras.mcp_servers[0].name, "crossagents");
+        assert_eq!(setup.adoption_credential(&solo).await.unwrap(), solo_extras.credential);
 
         // 2. Team Antigravity session (recruited / part of a team) -> attaches `crossagents`.
         //    The driver registers that server in agy's global file and keeps the session
@@ -804,7 +802,7 @@ mod tests {
                 .iter()
                 .map(|m| m.name.as_str())
                 .collect::<Vec<_>>(),
-            ["custom"]
+            ["crossagents", "custom"]
         );
     }
 }

@@ -95,7 +95,7 @@ impl TestHub {
         let resp = tokio::time::timeout(
             WAIT,
             self.client
-                .get(self.url("/v1/events?live=true"))
+                .get(self.url("/v1/events?live=true&browser=true"))
                 .bearer_auth(&self.hub.token)
                 .send(),
         )
@@ -182,6 +182,24 @@ async fn no_window_open_is_an_immediate_error() {
     let message = body["error"]["message"].as_str().unwrap();
     assert!(message.contains("需要打开 CrossAgents 窗口"), "{message}");
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn ordinary_event_subscriber_is_not_a_browser_host() {
+    let t = TestHub::start().await;
+    let token = t.agent_token().await;
+    let _events = t.client.get(t.url("/v1/events?live=true"))
+        .bearer_auth(&t.hub.token).send().await.unwrap();
+    let _reader = t.client.get(t.url("/v1/events?live=true&browser=true"))
+        .bearer_auth(&t.hub.read_token).send().await.unwrap();
+    let _filtered = t.client.get(t.url("/v1/events?live=true&browser=true&agent=outside"))
+        .bearer_auth(&t.hub.token).send().await.unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(2),
+        t.call(&token, "browser_tabs", json!({})))
+        .await.expect("ordinary SSE must not keep a browser tool waiting");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body: Value = response.json().await.unwrap();
+    assert!(body["error"]["message"].as_str().unwrap().contains("需要打开 CrossAgents 窗口"));
 }
 
 #[tokio::test]

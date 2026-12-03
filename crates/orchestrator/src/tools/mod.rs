@@ -553,6 +553,7 @@ mod tests {
             assert!(names(Group::Reviewer).contains(name), "{name}");
         }
         for tool in all_tools() {
+            assert_eq!(tool.groups.contains(&Group::Browser), crate::browser::is_browser_tool(tool.name), "{}", tool.name);
             let schema = (tool.schema)();
             assert_eq!(schema["type"], "object", "{}", tool.name);
         }

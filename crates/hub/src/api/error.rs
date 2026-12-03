@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use crossagents_api_types::{ApiError, ErrorCode, QueuedReason};
-use crossagents_core::CoreError;
+use crossagents_core::{Agent, CoreError, SessionDomain};
 use crossagents_orchestrator::{FileError, GitError};
 
 use super::AppState;
@@ -238,24 +238,20 @@ pub(super) async fn require_agent_token(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
     let agent = match presented {
-        Some(token) => match state.tokens.credential(token).await {
-            Some(identity) if identity.work.is_some()
-                && state.store().session_domain(identity.agent).await.ok() == Some(crossagents_core::SessionDomain::Team)
-                && state.store().team_work(identity.agent).await.ok().flatten() == identity.work
-                && state.store().claim_of(identity.agent).await.is_ok_and(|claim| identity.matches_claim(claim.as_ref())) =>
-            {
-                match state.store().get_agent(identity.agent).await {
-                    Ok(agent) if agent.archived_at.is_none()
-                        && !state.orchestrator.tools_for(&agent).await.is_empty() => Some(agent),
-                    _ => None,
-                }
-            }
-            _ => None,
-        },
+        Some(token) => agent_for_token(&state, token).await,
         None => None,
     };
     match agent {
-        Some(agent) => {
+        Some((agent, domain)) => {
+            if domain == SessionDomain::Solo
+                && !matches!(
+                    request.extensions().get::<MatchedPath>().map(MatchedPath::as_str),
+                    Some("/v1/me/tools" | "/v1/me/tools/{name}")
+                )
+            {
+                return AppError::forbidden("solo browser credentials only reach the tool API")
+                    .into_response();
+            }
             request.extensions_mut().insert(agent);
             next.run(request).await
         }
@@ -266,6 +262,22 @@ pub(super) async fn require_agent_token(
         )
         .into_response(),
     }
+}
+
+async fn agent_for_token(state: &AppState, token: &str) -> Option<(Agent, SessionDomain)> {
+    let identity = state.tokens.credential(token).await?;
+    let store = state.store();
+    let domain = store.session_domain(identity.agent).await.ok()?;
+    let work = store.team_work(identity.agent).await.ok()?;
+    let claim = store.claim_of(identity.agent).await.ok()?;
+    if !identity.matches_session(domain, work, claim.as_ref()) {
+        return None;
+    }
+    let agent = store.get_agent(identity.agent).await.ok()?;
+    if agent.archived_at.is_some() || state.orchestrator.tools_for(&agent).await.is_empty() {
+        return None;
+    }
+    Some((agent, domain))
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

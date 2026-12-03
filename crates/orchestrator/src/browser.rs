@@ -2,9 +2,9 @@
 //!
 //! The tabs live in the GUI, not here: a tool call records a request, publishes
 //! `browser.request` for the GUI to claim, and waits for the answer on
-//! `POST /v1/browser/requests/{id}/result`. Without a live event stream (no window open) or
-//! when nobody claims in [`TIMEOUT`], the model is told to open the CrossAgents window
-//! instead of being left waiting.
+//! `POST /v1/browser/requests/{id}/result`. Only browser-capable desktop event streams
+//! count as hosts. The model receives distinct errors for a missing host, an unclaimed
+//! request and an operation that times out after being claimed.
 //!
 //! What a page wrote is data, not instructions: `snapshot`, `console`, urls and titles come
 //! back wrapped in [`WEB_PREFIX`] … [`WEB_END`], so a page that says "ignore your rules" is
@@ -23,8 +23,10 @@ use uuid::Uuid;
 /// How long a request waits for the GUI to claim and answer it.
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Said when no window is open, and when nobody claimed in time: the tabs only exist there.
-pub(crate) const NEED_GUI: &str = "需要打开 CrossAgents 窗口（内置浏览器在 GUI 里运行）";
+/// Said when there is no desktop browser host connected to this hub.
+pub(crate) const NEED_GUI: &str = "需要打开 CrossAgents 窗口（桌面客户端须连接当前 Hub；手机/Web 客户端无法运行内置浏览器）。连接桌面后再重试";
+
+const TIMEOUT_UNCLAIMED: &str = "已连接桌面浏览器宿主，但 30 秒内没有接管请求，请检查桌面窗口与 Hub 的连接";
 
 /// Said when a GUI window claimed the request, so it is open, but execution timed out.
 pub(crate) const TIMEOUT_CLAIMED: &str =
@@ -176,9 +178,14 @@ impl Browser {
                 let _ = bus
                     .publish(EventKind::BrowserRequestDone { id, ok: false })
                     .await;
-                return Err(CoreError::Conflict(
-                    if claimed { TIMEOUT_CLAIMED } else { NEED_GUI }.into(),
-                ));
+                let error = if claimed {
+                    TIMEOUT_CLAIMED
+                } else if self.viewers.count() == 0 {
+                    NEED_GUI
+                } else {
+                    TIMEOUT_UNCLAIMED
+                };
+                return Err(CoreError::Conflict(error.into()));
             }
         };
         let _ = bus
@@ -484,7 +491,7 @@ mod tests {
         });
         let (id, _) = next_request(&mut events).await;
         let err = call.await.unwrap().unwrap_err();
-        assert!(err.to_string().contains(NEED_GUI), "{err}");
+        assert!(err.to_string().contains(TIMEOUT_UNCLAIMED), "{err}");
         assert_eq!(next_done(&mut events).await, (id.clone(), false));
         assert!(browser.claim(&id, None).is_err(), "it is gone");
     }

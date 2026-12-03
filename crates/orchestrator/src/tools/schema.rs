@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use crate::messaging::Group;
 
 pub(super) const ALL: &[Group] = &[Group::Everyone];
+/// Browser tools are available to standalone chats and work-group members.
+pub(super) const BROWSER: &[Group] = &[Group::Browser, Group::Everyone];
 /// Anyone a run holds: tasks, their worktrees and checks exist only in a run.
 pub(super) const RUN: &[Group] = &[Group::Lead, Group::Assignee, Group::Reviewer];
 pub(super) const PLANNER: &[Group] = &[Group::Lead];

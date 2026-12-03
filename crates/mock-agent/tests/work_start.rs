@@ -7,19 +7,48 @@ use crossagents_core::{EventKind, SessionDomain};
 use serde_json::{Value, json};
 
 #[tokio::test]
-async fn solo_process_has_no_crossagents_mcp_and_cannot_create_team() {
+async fn solo_process_has_browser_only_mcp_and_cannot_create_team() {
     let repo = git_repo();
     let t = TestHub::start().await;
     let solo = t.add_agent_in("solo", Some("haiku"), repo.path()).await;
     let mut w = t.watch().await;
-    t.send(solo.id, "[call whoami {}]").await;
+    t.send(solo.id, "[call browser_tabs {}] [call whoami {}]").await;
     w.turn_completed().await;
-    assert!(w.output().contains("no MCP server in this session"), "{}", w.output());
+    assert!(w.output().contains("需要打开 CrossAgents 窗口"), "{}", w.output());
+    assert!(w.output().contains("whoami is not available"), "{}", w.output());
     assert_eq!(t.hub.bus.store().session_domain(solo.id).await.unwrap(), SessionDomain::Solo);
     let response = t.post("/v1/works", json!({"planner":solo.id,"request":"separate team"})).await;
     assert_eq!(response.status(), 409);
     let works: Value = t.get("/v1/works").await.json().await.unwrap();
     assert!(works["works"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn solo_process_browser_round_trip_through_a_browser_host() {
+    let t = TestHub::start().await;
+    let solo = t.add_agent("solo-browser", None).await;
+    let _browser_host = t.get("/v1/events?live=true&browser=true").await;
+    let mut w = t.watch().await;
+    t.send(solo.id, "[call browser_tabs {}]").await;
+    let request = w.until("browser request from solo", |event| matches!(&event.kind,
+        EventKind::BrowserRequest { agent, tool, .. } if agent.id == solo.id && tool == "browser_tabs")).await;
+    let EventKind::BrowserRequest { id, .. } = request.kind else { unreachable!() };
+    let response = t.post(&format!("/v1/browser/requests/{id}/claim"), json!({})).await;
+    assert!(response.status().is_success());
+    let response = t.post(&format!("/v1/browser/requests/{id}/result"), json!({"ok":true,"output":[]})).await;
+    assert!(response.status().is_success());
+    w.until("successful browser tool", |e| matches!(&e.kind, EventKind::AgentToolUsed { id, tool, ok }
+        if *id == solo.id && tool == "browser_tabs" && *ok)).await;
+    w.turn_completed().await;
+    assert!(w.output().contains("called browser_tabs"), "{}", w.output());
+    let tokens: Value = serde_json::from_slice(&std::fs::read(t.paths.home.join("agent-tokens.json")).unwrap()).unwrap();
+    let token = tokens.as_object().unwrap().iter()
+        .find(|(_, identity)| identity["agent"] == json!(solo.id))
+        .map(|(token, _)| token.clone()).expect("solo browser credential");
+    let response = t.post(&format!("/v1/agents/{}/stop", solo.id), json!({})).await;
+    assert!(response.status().is_success());
+    let response = t.client.get(format!("{}/v1/me/tools", t.base)).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), 401);
 }
 
 #[tokio::test]

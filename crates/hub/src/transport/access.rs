@@ -20,6 +20,12 @@ pub(crate) enum Grant {
     },
 }
 
+impl Grant {
+    pub(crate) fn can_serve_browser(&self) -> bool {
+        matches!(self, Self::Level(level) | Self::Device { level, .. } if *level >= Level::Write)
+    }
+}
+
 #[cfg(test)]
 impl Grant {
     pub(crate) fn is_person(&self) -> bool {

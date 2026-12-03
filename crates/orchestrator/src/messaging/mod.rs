@@ -25,6 +25,7 @@ const KEEP: Duration = Duration::from_secs(3600);
 /// follow the role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Group {
+    Browser,
     Everyone,
     Lead,
     Assignee,
@@ -36,6 +37,7 @@ pub(crate) enum Group {
 impl Group {
     pub(crate) fn name(self) -> &'static str {
         match self {
+            Self::Browser => "browser",
             Self::Everyone => "everyone",
             Self::Lead => "lead",
             Self::Assignee => "assignee",
@@ -63,10 +65,13 @@ pub(crate) fn groups_of(_agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
 impl Orchestrator {
     /// [`groups_of`], with the role a run holds the agent in now.
     pub(crate) async fn groups(&self, agent: &Agent) -> Vec<Group> {
-        if agent.archived_at.is_some()
-            || self.store.session_domain(agent.id).await.ok() != Some(crossagents_core::SessionDomain::Team)
-        {
+        if agent.archived_at.is_some() {
             return Vec::new();
+        }
+        match self.store.session_domain(agent.id).await {
+            Ok(crossagents_core::SessionDomain::Solo) => return vec![Group::Browser],
+            Ok(crossagents_core::SessionDomain::Team) => {}
+            Err(_) => return Vec::new(),
         }
         let Ok(Some(work_id)) = self.store.team_work(agent.id).await else {
             return Vec::new();

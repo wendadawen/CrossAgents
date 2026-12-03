@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use crossagents_core::{
     Agent, AgentId, AgentStatus, AttachmentSupport, Capabilities, CoreError, EventBus, EventKind,
-    MessageId, SessionEvent, StopReason, Store,
+    MessageId, SessionDomain, SessionEvent, StopReason, Store,
 };
 use crossagents_plugins::PluginRegistry;
 use tokio::sync::{Mutex, RwLock, mpsc};
@@ -72,6 +72,25 @@ impl From<&crossagents_core::AgentClaim> for TokenExecution {
 }
 
 impl AgentToken {
+    /// A solo session's credential carries only the platform browser capability. A team
+    /// credential is bound to its owning work and execution. Neither can enter the other domain.
+    pub(crate) fn matches_session(
+        &self,
+        domain: SessionDomain,
+        work: Option<crossagents_core::WorkId>,
+        claim: Option<&crossagents_core::AgentClaim>,
+    ) -> bool {
+        match domain {
+            SessionDomain::Solo => {
+                self.work.is_none()
+                    && self.execution.is_none()
+                    && work.is_none()
+                    && claim.is_none()
+            }
+            SessionDomain::Team => work.is_some() && self.work == work && self.matches_claim(claim),
+        }
+    }
+
     pub(crate) fn matches_claim(&self, claim: Option<&crossagents_core::AgentClaim>) -> bool {
         let current = claim.map(TokenExecution::from);
         if self.execution == current {
@@ -90,7 +109,6 @@ impl AgentToken {
 #[derive(Default)]
 pub(crate) struct AgentTokens {
     by_token: RwLock<HashMap<String, AgentToken>>,
-    legacy_agents: HashSet<AgentId>,
     write_lock: Mutex<()>,
     file: Option<PathBuf>,
 }
@@ -99,13 +117,9 @@ impl AgentTokens {
     /// Tokens kept in `file`, starting with the ones a previous hub left there.
     pub(crate) fn load(file: PathBuf) -> Self {
         let bytes = std::fs::read(&file).unwrap_or_default();
-        let legacy_agents = serde_json::from_slice::<HashMap<String, AgentId>>(&bytes)
-            .map(|map| map.into_values().collect())
-            .unwrap_or_default();
         let by_token = serde_json::from_slice(&bytes).unwrap_or_default();
         Self {
             by_token: RwLock::new(by_token),
-            legacy_agents,
             write_lock: Mutex::new(()),
             file: Some(file),
         }
@@ -158,9 +172,16 @@ impl AgentTokens {
         self.by_token.read().await.get(token).copied()
     }
 
-    async fn for_agent(&self, agent: AgentId, work: crossagents_core::WorkId, claim: Option<&crossagents_core::AgentClaim>) -> Option<String> {
+    async fn for_agent(
+        &self,
+        agent: AgentId,
+        domain: SessionDomain,
+        work: Option<crossagents_core::WorkId>,
+        claim: Option<&crossagents_core::AgentClaim>,
+    ) -> Option<String> {
         self.by_token.read().await.iter().find_map(|(token, identity)| {
-            (identity.agent == agent && identity.work == Some(work) && identity.matches_claim(claim)).then(|| token.clone())
+            (identity.agent == agent && identity.matches_session(domain, work, claim))
+                .then(|| token.clone())
         })
     }
 
