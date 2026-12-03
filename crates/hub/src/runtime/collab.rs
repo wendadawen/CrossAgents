@@ -8,8 +8,8 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use crossagents_core::{
-    Agent, AgentId, CoreError, EGRESS_ENV, Envelope, EventBus, EventKind, McpServerSpec,
-    MessageId, MessageSource, RunId,
+    Agent, AgentId, CoreError, EGRESS_ENV, Envelope, EventBus, EventKind, McpServerSpec, MessageId,
+    MessageSource, RunId,
 };
 use crossagents_orchestrator::workspace::worktree_env;
 use crossagents_orchestrator::{AgentHost, RouteDecision, RouteMode};
@@ -77,9 +77,9 @@ impl CollabSetup {
             return false;
         }
         if let Ok(works) = store.list_works().await
-            && works.iter().any(|w| {
-                w.team.contains(&agent.id) || (w.lead == agent.id && !w.team.is_empty())
-            })
+            && works
+                .iter()
+                .any(|w| w.team.contains(&agent.id) || (w.lead == agent.id && !w.team.is_empty()))
         {
             return false;
         }
@@ -161,11 +161,9 @@ impl SessionSetup for CollabSetup {
         let agent_env = self.agent_env(agent).await?;
         self.accounts.check_fingerprint(agent, &agent_env).await?;
         let (permission, permissions) = self.permissions(agent).await;
-        let guide = crossagents_orchestrator::agent_guide(
-            self.orchestrator.get().map(Arc::as_ref),
-            agent,
-        )
-        .await;
+        let guide =
+            crossagents_orchestrator::agent_guide(self.orchestrator.get().map(Arc::as_ref), agent)
+                .await;
         let instructions = instructions(agent, &guide);
         let supports_mcp = self
             .plugins
@@ -688,7 +686,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn solo_antigravity_skips_collab_mcp_while_team_or_extra_mcp_keeps_it() {
+    async fn antigravity_sessions_receive_distinct_collaboration_credentials() {
         use chrono::Utc;
         use crossagents_core::{
             Account, AccountProvider, AccountStatus, AgentStatus, LoginCommand, ModelInfo,
@@ -793,14 +791,16 @@ mod tests {
             archived_at: None,
         };
 
-        // 1. Solo Antigravity chat -> no ephemeral `crossagents` MCP server attached.
+        // A solo chat needs its collaboration tools to start a team later.
         let solo = make_agent("solo-agy", "antigravity", serde_json::json!({}));
         store.insert_agent(&solo).await.unwrap();
         let solo_extras = setup.prepare(&solo).await.unwrap();
-        assert!(solo_extras.mcp_servers.is_empty(), "{:?}", solo_extras.mcp_servers);
+        assert_eq!(solo_extras.mcp_servers.len(), 1);
+        assert_eq!(solo_extras.mcp_servers[0].name, "crossagents");
 
-        // 2. Team Antigravity session (recruited / part of a team) -> attaches `crossagents` MCP
-        //    so the driver emits the clear Chinese limitation warning.
+        // 2. Team Antigravity session (recruited / part of a team) -> attaches `crossagents`.
+        //    The driver registers that server in agy's global file and keeps the session
+        //    token in the process environment. A different server name is what the driver warns about.
         let team = make_agent(
             "team-agy",
             "antigravity",
@@ -817,8 +817,12 @@ mod tests {
             ["crossagents"]
         );
 
-        // 3. Solo Antigravity chat with `[mcp.*]` extra_mcp configured -> keeps `extra_mcp`
-        //    (so user sees why per-session `[mcp.*]` cannot be mounted) without `crossagents`.
+        assert_ne!(
+            solo_extras.mcp_servers[0].env[TOKEN_ENV],
+            team_extras.mcp_servers[0].env[TOKEN_ENV]
+        );
+
+        // An additional server does not shadow the collaboration server.
         let mut setup_with_extra = setup;
         setup_with_extra.extra_mcp = vec![McpServerSpec {
             name: "custom".into(),
@@ -833,7 +837,7 @@ mod tests {
                 .iter()
                 .map(|m| m.name.as_str())
                 .collect::<Vec<_>>(),
-            ["custom"]
+            ["crossagents", "custom"]
         );
     }
 }

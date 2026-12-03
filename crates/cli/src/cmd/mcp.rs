@@ -15,16 +15,30 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 
 struct McpProxy {
     http: reqwest::Client,
-    url: String,
-    token: String,
+    url: Option<String>,
+    token: Option<String>,
 }
 
 impl McpProxy {
+    /// Both values, or nothing. A global agy registration starts this process in
+    /// every agy, including one that is not a CrossAgents session.
+    /// Those processes still complete the handshake and expose no tools, so
+    /// they do not sit on the hub or on login.
+    fn endpoint(&self) -> Option<(&str, &str)> {
+        match (self.url.as_deref(), self.token.as_deref()) {
+            (Some(url), Some(token)) if !url.is_empty() && !token.is_empty() => Some((url, token)),
+            _ => None,
+        }
+    }
+
     async fn list_tools(&self) -> Result<Value, RpcError> {
+        let Some((url, token)) = self.endpoint() else {
+            return Ok(json!({ "tools": [] }));
+        };
         let resp = self
             .http
-            .get(format!("{}/v1/me/tools", self.url))
-            .bearer_auth(&self.token)
+            .get(format!("{url}/v1/me/tools"))
+            .bearer_auth(token)
             .send()
             .await
             .map_err(internal)?;
@@ -48,10 +62,19 @@ impl McpProxy {
             .as_str()
             .ok_or_else(|| RpcError::invalid_params("missing tool name"))?;
         let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+        let Some((url, token)) = self.endpoint() else {
+            return Ok(json!({
+                "content": [{
+                    "type": "text",
+                    "text": "This process has no CrossAgents session credentials, so collaboration tools are not available."
+                }],
+                "isError": true
+            }));
+        };
         let resp = self
             .http
-            .post(format!("{}/v1/me/tools/{name}", self.url))
-            .bearer_auth(&self.token)
+            .post(format!("{url}/v1/me/tools/{name}"))
+            .bearer_auth(token)
             .json(&arguments)
             .send()
             .await;
@@ -123,14 +146,17 @@ fn build_http_client() -> Result<reqwest::Client> {
 }
 
 pub async fn run() -> Result<()> {
-    let url = std::env::var(URL_ENV).with_context(|| format!("{URL_ENV} is not set"))?;
-    let token = std::env::var(TOKEN_ENV).with_context(|| format!("{TOKEN_ENV} is not set"))?;
+    // Missing credentials are a process that is not one of our sessions (the
+    // global agy entry, or a login that has not been given a token). The
+    // handshake still completes; see [`McpProxy::endpoint`].
+    let url = std::env::var(URL_ENV)
+        .ok()
+        .filter(|value| !value.is_empty());
+    let token = std::env::var(TOKEN_ENV)
+        .ok()
+        .filter(|value| !value.is_empty());
     let http = build_http_client()?;
-    let proxy = Arc::new(McpProxy {
-        http,
-        url,
-        token,
-    });
+    let proxy = Arc::new(McpProxy { http, url, token });
     let (_peer, reader) = RpcPeer::spawn(tokio::io::stdin(), tokio::io::stdout(), proxy);
     let _ = reader.await;
     Ok(())
@@ -138,6 +164,12 @@ pub async fn run() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::process::{ChildStdin, ChildStdout, Command};
+
     use super::*;
 
     #[test]
@@ -158,5 +190,258 @@ mod tests {
             json!({ "type": "image", "mimeType": "image/png", "data": "aW1n" })
         );
         assert_eq!(tool_content(json!({ "ok": true })).len(), 1);
+    }
+
+    // The test executable doubles as a real stdio MCP child. Its environment
+    // is independent of the parent and of the other concurrent children.
+    #[tokio::test]
+    #[ignore = "invoked in an isolated subprocess by the MCP tests"]
+    async fn mcp_stdio_child() {
+        run().await.unwrap();
+    }
+
+    async fn write_mcp(stdin: &mut ChildStdin, message: Value) {
+        stdin
+            .write_all(message.to_string().as_bytes())
+            .await
+            .unwrap();
+        stdin.write_all(b"\n").await.unwrap();
+        stdin.flush().await.unwrap();
+    }
+
+    async fn request_mcp(
+        stdin: &mut ChildStdin,
+        stdout: &mut BufReader<ChildStdout>,
+        id: u64,
+        method: &str,
+        params: Value,
+    ) -> Value {
+        write_mcp(
+            stdin,
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        )
+        .await;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert_ne!(
+                stdout.read_line(&mut line).await.unwrap(),
+                0,
+                "MCP child closed before responding"
+            );
+            // The test harness also writes its own progress to stdout.
+            if let Ok(response) = serde_json::from_str::<Value>(&line) {
+                assert_eq!(response["id"], id);
+                assert!(response.get("error").is_none(), "{response}");
+                return response["result"].clone();
+            }
+        }
+    }
+
+    /// A complete MCP handshake over a subprocess's actual stdin and stdout.
+    async fn handshake(
+        endpoint: Option<(&str, &str)>,
+        call: Option<Value>,
+    ) -> (Value, Value, Option<Value>) {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--ignored",
+                "--exact",
+                "cmd::mcp::tests::mcp_stdio_child",
+                "--nocapture",
+                "--quiet",
+            ])
+            .env_remove(URL_ENV)
+            .env_remove(TOKEN_ENV)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        if let Some((url, token)) = endpoint {
+            command.env(URL_ENV, url).env(TOKEN_ENV, token);
+        }
+        let mut child = command.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let result = tokio::time::timeout(Duration::from_secs(15), async {
+            let init = request_mcp(
+                &mut stdin,
+                &mut stdout,
+                1,
+                "initialize",
+                json!({
+                        "protocolVersion": PROTOCOL_VERSION,
+                        "capabilities": {},
+                        "clientInfo": { "name": "test", "version": "0" }
+                }),
+            )
+            .await;
+            write_mcp(
+                &mut stdin,
+                json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}),
+            )
+            .await;
+            let tools = request_mcp(&mut stdin, &mut stdout, 2, "tools/list", json!({})).await;
+            let called = match call {
+                Some(params) => {
+                    Some(request_mcp(&mut stdin, &mut stdout, 3, "tools/call", params).await)
+                }
+                None => None,
+            };
+            (init, tools, called)
+        })
+        .await;
+        drop(stdin); // EOF must close the MCP process, including its test runtime.
+        let exit = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+        if exit.is_err() {
+            child.kill().await.unwrap();
+        }
+        assert!(
+            exit.expect("MCP process did not exit on EOF")
+                .unwrap()
+                .success()
+        );
+        result.expect("MCP handshake timed out")
+    }
+
+    fn tool_names(tools: &Value) -> Vec<&str> {
+        tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_process_without_credentials_handshakes_and_exposes_no_tools() {
+        let (init, tools, called) =
+            handshake(None, Some(json!({ "name": "whoami", "arguments": {} }))).await;
+        assert_eq!(init["serverInfo"]["name"], "crossagents");
+        assert_eq!(init["protocolVersion"], PROTOCOL_VERSION);
+        assert!(tools["tools"].as_array().unwrap().is_empty(), "{tools}");
+        let called = called.unwrap();
+        assert_eq!(called["isError"], true);
+        assert!(
+            called["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("no CrossAgents session credentials"),
+            "{called}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn concurrent_handshakes_use_each_sessions_hub_token() {
+        use crossagents_core::{Agent, AgentId, AgentStatus};
+        use crossagents_hub::{HubConfig, Paths};
+
+        let home = tempfile::tempdir().unwrap();
+        let hub = tokio::time::timeout(
+            Duration::from_secs(20),
+            crossagents_hub::start(HubConfig::new(Paths::new(home.path()), 0)),
+        )
+        .await
+        .expect("hub start timed out")
+        .expect("hub");
+        let url = format!("http://{}", hub.addr);
+        let store = hub.bus.store();
+        let make = |name: &str, config: Value| Agent {
+            id: AgentId::new(),
+            name: name.into(),
+            name_source: Default::default(),
+            plugin: "antigravity".into(),
+            driver: None,
+            model: None,
+            home: home.path().to_path_buf(),
+            cwd: home.path().to_path_buf(),
+            config,
+            status: AgentStatus::Idle,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            topic: None,
+            archived_at: None,
+        };
+        let conversation = make("Mina", json!({}));
+        let teammate = make("Nico", json!({ "spawned_by_run": "run-1" }));
+        store.insert_agent(&conversation).await.unwrap();
+        store.insert_agent(&teammate).await.unwrap();
+        let conversation_token = hub.issue_agent_token(conversation.id).await;
+        let teammate_token = hub.issue_agent_token(teammate.id).await;
+        assert_ne!(conversation_token, teammate_token);
+
+        let (conversation_turn, teammate_turn, denied, quiet) =
+            tokio::time::timeout(Duration::from_secs(30), async {
+                tokio::join!(
+                    handshake(
+                        Some((&url, &conversation_token)),
+                        Some(json!({ "name": "whoami", "arguments": {} })),
+                    ),
+                    handshake(
+                        Some((&url, &teammate_token)),
+                        Some(json!({ "name": "whoami", "arguments": {} })),
+                    ),
+                    handshake(
+                        Some((&url, &teammate_token)),
+                        Some(json!({ "name": "agent_spawn", "arguments": {} })),
+                    ),
+                    handshake(None, None),
+                )
+            })
+            .await
+            .expect("handshake timed out");
+
+        let (init, tools, who) = conversation_turn;
+        assert_eq!(init["serverInfo"]["name"], "crossagents");
+        assert!(tool_names(&tools).contains(&"whoami"));
+        assert!(tool_names(&tools).contains(&"agent_spawn"), "{tools}");
+        assert!(tool_names(&tools).contains(&"work_start"), "{tools}");
+        let who: Value =
+            serde_json::from_str(who.unwrap()["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(who["name"], "Mina");
+        assert!(
+            who["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool.as_str() == Some("agent_spawn"))
+        );
+
+        let (_, teammate_tools, teammate_who) = teammate_turn;
+        assert!(tool_names(&teammate_tools).contains(&"whoami"));
+        assert!(
+            !tool_names(&teammate_tools).contains(&"agent_spawn"),
+            "{teammate_tools}"
+        );
+        assert!(
+            !tool_names(&teammate_tools).contains(&"work_start"),
+            "{teammate_tools}"
+        );
+        let teammate_who: Value = serde_json::from_str(
+            teammate_who.unwrap()["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(teammate_who["name"], "Nico");
+
+        let denied = denied.2.unwrap();
+        assert_eq!(denied["isError"], true, "{denied}");
+        assert!(
+            denied["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("not available"),
+            "{denied}"
+        );
+
+        assert!(quiet.1["tools"].as_array().unwrap().is_empty(), "{quiet:?}");
+
+        hub.shutdown();
+        tokio::time::timeout(Duration::from_secs(5), hub.wait())
+            .await
+            .expect("hub shutdown timed out")
+            .expect("hub shutdown failed");
     }
 }
