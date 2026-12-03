@@ -25,6 +25,24 @@ fn input_event(id: crossagents_core::AgentId, text: &str) -> EventKind {
 #[tokio::test]
 async fn plan_submit_and_task_create_resolve_a_unique_name_and_refuse_anyone_else() {
     let f = Fixture::new().await;
+    // SQLite enforces case-insensitive names, but the tool also trims whitespace.
+    // These distinct stored names are therefore namesakes at the tool boundary.
+    let namesake = agent(" Rex ", &f.run.repo);
+    let other_lead = agent("Other lead", &f.run.repo);
+    let twins = [
+        agent(" Ivy ", &f.run.repo),
+        agent(" Max ", &f.run.repo),
+        agent(" Ada ", &f.run.repo),
+    ];
+    for a in [&namesake, &other_lead].into_iter().chain(&twins) {
+        f.store.insert_team_agent(a).await.unwrap();
+    }
+    let mut other_work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    other_work.id = crossagents_core::WorkId::new();
+    other_work.lead = other_lead.id;
+    other_work.team = vec![namesake.id];
+    other_work.team.extend(twins.iter().map(|a| a.id));
+    f.store.insert_work(&other_work).await.unwrap();
     let mut planning = f.store.get_run(f.run.id).await.unwrap();
     planning.status = RunStatus::Planning;
     f.store.update_run(&planning).await.unwrap();
@@ -59,6 +77,7 @@ async fn plan_submit_and_task_create_resolve_a_unique_name_and_refuse_anyone_els
 
     let task = f.task_by_key("a").await;
     assert_eq!(task.worker_template, Some(f.rex.id), "{task:?}");
+    assert_eq!(task.assignee, Some(f.rex.id), "{task:?}");
     assert_eq!(task.reviewer_template, Some(f.ivy.id), "{task:?}");
     assert_eq!(task.spec.next, Some(f.max.id.to_string()));
     assert_eq!(task.spec.on_reject, Some(f.ivy.id.to_string()));
@@ -98,6 +117,18 @@ async fn plan_submit_and_task_create_resolve_a_unique_name_and_refuse_anyone_els
         )
         .await
         .unwrap();
+    assert_eq!(f.task_by_key("a").await.assignee, Some(f.max.id));
+
+    let err = f
+        .orchestrator
+        .call_tool(
+            &f.lead,
+            "task_assign",
+            json!({"task": "a", "to": namesake.id}),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not on this run's team"), "{err}");
     assert_eq!(f.task_by_key("a").await.assignee, Some(f.max.id));
 
     let stranger = agent("Zed", &f.run.repo);
@@ -153,8 +184,53 @@ async fn plan_submit_and_task_create_resolve_a_unique_name_and_refuse_anyone_els
 }
 
 #[tokio::test]
+async fn removed_roster_members_cannot_be_addressed_by_a_stale_round() {
+    let f = Fixture::new().await;
+    let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    work.team.retain(|id| *id != f.max.id);
+    f.store.update_work(&work).await.unwrap();
+    // The work roster is persisted before the open round's configuration is refreshed.
+    for assignee in [json!("Max"), json!(f.max.id)] {
+        let err = f.orchestrator.call_tool(&f.lead, "task_create", json!({
+            "tasks": [{"key": "a", "title": "a", "spec": spec("do a", &["a/"]), "assignee": assignee}]
+        })).await.unwrap_err();
+        assert!(err.to_string().contains("no teammate named"), "{err}");
+    }
+    assert!(f.store.list_tasks(f.run.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn two_namesakes_on_the_same_roster_require_an_agent_id() {
+    let f = Fixture::new().await;
+    let twin = agent(" Rex ", &f.run.repo);
+    f.store.insert_team_agent(&twin).await.unwrap();
+    let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    work.team.push(twin.id);
+    f.store.update_work(&work).await.unwrap();
+
+    let input = |assignee| json!({
+        "tasks": [{"key": "a", "title": "a", "spec": spec("do a", &["a/"]), "assignee": assignee}]
+    });
+    let err = f.orchestrator
+        .call_tool(&f.lead, "task_create", input(json!("Rex")))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("names 2 teammates"), "{err}");
+    assert!(f.store.list_tasks(f.run.id).await.unwrap().is_empty());
+    f.orchestrator
+        .call_tool(&f.lead, "task_create", input(json!(twin.id)))
+        .await
+        .unwrap();
+    assert_eq!(f.task_by_key("a").await.assignee, Some(twin.id));
+}
+
+#[tokio::test]
 async fn messages_sessions_and_watches_resolve_a_name_inside_one_scope() {
     let f = Fixture::new().await;
+    f.store
+        .insert_agent(&agent(" Rex ", &f.run.repo))
+        .await
+        .unwrap();
     f.store
         .append_event(input_event(f.rex.id, "the port is 4471"))
         .await

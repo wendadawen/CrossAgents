@@ -277,6 +277,51 @@ async fn a_task_whose_teammate_is_held_elsewhere_stays_pending_and_says_why() {
     assert_eq!(f.host.clones.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
+#[tokio::test]
+async fn an_automatic_task_that_cannot_start_remains_available_for_automatic_assignment() {
+    let f = Fixture::new().await;
+    f.create(json!([planned("a", f.rex.id, &["a/"])]))
+        .await;
+    let other = Run {
+        id: RunId::new(),
+        status: RunStatus::Completed,
+        ..f.run.clone()
+    };
+    f.store.insert_run(&other).await.unwrap();
+    f.store
+        .claim_agent(&AgentClaim::new(
+            f.max.id,
+            other.id,
+            None,
+            ClaimRole::Lead,
+            false,
+        ))
+        .await
+        .unwrap();
+
+    f.create(json!([{"key": "b", "title": "b", "spec": spec("do b", &["b/"])}]))
+        .await;
+    let b = f.task_by_key("b").await;
+    assert_eq!(
+        (b.status, b.assignee, b.worker_template),
+        (TaskStatus::Pending, None, None)
+    );
+    assert!(
+        !f.host.notices.lock().await.iter().any(|n| n.starts_with("#b 交给"))
+    );
+
+    // Rex becomes free, so the next automatic choice need not wait for Max.
+    f.orchestrator
+        .task_cancel(&f.lead, json!({"task": "a"}))
+        .await
+        .unwrap();
+    let b = f.task_by_key("b").await;
+    assert_eq!((b.status, b.assignee), (TaskStatus::Running, Some(f.rex.id)));
+    assert!(
+        f.host.notices.lock().await.iter().any(|n| n.starts_with("#b 交给 Rex"))
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // The review is a segment of the reviewer, not a clone
 
