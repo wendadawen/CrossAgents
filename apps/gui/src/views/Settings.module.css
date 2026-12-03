@@ -456,7 +456,7 @@
 .inlineRename input { width: min(220px, 55vw); min-height: 28px; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); }
 /* 设置 → 设备: a revoked credential stays listed, faded, with when it was revoked. */
 :global(.device-row .setting-label) { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
-.deviceTimes { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.deviceTimes { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
 .deviceTimes :global(.setting-hint) { margin-top: 0; }
 :global(.device-row.revoked) { opacity: 0.55; }
 :global(.device-row.revoked .device-name) { min-width: 0; }

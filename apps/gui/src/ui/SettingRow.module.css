@@ -19,11 +19,6 @@
   flex-wrap: wrap;
 }
 
-.rowHint {
-  color: var(--color-text-tertiary);
-  margin-top: var(--space-1);
-}
-
 .rowHintMono {
   color: var(--color-text-tertiary);
   margin-top: var(--space-1);

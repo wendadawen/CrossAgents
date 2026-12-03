@@ -141,7 +141,7 @@ export function HostGuideView({
                 <InfoTip text={`填写自建 iroh-relay 地址后点「${on ? "重新开启" : "开启"}」生效。`} />
               </label>
               {advanced && (
-                <Field label="中继地址（留空用公共中继）">
+                <Field label="中继地址" hint="留空使用公共中继。">
                   <input
                     data-field="relay"
                     value={relay}
@@ -160,10 +160,8 @@ export function HostGuideView({
                 <div className="guide-step-title">
                   生成配对码
                   <InfoTip text="一个码只配一个客户端，30 分钟内有效；Hub 重启后作废。" />
+                  {status?.state === "starting" && <span className="chip small warn">仅限局域网</span>}
                 </div>
-                {status?.state === "starting" && (
-                  <div className="setting-hint">中继连接中，仅限局域网。</div>
-                )}
               </div>
               <div className={s.guideActions}>
                 <Segmented
@@ -217,12 +215,12 @@ export function HostGuideView({
                     </button>
                   </div>
                   <div className="setting-hint">
-                    还剩 <strong>{left}</strong> 过期 · 单次有效
+                    剩余 <strong>{left}</strong>
                   </div>
                 </div>
               </div>
             ) : (
-              expired && <div className="setting-hint">配对码已过期，请重新生成。</div>
+              expired && <div className="setting-hint">配对码已过期</div>
             )}
           </li>
         </ol>

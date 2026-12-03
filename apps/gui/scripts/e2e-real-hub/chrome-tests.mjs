@@ -195,6 +195,93 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
   );
 }
 
+/** The phone's composer stays one row through focus and short input, then grows with wrapped text. */
+async function verifyMobileComposerLayout(page, errors) {
+  const inputSelector = ".pane .composer textarea";
+  const sendSelector = ".pane .composer button.send";
+  await waitUntil(page, `!!document.querySelector(${JSON.stringify(inputSelector)}) && !!document.querySelector(${JSON.stringify(sendSelector)})`,
+    "Mobile composer and send control rendered", 10_000, errors);
+
+  async function measure() {
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+    return page.evaluate(`(() => {
+      const input = document.querySelector(${JSON.stringify(inputSelector)});
+      const send = document.querySelector(${JSON.stringify(sendSelector)});
+      const composer = input.closest(".composer");
+      const card = composer.getBoundingClientRect();
+      const textBox = input.getBoundingClientRect();
+      const sendBox = send.getBoundingClientRect();
+      const cs = getComputedStyle(composer);
+      const verticalInsets = [cs.paddingTop, cs.paddingBottom, cs.borderTopWidth, cs.borderBottomWidth]
+        .reduce((sum, value) => sum + parseFloat(value), 0);
+      const rowHeight = Math.max(textBox.height, ...[...composer.querySelectorAll("button")].map(button => button.getBoundingClientRect().height));
+      const contains = box => box.top >= card.top - 1 && box.bottom <= card.bottom + 1 &&
+        box.left >= card.left - 1 && box.right <= card.right + 1 && box.width > 0 && box.height > 0;
+      return {
+        value: input.value,
+        focused: document.activeElement === input,
+        composerHeight: card.height,
+        inputHeight: textBox.height,
+        rowHeight,
+        verticalInsets,
+        centerDelta: Math.abs((textBox.top + textBox.bottom - sendBox.top - sendBox.bottom) / 2),
+        sendOnRight: sendBox.left > textBox.left,
+        contained: contains(textBox) && contains(sendBox),
+        lineHeight: parseFloat(getComputedStyle(input).lineHeight),
+      };
+    })()`);
+  }
+
+  function assertSingleRow(state, label) {
+    const context = `${label}: ${JSON.stringify(state)}`;
+    assert.ok(state.contained && state.sendOnRight && state.centerDelta <= 4, context);
+    assert.ok(state.composerHeight <= state.rowHeight + state.verticalInsets + 2, context);
+  }
+
+  async function typeText(text) {
+    await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).select()`);
+    await page.send("Input.insertText", { text });
+    await waitUntil(page, `document.querySelector(${JSON.stringify(inputSelector)}).value === ${JSON.stringify(text)}`,
+      "Mobile composer input updated", 5_000, errors);
+    return measure();
+  }
+
+  await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).blur()`);
+  const empty = await measure();
+  assert.equal(empty.value, "", "Expected a fresh session draft");
+  assertSingleRow(empty, "Empty phone composer");
+  try {
+    await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).focus()`);
+    const focused = await measure();
+    assert.ok(focused.focused, "Mobile textarea received focus");
+    assertSingleRow(focused, "Focused empty phone composer");
+    assert.ok(Math.abs(focused.composerHeight - empty.composerHeight) <= 2, JSON.stringify({ empty, focused }));
+
+    const short = await typeText("hi");
+    assert.ok(short.focused, "Short text remains in the focused mobile textarea");
+    assertSingleRow(short, "Short phone input");
+    assert.ok(Math.abs(short.composerHeight - empty.composerHeight) <= 2, JSON.stringify({ empty, short }));
+
+    const long = await typeText("Long mobile composer text with several wrapped words. ".repeat(7).trim());
+    assert.ok(long.contained && long.inputHeight >= short.inputHeight + short.lineHeight - 2 &&
+      long.composerHeight >= short.composerHeight + short.lineHeight - 2, JSON.stringify({ short, long }));
+  } finally {
+    // Leave the real session draft empty so later transcript/file checks run against the initial state.
+    await page.evaluate(`(() => {
+      const input = document.querySelector(${JSON.stringify(inputSelector)});
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+      setter.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.blur();
+    })()`);
+  }
+  const cleared = await measure();
+  assert.equal(cleared.value, "");
+  assertSingleRow(cleared, "Cleared phone composer");
+  assert.ok(Math.abs(cleared.composerHeight - empty.composerHeight) <= 2, JSON.stringify({ empty, cleared }));
+  console.log("[PASS] Real-Hub mobile composer — empty, focus, short text and cleared draft stay one row; long text grows");
+}
+
 const longCode = [
   "代码布局 / ASCII layout",
   "  | -> " + "中文 English pipeline / ".repeat(7) + "END",
@@ -589,6 +676,11 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         10_000,
         consoleErrors,
       );
+      assert.equal(await page.evaluate(`(() => {
+        const row = document.querySelector('[data-role="hub"]');
+        const tip = row.querySelector('button[aria-label="留空恢复默认机器名。"]');
+        return row.querySelector("input").placeholder === "Hub 名称" && tip?.getAttribute("aria-expanded") === "false";
+      })()`), true, "Hub rename explanation is available on demand");
       await page.evaluate(`(() => {
         const input = document.querySelector('[data-role="hub"] input');
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -642,6 +734,23 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         return rows.some((r) => [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === '改名'));
       })()`);
       assert.equal(devRowHasRename, false, "Authorized client rows must NOT render admin 改名 button");
+      const timeTipSelector = 'button[aria-label="Real-SSE-Phone 时间信息"]';
+      const clientStatus = await page.evaluate(`(() => {
+        const tip = document.querySelector(${JSON.stringify(timeTipSelector)});
+        const client = tip?.closest(".device-row");
+        return { text: client?.innerText || "", expanded: tip?.getAttribute("aria-expanded") };
+      })()`);
+      assert.match(clientStatus.text, /离线|在线/, "Client retains its visible connection status");
+      assert.doesNotMatch(clientStatus.text, /创建|最后在线/, "Client metadata should stay collapsed");
+      assert.equal(clientStatus.expanded, "false");
+      await page.evaluate(`(() => {
+        document.querySelector(${JSON.stringify(timeTipSelector)}).scrollIntoView({ block: "center" });
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+      })()`);
+      await page.evaluate(`document.querySelector(${JSON.stringify(timeTipSelector)}).click()`);
+      await waitUntil(page, `[...document.querySelectorAll('[role="tooltip"]')].some(tip => tip.innerText.includes("创建于") && tip.innerText.includes("最后在线"))`,
+        "Client timestamps available on demand", 5_000, consoleErrors);
+      await page.evaluate(`document.querySelector(${JSON.stringify(timeTipSelector)}).click()`);
 
       const selfRenameRes = await hubRequest(hub.port, "POST", "/v1/devices/self/name", {
         token: liveDev.token,
@@ -820,6 +929,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           }
         }
         if (hash.startsWith("#/s/")) {
+          await verifyMobileComposerLayout(phone, mobileErrors);
           await verifyMarkdownCodeOverflow(phone, mobileErrors, true);
           await verifyCommandLogChrome(phone, mobileErrors);
           await verifyPdfChrome(phone, mobileErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
