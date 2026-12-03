@@ -44,7 +44,7 @@
 .diff { display: flex; flex-direction: column; gap: var(--space-2); flex: 1 1 0; min-height: 0; overflow: auto; }
 .diffHead { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .diffHead .subject { font-weight: 600; }
-:global(.diff-head button.file-link) { font-size: var(--text-xs); }
+.diffHead :global(button.file-link) { font-size: var(--text-xs); }
 
 .refCount, .timeShort { display: none; }
 @container (max-width: 559px) {

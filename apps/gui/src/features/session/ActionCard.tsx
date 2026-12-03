@@ -24,12 +24,12 @@ function ActionCardDetail({ call }: { call: ToolCall }) {
   const agent = useContext(AgentImageContext);
   const useDetail = useLazyToolDetail();
   const lazy = useDetail(agent, call, true);
-  if (lazy.loading) return <div className="muted tiny">加载详情…</div>;
+  if (lazy.loading) return <div className={`muted ${rw.tiny}`}>加载详情…</div>;
   if (lazy.error) {
     return (
       <div>
         <div className="item-error">{lazy.error}</div>
-        <button type="button" className="ghost tiny" onClick={lazy.retry}>
+        <button type="button" className={`ghost ${rw.tiny}`} onClick={lazy.retry}>
           重试
         </button>
       </div>

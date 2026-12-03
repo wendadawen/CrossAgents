@@ -43,7 +43,6 @@
 /* ---- Right inspector rail & drawer (unified with Team right rail) ------------------ */
 .pane.with-rail { --rail-width: 300px; --run-side-w: var(--rail-width); }
 .pane.with-rail .convo, .pane.with-rail .dock { padding-right: var(--rail-width); }
-.pane.with-rail .resume-pop { position: relative; left: calc(var(--rail-width, 300px) / -2); max-width: min(820px, calc(100% - var(--rail-width, 300px) - 32px)); }
 .rail { position: absolute; top: 0; right: 0; bottom: 0; width: var(--rail-width, 300px); overflow: auto; display: flex; flex-direction: column; gap: 0; z-index: 2; background: var(--color-canvas); border-left: 1px solid var(--glass-border); }
 .pane > .topbar ~ .rail { top: var(--hdr-h); max-height: none; }
 .rail-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -52,11 +51,7 @@
 
 .rail.rail-run { width: var(--rail-width, 300px); }
 .pane.with-rail.run-side .convo, .pane.with-rail.run-side .dock { padding-right: var(--rail-width); }
-.pane.with-rail.run-side .turn-map { right: calc(var(--rail-width, 300px) + 12px); }
 .rail .board { border: none; border-radius: 0; background: none; }
-.rail .plan-task { padding: var(--space-1-5) var(--space-0-5); }
-.rail .plan-task .head { gap: var(--space-1-5); }
-.rail .plan-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .rail-scrim { position: absolute; inset: 0; z-index: var(--z-panel); background: var(--color-rail-scrim); }
 .pane .rail.rail-drawer {

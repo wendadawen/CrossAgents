@@ -62,7 +62,7 @@
 }
 
 @container app (max-width: 719px) {
-  .dock :global(.composer-bar-chips) {
+  .dock .composerBarChips {
     padding-right: var(--space-4);
     -webkit-mask-image: var(--mask-fade-x, none);
     mask-image: var(--mask-fade-x, none);
@@ -491,6 +491,12 @@
   border: 1px solid var(--color-line);
   border-radius: var(--radius-sm);
   color: var(--color-text-tertiary);
+}
+
+:global(.working).liveTurn {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--space-1) * 0.75);
 }
 
 .liveTurn .workingRow {

@@ -159,14 +159,6 @@ body.col-resizing { cursor: col-resize; user-select: none; }
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
 }
-.convo-inner {
-  max-width: 780px;
-  margin: 0 auto;
-  padding: var(--space-5) var(--space-5) var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--space-4) + var(--space-1) / 2);
-}
 .turn { display: flex; flex-direction: column; gap: calc(var(--space-2) + var(--space-1) / 2); scroll-margin-top: var(--space-4); }
 .bubble {
   align-self: stretch;
@@ -222,7 +214,6 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 
 .working { display: flex; gap: var(--space-2); align-items: center; color: var(--color-text-secondary); font-size: var(--text-sm); }
 .working .spark { color: var(--claude); display: inline-block; animation: spin 2.4s linear infinite; }
-.working.live-turn { flex-direction: column; align-items: flex-start; gap: calc(var(--space-1) * 0.75); }
 .working-row { display: flex; gap: var(--space-2); align-items: center; }
 .working-now { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-tertiary); margin-left: var(--space-4); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .working-out { font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-text-tertiary); background: none; padding: 0; margin: 0 0 0 var(--space-4); max-height: 4.5em; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -308,7 +299,7 @@ a.button.small.primary:hover { background: var(--color-accent-hover); }
 
 .request { background: var(--color-sunken); border-radius: var(--radius-xl); padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: calc(var(--space-1) * 1.5); }
 .disclosure { color: var(--color-text-tertiary); font-size: var(--text-xs); width: 11px; display: inline-block; text-align: center; flex-shrink: 0; }
-button kbd, .plan-dock kbd { font-family: var(--font-ui); font-size: var(--text-xs); border: 1px solid currentColor; border-radius: var(--radius-sm); padding: 0 var(--space-1); margin-right: var(--space-1); opacity: 0.6; line-height: 15px; }
+button kbd { font-family: var(--font-ui); font-size: var(--text-xs); border: 1px solid currentColor; border-radius: var(--radius-sm); padding: 0 var(--space-1); margin-right: var(--space-1); opacity: 0.6; line-height: 15px; }
 
 .state { display: inline-flex; align-items: baseline; gap: var(--space-1); font-size: var(--text-xs); white-space: nowrap; color: var(--color-text-secondary); }
 .state .glyph { font-size: var(--text-xs); line-height: 1; }

@@ -6,6 +6,7 @@ import { remaining } from "../lib/policy";
 import { displayName, sessionHref } from "../lib/text";
 import { ErrorBox } from ".";
 import { Avatar } from "./Avatar";
+import rw from "./RunWidgets.module.css";
 
 function actionLabel(item: HumanItem): string {
   if (item.kind === "notice") return "告诉你";
@@ -149,7 +150,7 @@ export function HumanItemCard({
       <div className="ask defaulted">
         <div className="ask-head">
           {who}
-          <span className="chip warn tiny">没等到回答，已按默认「{item.answer}」</span>
+          <span className={`chip warn ${rw.tiny}`}>没等到回答，已按默认「{item.answer}」</span>
           <div className="spacer" />
           <button className="ghost small" onClick={() => setChanging(true)}>
             改答

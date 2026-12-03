@@ -252,3 +252,114 @@ test("Guard 7: zero side-effect .module.css imports and zero global-only CSS Mod
     `Every .module.css must declare local classes and have a named JS importer (move shared global primitives to styles/*.css):\n${orphanOrGlobalOnly.join("\n")}`,
   );
 });
+
+test("Guard 8: zero undefined CSS Module properties and zero orphaned global rules targeting camelCase-renamed module classes", () => {
+  const walk = (dir: string, out: string[] = []): string[] => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, out);
+      else out.push(full);
+    }
+    return out;
+  };
+
+  const parseModuleLocals = (cssText: string): Set<string> => {
+    const s = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+    const locals = new Set<string>();
+    const stack: ("at" | "rule")[] = [];
+    let buf = "";
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "{") {
+        const header = buf.trim();
+        buf = "";
+        if (header.startsWith("@")) {
+          stack.push("at");
+        } else {
+          stack.push("rule");
+          let h = header;
+          while (h.includes(":global(")) {
+            const idx = h.indexOf(":global(");
+            let depth = 1;
+            let j = idx + 8;
+            while (j < h.length && depth > 0) {
+              if (h[j] === "(") depth++;
+              else if (h[j] === ")") depth--;
+              j++;
+            }
+            h = `${h.slice(0, idx)} ${h.slice(j)}`;
+          }
+          for (const m of h.matchAll(/\.([a-zA-Z_][a-zA-Z0-9_-]*)/g)) locals.add(m[1]);
+        }
+      } else if (ch === "}") {
+        buf = "";
+        stack.pop();
+      } else if (ch === ";") {
+        buf = "";
+      } else if (!stack.length || stack[stack.length - 1] === "at") {
+        buf += ch;
+      }
+    }
+    return locals;
+  };
+
+  const allFiles = walk(srcDir);
+  const codeFiles = allFiles.filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
+  const moduleCssFiles = allFiles.filter((f) => f.endsWith(".module.css"));
+  const plainStyleFiles = allFiles.filter((f) => relative(srcDir, f).startsWith("styles/") && f.endsWith(".css"));
+
+  const localsByFile = new Map<string, Set<string>>();
+  const allLocals = new Set<string>();
+  for (const mf of moduleCssFiles) {
+    const locals = parseModuleLocals(readFileSync(mf, "utf8"));
+    localsByFile.set(mf, locals);
+    for (const c of locals) allLocals.add(c);
+  }
+
+  const undefinedProps: string[] = [];
+  let allCode = "";
+  for (const cf of codeFiles) {
+    const txt = readFileSync(cf, "utf8");
+    allCode += `\n${txt}`;
+    for (const m of txt.matchAll(/^\s*import\s+(\w+)\s+from\s+["']([^"']+\.module\.css)["']/gm)) {
+      const ident = m[1];
+      const target = resolve(dirname(cf), m[2]);
+      const allowed = localsByFile.get(target);
+      if (!allowed) continue;
+      for (const pm of txt.matchAll(new RegExp(`\\b${ident}\\.([a-zA-Z_][a-zA-Z0-9_-]*)`, "g"))) {
+        if (!allowed.has(pm[1])) {
+          undefinedProps.push(`${relative(srcDir, cf)}: ${ident}.${pm[1]} not in ${relative(srcDir, target)}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(undefinedProps, [], `Undefined CSS Module class accesses:\n${undefinedProps.join("\n")}`);
+
+  const kebabToCamel = (k: string) => k.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+  const commonGlobals = new Set(["hover", "focus", "active", "disabled", "empty", "open", "live", "warn", "danger", "ok", "muted", "small", "ghost", "primary", "icon", "chip", "mono", "wide", "narrow", "dark", "light"]);
+  const orphanedGlobalRules: string[] = [];
+
+  for (const cf of [...plainStyleFiles, ...moduleCssFiles]) {
+    const raw = readFileSync(cf, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const scanText = cf.endsWith(".module.css")
+      ? [...raw.matchAll(/:global\(([^)]*)\)/g)].map((m) => m[1]).join("\n")
+      : raw.replace(/[a-zA-Z-]+\s*:\s*[^;{}]+;?/g, "");
+    const seen = new Set<string>();
+    for (const m of scanText.matchAll(/\.([a-z][a-z0-9-]{2,})/g)) {
+      const cls = m[1];
+      if (!cls.includes("-") || commonGlobals.has(cls) || seen.has(cls)) continue;
+      seen.add(cls);
+      const literalRe = new RegExp(`["'\`\\s\\.]${cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'\`\\s\\.$]`);
+      if (literalRe.test(allCode)) continue;
+      const camel = kebabToCamel(cls);
+      if (allLocals.has(camel)) {
+        orphanedGlobalRules.push(`${relative(srcDir, cf)}: .${cls} orphaned (renamed to .${camel} in CSS Module)`);
+      }
+    }
+  }
+  assert.deepEqual(
+    orphanedGlobalRules,
+    [],
+    `Orphaned global CSS selectors targeting classes renamed to CSS Module camelCase:\n${orphanedGlobalRules.join("\n")}`,
+  );
+});

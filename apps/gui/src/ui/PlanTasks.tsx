@@ -9,13 +9,14 @@ import { sessionHref } from "../lib/text";
 import { List } from ".";
 import { Avatar } from "./Avatar";
 import rw from "./RunWidgets.module.css";
+import workTasks from "./WorkTasks.module.css";
 
 /** The planned tasks, each with the teammate it is assigned to; specs folded away. */
 export function PlanTasks({ run, agents, pick }: { run: Run; agents?: Agent[]; pick?: (task: PlannedTask) => ReactNode }) {
   const byId = (id: string | null) => (id ? agents?.find((a) => a.id === id) : undefined);
   const fallback = agents?.find((a) => a.id === run.config.worker);
   return (
-    <div className="tasks">
+    <div className={workTasks.tasks}>
       {run.plan.map((task, i) => {
         const worker = byId(task.assignee);
         const reviewer = byId(task.reviewer);

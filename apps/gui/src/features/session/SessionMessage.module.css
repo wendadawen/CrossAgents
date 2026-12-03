@@ -7,7 +7,7 @@
 .personMessage, .personMessageContent { display: contents; }
 .conversationEarlier { align-self: center; }
 
-.bubble.bubbleMd, .bubbleMd { white-space: normal; }
+:global(.bubble).bubbleMd, .bubbleMd { white-space: normal; }
 .bubbleMd :global(.prose) { font-size: inherit; line-height: 1.6; white-space: normal; }
 .bubbleMd :global(.prose) p { margin: 0 0 0.55em; white-space: pre-wrap; }
 .bubbleMd :global(.prose) > :first-child { margin-top: 0; }

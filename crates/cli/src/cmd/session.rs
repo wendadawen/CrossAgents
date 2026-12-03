@@ -381,6 +381,8 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn file(dir: &Path, name: &str, len: usize) -> PathBuf {
