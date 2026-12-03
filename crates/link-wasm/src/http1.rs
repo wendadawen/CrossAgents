@@ -107,6 +107,7 @@ struct ParsedHeaders {
     content_length: Option<usize>,
     chunked: bool,
     gzip: bool,
+    event_stream: bool,
 }
 
 async fn read_http_headers<R: AsyncBufRead + Unpin>(
@@ -121,6 +122,7 @@ async fn read_http_headers<R: AsyncBufRead + Unpin>(
     let mut content_length = None;
     let mut chunked = false;
     let mut gzip = false;
+    let mut event_stream = false;
     let mut total_bytes = n;
 
     loop {
@@ -131,7 +133,10 @@ async fn read_http_headers<R: AsyncBufRead + Unpin>(
             return Err("HTTP 响应头过大".into());
         }
         let trimmed = line.trim_end_matches(['\r', '\n']);
-        if read == 0 || trimmed.is_empty() {
+        if read == 0 {
+            return Err("HTTP 响应头意外中断".into());
+        }
+        if trimmed.is_empty() {
             break;
         }
         if let Some((name, val)) = trimmed.split_once(':') {
@@ -153,6 +158,11 @@ async fn read_http_headers<R: AsyncBufRead + Unpin>(
                 && val.to_ascii_lowercase().contains("gzip")
             {
                 gzip = true;
+            } else if name.eq_ignore_ascii_case("content-type") {
+                event_stream = val
+                    .split(';')
+                    .next()
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("text/event-stream"));
             }
         }
     }
@@ -162,6 +172,7 @@ async fn read_http_headers<R: AsyncBufRead + Unpin>(
         content_length,
         chunked,
         gzip,
+        event_stream,
     })
 }
 
@@ -308,7 +319,9 @@ pub async fn read_http1_response<R: AsyncBufRead + Unpin>(
             .read_to_end(&mut out)
             .map_err(|e| format!("解压 gzip 响应体失败：{e}"))?;
         if out.len() > MAX_HTTP_BODY_BYTES {
-            return Err(format!("解压后的 gzip 响应体超过限制（{MAX_HTTP_BODY_BYTES} 字节）"));
+            return Err(format!(
+                "解压后的 gzip 响应体超过限制（{MAX_HTTP_BODY_BYTES} 字节）"
+            ));
         }
         out
     } else {
@@ -322,122 +335,146 @@ pub async fn read_http1_response<R: AsyncBufRead + Unpin>(
     })
 }
 
-/// Streams HTTP/1.1 SSE events (chunked or plain), invoking `on_data` for each `data:` line until
-/// cancelled or stream ends. Takes `AsyncBufRead` directly so pipelined bytes after `Hello::Tunnel`
-/// reply are preserved cleanly.
-pub async fn stream_http1_sse<R, F>(
-    mut reader: R,
-    mut cancel_rx: oneshot::Receiver<()>,
-    mut on_data: F,
-) -> Result<(), SseError>
-where
-    R: AsyncBufRead + Unpin,
-    F: FnMut(String),
-{
-    let headers = read_http_headers(&mut reader).await.map_err(|message| SseError {
-        status: 0,
-        message,
-    })?;
+/// A successful HTTP SSE response with its buffered body preserved. Opening reads only the
+/// response headers, so callers can report readiness before the first event arrives.
+pub struct HttpSseStream<R> {
+    reader: R,
+    chunked: bool,
+}
 
-    if !(200..300).contains(&headers.status) {
-        let body = if headers.chunked {
-            read_chunked_body(&mut reader).await.unwrap_or_default()
-        } else if let Some(len) = headers.content_length {
-            let mut b = vec![0u8; len.min(64 * 1024)];
-            let _ = reader.read_exact(&mut b).await;
-            b
-        } else {
-            let mut b = Vec::new();
-            let _ = (&mut reader).take(64 * 1024).read_to_end(&mut b).await;
-            b
-        };
-        let message = String::from_utf8_lossy(&body).trim().to_owned();
-        return Err(SseError {
-            status: headers.status,
-            message: if message.is_empty() {
-                format!("事件流连接被拒绝（HTTP {}）", headers.status)
+impl<R: AsyncBufRead + Unpin> HttpSseStream<R> {
+    pub async fn open(mut reader: R) -> Result<Self, SseError> {
+        let headers = read_http_headers(&mut reader)
+            .await
+            .map_err(|message| SseError { status: 0, message })?;
+
+        if headers.status == 401 {
+            return Err(SseError {
+                status: 401,
+                message: "客户端授权已失效或被 Hub 吊销".into(),
+            });
+        }
+        if headers.status != 200 {
+            let body = if headers.chunked {
+                read_chunked_body(&mut reader).await.unwrap_or_default()
+            } else if let Some(len) = headers.content_length {
+                let mut b = vec![0u8; len.min(64 * 1024)];
+                let _ = reader.read_exact(&mut b).await;
+                b
             } else {
-                message
-            },
-        });
+                let mut b = Vec::new();
+                let _ = (&mut reader).take(64 * 1024).read_to_end(&mut b).await;
+                b
+            };
+            let message = String::from_utf8_lossy(&body).trim().to_owned();
+            return Err(SseError {
+                status: headers.status,
+                message: if message.is_empty() {
+                    format!("事件流连接被拒绝（HTTP {}）", headers.status)
+                } else {
+                    message
+                },
+            });
+        }
+
+        if !headers.event_stream {
+            return Err(SseError {
+                status: headers.status,
+                message: "Hub 未返回实时事件流".into(),
+            });
+        }
+        Ok(Self {
+            reader,
+            chunked: headers.chunked,
+        })
     }
 
-    let mut pending = Vec::<u8>::new();
-    let flush_lines = |buf: &mut Vec<u8>, cb: &mut F| {
-        while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-            let mut line_bytes: Vec<u8> = buf.drain(..=pos).collect();
-            if line_bytes.last() == Some(&b'\n') {
-                line_bytes.pop();
-            }
-            if line_bytes.last() == Some(&b'\r') {
-                line_bytes.pop();
-            }
-            let line = String::from_utf8_lossy(&line_bytes);
-            if let Some(rest) = line.strip_prefix("data:") {
-                let payload = rest.trim_start();
-                if !payload.is_empty() {
-                    cb(payload.to_owned());
+    pub async fn stream<F: FnMut(String)>(
+        self,
+        mut cancel_rx: oneshot::Receiver<()>,
+        mut on_data: F,
+    ) -> Result<(), SseError> {
+        let Self {
+            mut reader,
+            chunked,
+        } = self;
+        let mut pending = Vec::<u8>::new();
+        let flush_lines = |buf: &mut Vec<u8>, cb: &mut F| {
+            while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                let mut line_bytes: Vec<u8> = buf.drain(..=pos).collect();
+                if line_bytes.last() == Some(&b'\n') {
+                    line_bytes.pop();
+                }
+                if line_bytes.last() == Some(&b'\r') {
+                    line_bytes.pop();
+                }
+                let line = String::from_utf8_lossy(&line_bytes);
+                if let Some(rest) = line.strip_prefix("data:") {
+                    let payload = rest.trim_start();
+                    if !payload.is_empty() {
+                        cb(payload.to_owned());
+                    }
                 }
             }
-        }
-    };
+        };
 
-    if headers.chunked {
-        loop {
-            let next_size = tokio::select! {
-                _ = &mut cancel_rx => return Ok(()),
-                res = read_chunk_size(&mut reader) => res.map_err(|message| SseError { status: 0, message })?,
-            };
-            let Some(size) = next_size else {
-                return Err(SseError {
-                    status: 0,
-                    message: "事件流已断开".into(),
-                });
-            };
-            if size == 0 {
-                return Err(SseError {
-                    status: 0,
-                    message: "事件流已结束".into(),
-                });
+        if chunked {
+            loop {
+                let next_size = tokio::select! {
+                    _ = &mut cancel_rx => return Ok(()),
+                    res = read_chunk_size(&mut reader) => res.map_err(|message| SseError { status: 0, message })?,
+                };
+                let Some(size) = next_size else {
+                    return Err(SseError {
+                        status: 0,
+                        message: "事件流已断开".into(),
+                    });
+                };
+                if size == 0 {
+                    return Err(SseError {
+                        status: 0,
+                        message: "事件流已结束".into(),
+                    });
+                }
+                let mut remaining = size;
+                let mut scratch = [0u8; 4096];
+                while remaining > 0 {
+                    let want = remaining.min(scratch.len());
+                    let read = tokio::select! {
+                        _ = &mut cancel_rx => return Ok(()),
+                        res = reader.read(&mut scratch[..want]) => res.map_err(|e| SseError { status: 0, message: format!("事件流读取失败：{e}") })?,
+                    };
+                    if read == 0 {
+                        return Err(SseError {
+                            status: 0,
+                            message: "事件流意外中断".into(),
+                        });
+                    }
+                    remaining -= read;
+                    pending.extend_from_slice(&scratch[..read]);
+                    flush_lines(&mut pending, &mut on_data);
+                }
+                tokio::select! {
+                    _ = &mut cancel_rx => return Ok(()),
+                    res = consume_crlf(&mut reader) => res.map_err(|message| SseError { status: 0, message })?,
+                }
             }
-            let mut remaining = size;
+        } else {
             let mut scratch = [0u8; 4096];
-            while remaining > 0 {
-                let want = remaining.min(scratch.len());
+            loop {
                 let read = tokio::select! {
                     _ = &mut cancel_rx => return Ok(()),
-                    res = reader.read(&mut scratch[..want]) => res.map_err(|e| SseError { status: 0, message: format!("事件流读取失败：{e}") })?,
+                    res = reader.read(&mut scratch) => res.map_err(|e| SseError { status: 0, message: format!("事件流读取失败：{e}") })?,
                 };
                 if read == 0 {
                     return Err(SseError {
                         status: 0,
-                        message: "事件流意外中断".into(),
+                        message: "事件流已断开".into(),
                     });
                 }
-                remaining -= read;
                 pending.extend_from_slice(&scratch[..read]);
                 flush_lines(&mut pending, &mut on_data);
             }
-            tokio::select! {
-                _ = &mut cancel_rx => return Ok(()),
-                res = consume_crlf(&mut reader) => res.map_err(|message| SseError { status: 0, message })?,
-            }
-        }
-    } else {
-        let mut scratch = [0u8; 4096];
-        loop {
-            let read = tokio::select! {
-                _ = &mut cancel_rx => return Ok(()),
-                res = reader.read(&mut scratch) => res.map_err(|e| SseError { status: 0, message: format!("事件流读取失败：{e}") })?,
-            };
-            if read == 0 {
-                return Err(SseError {
-                    status: 0,
-                    message: "事件流已断开".into(),
-                });
-            }
-            pending.extend_from_slice(&scratch[..read]);
-            flush_lines(&mut pending, &mut on_data);
         }
     }
 }
@@ -471,8 +508,15 @@ mod tests {
 
         for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
             assert!(
-                build_http1_request(method, "/v1/events?since=1", "cad_abc", "", None, Some("text/event-stream"))
-                    .is_ok(),
+                build_http1_request(
+                    method,
+                    "/v1/events?since=1",
+                    "cad_abc",
+                    "",
+                    None,
+                    Some("text/event-stream")
+                )
+                .is_ok(),
                 "expected valid method {method}"
             );
         }
@@ -482,7 +526,8 @@ mod tests {
     fn rejects_http1_request_injection_and_invalid_targets() {
         for bad_method in ["", "get", "HEAD", "OPTIONS", "TRACE", "GET\r\nHost: evil"] {
             assert!(
-                build_http1_request(bad_method, "/v1/agents", "cad_abc", "android", None, None).is_err(),
+                build_http1_request(bad_method, "/v1/agents", "cad_abc", "android", None, None)
+                    .is_err(),
                 "expected invalid method {bad_method:?} to fail"
             );
         }
@@ -515,7 +560,12 @@ mod tests {
             );
         }
 
-        for bad_os in ["android\r\nX-Inject: 1", "android\n", "android\0", "android\x1b"] {
+        for bad_os in [
+            "android\r\nX-Inject: 1",
+            "android\n",
+            "android\0",
+            "android\x1b",
+        ] {
             assert!(
                 build_http1_request("GET", "/v1/agents", "cad_abc", bad_os, None, None).is_err(),
                 "expected invalid client_os {bad_os:?} to fail"
@@ -529,8 +579,15 @@ mod tests {
             "text/plain\x7f",
         ] {
             assert!(
-                build_http1_request("GET", "/v1/events", "cad_abc", "android", None, Some(bad_accept))
-                    .is_err(),
+                build_http1_request(
+                    "GET",
+                    "/v1/events",
+                    "cad_abc",
+                    "android",
+                    None,
+                    Some(bad_accept)
+                )
+                .is_err(),
                 "expected invalid accept {bad_accept:?} to fail"
             );
         }
@@ -567,9 +624,8 @@ mod tests {
         );
         let (_tx, rx) = oneshot::channel();
         let mut got = Vec::new();
-        let eof_err = stream_http1_sse(sse.as_bytes(), rx, |line| got.push(line))
-            .await
-            .unwrap_err();
+        let stream = HttpSseStream::open(sse.as_bytes()).await.unwrap();
+        let eof_err = stream.stream(rx, |line| got.push(line)).await.unwrap_err();
         assert_eq!(eof_err.status, 0);
         assert_eq!(
             got,
@@ -580,17 +636,64 @@ mod tests {
         );
 
         let unauth = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 14\r\n\r\ndevice revoked";
-        let (_tx2, rx2) = oneshot::channel();
-        let err = stream_http1_sse(&unauth[..], rx2, |_| {}).await.unwrap_err();
+        let Err(err) = HttpSseStream::open(&unauth[..]).await else {
+            panic!("401 cannot open SSE");
+        };
         assert_eq!(err.status, 401);
-        assert_eq!(err.message, "device revoked");
+    }
+
+    #[tokio::test]
+    async fn sse_open_requires_complete_success_headers_but_not_an_event() {
+        use tokio::io::{AsyncWriteExt, BufReader};
+        use tokio::time::{Duration, timeout};
+
+        let (mut server, client) = tokio::io::duplex(1024);
+        server
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+            .await
+            .unwrap();
+        let stream = timeout(
+            Duration::from_millis(100),
+            HttpSseStream::open(BufReader::new(client)),
+        )
+        .await
+        .expect("headers alone must establish readiness")
+        .unwrap();
+        let (cancel, receiver) = oneshot::channel();
+        cancel.send(()).unwrap();
+        stream
+            .stream(receiver, |_| panic!("no event sent"))
+            .await
+            .unwrap();
+
+        let (mut server, client) = tokio::io::duplex(1024);
+        server
+            .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 100\r\n\r\n")
+            .await
+            .unwrap();
+        let result = timeout(
+            Duration::from_millis(100),
+            HttpSseStream::open(BufReader::new(client)),
+        )
+        .await
+        .expect("401 must not wait on body");
+        assert!(matches!(result, Err(SseError { status: 401, .. })));
+
+        for invalid in [
+            &b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"[..],
+            &b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n"[..],
+            &b"HTTP/1.1 204 No Content\r\n\r\n"[..],
+        ] {
+            assert!(HttpSseStream::open(invalid).await.is_err());
+        }
     }
 
     #[tokio::test]
     async fn reads_pipelined_response_after_tunnel_reply_line() {
         // Simulates a single QUIC packet delivering both the `{"ok":true}\n` tunnel reply and
         // the immediately following HTTP/1.1 response into one shared `BufReader`.
-        let wire = b"{\"ok\":true}\nHTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\n{\"agents\":[\"a\"]}";
+        let wire =
+            b"{\"ok\":true}\nHTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\n{\"agents\":[\"a\"]}";
         let mut reader = tokio::io::BufReader::with_capacity(4096, &wire[..]);
         let mut line = Vec::new();
         reader.read_until(b'\n', &mut line).await.unwrap();
@@ -629,7 +732,10 @@ mod tests {
             MAX_HTTP_BODY_BYTES + 1
         );
         let err = read_http1_response(wire.as_bytes()).await.unwrap_err();
-        assert!(err.contains("过大") || err.contains("限制"), "unexpected err: {err}");
+        assert!(
+            err.contains("过大") || err.contains("限制"),
+            "unexpected err: {err}"
+        );
 
         let huge = b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999999\r\n\r\n";
         assert!(read_http1_response(&huge[..]).await.is_err());
@@ -644,7 +750,10 @@ mod tests {
         let err = read_http1_response(single_oversized.as_bytes())
             .await
             .unwrap_err();
-        assert!(err.contains("过大") || err.contains("限制"), "unexpected err: {err}");
+        assert!(
+            err.contains("过大") || err.contains("限制"),
+            "unexpected err: {err}"
+        );
 
         let cumulative_oversized = format!(
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n{:x}\r\n",
@@ -653,7 +762,10 @@ mod tests {
         let err2 = read_http1_response(cumulative_oversized.as_bytes())
             .await
             .unwrap_err();
-        assert!(err2.contains("限制") || err2.contains("过大"), "unexpected err: {err2}");
+        assert!(
+            err2.contains("限制") || err2.contains("过大"),
+            "unexpected err: {err2}"
+        );
     }
 
     #[tokio::test]
@@ -665,12 +777,21 @@ mod tests {
         let err = read_http1_response(big_header.as_bytes())
             .await
             .unwrap_err();
-        assert!(err.contains("16384") || err.contains("最大长度"), "unexpected err: {err}");
+        assert!(
+            err.contains("16384") || err.contains("最大长度"),
+            "unexpected err: {err}"
+        );
 
-        let unterminated = format!("HTTP/1.1 200 OK\r\nX-Big: {}", "b".repeat(MAX_LINE_BYTES + 1));
+        let unterminated = format!(
+            "HTTP/1.1 200 OK\r\nX-Big: {}",
+            "b".repeat(MAX_LINE_BYTES + 1)
+        );
         let err2 = read_http1_response(unterminated.as_bytes())
             .await
             .unwrap_err();
-        assert!(err2.contains("16384") || err2.contains("最大长度"), "unexpected err: {err2}");
+        assert!(
+            err2.contains("16384") || err2.contains("最大长度"),
+            "unexpected err: {err2}"
+        );
     }
 }

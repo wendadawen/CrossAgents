@@ -74,10 +74,6 @@ impl NativeSession {
             .map_err(|err| json_err(&err.code, &err.message))
     }
 
-    pub(crate) fn is_closed(&self) -> bool {
-        self.conn.close_reason().is_some()
-    }
-
     pub(crate) async fn close(&self) {
         self.conn.close(0u32.into(), b"client-close");
         let _ = tokio::time::timeout(Duration::from_secs(2), self.endpoint.close()).await;

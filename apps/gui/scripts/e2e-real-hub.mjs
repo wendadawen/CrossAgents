@@ -7,6 +7,7 @@
 //   CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub
 //   E2E_AUTO_BUILD=1 npm --prefix apps/gui run test:e2e:real-hub
 
+import { verifyMobileResume } from "./e2e-multihost/mobile-resume.test.mjs";
 import { runTest3RealChromeDom, verifyApiVersionMismatchRecovery } from "./e2e-real-hub/chrome-tests.mjs";
 import {
   ensureBuiltGui,
@@ -55,7 +56,9 @@ try {
     await mismatchSrv.close();
   }
 
-  console.log("All 6 Real-Hub E2E tests PASS (real crossagents binary + SQLite + HTTP + SSE + Wide & Mobile Chrome + Web/PWA + Mismatch Recovery).");
+  await verifyMobileResume(activeHub);
+  console.log("[PASS] Mobile lifecycle — short/long background, dropped network, event replay and unknown POST outcome");
+  console.log("All 7 Real-Hub E2E tests PASS (real crossagents binary + SQLite + HTTP + SSE + Wide & Mobile Chrome + Web/PWA + Mismatch Recovery).");
 } catch (err) {
   console.error("REAL-HUB E2E FAILED:", err);
   if (activeHub) {

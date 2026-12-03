@@ -71,7 +71,19 @@ test("checkTauriIpcContracts passes on the real repository", () => {
   assert.equal(res.ok, true, `unexpected IPC violations:\n${res.failures.join("\n")}`);
   assert.ok(res.checkedCalls >= 50, `expected >= 50 checked IPC calls, got ${res.checkedCalls}`);
   assert.ok(res.counts.desktop.registered >= 40, "expected desktop commands registered");
-  assert.ok(res.counts.android.registered >= 8, "expected android commands registered");
+  const android = readFileSync(join(DEFAULT_ROOT, "apps/mobile/src-tauri/src/lib.rs"), "utf8");
+  const handler = android.match(/tauri::generate_handler!\s*\[([\s\S]*?)\]/);
+  assert.ok(handler, "expected Android IPC handler registration");
+  const linkCommands = handler[1].split(",").map(entry => entry.trim()).filter(entry => entry.startsWith("link_"));
+  assert.deepEqual(linkCommands.sort(), [
+    "link_connect",
+    "link_decode_invite",
+    "link_disconnect",
+    "link_redeem_invite",
+    "link_request",
+    "link_subscribe_events",
+    "link_unsubscribe_events",
+  ], "Android link IPC must expose precisely the active transport commands");
 });
 
 test("checkTauriIpcContracts catches missing required param, unknown command, and unknown param", () => {

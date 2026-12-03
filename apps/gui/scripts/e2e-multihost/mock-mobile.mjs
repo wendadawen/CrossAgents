@@ -120,8 +120,6 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
           linkEventChannels.set(sessionId, args.events);
           return { sessionId, relay: "https://relay.example.test", direct: true };
         }
-        case "link_is_closed":
-          return revoked;
         case "link_disconnect":
           linkEventChannels.delete(args.sessionId);
           return undefined;

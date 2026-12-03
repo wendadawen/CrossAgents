@@ -3,10 +3,10 @@ import type { HostSummary } from "../state/hostTypes";
 import { getAndroidKeepAliveConfig, requestAndroidIgnoreBatteryOptimizations, setKeepAlivePreference, syncAndroidKeepAlive } from "./androidKeepAlive.ts";
 import { createAndroidUpdatesBridge } from "./androidUpdater.ts";
 import { getClientName as readStoredClientName, setStoredClientName } from "./clientIdentity.ts";
-import { applySlotInfoBody, clearSlotTimers, createSlot, refreshSlotHubStatus, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, type HubSlot, type SlotSyncCallbacks } from "./hubSlot.ts";
+import { applySlotInfoBody, createSlot, refreshSlotHubStatus, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, type HubSlot, type SlotSyncCallbacks } from "./hubSlot.ts";
 import { disableWebPush, enableWebPush, forceRefreshPwa, getCurrentPushEndpoint, getPushSupport, sendTestPush } from "./push.ts";
-import { applyRemoteTheme, attachSlotEvents, bindBrowserLifecycle, connectSlot, pushClientNameToSlot, renameSlotOnHub, scheduleSlotReconnect, scheduleSlotStatusRefresh, type SlotLifecycleHost } from "./slotLifecycle.ts";
-import { appendRevokedNotice, buildRemoteConnectionState, buildRemoteSnapshot, isUnauthorizedError, slotStatusString, transitionSlot, type SlotEvent } from "./slotMachine.ts";
+import { applyRemoteTheme, bindBrowserLifecycle, connectSlot, pushClientNameToSlot, readySlot, renameSlotOnHub, reportSlotFailure, scheduleSlotStatusRefresh, wakeSlot, type SlotLifecycleHost } from "./slotLifecycle.ts";
+import { appendRevokedNotice, buildRemoteConnectionState, buildRemoteSnapshot, isBadConfigError, isUnauthorizedError, slotStatusString, transitionSlot, type SlotEvent } from "./slotMachine.ts";
 import { cleanHostName, loadHubStore, removeHubRecord, saveHubStore, setActiveHubId, upsertHubRecord } from "./storage.ts";
 import type { HttpMethod, HubTransport, RelayDiagItem } from "./transport/index.ts";
 import type { HubStore, PairingRecord } from "./types.ts";
@@ -124,6 +124,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     for (const [id, existing] of [...slots.entries()]) {
       if (!validIds.has(id)) {
         existing.epoch += 1;
+        existing.recovery = null;
         slots.delete(id);
         void teardownSlot(existing).catch(() => {});
       }
@@ -153,11 +154,13 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
   }
 
   function slotCallbacks(slot: HubSlot, t: HubTransport, epoch: number): SlotSyncCallbacks {
+    const streamEpoch = slot.streamEpoch;
     return {
-      isCurrent: () => epoch === slot.epoch && slot.transport === t && slots.has(slot.id) && slot.phase !== "revoked",
+      isCurrent: () => epoch === slot.epoch && slot.transport === t && slots.get(slot.id) === slot && slot.phase !== "revoked",
       persist: (patch) => persistSlotRecord(slot, patch),
       onChange: () => { notifySnapshots(); notifyConnectionState(); },
-      onUnauthorized: (reason) => { if (epoch === slot.epoch && slots.has(slot.id)) handleSlotRevoked(slot, reason); },
+      onUnauthorized: (reason) => { if (epoch === slot.epoch) handleSlotRevoked(slot, reason); },
+      onTransportFailure: (err) => { if (streamEpoch === slot.streamEpoch) reportSlotFailure(lifecycleHost, slot, epoch, err); },
     };
   }
 
@@ -172,7 +175,6 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
         if (slot.lastSeq !== undefined && parsed.seq <= slot.lastSeq) return;
         slot.lastSeq = parsed.seq;
       }
-      slot.sseRetryAttempt = 0;
       const eventDevice = parsed.data?.device;
       if (parsed.type === "device.revoked" && slot.record.deviceId && eventDevice?.id === slot.record.deviceId) {
         handleSlotRevoked(slot, "该客户端授权已被 Hub 吊销，请重新扫码配对");
@@ -203,7 +205,6 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     onRevoked: (slot, reason) => handleSlotRevoked(slot, reason),
     onRawEvent: handleSlotEvent,
     onVisualChange: () => { notifySnapshots(); notifyConnectionState(); },
-    emitActiveStatus: (force) => emitStatus(force),
     callbacksFor: slotCallbacks,
   };
 
@@ -221,14 +222,12 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
   }
 
   function handleSlotRevoked(slot: HubSlot, reason: string) {
-    if (!slots.has(slot.id)) return;
+    if (slots.get(slot.id) !== slot) return;
     const next = transitionSlot({ phase: slot.phase, detail: slot.detail }, { type: "revoked", detail: reason });
     slot.phase = next.phase;
     slot.detail = next.detail;
     slot.epoch += 1;
-    clearSlotTimers(slot);
-    slot.sseHandle?.cancel();
-    slot.sseHandle = null;
+    slot.recovery = null;
     void teardownSlot(slot).catch(() => {});
 
     const hostDisplayName = cleanHostName(slot.record.host) || slot.record.host;
@@ -274,8 +273,8 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
       target.backoffIdx = 0;
       void connectSlot(lifecycleHost, target);
     } else if (target.transport && !target.transport.isClosed()) {
-      if (!target.sseHandle) void attachSlotEvents(lifecycleHost, target, target.transport, target.epoch, 0);
-      void refreshSlotHubStatus(target, target.transport, slotCallbacks(target, target.transport, target.epoch));
+      if (target.phase !== "connected" || !target.sseHandle) void wakeSlot(lifecycleHost, target);
+      else void refreshSlotHubStatus(target, target.transport, slotCallbacks(target, target.transport, target.epoch));
     }
   }
 
@@ -286,14 +285,13 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     const id = store.activeId;
     const saved = store.hubs.find((h) => h.id === id);
     if (!saved) return;
-    let slot = slots.get(id);
-    if (slot) {
-      slot.record = saved;
-      slot.lastSeq = undefined;
-      slot.backoffIdx = 0;
-    } else {
-      slot = createSlot(saved);
-      slots.set(id, slot);
+    const previous = slots.get(id);
+    const slot = createSlot(saved);
+    slots.set(id, slot);
+    if (previous) {
+      previous.epoch += 1;
+      previous.recovery = null;
+      void teardownSlot(previous);
     }
     activeId = id;
     syncKeepAliveForActive(isPageVisible());
@@ -320,8 +318,9 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     const target = slots.get(hostId);
     if (!target) return;
     target.epoch += 1;
-    await teardownSlot(target);
+    target.recovery = null;
     slots.delete(hostId);
+    const teardown = teardownSlot(target);
     store = removeHubRecord(store, hostId);
     saveHubStore(store);
     activeId = store.activeId;
@@ -330,6 +329,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     notifyConnectionState(true);
     emitStatus(true);
     ensureActiveConnected();
+    await teardown;
   }
 
   async function reconnectNow(): Promise<void> {
@@ -376,6 +376,12 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
   const bridge: RemoteBridge = {
     destroy() {
       disposeLifecycle();
+      for (const slot of slots.values()) {
+        slot.epoch += 1;
+        slot.recovery = null;
+        void teardownSlot(slot);
+      }
+      slots.clear();
       androidUpdates?.destroy();
     },
     connection: {
@@ -400,44 +406,44 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     },
     async request(method, path, body): Promise<HubResponse> {
       const slot = getActiveSlot();
-      const cur = slot?.transport;
-      if (!slot || !cur || cur.isClosed()) {
-        if (slot && slot.phase !== "revoked" && slot.phase !== "connecting") void connectSlot(lifecycleHost, slot);
+      let cur = slot ? await readySlot(lifecycleHost, slot) : null;
+      while (slot?.recovery) cur = await readySlot(lifecycleHost, slot);
+      if (!slot || !cur || slot !== getActiveSlot() || slot.transport !== cur || slot.phase !== "connected") {
         throw new Error(slot?.detail || "尚未连接到 Hub");
       }
       const reqEpoch = slot.epoch;
+      const reqStreamEpoch = slot.streamEpoch;
       let parsed: unknown = undefined;
       if (body !== null) {
         try { parsed = JSON.parse(body); } catch { parsed = body; }
       }
+      let res: HubResponse;
       try {
-        const res = await cur.request(method as HttpMethod, path, parsed);
-        if (res.status === 401) {
-          handleSlotRevoked(slot, "客户端授权已失效或已被 Hub 吊销");
-          throw new Error("客户端授权已失效或已被 Hub 吊销");
-        }
-        const cleanPath = path.split("?")[0];
-        if (res.status >= 200 && res.status < 300 && (cleanPath === "/v1/info" || cleanPath === "/v1/hub/name")) {
-          if (applySlotInfoBody(slot, res.body, (patch) => persistSlotRecord(slot, patch))) {
-            notifySnapshots();
-            notifyConnectionState();
-          }
-        }
-        return res;
+        res = await cur.request(method as HttpMethod, path, parsed);
       } catch (err) {
         const msg = errorMessage(err);
-        if (isUnauthorizedError(err)) {
-          handleSlotRevoked(slot, msg);
-        } else if (cur.isClosed() && slots.has(slot.id) && slot.phase !== "revoked" && !slot.pausedByBackground) {
-          applySlotEvent(slot, { type: "offline", detail: msg || "连接已断开，正在重连…" }, true);
-          scheduleSlotReconnect(lifecycleHost, slot, reqEpoch);
-        }
+        if (isBadConfigError(err)) throw err;
         const status = err && typeof err === "object" && "status" in err ? Number((err as { status?: unknown }).status) : 0;
+        if (reqEpoch === slot.epoch && slot.transport === cur && (isUnauthorizedError(err) || (!status && reqStreamEpoch === slot.streamEpoch))) {
+          reportSlotFailure(lifecycleHost, slot, reqEpoch, err);
+        }
         if (method === "POST" && !isUnauthorizedError(err) && !status) {
           return { status: 0, body: JSON.stringify({ error: { code: "outcome_unknown", message: msg || "请求未收到 Hub 回复，消息可能已经送达" } }) };
         }
         throw new Error(msg);
       }
+      if (res.status === 401) {
+        if (reqEpoch === slot.epoch && slot.transport === cur) handleSlotRevoked(slot, "客户端授权已失效或已被 Hub 吊销");
+        throw new Error("客户端授权已失效或已被 Hub 吊销");
+      }
+      const cleanPath = path.split("?")[0];
+      if (reqEpoch === slot.epoch && slot.transport === cur && res.status >= 200 && res.status < 300 && (cleanPath === "/v1/info" || cleanPath === "/v1/hub/name")) {
+        if (applySlotInfoBody(slot, res.body, (patch) => persistSlotRecord(slot, patch))) {
+          notifySnapshots();
+          notifyConnectionState();
+        }
+      }
+      return res;
     },
     startEvents() {
       eventsStarted = true;
