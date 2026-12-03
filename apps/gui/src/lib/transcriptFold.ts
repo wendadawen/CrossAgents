@@ -165,12 +165,18 @@ export function applyTranscriptEvent(t: Transcript, event: HubEvent): FoldResult
     }
     case "agent.tool_call_updated": {
       const { tool_call_id, title, status } = event.data;
-      return withToolCall(t, seq, tool_call_id, (item) => ({ ...item, title: title ?? item.title, status: status ?? item.status }), event.ts, carryExit);
+      return withToolCall(t, seq, tool_call_id, (item) => ({ ...item, title: item.detail?.command ?? title ?? item.title, status: status ?? item.status }), event.ts, carryExit);
     }
     case "agent.tool_output":
       return withToolCall(t, seq, event.data.tool_call_id, (item) => ({ ...item, output: (item.output ?? "") + event.data.text }), event.ts, carryExit);
-    case "agent.tool_detail":
-      return withToolCall(t, seq, event.data.tool_call_id, (item) => ({ ...item, detail: event.data.detail }), event.ts, carryExit);
+    case "agent.tool_detail": {
+      const update = event.data.detail;
+      return withToolCall(t, seq, event.data.tool_call_id, (item) => ({
+        ...item,
+        title: update.command ?? item.title,
+        detail: { ...item.detail, ...update, changes: update.changes.length ? update.changes : item.detail?.changes ?? [] },
+      }), event.ts, carryExit);
+    }
     case "agent.turn_diff": {
       const { message_id, diff, source } = event.data;
       const idx = message_id ? findTurnIndex(t.entries, message_id) : activeTurnIndex(t.entries, false);

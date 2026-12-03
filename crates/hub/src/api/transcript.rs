@@ -62,7 +62,7 @@ pub(super) struct TranscriptQuery {
 
 /// Rebuilds the agent's conversation from its stored events as a unified chronological timeline.
 /// Supports optional progressive pagination (`limit`, `before` seq cursor) and `slim=true`
-/// (omits heavy tool outputs/diffs so clients open huge sessions quickly and expand lazily).
+/// (omits completed turns' heavy tool payloads so clients can expand them lazily).
 pub(super) async fn transcript(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,

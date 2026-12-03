@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
@@ -137,10 +140,98 @@ export async function runTest1RealSqliteAndRoutes(hub) {
     `Expected real subdirectories [alpha-dir, beta-dir], got ${JSON.stringify(dirNames)}`,
   );
 
+  await verifyCommandLogPersistence(hub, createdAgent);
+
   console.log(
     `[PASS] Real-Hub Test 1 — SQLite /v1/info SSOT (hub_id=${info.hub_id}, hostname=${info.machine.hostname}), 404 deleted routes, self-rename, 403 device shutdown, agent ID-keyed transcript`,
   );
   return { info, agent: createdAgent };
+}
+
+/** A deterministic command run, recorded as a driver event sequence in the real Hub store.
+ * This deliberately starts at the persistence boundary; the Hub coalescer has its own live
+ * publication regression. No HTTP response or SSE event is replaced by this fixture.
+ */
+export async function verifyCommandLogPersistence(hub, agent) {
+  const script = `console.log('COMMAND_LOG_E2E_START'); for (let i = 0; i < 450; i++) console.log(i + ' ' + 'x'.repeat(150)); console.log('COMMAND_LOG_E2E_END'); process.exit(7);`;
+  const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`;
+  const run = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", cwd: agent.cwd });
+  assert.equal(run.status, 7);
+  assert.ok(run.stdout.length > 64 * 1024);
+  const message_id = randomUUID();
+  const tool_call_id = randomUUID();
+  const id = agent.id;
+  const call = { id, tool_call_id };
+  const auth = { token: hub.token };
+  const path = `/v1/agents/${id}/transcript`;
+  const append = (events) => {
+    const db = new DatabaseSync(join(hub.home, "state.db"));
+    try {
+      db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+      const insert = db.prepare("INSERT INTO events (id, ts, schema, type, data, agent_id, message_id) VALUES (?, ?, 1, ?, ?, ?, ?)");
+      for (const [type, data] of events) {
+        insert.run(randomUUID(), new Date().toISOString(), type, JSON.stringify(data), id, type === "agent.input" ? data.message_id : null);
+      }
+      db.exec("COMMIT");
+    } finally {
+      db.close();
+    }
+  };
+  const initial = await hubRequest(hub.port, "GET", path, auth);
+  assert.equal(initial.status, 200);
+  const cutoff = initial.json().last_seq;
+  const prefixLength = Math.floor(run.stdout.length / 2);
+  const prefix = run.stdout.slice(0, prefixLength);
+  const suffix = run.stdout.slice(prefixLength);
+  append([
+    ["agent.input", { id, message_id, text: "Command log persistence regression", queued: false }],
+    ["agent.turn_started", { id, message_id }],
+    ["agent.tool_call", { ...call, title: "Run", kind: "execute", status: "in_progress" }],
+    ["agent.tool_detail", { ...call, detail: { command, cwd: agent.cwd, changes: [] } }],
+    ["agent.tool_output", { ...call, text: prefix }],
+  ]);
+  const snapshot = await hubRequest(hub.port, "GET", `${path}?limit=1&slim=true`, auth);
+  assert.equal(snapshot.status, 200);
+  const running = snapshot.json().entries[0].items[0];
+  assert.equal(running.title, command);
+  assert.equal(running.status, "in_progress");
+  assert.equal(running.output, prefix);
+  assert.equal(running.detail.command, command);
+
+  const laterMessage = randomUUID();
+  append([
+    ["agent.tool_output", { ...call, text: suffix }],
+    ["agent.tool_detail", { ...call, detail: { exit_code: run.status, output: "COMMAND_LOG_E2E_FINAL_REPORT\n", changes: [] } }],
+    ["agent.tool_call_updated", { ...call, title: "Finished", status: "failed" }],
+    ["agent.turn_completed", { id, message_id, stop_reason: "end_turn" }],
+    ["agent.input", { id, message_id: laterMessage, text: "Later history page", queued: false }],
+    ["agent.turn_started", { id, message_id: laterMessage }],
+    ["agent.turn_completed", { id, message_id: laterMessage, stop_reason: "end_turn" }],
+  ]);
+  const newest = await hubRequest(hub.port, "GET", `${path}?limit=1`, auth);
+  assert.equal(newest.status, 200);
+  assert.equal(newest.json().has_more, true);
+  const before = newest.json().entries[0].seq;
+  const older = await hubRequest(hub.port, "GET", `${path}?limit=1&before=${before}`, auth);
+  assert.equal(older.status, 200);
+  const restored = older.json().entries[0].items[0];
+  assert.equal(restored.output, run.stdout);
+  assert.equal(restored.title, command);
+  assert.equal(restored.detail.command, command);
+  assert.equal(restored.detail.cwd, agent.cwd);
+  assert.equal(restored.detail.exit_code, 7);
+  assert.equal(restored.status, "failed");
+  const slim = await hubRequest(hub.port, "GET", `${path}?limit=1&before=${before}&slim=true`, auth);
+  assert.equal(slim.json().entries[0].items[0].has_detail, true);
+  const detail = await hubRequest(hub.port, "GET", `/v1/agents/${id}/tools/${tool_call_id}`, auth);
+  assert.deepEqual(detail.json().detail, restored.detail);
+  assert.equal(detail.json().output, restored.output);
+  const replay = await hubRequest(hub.port, "GET", `/v1/events?since=${cutoff}&agent=${id}&follow=false`, auth);
+  assert.equal(replay.status, 200);
+  const events = replay.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)));
+  assert.equal(events.filter((event) => event.type === "agent.tool_output").map((event) => event.data.text).join(""), restored.output);
+  assert.equal(events.find((event) => event.type === "agent.tool_call_updated").data.status, restored.status);
+  console.log("[PASS] Real-Hub command log — real subprocess, SQLite active snapshot, complete historical page, lazy detail and SSE replay");
 }
 
 /** Test 2 — Real Device Issue -> Live SSE -> Real Revoke -> Instant `device.revoked` + Immediate EOF + `401` */

@@ -263,3 +263,18 @@ test("api.transcript defaults to slim=true and limit=30 when pagination is omitt
   assert.equal(urls[2], "/v1/agents/a1/transcript?before=42&slim=true");
   assert.equal(urls[3], "/v1/agents/a1/transcript?limit=10");
 });
+
+test("command detail updates retain earlier command metadata, output and exit code", () => {
+  let t = makeTranscript([makeTurn("command-turn")]);
+  const ts = "2026-12-01T00:01:00Z";
+  const data = { id: "agent-1", tool_call_id: "command-1" };
+  t = applyEvent(t, makeEvent(11, ts, "agent.tool_call", { ...data, title: "Run", kind: "execute", status: "in_progress" }));
+  t = applyEvent(t, makeEvent(12, ts, "agent.tool_detail", { ...data, detail: { command: "printf command-log", cwd: "/repo", changes: [] } }));
+  t = applyEvent(t, makeEvent(13, ts, "agent.tool_output", { ...data, text: "command-log" }));
+  t = applyEvent(t, makeEvent(14, ts, "agent.tool_detail", { ...data, detail: { exit_code: 7, duration_ms: 25, changes: [] } }));
+  t = applyEvent(t, makeEvent(15, ts, "agent.tool_call_updated", { ...data, title: "Finished", status: "failed" }));
+  assert.deepEqual(turnsOf(t)[0].items[0], {
+    type: "tool_call", tool_call_id: "command-1", title: "printf command-log", kind: "execute", status: "failed",
+    output: "command-log", detail: { command: "printf command-log", cwd: "/repo", exit_code: 7, duration_ms: 25, changes: [] },
+  });
+});
