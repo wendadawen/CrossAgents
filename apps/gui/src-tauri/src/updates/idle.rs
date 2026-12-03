@@ -185,7 +185,6 @@ async fn run_countdown(app: &AppHandle, updates: &Updates, auto_install: bool) -
         let UpdateState::Ready {
             current: ready_current,
             version,
-            permission_needed,
             auto_install: current_auto,
             restart_in,
         } = state(app, updates)
@@ -218,7 +217,6 @@ async fn run_countdown(app: &AppHandle, updates: &Updates, auto_install: bool) -
                         UpdateState::Ready {
                             current: ready_current,
                             version,
-                            permission_needed,
                             auto_install: Some(enabled),
                             restart_in: Some(left),
                         },
@@ -241,7 +239,6 @@ async fn run_countdown(app: &AppHandle, updates: &Updates, auto_install: bool) -
                         UpdateState::Ready {
                             current: ready_current,
                             version,
-                            permission_needed,
                             auto_install: current_auto,
                             restart_in: None,
                         },

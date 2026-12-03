@@ -212,7 +212,7 @@ async fn link_redeem_invite(
             }
         };
 
-    let outcome = async {
+    let outcome = match tokio::time::timeout(REQUEST_TIMEOUT, async {
         let (mut send, recv) = conn
             .open_bi()
             .await
@@ -240,8 +240,15 @@ async fn link_redeem_invite(
             &invite,
             active_relay.to_string(),
         ))
-    }
-    .await;
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(_) => {
+            conn.close(0u32.into(), b"redeem-timeout");
+            Err(format!("配对握手超时（{}s）", REQUEST_TIMEOUT.as_secs()))
+        }
+    };
 
     tokio::spawn(async move {
         let _ = tokio::time::timeout(Duration::from_secs(3), endpoint.close()).await;

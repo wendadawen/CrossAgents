@@ -198,7 +198,7 @@ async fn dial_one_relay(
         _ = tokio::time::timeout(online_wait, endpoint.online()) => false,
     };
     if cancelled_before_connect {
-        endpoint.close().await;
+        let _ = tokio::time::timeout(Duration::from_secs(3), endpoint.close()).await;
         return Err(SingleAttemptErr {
             relay,
             relay_connected: false,

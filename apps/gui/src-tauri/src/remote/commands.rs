@@ -37,7 +37,8 @@ async fn persist_and_activate(
     .await
     .map_err(|err| err.to_string())??;
 
-    let (host_id, _, replaced_device_ids) = remote.upsert_host_state(pairing.clone(), hub_id)?;
+    let (host_id, _, replaced_device_ids) =
+        remote.upsert_host_state(pairing.clone(), hub_id).await?;
     for old_device_id in replaced_device_ids {
         delete_credential_bg(old_device_id);
     }
@@ -90,10 +91,11 @@ async fn commit_link_pair(
     drop(_drain_guard);
     drop(child);
 
-    reject_self_link_pair(
-        info.hub_id.as_deref(),
-        crate::local_hub_switch::local_machine_hub_id().as_deref(),
-    )?;
+    let local_hub_id =
+        tauri::async_runtime::spawn_blocking(crate::local_hub_switch::local_machine_hub_id)
+            .await
+            .map_err(|err| err.to_string())?;
+    reject_self_link_pair(info.hub_id.as_deref(), local_hub_id.as_deref())?;
 
     let pairing = Pairing {
         target,
@@ -148,9 +150,10 @@ pub(crate) async fn reuse_direct_host(
 ) -> Result<Connection, String> {
     let _lock = remote.actions.lock().await;
     let (hub_id, _, live_host) = extract_info_fields(&info);
-    let (pairing, active_changed, route_changed, is_active) =
-        remote.update_direct_host_state(host_id, &raw_url, hub_id, live_host, true)?;
-    remote.apply_hub_info(host_id, &info);
+    let (pairing, active_changed, route_changed, is_active) = remote
+        .update_direct_host_state(host_id, &raw_url, hub_id, live_host, true)
+        .await?;
+    remote.apply_hub_info(host_id, &info).await;
     remote.spawn_host_supervisor(app, host_id, pairing);
     if !active_changed && (route_changed || is_active) {
         remote.notify_active_switch();
@@ -177,13 +180,16 @@ pub(crate) async fn refresh_local_direct_host(
     let Some((host_id, _, _)) = found else {
         return;
     };
-    let Ok((pairing, _, _, is_active)) = remote.update_direct_host_state(
-        &host_id,
-        raw_url,
-        hub_id.map(str::to_owned),
-        None,
-        false,
-    ) else {
+    let Ok((pairing, _, _, is_active)) = remote
+        .update_direct_host_state(
+            &host_id,
+            raw_url,
+            hub_id.map(str::to_owned),
+            None,
+            false,
+        )
+        .await
+    else {
         return;
     };
     remote.spawn_host_supervisor(app, &host_id, pairing);
@@ -212,15 +218,15 @@ pub async fn connection_set_client_name(
     name: String,
 ) -> Result<Connection, String> {
     let _lock = remote.actions.lock().await;
-    let (clean_name, hubs) = remote.set_client_name_state(&name)?;
+    let (clean_name, hubs) = remote.set_client_name_state(&name).await?;
     let mut tray_dirty = false;
     for hub in hubs {
         match post_self_device_name(&client, &hub, &clean_name).await {
             Ok(device) => {
-                remote.sync_device_meta(&hub.host_id, &device.name);
+                remote.sync_device_meta(&hub.host_id, &device.name).await;
             }
             Err(PollError::Unauthorized) => {
-                if remote.unauthorized(&hub) {
+                if remote.unauthorized(&hub).await {
                     tray_dirty = true;
                 }
             }
@@ -276,7 +282,7 @@ pub async fn connection_switch_host(
     host_id: String,
 ) -> Result<Connection, String> {
     let _lock = remote.actions.lock().await;
-    if remote.switch_host_state(&host_id)? {
+    if remote.switch_host_state(&host_id).await? {
         crate::desktop::refresh_tray(&app);
     }
     Ok(remote.status())
@@ -323,7 +329,7 @@ pub async fn connection_forget_host(
     host_id: String,
 ) -> Result<Connection, String> {
     let _lock = remote.actions.lock().await;
-    let (removed, _) = remote.forget_host_state(&host_id)?;
+    let (removed, _) = remote.forget_host_state(&host_id).await?;
     let _ = tauri::async_runtime::spawn_blocking(move || {
         credential(&removed.pairing.device_id)
             .and_then(|entry| entry.delete_credential().map_err(|err| err.to_string()))

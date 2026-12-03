@@ -127,3 +127,36 @@ fn browser_action_results_preserve_exact_wire_shapes() {
         "boom"
     );
 }
+
+#[test]
+fn browser_scroll_result_accepts_floats_and_clamps_to_i64() {
+    let fractional = parse_page_eval_output(
+        r#"{"ok":true,"scroll_y":120.6,"max_scroll_y":599.4,"at_top":false,"at_bottom":false}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        fractional,
+        BrowserActionResult::Scroll {
+            ok: true,
+            scroll_y: 121,
+            max_scroll_y: 599,
+            at_top: false,
+            at_bottom: false,
+        }
+    );
+
+    let clamped = parse_page_eval_output(
+        r#"{"ok":true,"scroll_y":-1.6,"max_scroll_y":1e30,"at_top":true,"at_bottom":false}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        clamped,
+        BrowserActionResult::Scroll {
+            ok: true,
+            scroll_y: -2,
+            max_scroll_y: i64::MAX,
+            at_top: true,
+            at_bottom: false,
+        }
+    );
+}

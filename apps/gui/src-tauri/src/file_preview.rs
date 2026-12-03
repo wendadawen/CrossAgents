@@ -46,6 +46,7 @@ struct Store {
 pub struct Previews {
     file: PathBuf,
     store: Mutex<Store>,
+    write_lock: tokio::sync::Mutex<()>,
 }
 
 impl Previews {
@@ -65,27 +66,43 @@ impl Previews {
                 roots,
                 attached: HashMap::new(),
             }),
+            write_lock: tokio::sync::Mutex::new(()),
         })
     }
 
-    fn remember(&self, root: Root) -> Result<(), String> {
+    async fn remember(&self, root: Root) -> Result<(), String> {
+        let _write_guard = self.write_lock.lock().await;
+        let (roots, removed, bytes) = {
+            let entries = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut roots = entries.roots.clone();
+            let removed = if roots.len() >= ROOTS {
+                roots.pop_front()
+            } else {
+                None
+            };
+            roots.push_back(root);
+            let bytes =
+                serde_json::to_vec(&roots).map_err(|err| format!("无法保存文件预览：{err}"))?;
+            (roots, removed, bytes)
+        };
+        let file = self.file.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            let write = || -> Result<(), Box<dyn std::error::Error>> {
+                use std::io::Write;
+                let dir = file.parent().ok_or("html preview directory")?;
+                fs::create_dir_all(dir)?;
+                let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+                temp.write_all(&bytes)?;
+                temp.flush()?;
+                temp.persist(&file)?;
+                Ok(())
+            };
+            write().map_err(|err| format!("无法保存文件预览：{err}"))
+        })
+        .await
+        .map_err(|err| format!("无法保存文件预览：{err}"))??;
+
         let mut entries = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let mut roots = entries.roots.clone();
-        let removed = if roots.len() >= ROOTS {
-            roots.pop_front()
-        } else {
-            None
-        };
-        roots.push_back(root);
-        let write = || -> Result<(), Box<dyn std::error::Error>> {
-            let dir = self.file.parent().ok_or("html preview directory")?;
-            fs::create_dir_all(dir)?;
-            let mut file = tempfile::NamedTempFile::new_in(dir)?;
-            serde_json::to_writer(&mut file, &roots)?;
-            file.persist(&self.file)?;
-            Ok(())
-        };
-        write().map_err(|err| format!("无法保存文件预览：{err}"))?;
         entries.roots = roots;
         if let Some(old) = removed {
             entries.attached.retain(|_, id| *id != old.id);
@@ -190,12 +207,14 @@ pub async fn browser_file_url(
     if remote.workspace_key().as_deref() != Some(&workspace) {
         return Err("连接已切换，请重新打开文件".into());
     }
-    previews.remember(Root {
-        id,
-        scope,
-        directory: directory.into(),
-        workspace,
-    })?;
+    previews
+        .remember(Root {
+            id,
+            scope,
+            directory: directory.into(),
+            workspace,
+        })
+        .await?;
     Ok(url)
 }
 
@@ -278,7 +297,7 @@ async fn read(
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
     if reply.status() == StatusCode::UNAUTHORIZED {
-        remote.unauthorized(&hub);
+        remote.unauthorized(&hub).await;
     }
     if !reply.status().is_success() {
         return Err(reply.status());
@@ -370,6 +389,7 @@ mod tests {
                 }]),
                 attached: HashMap::new(),
             }),
+            write_lock: tokio::sync::Mutex::new(()),
         };
         let url = Url::parse(&format!("http://crossagents-preview.localhost/{id}/index.html")).unwrap();
         assert!(previews.bind("browser-1", &url, "device:host-b").is_err());

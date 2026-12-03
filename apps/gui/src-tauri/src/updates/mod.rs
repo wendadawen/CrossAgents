@@ -48,8 +48,6 @@ pub enum UpdateState {
         current: String,
         version: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        permission_needed: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
         auto_install: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         restart_in: Option<u64>,
@@ -204,7 +202,6 @@ async fn run_check(
             UpdateState::Ready {
                 current,
                 version,
-                permission_needed: None,
                 auto_install: Some(auto_install),
                 restart_in: None,
             },
@@ -355,7 +352,6 @@ async fn run_check(
         Ok::<_, String>(UpdateState::Ready {
             current: current.clone(),
             version,
-            permission_needed: None,
             auto_install: Some(mirror_cfg.auto_install),
             restart_in: None,
         })
@@ -488,7 +484,6 @@ pub async fn updates_set_auto_install(
     if let UpdateState::Ready {
         current,
         version,
-        permission_needed,
         ..
     } = state(&app, &updates)
     {
@@ -500,7 +495,6 @@ pub async fn updates_set_auto_install(
             UpdateState::Ready {
                 current,
                 version,
-                permission_needed,
                 auto_install: Some(enabled),
                 restart_in: None,
             },
@@ -531,7 +525,6 @@ pub fn updates_snooze(app: AppHandle, updates: State<'_, Updates>) {
     if let UpdateState::Ready {
         current,
         version,
-        permission_needed,
         auto_install,
         restart_in: Some(_),
     } = state(&app, &updates)
@@ -543,7 +536,6 @@ pub fn updates_snooze(app: AppHandle, updates: State<'_, Updates>) {
             UpdateState::Ready {
                 current,
                 version,
-                permission_needed,
                 auto_install,
                 restart_in: None,
             },

@@ -153,18 +153,24 @@ where
         return Ok(true);
     }
     if response.status() == StatusCode::UNAUTHORIZED {
-        remote.unauthorized(&hub);
+        remote.unauthorized(&hub).await;
         let _ = send_frame(r#"{"type":"gone"}"#.into());
         return Ok(true);
     }
     if !response.status().is_success() {
         return Ok(false);
     }
+    #[derive(serde::Deserialize)]
+    struct TerminalFrame {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+    }
+
     let mut events = response.bytes_stream().eventsource();
     while let Some(event) = events.next().await {
         let data = event.map_err(|err| err.to_string())?.data;
-        let exited = serde_json::from_str::<serde_json::Value>(&data)
-            .is_ok_and(|frame| frame["type"] == "exit");
+        let exited = serde_json::from_str::<TerminalFrame>(&data)
+            .is_ok_and(|frame| frame.kind.as_deref() == Some("exit"));
         if !send_frame(data) || exited {
             return Ok(true);
         }

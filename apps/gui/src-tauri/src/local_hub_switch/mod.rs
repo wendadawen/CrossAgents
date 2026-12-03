@@ -97,12 +97,17 @@ fn hub_home() -> Result<PathBuf, String> {
         .ok_or_else(|| "无法确定 CrossAgents 数据目录".into())
 }
 
+#[derive(Deserialize)]
+struct MachineFile {
+    id: Option<String>,
+}
+
 /// Reads the local machine's persistent `hub_id` from `machine.json` if present.
 pub(crate) fn local_machine_hub_id() -> Option<String> {
     let home = hub_home().ok()?;
     let raw = fs::read_to_string(home.join("machine.json")).ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    trimmed_non_empty(parsed.get("id").and_then(serde_json::Value::as_str))
+    let parsed: MachineFile = serde_json::from_str(&raw).ok()?;
+    trimmed_non_empty(parsed.id.as_deref())
 }
 
 fn hub_executable() -> &'static str {

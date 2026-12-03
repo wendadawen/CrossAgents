@@ -137,10 +137,10 @@ async fn sync_client_name_if_needed(app: &AppHandle, client: &Client, hub: &Hub)
     };
     match post_self_device_name(client, hub, &name).await {
         Ok(device) => {
-            remote.sync_device_meta(&hub.host_id, &device.name);
+            remote.sync_device_meta(&hub.host_id, &device.name).await;
         }
         Err(PollError::Unauthorized) => {
-            if remote.unauthorized(hub) {
+            if remote.unauthorized(hub).await {
                 crate::desktop::refresh_tray(app);
             }
         }
@@ -183,6 +183,7 @@ async fn poll_host_loop(
                 if !app
                     .state::<Remote>()
                     .apply_poll_stats(&host_id, generation, stats)
+                    .await
                 {
                     return Ok(());
                 }
@@ -237,9 +238,9 @@ async fn supervise_link_once(
         return Ok(());
     }
     let remote = app.state::<Remote>();
-    remote.apply_hub_info(host_id, &info);
+    remote.apply_hub_info(host_id, &info).await;
     let initial_stats = stats_from_info(&info, &Default::default(), None);
-    remote.apply_poll_stats(host_id, generation, initial_stats);
+    remote.apply_poll_stats(host_id, generation, initial_stats).await;
     crate::desktop::refresh_tray(app);
 
     let app_poll = app.clone();
@@ -253,6 +254,7 @@ async fn supervise_link_once(
             && app_poll
                 .state::<Remote>()
                 .handle_revoked(&host_poll, generation)
+                .await
         {
             crate::desktop::refresh_tray(&app_poll);
         }
@@ -292,9 +294,9 @@ async fn supervise_direct_once(
         return Ok(());
     }
     let remote = app.state::<Remote>();
-    remote.apply_hub_info(host_id, &info);
+    remote.apply_hub_info(host_id, &info).await;
     let initial_stats = stats_from_info(&info, &Default::default(), None);
-    remote.apply_poll_stats(host_id, generation, initial_stats);
+    remote.apply_poll_stats(host_id, generation, initial_stats).await;
     crate::desktop::refresh_tray(app);
 
     poll_host_loop(
@@ -366,7 +368,7 @@ async fn supervise(app: AppHandle, host_id: String, pairing: Pairing, generation
         match result {
             Ok(()) => return,
             Err(Failure::Revoked) => {
-                if app.state::<Remote>().handle_revoked(&host_id, generation) {
+                if app.state::<Remote>().handle_revoked(&host_id, generation).await {
                     crate::desktop::refresh_tray(&app);
                 }
                 return;

@@ -11,7 +11,7 @@ use super::{
     state::HostStats,
     store::{
         clean_host_name, client_headers, delete_credential_bg, normalize_hub_id, normalize_os,
-        persist_saved, resolved_active_host_id,
+        resolved_active_host_id, write_saved_bytes,
     },
     types::{DevicePayload, HubInfoPayload, RenameDeviceBody, SetHubNameBody},
 };
@@ -195,9 +195,10 @@ pub(super) async fn post_self_device_name(
 }
 
 impl Remote {
-    pub(super) fn apply_hub_info(&self, host_id: &str, info: &HubInfoPayload) -> bool {
+    pub(super) async fn apply_hub_info(&self, host_id: &str, info: &HubInfoPayload) -> bool {
         let (hub_id, os, hostname) = extract_info_fields(info);
-        let (updated, active_switched, removed_devices) = {
+        let _io = self.persist_lock.lock().await;
+        let (updated, active_switched, removed_devices, bytes) = {
             let mut state = crate::lock_unpoisoned(&self.state);
             let mut updated = false;
             if let Some(rt) = state.hosts.get_mut(host_id) {
@@ -255,12 +256,17 @@ impl Remote {
                     }
                 }
             }
-            if dirty {
-                let _ = persist_saved(&self.file, &state.saved);
+            let bytes = if dirty {
                 updated = true;
-            }
-            (updated, active_switched, removed_devices)
+                serde_json::to_vec(&state.saved).ok()
+            } else {
+                None
+            };
+            (updated, active_switched, removed_devices, bytes)
         };
+        if let Some(bytes) = bytes {
+            let _ = write_saved_bytes(self.file.clone(), bytes).await;
+        }
         if active_switched {
             self.notify_active_switch();
         }
@@ -270,50 +276,55 @@ impl Remote {
         updated
     }
 
-    pub(super) fn apply_poll_stats(
+    pub(super) async fn apply_poll_stats(
         &self,
         host_id: &str,
         generation: u64,
         stats: HostStats,
     ) -> bool {
-        let mut state = crate::lock_unpoisoned(&self.state);
-        let Some(rt) = state.hosts.get_mut(host_id) else {
-            return false;
-        };
-        if rt.generation != generation {
-            return false;
-        }
-        let live_host = stats
-            .raw_host
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let live_hub_id = stats.hub_id.clone();
-        rt.stats = stats;
-        if let Some(saved_host) = state.saved.hosts.iter_mut().find(|h| h.id == host_id) {
+        let _io = self.persist_lock.lock().await;
+        let bytes = {
+            let mut state = crate::lock_unpoisoned(&self.state);
+            let Some(rt) = state.hosts.get_mut(host_id) else {
+                return false;
+            };
+            if rt.generation != generation {
+                return false;
+            }
+            let live_host = stats
+                .raw_host
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let live_hub_id = stats.hub_id.clone();
+            rt.stats = stats;
             let mut dirty = false;
-            if let Some(live_host) = live_host
-                && saved_host.pairing.target.host != live_host
-            {
-                saved_host.pairing.target.host = live_host;
-                dirty = true;
+            if let Some(saved_host) = state.saved.hosts.iter_mut().find(|h| h.id == host_id) {
+                if let Some(live_host) = live_host
+                    && saved_host.pairing.target.host != live_host
+                {
+                    saved_host.pairing.target.host = live_host;
+                    dirty = true;
+                }
+                if let Some(live_hub_id) = live_hub_id
+                    && saved_host.hub_id.as_deref() != Some(live_hub_id.as_str())
+                {
+                    saved_host.hub_id = Some(live_hub_id);
+                    dirty = true;
+                }
             }
-            if let Some(live_hub_id) = live_hub_id
-                && saved_host.hub_id.as_deref() != Some(live_hub_id.as_str())
-            {
-                saved_host.hub_id = Some(live_hub_id);
-                dirty = true;
-            }
-            if dirty {
-                let _ = persist_saved(&self.file, &state.saved);
-            }
+            dirty.then(|| serde_json::to_vec(&state.saved).ok()).flatten()
+        };
+        if let Some(bytes) = bytes {
+            let _ = write_saved_bytes(self.file.clone(), bytes).await;
         }
         true
     }
 
-    pub(super) fn handle_revoked(&self, host_id: &str, generation: u64) -> bool {
-        let (was_active, device_id) = {
+    pub(super) async fn handle_revoked(&self, host_id: &str, generation: u64) -> bool {
+        let _io = self.persist_lock.lock().await;
+        let (was_active, device_id, bytes) = {
             let mut state = crate::lock_unpoisoned(&self.state);
             let Some(rt) = state.hosts.get(host_id) else {
                 return false;
@@ -351,12 +362,15 @@ impl Remote {
                     .map(|h| h.id.clone())
                     .unwrap_or_default();
             }
-            let _ = persist_saved(&self.file, &state.saved);
+            let bytes = serde_json::to_vec(&state.saved).ok();
             state.revoked_notice = Some(format!(
                 "主机「{display_name}」的设备授权已被吊销，已自动移除"
             ));
-            (was_active, removed.map(|h| h.pairing.device_id))
+            (was_active, removed.map(|h| h.pairing.device_id), bytes)
         };
+        if let Some(bytes) = bytes {
+            let _ = write_saved_bytes(self.file.clone(), bytes).await;
+        }
         if was_active {
             self.notify_active_switch();
         }
@@ -377,11 +391,11 @@ impl Remote {
         };
         match post_hub_name(client, &hub, name.trim()).await {
             Ok(info) => {
-                self.apply_hub_info(&hub.host_id, &info);
+                self.apply_hub_info(&hub.host_id, &info).await;
                 Ok(())
             }
             Err(RenameError::Unauthorized) => {
-                self.unauthorized(&hub);
+                self.unauthorized(&hub).await;
                 Err("设备授权已失效或已被主机吊销".into())
             }
             Err(RenameError::Forbidden(msg)) | Err(RenameError::Failed(msg)) => Err(msg),
@@ -396,12 +410,12 @@ impl Remote {
     ) {
         match fetch_typed::<HubInfoPayload>(client, hub, "/v1/info").await {
             Ok((info, _)) => {
-                if self.apply_hub_info(&hub.host_id, &info) {
+                if self.apply_hub_info(&hub.host_id, &info).await {
                     crate::desktop::refresh_tray(app);
                 }
             }
             Err(PollError::Unauthorized) => {
-                if self.unauthorized(hub) {
+                if self.unauthorized(hub).await {
                     crate::desktop::refresh_tray(app);
                 }
             }
