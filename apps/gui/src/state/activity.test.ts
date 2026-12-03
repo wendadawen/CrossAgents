@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hubEventBus } from "../hubEvents.ts";
-import { deliveryOf, noteDelivery, pulseKnown, startActivity, subscribeActivity } from "./activity.ts";
+import { deliverySnapshot, noteDelivery, pulseKnown, startActivity, subscribeActivity } from "./activity.ts";
 
 test("agent.removed notifies subscribers whenever per-agent state is deleted even without unread", () => {
   startActivity();
@@ -19,7 +19,8 @@ test("agent.removed notifies subscribers whenever per-agent state is deleted eve
       type: "agent.turn_started",
       data: { id: "a-1", message_id: "m-1" },
     }));
-    assert.equal(deliveryOf("a-1")?.state, "held");
+    const before = deliverySnapshot();
+    assert.equal(before.get("a-1")?.state, "held");
     assert.equal(pulseKnown("a-1"), true);
 
     const beforeRemove = notifications;
@@ -32,7 +33,8 @@ test("agent.removed notifies subscribers whenever per-agent state is deleted eve
       data: { id: "a-1" },
     }));
 
-    assert.equal(deliveryOf("a-1"), undefined);
+    assert.equal(deliverySnapshot().get("a-1"), undefined);
+    assert.equal(before.get("a-1")?.state, "held", "Published snapshots must stay immutable");
     assert.equal(pulseKnown("a-1"), false);
     assert.equal(notifications, beforeRemove + 1, "agent.removed must call changed() when state was deleted");
 
@@ -57,5 +59,5 @@ test("a late roster or transcript snapshot cannot restore delivery from before a
   noteDelivery("a-2", { state: "turn", queued: 0 }, 20);
   noteDelivery("a-2", { state: "idle", queued: 0 }, 21);
   noteDelivery("a-2", { state: "turn", queued: 0 }, 20);
-  assert.equal(deliveryOf("a-2")?.state, "idle");
+  assert.equal(deliverySnapshot().get("a-2")?.state, "idle");
 });

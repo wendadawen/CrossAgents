@@ -1,0 +1,44 @@
+const longLine = "0123456789".repeat(100);
+
+export const ROUND_STARTED = {
+  kind: "round_started",
+  id: "round-started",
+  seq: 10,
+  at: "2026-01-01T00:00:00Z",
+  run_id: "r-pro-1",
+  work_id: "w-pro-1",
+  round: 1,
+  title: "多端统一时间线与架构重构专项任务",
+};
+
+export const RENDERING_TURN = {
+  kind: "turn",
+  seq: 12,
+  message_id: "rendering-regression",
+  input: "检查命令输出和表格",
+  from: null,
+  sent_at: "2026-01-01T00:00:00Z",
+  started_at: "2026-01-01T00:00:00Z",
+  completed_at: "2026-01-01T00:00:01Z",
+  stop_reason: "end_turn",
+  items: [
+    {
+      type: "tool_call",
+      tool_call_id: "rendering-command",
+      title: "Rendering regression command",
+      kind: "shell",
+      status: "completed",
+      detail: {
+        command: `printf '%s' '${longLine}'`,
+        output: Array(60).fill(longLine).join("\n"),
+        exit_code: 0,
+        changes: [],
+      },
+    },
+    {
+      type: "output",
+      stream: "text",
+      text: "| Name | Code | Filter | Value | Result |\n| --- | --- | --- | --- | --- |\n| row | `a\\|b` | x\\|y | value | done |",
+    },
+  ],
+};

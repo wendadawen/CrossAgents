@@ -1,9 +1,9 @@
 // Real-Hub E2E regression for CrossAgents:
 // Spawns a REAL compiled `crossagents` Hub server binary (real SQLite + real HTTP + real SSE)
 // in an isolated temp CROSSAGENTS_HOME and drives BOTH direct HTTP/SSE contract checks AND
-// real Headless Chrome (CDP) against the real built `apps/gui/dist` frontend — ZERO mocked Hub replies.
+// real Headless Chrome (CDP) against built `apps/gui/dist` and `apps/web/dist` — ZERO mocked Hub replies.
 //
-// Usage:
+// Build both frontend bundles and the Web WASM package first. Usage:
 //   CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub
 //   E2E_AUTO_BUILD=1 npm --prefix apps/gui run test:e2e:real-hub
 
@@ -15,6 +15,7 @@ import {
   startRealHub,
 } from "./e2e-real-hub/harness.mjs";
 import { runTest1RealSqliteAndRoutes, runTest2LiveSseRevocation } from "./e2e-real-hub/http-tests.mjs";
+import { verifyWebClient } from "./e2e-real-hub/web-tests.mjs";
 
 let activeHub = null;
 let cleaningUp = false;
@@ -46,6 +47,7 @@ try {
   const { info: initialInfo, agent } = await runTest1RealSqliteAndRoutes(activeHub);
   await runTest2LiveSseRevocation(activeHub);
   await runTest3RealChromeDom(activeHub, initialInfo, agent);
+  await verifyWebClient(activeHub, agent);
   const mismatchSrv = await startGuiProxyServer(activeHub.port, activeHub.token, { overrideApiVersion: "v999" });
   try {
     await verifyApiVersionMismatchRecovery(mismatchSrv.url);
@@ -53,7 +55,7 @@ try {
     await mismatchSrv.close();
   }
 
-  console.log("All 5 Real-Hub E2E tests PASS (real crossagents binary + SQLite + HTTP + SSE + Wide & Mobile Chrome + Mismatch Recovery).");
+  console.log("All 6 Real-Hub E2E tests PASS (real crossagents binary + SQLite + HTTP + SSE + Wide & Mobile Chrome + Web/PWA + Mismatch Recovery).");
 } catch (err) {
   console.error("REAL-HUB E2E FAILED:", err);
   if (activeHub) {

@@ -4,6 +4,31 @@ import { assertNoLegacyCopy, noSandbox, saveShot, sleep, waitUntil } from "./har
 import { DESKTOP_TAURI_INIT_SCRIPT } from "./mock-desktop.mjs";
 import { MOBILE_TAURI_INIT_SCRIPT } from "./mock-mobile.mjs";
 
+async function verifyExpandedTranscript(page) {
+  const turn = '[data-turn="rendering-regression"]';
+  await waitUntil(page, `!!document.querySelector('${turn} table')`, "five-column table rendered");
+  const table = await page.evaluate(`Array.from(document.querySelectorAll('${turn} table tr'), row => Array.from(row.cells, cell => cell.textContent))`);
+  assert.deepEqual(table, [["Name", "Code", "Filter", "Value", "Result"], ["row", "a|b", "x|y", "value", "done"]]);
+  await page.evaluate(`document.querySelector('${turn} .ca-proc-toggle').click()`);
+  await waitUntil(page, `!!document.querySelector('${turn} button.tool')`, "command step rendered");
+  await page.evaluate(`document.querySelector('${turn} button.tool').click()`);
+  await waitUntil(page, `!!document.querySelector('${turn} pre.out')`, "expanded command output rendered");
+  const layout = await page.evaluate(`(() => {
+    const turn = document.querySelector('${turn}');
+    const output = turn.querySelector('pre.out');
+    const command = turn.querySelector('pre.cmd');
+    const table = turn.querySelector('table');
+    const bounds = turn.getBoundingClientRect();
+    const contained = [command, output].every(el => el.getBoundingClientRect().right <= bounds.right + 1 && el.scrollWidth > el.clientWidth);
+    return { contained, scrollable: output.scrollHeight > output.clientHeight, outputHeight: output.getBoundingClientRect().height, separates: output.getBoundingClientRect().bottom <= table.getBoundingClientRect().top, overflow: document.documentElement.scrollWidth > innerWidth };
+  })()`);
+  assert.equal(layout.contained, true, JSON.stringify(layout));
+  assert.equal(layout.scrollable, true, JSON.stringify(layout));
+  assert.ok(layout.outputHeight <= 361, JSON.stringify(layout));
+  assert.equal(layout.separates, true, JSON.stringify(layout));
+  assert.equal(layout.overflow, false, JSON.stringify(layout));
+}
+
 export async function runDesktopTests(desktopUrl) {
   const consoleErrors = [];
   const page = await launchCdpBrowser({
@@ -213,6 +238,7 @@ export async function runDesktopTests(desktopUrl) {
       'document.body.innerText.includes("MCP server startup warning: demo-server timed out")',
       "Startup driver warning rendered on session timeline",
     );
+    await verifyExpandedTranscript(page);
 
     await page.evaluate(`location.hash = "#/work/w-pro-1"`);
     await waitUntil(
@@ -220,6 +246,8 @@ export async function runDesktopTests(desktopUrl) {
       'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
       "Wide team page rendered",
     );
+    await waitUntil(page, `document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Hub-projected stalled round on wide team header");
+    await waitUntil(page, `document.querySelector('[data-round="r-pro-1"]')?.innerText.includes('第 1 轮')`, "Authoritative round number in wide team conversation");
     const wideTeamCheck = await page.evaluate(`(() => {
       const pane = document.querySelector(".pane");
       const topbar = document.querySelector(".topbar");
@@ -293,6 +321,10 @@ export async function runDesktopTests(desktopUrl) {
         `Wide team .rail must dock to the right of the composer, not inline above it: ${JSON.stringify(wideTeamCheck)}`,
       );
     }
+    await page.evaluate(`document.querySelector('.topbar .ca-chat-who [role="link"]').click()`);
+    await waitUntil(page, `location.hash === '#/s/a-lead-1' && !!document.querySelector('[data-round="r-pro-1"]')`, "Team Leader opens its original single conversation with the same round history");
+    await page.evaluate(`history.back()`);
+    await waitUntil(page, `location.hash === '#/work/w-pro-1' && document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Returning to the team preserves its round and status");
 
     // Test self-pairing rejection on #/settings/hosts using a valid ca1- invite targeting local host
     const selfCode = `ca1-${Buffer.from(
@@ -403,6 +435,9 @@ export async function runMobileTest(androidUrl) {
       'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
       "Narrow 390px team page rendered",
     );
+    await waitUntil(page, `document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Hub-projected stalled round on narrow team header");
+    await waitUntil(page, `document.querySelector('[data-round="r-pro-1"]')?.innerText.includes('第 1 轮')`, "Authoritative round number in narrow team conversation");
+    await verifyExpandedTranscript(page);
     const narrowTeamCheck = await page.evaluate(`(() => {
       const topbar = document.querySelector(".topbar");
       const titleEl = [...(topbar?.querySelectorAll("h1, h2, .ca-chat-titles, .title, button, span") || [])]

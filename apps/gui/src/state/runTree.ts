@@ -13,10 +13,8 @@ import { hubEventBus, onHubEvent, type HubEvent } from "../hubEvents.ts";
 import { getActiveHostScopeId } from "../lib/hostScope.ts";
 import { isRunActive } from "../lib/taskState.ts";
 
-export { isRunActive };
-
 /** Runs shown in the sidebar, newest first. */
-export const SIDEBAR_RUNS = 12;
+const SIDEBAR_RUNS = 12;
 /** Runs whose sessions stay listed under them; finished runs fold theirs away. */
 export const ACTIVE_RUN = ["planning", "awaiting_approval", "running", "paused"];
 const RUN_TREE_KEY = "runTree";
@@ -24,7 +22,7 @@ const DEBOUNCE_MS = 250;
 const MAX_WAIT_MS = 400;
 
 /** These events can change live execution even while the lifecycle stays the same. */
-export function isExecutionEvent(e: HubEvent): boolean {
+function isExecutionEvent(e: HubEvent): boolean {
   return e.type === "agent.delivery_changed" || e.type === "agent.status_changed" || e.type === "agent.turn_completed" || e.type.startsWith("human.");
 }
 
