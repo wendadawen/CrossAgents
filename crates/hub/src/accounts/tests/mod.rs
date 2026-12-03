@@ -55,7 +55,7 @@ pub(super) struct PrintLogin {
 #[async_trait::async_trait]
 impl AccountProvider for PrintLogin {
     fn name(&self) -> &str {
-        "qoder"
+        "test-provider"
     }
     fn default_home(&self) -> Option<PathBuf> {
         None
@@ -389,7 +389,7 @@ pub(super) async fn worker_named(
         id: AgentId::new(),
         name: name.into(),
         name_source: Default::default(),
-        plugin: "qoder".into(),
+        plugin: "test-provider".into(),
         driver: None,
         model: None,
         home: dir.path().join(name),

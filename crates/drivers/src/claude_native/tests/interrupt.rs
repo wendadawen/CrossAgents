@@ -109,7 +109,6 @@ fn setup_io(
         permissions: None,
         exited: AtomicBool::new(false),
         closing: AtomicBool::new(false),
-        control_unsupported: AtomicBool::new(false),
         program: "claude",
         flavor: Flavor::Claude,
         replay: Mutex::default(),

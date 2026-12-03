@@ -30,7 +30,7 @@ models_pinned: boolean,
 driver: DriverKind, capabilities: Capabilities, 
 /**
  * Whether the hub holds more than one account of this vendor (`POST /v1/accounts` takes
- * a second one): `true` for Claude, Codex and Qoder. `false` for a vendor that only has
+ * a second one): `true` for Claude and Codex. `false` for a vendor that only has
  * the machine's own login (Antigravity, Cursor, CodeBuddy: exactly one account, a second
  * is refused), and for a plugin that has no accounts at all. A client hides 「添加账号」
  * when it is `false`.

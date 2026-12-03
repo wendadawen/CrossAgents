@@ -12,7 +12,7 @@
 ## Highlights
 
 - **Multi-Host Pure Client**: Connect and switch across multiple macOS, Windows, and Linux Hub hosts from a single pure client, managing AI tools and repositories in one place.
-- **Major Coding CLIs Built In**: Supports Claude Code, Codex, Cursor CLI, Antigravity, Qoder, and CodeBuddy with account isolation, relay/API accounts, per-account proxy, and quota tracking.
+- **Major Coding CLIs Built In**: Supports Claude Code, Codex, Cursor CLI, Antigravity, and CodeBuddy with account isolation, relay/API accounts, per-account proxy, and quota tracking.
 - **Solo Chat & Multi-Agent Teams**: Chat directly or dispatch team runs with planning, parallel coding, verification, and manual merge approval.
 - **5 Platforms, Zero VPN Setup**: macOS, Windows, Android, iOS, and Web share one unified interface connected over end-to-end encrypted pairing codes or QR scan.
 

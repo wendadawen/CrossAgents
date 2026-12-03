@@ -3,7 +3,6 @@ use crossagents_core::{
 };
 use serde_json::{Value, json};
 
-use super::control::qoder_input_tokens;
 use super::flavor::Flavor;
 use super::limits::rate_limit_event;
 use super::tools::{result_images, result_text, tool_call, tool_detail};
@@ -58,12 +57,6 @@ impl Translator {
                         message.get("attempt").and_then(Value::as_u64).unwrap_or(1)
                     ),
                 }],
-                Some("status") => {
-                    if let Some(usage) = message.get("usage") {
-                        self.note_qoder_ratio(usage, true);
-                    }
-                    Vec::new()
-                }
                 _ => Vec::new(),
             },
             _ => Vec::new(),
@@ -79,9 +72,6 @@ impl Translator {
                 self.turn_requests = self
                     .turn_requests
                     .add(std::mem::take(&mut self.message_request));
-                if let Some(usage) = event.pointer("/message/usage") {
-                    self.note_qoder_ratio(usage, true);
-                }
                 self.note_model(event.pointer("/message/model"));
                 self.streaming = event
                     .pointer("/message/id")
@@ -102,10 +92,6 @@ impl Translator {
                     }
                     // Already the whole prompt; adding the cache fields doubled it.
                     Flavor::Codebuddy => num("input_tokens"),
-                    Flavor::Qoder => {
-                        self.note_qoder_ratio(usage, true);
-                        qoder_input_tokens(usage).0
-                    }
                 };
                 let output = num("output_tokens");
                 // Only a delta that carries the request's input says how much context is in
@@ -285,13 +271,7 @@ impl Translator {
                 let turn = self.codebuddy_turn(usage);
                 (turn.input, turn.cached, 0, turn.output)
             }
-            Flavor::Qoder => {
-                self.note_qoder_ratio(usage, false);
-                let (input, cached, cache_write) = qoder_input_tokens(usage);
-                (input, cached, cache_write, num(usage, "output_tokens"))
-            }
         };
-        self.turn_last_raw_input = None;
         let output = reported_output.max(streamed);
         self.tokens.input += input;
         self.tokens.cached_input += cached;

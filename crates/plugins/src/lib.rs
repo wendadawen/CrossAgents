@@ -27,7 +27,6 @@ pub mod codebuddy_account;
 pub mod codex_account;
 pub mod cursor_account;
 pub(crate) mod manifest;
-pub mod qoder_account;
 pub(crate) mod status_cache;
 pub(crate) mod version;
 
@@ -48,7 +47,6 @@ use crossagents_drivers::codebuddy_native::CodebuddyNativeDriver;
 use crossagents_drivers::codex_native::CodexNativeDriver;
 use crossagents_drivers::cursor_native::CursorNativeDriver;
 use crossagents_drivers::locate::{Cli, Install, Locator};
-use crossagents_drivers::qoder_native::QoderNativeDriver;
 use serde::{Deserialize, Deserializer};
 
 pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -500,11 +498,6 @@ impl Profile {
                 self.config.models.clone(),
             )),
             DriverKind::AntigravityNative => Arc::new(AntigravityDriver::new(
-                &self.name,
-                self.config.cli(),
-                self.config.models.clone(),
-            )),
-            DriverKind::QoderNative => Arc::new(QoderNativeDriver::new(
                 &self.name,
                 self.config.cli(),
                 self.config.models.clone(),

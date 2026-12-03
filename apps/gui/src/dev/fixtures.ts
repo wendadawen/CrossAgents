@@ -28,12 +28,11 @@ const CAPS: Record<DriverKind, Capabilities> = {
   "codebuddy-native": { streaming: true, interrupt: true, steer: false, mcp: true, multi_session: false, resume: true, move_cwd: true, fork: true, rollback: false, revert_files: false, set_model: true, structured_diff: false, usage: true, rate_limits: true, permission_callback: true, compaction: true, attachments: { image: true, pdf: true, text: true } },
   "cursor-native": { streaming: true, interrupt: true, steer: false, mcp: true, multi_session: false, resume: true, move_cwd: false, fork: false, rollback: false, revert_files: false, set_model: true, structured_diff: false, usage: false, rate_limits: false, permission_callback: false, compaction: false, attachments: null },
   "antigravity-native": { streaming: true, interrupt: true, steer: false, mcp: false, multi_session: false, resume: true, move_cwd: false, fork: false, rollback: false, revert_files: false, set_model: true, structured_diff: false, usage: true, rate_limits: false, permission_callback: false, compaction: false, attachments: { image: true, pdf: false, text: true } },
-  "qoder-native": { streaming: true, interrupt: true, steer: false, mcp: true, multi_session: false, resume: true, move_cwd: true, fork: true, rollback: false, revert_files: false, set_model: true, structured_diff: false, usage: true, rate_limits: true, permission_callback: true, compaction: true, attachments: { image: true, pdf: true, text: true } },
   "acp-generic": { streaming: true, interrupt: true, steer: false, mcp: true, multi_session: false, resume: false, move_cwd: false, fork: false, rollback: false, revert_files: false, set_model: false, structured_diff: false, usage: true, rate_limits: false, permission_callback: true, compaction: false, attachments: null },
 };
 
 export const driverOf = (plugin: string): DriverKind =>
-  plugin === "codex" ? "codex-native" : plugin === "claude" ? "claude-native" : plugin === "codebuddy" ? "codebuddy-native" : plugin === "cursor" ? "cursor-native" : plugin === "antigravity" ? "antigravity-native" : plugin === "qoder" ? "qoder-native" : "acp-generic";
+  plugin === "codex" ? "codex-native" : plugin === "claude" ? "claude-native" : plugin === "codebuddy" ? "codebuddy-native" : plugin === "cursor" ? "cursor-native" : plugin === "antigravity" ? "antigravity-native" : "acp-generic";
 export const capabilitiesOf = (plugin: string): Capabilities => CAPS[driverOf(plugin)];
 
 type AgentInit = {

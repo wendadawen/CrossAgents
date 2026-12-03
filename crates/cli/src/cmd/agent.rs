@@ -32,7 +32,7 @@ pub struct AddArgs {
     #[arg(long)]
     pub plugin: String,
     /// Driver to use: `codex-native`, `claude-native`, `codebuddy-native`,
-    /// `cursor-native`, `antigravity-native`, `qoder-native` or `acp-generic`;
+    /// `cursor-native`, `antigravity-native` or `acp-generic`;
     /// defaults to the plugin's `driver` (native for built-in plugins, `acp-generic` otherwise).
     #[arg(long)]
     pub driver: Option<String>,

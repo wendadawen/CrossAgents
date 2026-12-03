@@ -97,19 +97,61 @@ async fn a_relay_account_keeps_its_key_out_of_everything_the_api_shows() {
 
     // A relay has no login, and only Claude and Codex have relays.
     assert_eq!(t.post("/v1/accounts/claude-relay/login", json!({})).await.status(), 409);
-    let qoder = t
+    let codebuddy = t
         .post(
             "/v1/accounts",
-            json!({ "id": "qoder-relay", "provider": "qoder",
+            json!({ "id": "codebuddy-relay", "provider": "codebuddy",
                     "api": { "base_url": "https://relay.example.com", "key": key } }),
         )
         .await;
-    assert_eq!(qoder.status(), 409);
+    assert_eq!(codebuddy.status(), 409);
     // The old import endpoint is gone.
     assert_eq!(t.get("/v1/accounts/import").await.status(), 404);
     // Removing the account takes its key off the disk.
     assert_eq!(t.delete("/v1/accounts/claude-relay").await.status(), 204);
     assert_eq!(crossagents_core::read_api_key(&home), None);
+}
+
+#[tokio::test]
+async fn an_unregistered_provider_keeps_its_history_and_local_files() {
+    let t = TestHub::start().await;
+    let home = t.home.path().join("retired-provider");
+    std::fs::create_dir_all(&home).unwrap();
+    let personal_file = home.join("transcript.jsonl");
+    std::fs::write(&personal_file, "personal transcript").unwrap();
+    let account = crossagents_core::Account {
+        id: "retired-account".into(),
+        provider: "retired-provider".into(),
+        label: "old login".into(),
+        home,
+        api: None,
+        egress: None,
+        proxy: None,
+        created_at: chrono::Utc::now(),
+    };
+    t.hub.bus.store().insert_account(&account).await.unwrap();
+
+    let quota: Value = t.get("/v1/quota").await.json().await.unwrap();
+    assert!(
+        !quota["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == &account.provider)
+    );
+    assert!(
+        !quota["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["account"]["id"] == account.id)
+    );
+    let stored: Value = t.get("/v1/accounts/retired-account").await.json().await.unwrap();
+    assert_eq!(stored["id"], account.id);
+    assert_eq!(std::fs::read_to_string(&personal_file).unwrap(), "personal transcript");
+
+    assert_eq!(t.delete("/v1/accounts/retired-account").await.status(), 204);
+    assert_eq!(std::fs::read_to_string(&personal_file).unwrap(), "personal transcript");
 }
 
 #[tokio::test]
@@ -126,7 +168,7 @@ async fn machine_login_vendors_say_so_and_refuse_a_second_account() {
             .as_bool()
             .unwrap()
     };
-    for name in ["claude", "codex", "qoder"] {
+    for name in ["claude", "codex"] {
         assert!(multi(name), "{name}");
     }
     for name in ["antigravity", "cursor", "codebuddy", "mock"] {

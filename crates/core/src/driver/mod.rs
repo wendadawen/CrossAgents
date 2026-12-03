@@ -44,22 +44,18 @@ pub enum DriverKind {
     /// Google Antigravity CLI's `agy --input-format stream-json --output-format
     /// stream-json`: one process per session, resumed by its conversation id.
     AntigravityNative,
-    /// Qoder CLI (`qodercli -p --input-format stream-json --output-format stream-json`):
-    /// speaks the same stream-json control protocol as Claude Code, one process per session.
-    QoderNative,
     /// Any ACP agent; the fallback for everything else. The default.
     #[default]
     AcpGeneric,
 }
 
 impl DriverKind {
-    pub const ALL: [DriverKind; 7] = [
+    pub const ALL: [DriverKind; 6] = [
         Self::CodexNative,
         Self::ClaudeNative,
         Self::CodebuddyNative,
         Self::CursorNative,
         Self::AntigravityNative,
-        Self::QoderNative,
         Self::AcpGeneric,
     ];
 
@@ -70,7 +66,6 @@ impl DriverKind {
             Self::CodebuddyNative => "codebuddy-native",
             Self::CursorNative => "cursor-native",
             Self::AntigravityNative => "antigravity-native",
-            Self::QoderNative => "qoder-native",
             Self::AcpGeneric => "acp-generic",
         }
     }
@@ -91,7 +86,7 @@ impl FromStr for DriverKind {
             .find(|k| k.as_str() == s)
             .ok_or_else(|| {
                 CoreError::Unsupported(format!(
-                    "driver {s:?} (known: codex-native, claude-native, codebuddy-native, cursor-native, antigravity-native, qoder-native, acp-generic)"
+                    "driver {s:?} (known: codex-native, claude-native, codebuddy-native, cursor-native, antigravity-native, acp-generic)"
                 ))
             })
     }

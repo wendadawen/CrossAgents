@@ -102,11 +102,11 @@ pub struct TestHub {
     pub permit: HubPermit,
 }
 
-/// The plugins of `config` that run on accounts (`claude`, `codex`, `qoder`): an agent of one
+/// The plugins of `config` that run on accounts (`claude`, `codex`): an agent of one
 /// of them refuses to start without an account, so a test that points one at the mock agent
 /// gets an account to run on.
 fn managed_plugins(config: &HubConfig) -> Vec<&'static str> {
-    ["claude", "codex", "qoder"]
+    ["claude", "codex"]
         .into_iter()
         .filter(|name| config.plugins.contains_key(*name))
         .collect()

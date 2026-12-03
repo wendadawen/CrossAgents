@@ -11,7 +11,7 @@ use crossagents_core::{
 use serde_json::json;
 use tokio::sync::oneshot;
 
-use super::dialect::StreamJsonHooks;
+use super::dialect::{INIT_TIMEOUT, StreamJsonHooks};
 use super::shared::{PendingSteer, Shared, Turn, WriteCommand, read};
 use super::wire::{self, Flavor, Launch, Start};
 use super::{
@@ -54,21 +54,18 @@ impl Drop for CompactingReset<'_> {
 
 impl ClaudeSession {
     /// What fills the context window, by kind (`get_context_usage`, as `/context` shows
-    /// it). Supported by Claude Code and Qoder CLI; CodeBuddy does not know the request.
+    /// it). Supported by Claude Code; CodeBuddy does not know the request.
     /// Best effort.
     async fn refresh_context(&self) {
-        if !self.flavor.caps().supports_context_usage
-            || self.shared.control_unsupported.load(Ordering::SeqCst)
-        {
+        if !self.flavor.caps().supports_context_usage {
             return;
         }
         let request = json!({ "subtype": "get_context_usage" });
-        if let Ok(answer) = self.shared.control(request, CLEANUP_TIMEOUT).await {
-            let context_size = crate::lock_unpoisoned(&self.shared.translator).context_size();
-            if let Some(parts) = wire::context_parts_for_window(&answer, context_size) {
-                self.shared
-                    .emit(SessionEventKind::ContextBreakdown { parts }, Some(&answer));
-            }
+        if let Ok(answer) = self.shared.control(request, CLEANUP_TIMEOUT).await
+            && let Some(parts) = wire::context_parts(&answer)
+        {
+            self.shared
+                .emit(SessionEventKind::ContextBreakdown { parts }, Some(&answer));
         }
     }
 
@@ -149,19 +146,11 @@ impl ClaudeSession {
         };
         let mut args = extra.to_vec();
         args.extend(wire::args(&launch, &start, flavor));
-        let mut env = Vec::new();
-        if caps.expose_qoder_token_usage {
-            // Without this, Qoder CLI zeroes out every token count in stream-json.
-            env.push(("QODER_EXPOSE_TOKEN_USAGE".to_owned(), "1".to_owned()));
-        }
-        if caps.use_claude_checkpoint_env {
-            env.push((
-                "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".to_owned(),
-                "1".to_owned(),
-            ));
-            // Names the sessions' origin in Claude Code's transcripts (usage by origin).
-            env.push(("CLAUDE_CODE_ENTRYPOINT".to_owned(), ENTRYPOINT.to_owned()));
-        }
+        let mut env = vec![
+            ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".to_owned(), "1".to_owned()),
+            // Names the origin in Claude Code transcripts.
+            ("CLAUDE_CODE_ENTRYPOINT".to_owned(), ENTRYPOINT.to_owned()),
+        ];
         env.push(("DISABLE_AUTOUPDATER".to_owned(), "1".to_owned()));
         env.extend(system_proxy_env_for(&spec.env));
         env.extend(spec.env.iter().cloned());
@@ -201,27 +190,15 @@ impl ClaudeSession {
         });
         tokio::spawn(read(shared.clone(), stdout, tail.clone(), process.watch()));
         if let Err(err) = shared
-            .control(json!({ "subtype": "initialize" }), caps.init_timeout)
+            .control(json!({ "subtype": "initialize" }), INIT_TIMEOUT)
             .await
         {
-            let silent_no_control = caps.tolerate_silent_init
-                && !shared.exited.load(Ordering::SeqCst)
-                && err.to_string().contains("no answer");
-            if silent_no_control {
-                shared.control_unsupported.store(true, Ordering::SeqCst);
-                tracing::debug!(
-                    %session_id,
-                    "{} stayed running without answering initialize; continuing without control protocol",
-                    flavor.program()
-                );
-            } else {
-                shared.closing.store(true, Ordering::SeqCst);
-                process.start_kill();
-                return Err(CoreError::Agent(
-                    tail.describe(&format!("{} did not start ({err})", flavor.program()))
-                        .await,
-                ));
-            }
+            shared.closing.store(true, Ordering::SeqCst);
+            process.start_kill();
+            return Err(CoreError::Agent(
+                tail.describe(&format!("{} did not start ({err})", flavor.program()))
+                    .await,
+            ));
         }
         if let Some(replayed) = replayed
             && tokio::time::timeout(REPLAY_TIMEOUT, replayed)
@@ -309,9 +286,6 @@ impl ClaudeSession {
 
     /// Reads every limit and the plan, at most once a minute. Best effort.
     async fn refresh_limits(&self) {
-        if self.shared.control_unsupported.load(Ordering::SeqCst) {
-            return;
-        }
         {
             let mut last = crate::lock_unpoisoned(&self.last_limits);
             if last.is_some_and(|at| at.elapsed() < LIMITS_EVERY) {
@@ -319,22 +293,12 @@ impl ClaudeSession {
             }
             *last = Some(Instant::now());
         }
-        let qoder_usage = self.flavor.caps().qoder_usage_protocol;
-        let request = if qoder_usage {
-            json!({ "subtype": "get_usage_info" })
-        } else {
-            json!({ "subtype": "get_usage", "skip_behaviors": true })
-        };
-        if let Ok(usage) = self.shared.control(request, CLEANUP_TIMEOUT).await {
-            let limits = if qoder_usage {
-                wire::qoder_usage_limits(&usage)
-            } else {
-                wire::usage_limits(&usage)
-            };
-            if let Some(limits) = limits {
-                self.shared
-                    .emit(SessionEventKind::RateLimits { limits }, Some(&usage));
-            }
+        let request = json!({ "subtype": "get_usage", "skip_behaviors": true });
+        if let Ok(usage) = self.shared.control(request, CLEANUP_TIMEOUT).await
+            && let Some(limits) = wire::usage_limits(&usage)
+        {
+            self.shared
+                .emit(SessionEventKind::RateLimits { limits }, Some(&usage));
         }
     }
 }
@@ -445,10 +409,6 @@ impl DriverSession for ClaudeSession {
                 turn.interrupt_requests.push(id.clone());
             }
         }
-        if self.shared.control_unsupported.load(Ordering::SeqCst) {
-            self.process.start_kill();
-            return Ok(());
-        }
         let _ = self
             .shared
             .control_with_id(json!({ "subtype": "interrupt" }), CLEANUP_TIMEOUT, id)
@@ -512,30 +472,7 @@ impl DriverSession for ClaudeSession {
 
     async fn set_model(&self, model: Option<&str>, effort: Option<&str>) -> Result<(), CoreError> {
         self.check_open()?;
-        if self.shared.control_unsupported.load(Ordering::SeqCst) {
-            return Err(CoreError::Agent(
-                "当前 Qoder CLI 版本不支持会话内切换模型，请新建会话或在 Agent 设置中修改模型"
-                    .into(),
-            ));
-        }
         let effort = effort.filter(|s| !s.trim().is_empty());
-        if self.flavor.caps().combined_set_model_effort {
-            if let Some(model) = model {
-                let mut request = json!({ "subtype": "set_model", "model": model });
-                if let Some(effort) = effort {
-                    request["reasoning_effort"] = json!(effort);
-                }
-                self.shared.control(request, REQUEST_TIMEOUT).await?;
-                self.note_model_switched(model);
-                return Ok(());
-            }
-            if let Some(effort) = effort {
-                self.shared
-                    .control(wire::set_effort(self.flavor, effort), REQUEST_TIMEOUT)
-                    .await?;
-            }
-            return Ok(());
-        }
         if let Some(model) = model {
             self.shared
                 .control(

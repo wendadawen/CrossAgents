@@ -4,7 +4,7 @@ use super::*;
 /// not formatting.
 #[test]
 fn the_built_in_descriptions_say_what_the_functions_said() {
-    assert_eq!(builtin::all().len(), 6);
+    assert_eq!(builtin::all().len(), 5);
 
     let claude = builtin::config("claude").unwrap();
     assert_eq!(
@@ -48,7 +48,6 @@ fn builtin_macos_paths_are_platform_specific() {
         ("claude", &["claude"][..]),
         ("codebuddy", &["codebuddy"][..]),
         ("cursor", &["agent", "cursor-agent"][..]),
-        ("qoder", &["qodercli"][..]),
     ] {
         let locator = builtin::locator(name).unwrap();
         let macos = locator.paths.get_for("macos").unwrap();
@@ -143,7 +142,6 @@ fn config_overrides_builtins_and_adds_plugins() {
             "codex",
             "cursor",
             "mock",
-            "qoder",
         ]
     );
     assert!(registry.get("claude").unwrap().models().is_empty());
@@ -412,43 +410,6 @@ fn proxy_env_with_base_marks_explicit_proxy_as_proxy_only() {
     assert!(
         !direct.iter().any(|(k, _)| k == EGRESS_ENV),
         "direct must not force proxy_only: {direct:?}"
-    );
-}
-
-#[test]
-fn qoder_is_built_in_and_runs_on_its_native_driver() {
-    let registry = PluginRegistry::with_config(&BTreeMap::new());
-    let driver = registry.get("qoder").unwrap();
-    assert_eq!(driver.kind(), DriverKind::QoderNative);
-    let caps = driver.capabilities();
-    assert!(
-        caps.streaming
-            && caps.interrupt
-            && caps.mcp
-            && caps.resume
-            && caps.move_cwd
-            && caps.fork
-            && caps.set_model
-            && caps.usage
-            && caps.rate_limits
-            && caps.permission_callback
-            && caps.compaction
-    );
-    assert!(!caps.steer);
-    assert!(driver.models().is_empty());
-    let config = registry.config("qoder").unwrap();
-    assert_eq!(
-        config.efforts,
-        ["none", "low", "medium", "high", "xhigh", "max"]
-    );
-    assert_eq!(config.command, ["qodercli", "--acp"]);
-    assert_eq!(
-        registry
-            .driver("qoder", Some("acp-generic"))
-            .unwrap()
-            .driver
-            .kind(),
-        DriverKind::AcpGeneric
     );
 }
 

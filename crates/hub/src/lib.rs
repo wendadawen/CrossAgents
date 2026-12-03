@@ -66,7 +66,6 @@ use crossagents_plugins::claude_account::ClaudeAccounts;
 use crossagents_plugins::codebuddy_account::CodebuddyAccounts;
 use crossagents_plugins::codex_account::CodexAccounts;
 use crossagents_plugins::cursor_account::CursorAccounts;
-use crossagents_plugins::qoder_account::QoderAccounts;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -184,7 +183,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
                 Arc::new(CodebuddyAccounts::default()),
                 Arc::new(CursorAccounts::default()),
                 Arc::new(AntigravityAccounts::with_login(login_helper("agy-login"))),
-                Arc::new(QoderAccounts::default()),
             ],
             paths.accounts(),
         )

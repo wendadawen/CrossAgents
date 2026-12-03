@@ -7,7 +7,6 @@ export const CN_GUARD_CANDIDATE_PROVIDERS = [
   "antigravity",
   "cursor",
   "codebuddy",
-  "qoder",
 ] as const;
 
 const PROVIDER_TITLES: Record<string, string> = {
@@ -16,7 +15,6 @@ const PROVIDER_TITLES: Record<string, string> = {
   antigravity: "Antigravity",
   cursor: "Cursor",
   codebuddy: "CodeBuddy",
-  qoder: "Qoder",
 };
 
 export function providerDisplayName(provider: string): string {

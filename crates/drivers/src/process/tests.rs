@@ -862,7 +862,6 @@ use super::*;
                 "CLAUDE_CONFIG_DIR",
                 "OPENAI_API_KEY",
                 "CODEX_HOME",
-                "QODER_CONFIG_DIR",
                 "CROSSAGENTS_RELAY_KEY",
                 "CURSOR_API_KEY",
                 "CURSOR_AUTH_TOKEN",
@@ -888,7 +887,6 @@ use super::*;
             "CLAUDE_CONFIG_DIR",
             "OPENAI_API_KEY",
             "CODEX_HOME",
-            "QODER_CONFIG_DIR",
             "CROSSAGENTS_RELAY_KEY",
         ] {
             assert_eq!(envs.get(scrubbed), Some(&None), "{scrubbed} must be removed");

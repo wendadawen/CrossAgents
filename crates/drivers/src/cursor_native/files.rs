@@ -128,7 +128,7 @@ fn parse_token(value: &Value) -> Option<u64> {
 
 /// A Cursor CLI child for `program args` in `cwd`, started the way every vendor CLI is: the
 /// hub-internal egress entry withheld, inherited cross-vendor account variables
-/// (`ANTHROPIC_*`, `OPENAI_*`, `QODER_*`, etc.) not inherited while machine-login `CURSOR_*`
+/// (`ANTHROPIC_*`, `OPENAI_*`, etc.) not inherited while machine-login `CURSOR_*`
 /// stays intact, empty proxy values removing the inherited proxy, SOCKS5 and authenticated
 /// proxies rewritten to the local gateway, `PATH` augmented, no console window. Stdio and
 /// `kill_on_drop` stay with the caller.
