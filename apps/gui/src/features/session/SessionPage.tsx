@@ -26,6 +26,7 @@ export function SessionPage({
   contextRun,
   onRunStopped,
   questionId,
+  questionRoundId,
   focusMessageId,
   focusSegment,
   head,
@@ -42,6 +43,7 @@ export function SessionPage({
   contextRun?: RunDetail;
   onRunStopped?: () => void;
   questionId?: string;
+  questionRoundId?: string;
   focusMessageId?: string;
   focusSegment?: string;
   head?: HeaderExtras;
@@ -184,6 +186,7 @@ export function SessionPage({
               poisoned={view.poisoned}
               cite={cite}
               questionId={questionId}
+              questionRoundId={questionRoundId}
               hasSide={Boolean(side)}
               narrow={shell.narrow}
               onPlanDone={data.reload}

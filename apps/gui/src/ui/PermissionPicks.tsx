@@ -2,7 +2,6 @@ import type { RefObject } from "react";
 import type { PermissionPolicy } from "@bindings/PermissionPolicy";
 import { useOperation } from "../lib/features";
 import { CURSOR_GUARD_REFUSED, PERMISSION_OPTIONS, cursorCannotGuard, cursorMcpPermissionHint, onWindows, permissionHint, type PermissionChoice } from "../lib/permission";
-import { usePlugins } from "../state/hub";
 import type { MenuItem } from "./Menu";
 import styles from "./PermissionPicks.module.css";
 
@@ -73,9 +72,8 @@ export function PermissionPicks({
   groupRef?: RefObject<HTMLDivElement | null>;
   radioName?: string;
 }) {
-  const plugins = usePlugins();
-  const cursor = cursorNative ?? plugins.data?.some((info) => info.name === plugin && info.driver === "cursor-native") ?? false;
-  const blocked = cursor ? onWindows() : cursorCannotGuard({ plugin });
+  const cursor = cursorNative ?? plugin === "cursor";
+  const blocked = cursor && onWindows();
   // Since #retier the setting is admin (access.rs): a write device's 403 greys the picker and
   // says which level is missing, instead of failing when the form is saved.
   const settings = useOperation("agent.settings");
@@ -122,8 +120,8 @@ export function PermissionPicks({
             </span>
           )
         )}
-        {cursor && value !== "mixed" && (
-          <span className="setting-hint" title={cursorWarning ?? cursorMcpPermissionHint(value)}>
+        {cursor && (value !== "mixed" || cursorWarning) && (
+          <span className="setting-hint" title={cursorWarning ?? cursorMcpPermissionHint(value === "mixed" ? null : value)}>
             {value === "bypass" && !cursorWarning ? "Cursor ACP 无同等沙箱" : "Cursor MCP 受限"}
           </span>
         )}

@@ -3,8 +3,8 @@ import type { WorkRound } from "@bindings/WorkRound";
 import { api, errorText } from "../api";
 import { WORK_RENAMED_TOAST } from "../lib/WorkTitleEditor";
 import { waitingInRun } from "../state/notices";
-import type { WorkContext } from "../lib/workGroupContext";
-export type { WorkContext } from "../lib/workGroupContext";
+import type { WorkContext } from "../lib/useWorkContext";
+export type { WorkContext } from "../lib/useWorkContext";
 
 export function useWorkPageData(context: WorkContext) {
   const { detail, agents, questions, selected, runDetail } = context;

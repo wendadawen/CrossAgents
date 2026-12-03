@@ -415,7 +415,14 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
     "cargo test --manifest-path crates/link-wasm/Cargo.toml --locked",
     "cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml",
     "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked",
-    "os: [macos-15-intel, windows-latest]",
+    "jobs:",
+    "  tauri-desktop-native:",
+    "    os: [macos-15-intel, windows-latest]",
+    "    cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::",
+    "    cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion",
+    "    cargo test -p crossagents-mock-agent --test work_start --locked",
+    "  gui:",
+    "node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/session-domain-guard.test.mjs",
     "npm --prefix apps/gui test",
     "npm --prefix apps/desktop run build:frontend",
     "npm --prefix apps/mobile run build",
@@ -460,6 +467,18 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
   try {
     const res = checkCiWorkflows(okRoot);
     assert.equal(res.ok, true, res.failures.join("\n"));
+    for (const command of [
+      "cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::",
+      "cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion",
+      "cargo test -p crossagents-mock-agent --test work_start --locked",
+    ]) {
+      writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(`    ${command}`, `    # ${command}`));
+      assert.equal(checkCiWorkflows(okRoot).ok, false, `native runtime test was removed: ${command}`);
+      writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(`    ${command}`, `    echo ${command}`));
+      assert.equal(checkCiWorkflows(okRoot).ok, false, `native runtime test was replaced by echo: ${command}`);
+    }
+    writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(" scripts/session-domain-guard.test.mjs", ""));
+    assert.equal(checkCiWorkflows(okRoot).ok, false, "session-domain guard missing from CI");
   } finally {
     rmSync(okRoot, { recursive: true, force: true });
   }

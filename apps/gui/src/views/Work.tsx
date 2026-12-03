@@ -160,6 +160,7 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
       key={conversation}
       name={conversation}
       questionId={questionId}
+      questionRoundId={questionId ? context.requestedRound : undefined}
       focusMessageId={focusMessageId}
       focusSegment={focusSegment}
       startRoundWorkId={isLead && !currentRun && !roundId && !context.waitingForFocus && !context.focusError ? work.id : undefined}

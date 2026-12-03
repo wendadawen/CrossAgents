@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { HomeView } from "../features/home";
 import { SessionView } from "../features/session";
-import type { WorkContext } from "../lib/workGroupContext";
+import type { WorkContext } from "../lib/useWorkContext";
 import { useVersionMismatch } from "../hubEvents";
 import { NarrowBackButton } from "../shell/BackButton";
 import { stepBack } from "../state/router";

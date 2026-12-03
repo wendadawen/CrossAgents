@@ -38,6 +38,7 @@ export function SessionDock({
   poisoned,
   cite,
   questionId,
+  questionRoundId,
   hasSide,
   narrow,
   onPlanDone,
@@ -64,6 +65,7 @@ export function SessionDock({
   poisoned?: TranscriptTurn;
   cite?: { n: number; text: string };
   questionId?: string;
+  questionRoundId?: string;
   hasSide: boolean;
   narrow: boolean;
   onPlanDone: () => void;
@@ -100,11 +102,11 @@ export function SessionDock({
     if (!questionId) return;
     if (questionLookup === "handled") {
       setHandledNote(true);
-      replaceNavigate("s", name);
+      replaceNavigate("s", name, ...(questionRoundId ? ["round", questionRoundId] : []));
     } else if (questionLookup === "open") {
       setHandledNote(false);
     }
-  }, [questionId, questionLookup, name]);
+  }, [questionId, questionLookup, name, questionRoundId]);
   useEffect(() => {
     if (!questionId || !questions.data) return;
     const index = questionsFrom(pending(questions.data.items), agent.id).findIndex((item) => item.id === questionId);
