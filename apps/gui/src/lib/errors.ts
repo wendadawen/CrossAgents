@@ -1,23 +1,42 @@
-// Agent errors as a person reads them: the hub's messages are for logs, these say what to do.
+// Shared user-facing error summaries and original diagnostics.
 
 import type { AgentExit } from "@bindings/AgentExit";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import { isOutcome, outcomeText, reasonText } from "./delivery.ts";
 
 /**
- * A short Chinese hint for a known error, else its first line. `exit` is how the agent's
+ * A short Chinese hint for a known error, else a short first line or generic heading. `exit` is how the agent's
  * process ended, when that is the error (`agent.exited`): it leads the hint.
  */
 export function errorHint(message: string, exit?: AgentExit | null): string {
-  const text = message.replace(/^agent error:\s*/i, "").trim();
+  const text = errorText(message);
   const known = knownHint(text);
   if (exit) {
     const how = exitHint(exit);
     return known ? `${how}：${known}` : how;
   }
   if (known) return known;
-  const first = text.split("\n")[0];
-  return first.length > 60 ? first.slice(0, 60) + "…" : first;
+  const first = text.split(/\r?\n/, 1)[0];
+  return first && first.length <= 60 ? first : "发生错误";
+}
+
+/** A visible summary and the complete diagnostic whenever it contains additional information. */
+export function errorPresentation(message: string, exit?: AgentExit | null, summary = errorHint(message, exit)): { summary: string; detail?: string } {
+  return message && summary !== message ? { summary, detail: message } : { summary };
+}
+
+function errorText(message: string): string {
+  return message.replace(/^(?:agent error|conflict):\s*/i, "").trim();
+}
+
+type ErrorReason = { message: string; exit?: AgentExit | null };
+
+/** Compare adjacent failures by their known reason and structured exit, or by full unknown text. */
+export function sameErrorReason(a: ErrorReason, b: ErrorReason): boolean {
+  if (Boolean(a.exit) !== Boolean(b.exit) || a.exit?.cause !== b.exit?.cause || a.exit?.code !== b.exit?.code) return false;
+  if (a.message === b.message) return true;
+  const cause = proxyFailureKind(errorText(a.message));
+  return cause !== undefined && cause === proxyFailureKind(errorText(b.message));
 }
 
 /** How the process ended, in words: "进程崩溃了（退出码 3）". */
@@ -44,7 +63,7 @@ export type DeliveryFailure = {
 /**
  * A failed delivery in the person's words: the hub's
  * reason code first, then the transport outcome, then the hub's own message run through the
- * agent-error hints. The raw text is for the `title`, never thrown away.
+ * agent-error hints. The delivery record preserves the original diagnostic.
  */
 export function deliveryHint(failure: DeliveryFailure): string {
   if (failure.reason) return reasonText(failure.reason);
@@ -76,6 +95,23 @@ export function refusalHint(message: string): string | undefined {
   return undefined;
 }
 
+const proxyFailureSummaries = {
+  cn_guard: "防国内 IP 直连保护已拦截",
+  exit_unverified: "代理出口验证失败",
+  direct_refused: "代理保护已拦截直连",
+  proxy_unreachable: "无法连接代理",
+} as const;
+type ProxyFailureKind = keyof typeof proxyFailureSummaries;
+
+/** These notices currently carry plain text; use the hub/driver's diagnostic signatures. */
+function proxyFailureKind(text: string): ProxyFailureKind | undefined {
+  if (/^防国内 IP 直连保护已拦截[：:]/.test(text)) return "cn_guard";
+  if (/^代理出口验证失败[：:]/.test(text)) return "exit_unverified";
+  if (/^to protect this account, refusing .*bare-IP direct connection:/i.test(text)) return "direct_refused";
+  if (/^the proxy \S+ is not usable/i.test(text)) return "proxy_unreachable";
+  return undefined;
+}
+
 function knownHint(text: string): string | undefined {
   const missing = /cannot start (.+?): (?:program not found|.*cannot find the file|.*No such file)/i.exec(text);
   if (missing) {
@@ -83,9 +119,8 @@ function knownHint(text: string): string | undefined {
     return `找不到 ${program} 命令：这台电脑没装它的 CLI`;
   }
   if (/CLI is not installed/i.test(text)) return "这台电脑没装它的 CLI";
-  // The driver probes the proxy before starting a CLI (crates/drivers/src/process.rs `check_proxy`).
-  const proxy = /the proxy (\S+) is not usable/i.exec(text);
-  if (proxy) return `代理 ${proxy[1]} 连不上：先打开代理软件，或改 HTTPS_PROXY / 系统代理`;
-  if (/not logged in|login required|please (run )?\/?login|unauthorized|401/i.test(text)) return "账号没登录或登录已失效";
+  const proxyFailure = proxyFailureKind(text);
+  if (proxyFailure) return proxyFailureSummaries[proxyFailure];
+  if (/not logged in|login required|please (run )?\/?login|\bunauthorized\b|\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?: code)?)\s*[:=]?\s*401\b/i.test(text)) return "账号没登录或登录已失效";
   return undefined;
 }

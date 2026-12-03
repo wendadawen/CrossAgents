@@ -6,6 +6,7 @@ import { Icon, OneLine } from "../../ui";
 import { AgentText } from "./SessionMessage";
 import { SteerItem } from "./SessionSteer";
 import { ActionCard } from "./ActionCard";
+import { SessionError } from "./TimelineNotice";
 import s from "./SessionModeration.module.css";
 
 export function TurnItem({ item, streaming = false }: { item: TranscriptItem; streaming?: boolean }) {
@@ -29,11 +30,7 @@ export function TurnItem({ item, streaming = false }: { item: TranscriptItem; st
           </OneLine>
         );
       }
-      return (
-        <OneLine tone="danger" icon={<Icon name="close" size={13} />} title="报错" summary={firstLine(item.message)}>
-          {beyondFirstLine(item.message)}
-        </OneLine>
-      );
+      return <SessionError message={item.message} />;
     case "warning":
       return (
         <OneLine tone="warn" icon={<Icon name="info" size={13} />} title="警告" summary={firstLine(item.message)}>

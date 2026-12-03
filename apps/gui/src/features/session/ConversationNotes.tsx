@@ -1,7 +1,5 @@
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { TimelineEntry } from "@bindings/TimelineEntry";
-import { errorHint } from "../../lib/errors";
 import { runHash } from "../../lib/routes";
 import { segmentAnchor, type SegmentMark } from "../../lib/segments";
 import { activityWord } from "../../lib/taskWord";
@@ -12,7 +10,6 @@ import { chatTitleOf, goesByName } from "../../lib/workGroup";
 import type { WorkDecision } from "../../lib/workNotes";
 import { Icon } from "../../ui";
 import type { Execution, RoundMark } from "./types";
-import styles from "./Session.module.css";
 import workStyles from "./WorkSide.module.css";
 import sl from "./StreamLayout.module.css";
 
@@ -161,42 +158,6 @@ export function WorkNote({ work, runs }: { work: WorkDecision; runs?: RunDetail[
         <span>没有开始一轮「{title}」</span>
       )}
       <span className={sl.switchAt}>{clock(work.at)}</span>
-    </div>
-  );
-}
-
-/** First-class non-turn timeline notice (driver startup warnings, continuity notices, errors/exits). */
-export function TimelineNoticeRow({
-  notice,
-}: {
-  notice: Extract<TimelineEntry, { kind: "notice" }>;
-}) {
-  const toneClass =
-    notice.level === "error"
-      ? styles.timelineNoticeErr
-      : notice.level === "warning"
-        ? styles.timelineNoticeWarn
-        : styles.timelineNoticeInfo;
-  const headline = notice.level === "error" ? errorHint(notice.message, notice.exit) : undefined;
-  return (
-    <div
-      className={`${styles.timelineNotice} ${toneClass}`}
-      data-timeline-notice={notice.id}
-      data-notice-level={notice.level}
-      role={notice.level === "error" ? "alert" : "status"}
-      title={time(notice.at)}
-    >
-      <div className={styles.timelineNoticeBody}>
-        {headline && headline !== notice.message ? (
-          <>
-            <strong>{headline}</strong>
-            <span className={styles.timelineNoticeDetail}>{notice.message}</span>
-          </>
-        ) : (
-          <span>{notice.message}</span>
-        )}
-      </div>
-      <span className="switch-at">{clock(notice.at)}</span>
     </div>
   );
 }

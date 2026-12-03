@@ -80,7 +80,6 @@ export function SessionPage({
   const everyone = data.agents.data ?? [];
   const led = data.ledRuns.data ?? [];
   const view = deriveSessionViewState({ transcript, runs, led, everyone });
-  const { latestErr } = view;
 
   const citeText = (raw: string) => {
     const quoted = raw
@@ -176,8 +175,6 @@ export function SessionPage({
               capabilities={capabilities}
               driver={transcript.driver}
               delivery={transcript.delivery}
-              transcriptError={latestErr?.message}
-              transcriptExit={latestErr?.exit}
               everyone={everyone}
               questions={data.questions}
               queued={view.queued}
