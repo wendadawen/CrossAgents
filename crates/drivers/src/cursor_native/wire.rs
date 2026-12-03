@@ -1,15 +1,15 @@
 //! Cursor NDJSON, as documented at https://cursor.com/docs/cli/reference/output-format.
 //! Only timestamped assistant deltas without `model_call_id` contain new text.
 
-use std::collections::HashMap;
 use std::path::Path;
 
-use crossagents_core::{
-    OutputStream, SessionEvent, SessionEventKind, StopReason, ToolDetail, ToolStatus,
-};
+use crossagents_core::{OutputStream, SessionEvent, SessionEventKind, StopReason};
 use serde_json::Value;
 
 use crate::stream_turn::TextEmissionTracker;
+
+mod tool;
+use tool::ToolCalls;
 
 pub(crate) struct ChatArgs<'a> {
     pub session_id: &'a str,
@@ -65,7 +65,7 @@ pub(crate) struct Turn {
     /// installed CLI versions; the per-turn token source in headless mode.
     pub usage: Option<Value>,
     text_emitted: TextEmissionTracker,
-    tools: HashMap<String, Value>,
+    tools: ToolCalls,
 }
 
 impl Turn {
@@ -98,7 +98,7 @@ impl Turn {
                     self.text_emitted.mark_emitted();
                 }
             }
-            "tool_call" => events = self.tool(&raw),
+            "tool_call" => events = self.tools.events(&raw),
             "result" => {
                 self.session_id = text(&raw, "session_id").or(self.session_id.take());
                 self.request_id = text(&raw, "request_id");
@@ -138,130 +138,6 @@ impl Turn {
             )
         }
     }
-
-    fn tool(&mut self, raw: &Value) -> Vec<SessionEventKind> {
-        let Some(id) = raw["call_id"].as_str() else {
-            return vec![];
-        };
-        let started = raw["subtype"] == "started";
-        let completed = raw["subtype"] == "completed";
-        if !started && !completed {
-            return vec![];
-        }
-        let call = raw
-            .get("tool_call")
-            .filter(|c| c.is_object())
-            .cloned()
-            .or_else(|| self.tools.get(id).cloned())
-            .unwrap_or_default();
-        let Some((variant, body)) = call.as_object().and_then(|o| o.iter().next()) else {
-            return vec![];
-        };
-        let name = if variant == "function" {
-            body["name"].as_str().unwrap_or("function")
-        } else {
-            variant
-        };
-        let kind = match variant.as_str() {
-            "readToolCall" => "read",
-            "writeToolCall" => "edit",
-            "shellToolCall" | "runTerminalCommand" | "run_terminal_command" => "execute",
-            _ if matches!(name, "run_terminal_cmd" | "run_terminal_command" | "Bash" | "bash" | "shell") => "execute",
-            _ => "other",
-        };
-        let args = body.get("args").or_else(|| body.get("arguments"));
-        let result = body.get("result").or_else(|| raw.get("result"));
-        let command = (kind == "execute").then(|| {
-            args.and_then(|a| {
-                ["command", "commandLine", "CommandLine", "cmd"]
-                    .iter()
-                    .find_map(|k| a.get(*k).and_then(Value::as_str))
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            })
-        }).flatten();
-        let exit_code = (kind == "execute").then(|| {
-            result.and_then(|r| {
-                r.get("exitCode")
-                    .or_else(|| r.get("exit_code"))
-                    .or_else(|| r.get("success").and_then(|s| s.get("exitCode").or_else(|| s.get("exit_code"))))
-                    .and_then(Value::as_i64)
-                    .map(|c| c as i32)
-            })
-        }).flatten();
-        let shell_output = (kind == "execute").then(|| {
-            result.and_then(|r| {
-                r.get("stdout")
-                    .or_else(|| r.get("output"))
-                    .or_else(|| r.get("success").and_then(|s| s.get("stdout").or_else(|| s.get("output"))))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-        }).flatten();
-        let title = if let Some(cmd) = &command {
-            cmd.lines().next().unwrap_or(cmd).trim().to_owned()
-        } else if let Some(path) = args.and_then(|a| {
-            ["path", "targetFile", "file_path"]
-                .iter()
-                .find_map(|k| a.get(*k).and_then(Value::as_str))
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        }) {
-            match kind {
-                "read" => format!("Read {path}"),
-                "edit" => format!("Edit {path}"),
-                _ => name.into(),
-            }
-        } else {
-            name.into()
-        };
-        let failed = result.is_some_and(|r| r.get("error").is_some() || r["is_error"] == true)
-            || exit_code.is_some_and(|c| c != 0);
-        let status = if started {
-            ToolStatus::InProgress
-        } else if failed {
-            ToolStatus::Failed
-        } else {
-            ToolStatus::Completed
-        };
-        let mut events = vec![if started {
-            SessionEventKind::ToolCall {
-                tool_call_id: id.into(),
-                title,
-                kind: Some(kind.into()),
-                status,
-            }
-        } else {
-            SessionEventKind::ToolCallUpdated {
-                tool_call_id: id.into(),
-                title: Some(title),
-                status: Some(status),
-            }
-        }];
-        events.push(SessionEventKind::ToolDetail {
-            tool_call_id: id.into(),
-            detail: ToolDetail {
-                command,
-                exit_code,
-                output: shell_output.clone(),
-                arguments: if kind == "execute" { None } else { args.map(json_text) },
-                result: if kind == "execute" && shell_output.is_some() {
-                    None
-                } else {
-                    result.map(json_text)
-                },
-                error: failed.then(|| result.map(json_text).unwrap_or_default()),
-                ..ToolDetail::default()
-            },
-        });
-        if completed {
-            self.tools.remove(id);
-        } else {
-            self.tools.insert(id.into(), call);
-        }
-        events
-    }
 }
 
 fn emit_assistant_content(raw: &Value, events: &mut Vec<SessionEventKind>) -> bool {
@@ -281,16 +157,11 @@ fn emit_assistant_content(raw: &Value, events: &mut Vec<SessionEventKind>) -> bo
 fn text(value: &Value, key: &str) -> Option<String> {
     value[key].as_str().map(str::to_owned)
 }
-fn json_text(value: &Value) -> String {
-    value
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| value.to_string())
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossagents_core::ToolStatus;
     use serde_json::json;
 
     fn output(line: Line) -> String {
@@ -412,7 +283,14 @@ mod tests {
             let SessionEventKind::ToolDetail { detail, .. } = &events[1].kind else {
                 panic!("detail");
             };
-            assert_eq!(detail.arguments, Some(json_text(&args)));
+            assert_eq!(
+                detail.arguments,
+                Some(
+                    args.as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| args.to_string())
+                )
+            );
             assert_eq!(detail.result, Some(result.to_string()));
         }
     }
@@ -444,7 +322,7 @@ mod tests {
             "type": "tool_call",
             "subtype": "started",
             "call_id": "sh-1",
-            "tool_call": { "shellToolCall": { "args": { "command": "cargo test" } } }
+            "tool_call": { "shellToolCall": { "args": { "command": "cargo test" } }, "startedAtMs": "1796270000000" }
         });
         let Line::Events(ev) = turn.line(&started.to_string()) else {
             panic!("started events");
@@ -459,21 +337,222 @@ mod tests {
             "subtype": "completed",
             "call_id": "sh-1",
             "tool_call": {
+                "completedAtMs": "1796270001000",
                 "shellToolCall": {
                     "args": { "command": "cargo test" },
                     "result": { "success": { "stdout": "ok\n", "exitCode": 0 } }
-                }
+                },
+                "startedAtMs": "1796270000000"
             }
         });
         let Line::Events(ev) = turn.line(&completed.to_string()) else {
             panic!("completed events");
         };
+        assert!(matches!(
+            &ev[0].kind,
+            SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(title), status: Some(ToolStatus::Completed) }
+            if tool_call_id == "sh-1" && title == "cargo test"
+        ));
         let SessionEventKind::ToolDetail { detail, .. } = &ev[1].kind else {
             panic!("detail");
         };
         assert_eq!(detail.command.as_deref(), Some("cargo test"));
         assert_eq!(detail.output.as_deref(), Some("ok\n"));
         assert_eq!(detail.exit_code, Some(0));
+    }
+
+    // Captured from the signed-in 2026.12.02-8b70b6c CLI with a temporary
+    // fixture workspace. Paths and IDs are anonymized, tool timestamps are
+    // normalized to event timestamps and verbose unrelated shell args omitted.
+    const TOOL_CALLS: &str = include_str!("wire/fixtures/cursor_2026_12_02_tool_calls.ndjson");
+
+    fn replay_tool_calls(lines: impl Iterator<Item = impl AsRef<str>>) -> Vec<SessionEventKind> {
+        let mut turn = Turn::default();
+        lines
+            .flat_map(|line| {
+                let Line::Events(events) = turn.line(line.as_ref()) else {
+                    panic!("expected tool events for {}", line.as_ref());
+                };
+                assert_eq!(events.len(), 2);
+                events.into_iter().map(|event| event.kind)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn current_cli_tool_call_replay_preserves_identity_title_status_and_results() {
+        let events = replay_tool_calls(TOOL_CALLS.lines());
+        assert_eq!(events.len(), 12);
+        for (pair, (id, title, kind, status, duration)) in events.chunks_exact(4).zip([
+            (
+                "read-1",
+                "Read /fixture/fixture.txt",
+                "read",
+                ToolStatus::Completed,
+                186,
+            ),
+            (
+                "shell-1",
+                "printf cursor-event-fixture",
+                "execute",
+                ToolStatus::Completed,
+                2267,
+            ),
+            (
+                "shell-2",
+                "ls nonexistent-cursor-fixture",
+                "execute",
+                ToolStatus::Failed,
+                165,
+            ),
+        ]) {
+            assert!(
+                matches!(
+                    &pair[0],
+                    SessionEventKind::ToolCall { tool_call_id, title: actual, kind: Some(actual_kind), status: ToolStatus::InProgress }
+                    if tool_call_id == id && actual == title && actual_kind == kind
+                ),
+                "{:?}",
+                pair[0]
+            );
+            assert!(matches!(
+                &pair[1],
+                SessionEventKind::ToolDetail { tool_call_id, .. } if tool_call_id == id
+            ));
+            assert!(
+                matches!(
+                    &pair[2],
+                    SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(actual), status: Some(actual_status) }
+                    if tool_call_id == id && actual == title && *actual_status == status
+                ),
+                "{:?}",
+                pair[2]
+            );
+            let SessionEventKind::ToolDetail {
+                tool_call_id,
+                detail,
+            } = &pair[3]
+            else {
+                panic!("missing completion detail");
+            };
+            assert_eq!(tool_call_id, id);
+            assert_eq!(detail.duration_ms, Some(duration));
+            if kind == "read" {
+                let arguments: Value =
+                    serde_json::from_str(detail.arguments.as_deref().unwrap()).unwrap();
+                let result: Value =
+                    serde_json::from_str(detail.result.as_deref().unwrap()).unwrap();
+                assert_eq!(arguments["path"], "/fixture/fixture.txt");
+                assert_eq!(result["success"]["content"], "fixture text\n");
+                assert!(detail.error.is_none());
+            } else {
+                assert_eq!(detail.command.as_deref(), Some(title));
+                assert_eq!(detail.cwd.as_deref(), Some("/fixture"));
+                if status == ToolStatus::Failed {
+                    assert_eq!(detail.exit_code, Some(1));
+                    assert_eq!(
+                        detail.output.as_deref(),
+                        Some("ls: nonexistent-cursor-fixture: No such file or directory\n")
+                    );
+                    let error: Value =
+                        serde_json::from_str(detail.error.as_deref().unwrap()).unwrap();
+                    assert_eq!(error["failure"]["exitCode"], 1);
+                } else {
+                    assert_eq!(detail.exit_code, Some(0));
+                    assert_eq!(detail.output.as_deref(), Some("cursor-event-fixture"));
+                    assert!(detail.error.is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tool_envelope_field_order_and_unknown_fields_do_not_change_events() {
+        let original = replay_tool_calls(TOOL_CALLS.lines());
+        let changed = replay_tool_calls(TOOL_CALLS.lines().map(|line| {
+            // Serde sorts object keys by default. In addition, place a future
+            // object field before the actual tool, even if it looks tool-like.
+            let mut raw: Value = serde_json::from_str(line).unwrap();
+            raw["tool_call"]["aFutureToolCall"] =
+                json!({"args":{"path":"wrong"},"result":{"error":"wrong"}});
+            raw["tool_call"]["zFutureMetadata"] = json!([1, 2, 3]);
+            raw["tool_call"]["toolCallId"] = json!("unrelated-nested-id");
+            raw.to_string()
+        }));
+        assert_eq!(changed, original);
+    }
+
+    #[test]
+    fn completion_reuses_started_call_when_payload_is_partial() {
+        let mut turn = Turn::default();
+        assert!(matches!(turn.line(r#"{"type":"tool_call","subtype":"started","call_id":"id","tool_call":{"shellToolCall":{"args":{"command":"printf test"}},"startedAtMs":"100"}}"#), Line::Events(_)));
+        let Line::Events(events) = turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"id","tool_call":{"hookAdditionalContexts":[],"completedAtMs":"150","shellToolCall":{"result":{"failure":{"exitCode":2,"stdout":"partial\n","stderr":"error\n"}}}}}"#) else {
+            panic!("completion events");
+        };
+        assert!(matches!(&events[0].kind,
+            SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(title), status: Some(ToolStatus::Failed) }
+            if tool_call_id == "id" && title == "printf test"));
+        let SessionEventKind::ToolDetail { detail, .. } = &events[1].kind else {
+            panic!("detail")
+        };
+        assert_eq!(detail.command.as_deref(), Some("printf test"));
+        assert_eq!(detail.exit_code, Some(2));
+        assert_eq!(detail.output.as_deref(), Some("partial\nerror\n"));
+        assert_eq!(detail.duration_ms, Some(50));
+        assert_eq!(turn.line(r#"{"type":"tool_call","subtype":"started","call_id":"other","tool_call":{"startedAtMs":"100","hookAdditionalContexts":[],"aFutureToolCall":{"args":{}}}}"#), Line::Skip);
+        assert_eq!(turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"id","tool_call":{"completedAtMs":"250"}}"#), Line::Skip);
+    }
+
+    #[test]
+    fn shell_rejection_timeout_and_execution_errors_are_failed() {
+        for (variant, result) in [
+            ("timeout", json!({"timeoutMs": 30000})),
+            ("rejected", json!({"reason": "rejected"})),
+            ("spawnError", json!({"error": "spawn failed"})),
+            ("permissionDenied", json!({"error": "permission denied"})),
+        ] {
+            let mut turn = Turn::default();
+            let event = json!({"type":"tool_call","subtype":"completed","call_id":"sh-1","tool_call":{
+                "shellToolCall":{"args":{"command":"printf fixture"},"result":{variant:result}},
+                "completedAtMs":"200"
+            }});
+            let Line::Events(events) = turn.line(&event.to_string()) else {
+                panic!("tool events")
+            };
+            assert!(
+                matches!(&events[0].kind,
+                SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(title), status: Some(ToolStatus::Failed) }
+                if tool_call_id == "sh-1" && title == "printf fixture"),
+                "{variant}: {:?}",
+                events[0]
+            );
+            let SessionEventKind::ToolDetail { detail, .. } = &events[1].kind else {
+                panic!("detail")
+            };
+            assert_eq!(detail.exit_code, None);
+            assert_eq!(detail.error.as_deref(), detail.result.as_deref());
+            assert!(detail.error.as_deref().unwrap().contains(variant));
+        }
+    }
+
+    #[test]
+    fn mcp_title_and_args_survive_metadata_only_completion() {
+        let mut turn = Turn::default();
+        let Line::Events(started) = turn.line(r#"{"type":"tool_call","subtype":"started","call_id":"mcp-1","tool_call":{"mcpToolCall":{"args":{"toolName":"probe_ping","providerIdentifier":"probe","args":{"q":"fixture"}}},"startedAtMs":"100"}}"#) else { panic!("started"); };
+        assert!(
+            matches!(&started[0].kind, SessionEventKind::ToolCall { title, .. } if title == "probe_ping")
+        );
+        let Line::Events(completed) = turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"mcp-1","tool_call":{"completedAtMs":"120"},"result":{"error":{"message":"failed"}}}"#) else { panic!("completed"); };
+        assert!(
+            matches!(&completed[0].kind, SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(title), status: Some(ToolStatus::Failed) } if tool_call_id == "mcp-1" && title == "probe_ping")
+        );
+        let SessionEventKind::ToolDetail { detail, .. } = &completed[1].kind else {
+            panic!("detail");
+        };
+        assert!(detail.arguments.as_deref().unwrap().contains("fixture"));
+        assert!(detail.result.as_deref().unwrap().contains("failed"));
+        assert!(detail.error.as_deref().unwrap().contains("failed"));
+        assert_eq!(detail.duration_ms, Some(20));
     }
 
     #[test]
@@ -485,7 +564,9 @@ mod tests {
             "grok reply"
         );
         assert_eq!(
-            turn.line(r#"{"type":"result","subtype":"success","is_error":false,"result":"grok reply"}"#),
+            turn.line(
+                r#"{"type":"result","subtype":"success","is_error":false,"result":"grok reply"}"#
+            ),
             Line::Skip
         );
         assert_eq!(turn.stop_reason, Some(StopReason::EndTurn));
@@ -501,7 +582,9 @@ mod tests {
             Line::Skip
         );
         assert_eq!(
-            turn.line(r#"{"type":"result","subtype":"success","is_error":false,"result":"call flush"}"#),
+            turn.line(
+                r#"{"type":"result","subtype":"success","is_error":false,"result":"call flush"}"#
+            ),
             Line::Skip
         );
 
@@ -513,7 +596,8 @@ mod tests {
         );
         let mut empty_result = Turn::default();
         assert_eq!(
-            empty_result.line(r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#),
+            empty_result
+                .line(r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#),
             Line::Skip
         );
         assert_eq!(empty_result.stop_reason, Some(StopReason::EndTurn));
