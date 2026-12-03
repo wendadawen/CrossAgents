@@ -33,6 +33,6 @@ policy?: RunPolicy,
 lead_place?: LeadPlace, 
 /**
  * Files that come with the request (screenshots, specs), handed to the lead with its
- * kickoff; the same limits as [`SendMessageRequest::attachments`].
+ * kickoff; the same limits as [`crate::agents::SendMessageRequest::attachments`].
  */
 attachments?: Array<AttachmentUpload>, };
