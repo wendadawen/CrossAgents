@@ -213,6 +213,7 @@ impl Runtime {
             control_tx,
             control_rx,
             generation,
+            credential,
         } = channels;
         // The stream rules of the agent's workspace, read as its session starts.
         let (rules, witness) = match self.store().get_agent(id).await {
@@ -240,6 +241,7 @@ impl Runtime {
             }
             let live = Arc::new(Live {
                 generation,
+                credential: credential.clone(),
                 session: session.clone(),
                 inbox: inbox.clone(),
                 control: control_tx.clone(),
@@ -261,6 +263,8 @@ impl Runtime {
             control: control_rx,
             live: self.inner.live.clone(),
             generation,
+            credential,
+            setup: self.inner.setup.clone(),
             rules,
             witness,
             account,

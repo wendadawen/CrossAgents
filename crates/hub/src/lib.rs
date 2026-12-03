@@ -90,7 +90,9 @@ pub struct RunningHub {
 impl RunningHub {
     /// Issues `agent` a fresh session token for the `/v1/me` API, revoking its previous one.
     pub async fn issue_agent_token(&self, agent: AgentId) -> String {
-        self.agent_tokens.issue(agent).await
+        let work = self.bus.store().team_work(agent).await.ok().flatten();
+        let claim = self.bus.store().claim_of(agent).await.ok().flatten();
+        self.agent_tokens.issue(agent, work, claim.as_ref()).await
     }
 
     /// Cancelling this token stops the hub.
@@ -250,9 +252,10 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
 
     // What the previous hub left: processes to take over, turns lost, messages waiting.
     let hub_state = HubState::load(&paths);
+    let inherited = tokens.inherited().await;
     let recovery = runtime.recover(hub_state.since).await?;
     tokens
-        .retain(&recovery.adopted.iter().copied().collect())
+        .retain_adopted(&inherited, &recovery.adopted.iter().copied().collect())
         .await;
     if !recovery.adopted.is_empty() || !recovery.interrupted.is_empty() || recovery.requeued > 0 {
         tracing::info!(

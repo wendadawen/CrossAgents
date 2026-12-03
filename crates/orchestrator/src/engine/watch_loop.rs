@@ -733,7 +733,7 @@ mod tests {
         let worker_a = make_agent("Rex", &repo);
         let worker_b = make_agent("Ivy", &repo);
         for a in [&lead, &worker_a, &worker_b] {
-            store.insert_agent(a).await.unwrap();
+            store.insert_team_agent(a).await.unwrap();
         }
         let (run_a, task_a) = make_run_and_task(lead.id, worker_a.id, &repo, "a");
         let (run_b, task_b) = make_run_and_task(lead.id, worker_b.id, &repo, "b");

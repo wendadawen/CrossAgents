@@ -149,7 +149,16 @@ impl Store for SqliteStore {
         self.record_context_window_impl(plugin, account, model, size).await
     }
     async fn insert_agent(&self, agent: &Agent) -> Result<(), CoreError> {
-        self.insert_agent_impl(agent).await
+        self.insert_agent_impl(agent, crossagents_core::SessionDomain::Solo).await
+    }
+    async fn insert_team_agent(&self, agent: &Agent) -> Result<(), CoreError> {
+        self.insert_agent_impl(agent, crossagents_core::SessionDomain::Team).await
+    }
+    async fn session_domain(&self, id: AgentId) -> Result<crossagents_core::SessionDomain, CoreError> {
+        self.session_domain_impl(id).await
+    }
+    async fn team_work(&self, id: AgentId) -> Result<Option<WorkId>, CoreError> {
+        self.team_work_impl(id).await
     }
     async fn get_agent(&self, id: AgentId) -> Result<Agent, CoreError> {
         self.get_agent_impl(id).await
@@ -238,14 +247,14 @@ impl Store for SqliteStore {
     async fn put_note(&self, note: &Note) -> Result<(), CoreError> {
         self.put_note_impl(note).await
     }
-    async fn get_note(&self, scope: NoteScope, run_id: Option<RunId>, key: &str) -> Result<Option<Note>, CoreError> {
-        self.get_note_impl(scope, run_id, key).await
+    async fn get_note(&self, scope: NoteScope, run_id: Option<RunId>, work_id: Option<WorkId>, key: &str) -> Result<Option<Note>, CoreError> {
+        self.get_note_impl(scope, run_id, work_id, key).await
     }
-    async fn list_notes(&self, scope: NoteScope, run_id: Option<RunId>, prefix: &str) -> Result<Vec<Note>, CoreError> {
-        self.list_notes_impl(scope, run_id, prefix).await
+    async fn list_notes(&self, scope: NoteScope, run_id: Option<RunId>, work_id: Option<WorkId>, prefix: &str) -> Result<Vec<Note>, CoreError> {
+        self.list_notes_impl(scope, run_id, work_id, prefix).await
     }
-    async fn delete_note(&self, scope: NoteScope, run_id: Option<RunId>, key: &str) -> Result<(), CoreError> {
-        self.delete_note_impl(scope, run_id, key).await
+    async fn delete_note(&self, scope: NoteScope, run_id: Option<RunId>, work_id: Option<WorkId>, key: &str) -> Result<(), CoreError> {
+        self.delete_note_impl(scope, run_id, work_id, key).await
     }
     async fn put_human_item(&self, item: &HumanItem) -> Result<(), CoreError> {
         self.put_human_item_impl(item).await

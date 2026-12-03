@@ -5,7 +5,8 @@ import { useFeatureSupport } from "../lib/features";
 import { useHosts } from "../lib/useHosts";
 import { usePlatform } from "../platform";
 import { useTabShows } from "../shell/terminal";
-import { useHubData } from "../state/hub";
+import { useHubData, useWorks } from "../state/hub";
+import { useAgents } from "../state/agents";
 import { closeTools, openTool, routeTool, useLayout } from "../state/panes";
 import { replaceNavigate, useRouteTransition } from "../state/router";
 import { useSidebar } from "../state/sidebarState";
@@ -50,7 +51,13 @@ export function useAppRouteState() {
 
   const work = useFeatureSupport("work");
   const has = (f: { known: boolean; show: boolean; disabled: boolean }) => !(f.known && (!f.show || f.disabled));
-  const redirect = redirectOf(route, { work: has(work) });
+  const listed = useAgents().data;
+  const groups = useWorks(has(work)).data;
+  const session = section === "s" && !b ? listed?.find((agent) => agent.id === a) : undefined;
+  const owner = session?.session_domain === "team" && session.team_work_id
+    ? groups?.find((group) => group.id === session.team_work_id && group.lead === session.id)
+    : undefined;
+  const redirect = owner ? ["work", owner.id] : redirectOf(route, { work: has(work) });
   useEffect(() => {
     if (redirect) replaceNavigate(...redirect);
   }, [redirect?.join("/")]);

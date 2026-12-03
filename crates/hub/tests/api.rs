@@ -63,6 +63,13 @@ impl TestHub {
             .bearer_auth(&self.hub.token)
     }
 
+    pub(crate) async fn create_team(&self, name: &str) -> reqwest::Response {
+        let cwd = self._home.path().display().to_string();
+        self.post("/v1/team-agents")
+            .json(&json!({ "name": name, "plugin": "claude", "model": "haiku", "cwd": cwd }))
+            .send().await.unwrap()
+    }
+
     pub(crate) async fn create(&self, name: &str) -> reqwest::Response {
         let cwd = self._home.path().display().to_string();
         self.post("/v1/agents")

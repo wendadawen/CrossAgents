@@ -310,7 +310,9 @@ async fn sqlite_device_conflicts_and_timestamp_comparison() {
 #[tokio::test]
 async fn one_claim_per_agent_and_runs_only_release_their_own() {
     let store = SqliteStore::open_in_memory().await.unwrap();
-    let rex = AgentId::new();
+    let rex = agent("Rex");
+    store.insert_team_agent(&rex).await.unwrap();
+    let rex = rex.id;
     let (run_a, run_b) = (RunId::new(), RunId::new());
     let task = TaskId::new();
     let held = AgentClaim::new(rex, run_a, Some(task), ClaimRole::Worker, false);
@@ -338,7 +340,9 @@ async fn two_runs_claiming_at_once_only_one_wins() {
     let store = SqliteStore::open(&dir.path().join("state.db"))
         .await
         .unwrap();
-    let rex = AgentId::new();
+    let rex = agent("Rex");
+    store.insert_team_agent(&rex).await.unwrap();
+    let rex = rex.id;
     let (a, b) = (
         AgentClaim::new(rex, RunId::new(), None, ClaimRole::Worker, false),
         AgentClaim::new(rex, RunId::new(), None, ClaimRole::Worker, false),
@@ -621,4 +625,49 @@ async fn migration_0003_backfills_event_message_id_and_human_run_id_with_indexes
         );
     }
     store.close().await;
+}
+
+
+#[tokio::test]
+async fn session_domain_migration_preserves_identity_and_rejects_conversion() {
+    use crossagents_core::{SessionDomain, Work, WorkId};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.db");
+    let old = pool_at_migration_one(&path).await;
+    let solo = agent("Solo");
+    let lead = agent("Lead");
+    let mate = agent("Mate");
+    for entry in [&solo, &lead, &mate] {
+        sqlx::query("INSERT INTO agents (id,name,plugin,role,home,cwd,status,created_at) VALUES (?,?,?,?,?,?,?,?)")
+            .bind(entry.id.to_string()).bind(&entry.name).bind(&entry.plugin).bind("worker")
+            .bind(entry.home.to_string_lossy().to_string()).bind(entry.cwd.to_string_lossy().to_string())
+            .bind("stopped").bind(entry.created_at.to_rfc3339())
+            .execute(&old).await.unwrap();
+    }
+    let now = Utc::now();
+    let work = Work {
+        id: WorkId::new(), title: "Existing team".into(), repo: lead.home.clone(),
+        lead: lead.id, team: vec![mate.id], created_at: now, updated_at: now, archived_at: None,
+    };
+    sqlx::query("INSERT INTO works (id,created_at,updated_at,data) VALUES (?,?,?,?)")
+        .bind(work.id.to_string()).bind(now.to_rfc3339()).bind(now.to_rfc3339())
+        .bind(serde_json::to_string(&work).unwrap()).execute(&old).await.unwrap();
+    old.close().await;
+    for _ in 0..2 {
+        let store = SqliteStore::open(&path).await.unwrap();
+        assert_eq!(store.session_domain(solo.id).await.unwrap(), SessionDomain::Solo);
+        assert_eq!(store.team_work(solo.id).await.unwrap(), None);
+        for id in [lead.id, mate.id] {
+            assert_eq!(store.session_domain(id).await.unwrap(), SessionDomain::Team);
+            assert_eq!(store.team_work(id).await.unwrap(), Some(work.id));
+        }
+        assert_eq!(store.get_work(work.id).await.unwrap(), work);
+        let blocked = sqlx::query("UPDATE agents SET session_domain='team' WHERE id=?")
+            .bind(solo.id.to_string()).execute(store.pool()).await;
+        assert!(blocked.is_err());
+        let mut other = work.clone();
+        other.id = WorkId::new();
+        assert!(store.insert_work(&other).await.is_err());
+        assert!(store.claim_agent(&AgentClaim::new(solo.id, RunId::new(), None, ClaimRole::Lead, false)).await.is_err());
+    }
 }

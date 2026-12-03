@@ -363,7 +363,7 @@ async fn live() -> Live {
     let lead = agent("Ada", &repo);
     let worker = agent("Rex", &repo);
     for a in [&lead, &worker] {
-        store.insert_agent(a).await.unwrap();
+        store.insert_team_agent(a).await.unwrap();
     }
     let run = Run {
         origin_chat_id: None,

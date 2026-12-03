@@ -63,6 +63,13 @@ impl Orchestrator {
         role: ClaimRole,
         fresh: bool,
     ) -> Result<(), CoreError> {
+        if self.store.session_domain(agent.id).await? != crossagents_core::SessionDomain::Team {
+            return Err(CoreError::Conflict("solo sessions cannot hold execution claims".into()));
+        }
+        if let Ok(round) = self.store.get_run(run).await
+            && self.store.team_work(agent.id).await? != round.work_id {
+            return Err(CoreError::Conflict("session is outside this work group".into()));
+        }
         let claim = AgentClaim::new(agent.id, run, task, role, fresh);
         match self.store.claim_agent(&claim).await? {
             None => Ok(()),
@@ -293,12 +300,6 @@ impl Orchestrator {
         restore: bool,
         needs_move: bool,
     ) -> Result<(), CoreError> {
-        if run.origin_chat_id == Some(agent.id) {
-            return Err(CoreError::Conflict(format!(
-                "{} is this run's source conversation: someone else on the team takes the task",
-                agent.name
-            )));
-        }
         if agent.home() != run.repo {
             return Err(CoreError::Conflict(format!(
                 "{} belongs to {}, not to this run's workspace {}: only teammates of this workspace take its tasks",

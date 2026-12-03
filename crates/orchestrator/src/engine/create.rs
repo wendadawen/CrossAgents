@@ -19,12 +19,40 @@ impl Orchestrator {
         fresh: Option<bool>,
         restore: bool,
     ) -> Result<Run, CoreError> {
-        if new.origin_chat_id == Some(new.planner) && fresh != Some(true) {
-            return Err(CoreError::Conflict(
-                "a conversation's child run needs a fresh lead".into(),
-            ));
+        if restore {
+            return Err(CoreError::Conflict("new work groups require newly created team sessions".into()));
         }
-        self.create_run_for_work(new, fresh, restore, None).await
+        if new.request.trim().is_empty() {
+            return Err(CoreError::Conflict("the request is empty".into()));
+        }
+        let planner = self.store.get_agent(new.planner).await?;
+        let mut members = vec![new.config.worker];
+        members.extend(new.config.reviewer);
+        members.extend(new.config.team.iter().copied());
+        let mut seen = std::collections::HashSet::new();
+        members.retain(|id| *id != planner.id && seen.insert(*id));
+        for id in std::iter::once(planner.id).chain(members.iter().copied()) {
+            if self.store.session_domain(id).await? != crossagents_core::SessionDomain::Team
+                || self.store.team_work(id).await?.is_some()
+                || self.store.get_agent(id).await?.archived_at.is_some() {
+                return Err(CoreError::Conflict("new work groups require unused team sessions".into()));
+            }
+        }
+        let now = Utc::now();
+        let work = crossagents_core::Work {
+            id: crossagents_core::WorkId::new(),
+            title: new.title.as_deref().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned).unwrap_or_else(|| first_line(&new.request, 60)),
+            repo: new.repo.clone().unwrap_or_else(|| planner.home().to_path_buf()),
+            lead: planner.id,
+            team: members,
+            created_at: now,
+            updated_at: now,
+            archived_at: None,
+        };
+        self.store.insert_work(&work).await?;
+        self.publish(EventKind::WorkCreated { work: work.clone() }).await;
+        self.create_run_for_work(new, fresh, false, Some(work.id)).await
+
     }
 
     pub(crate) async fn create_run_for_work(
@@ -59,6 +87,15 @@ impl Orchestrator {
         from_base: bool,
         source: Option<(RunId, crossagents_core::AgentId)>,
     ) -> Result<Run, CoreError> {
+        for id in std::iter::once(new.planner)
+            .chain(std::iter::once(new.config.worker))
+            .chain(new.config.reviewer)
+            .chain(new.config.team.iter().copied())
+        {
+            if self.store.session_domain(id).await? != crossagents_core::SessionDomain::Team {
+                return Err(CoreError::Conflict("solo sessions cannot join a work group".into()));
+            }
+        }
         let _work_guard = if let Some(id) = work_id {
             Some(self.lock_card(&format!("work:{id}")).await)
         } else {
@@ -77,6 +114,19 @@ impl Orchestrator {
         };
         if let Some(id) = work_id {
             let work = self.store.get_work(id).await?;
+            if work.archived_at.is_some() || work.lead != new.planner {
+                return Err(CoreError::Conflict("work group is archived or lead does not match".into()));
+            }
+            for member in std::iter::once(new.planner)
+                .chain(std::iter::once(new.config.worker))
+                .chain(new.config.reviewer)
+                .chain(new.config.team.iter().copied())
+            {
+                if self.store.team_work(member).await? != Some(id)
+                    || (member != work.lead && !work.team.contains(&member)) {
+                    return Err(CoreError::Conflict("session is outside this work group".into()));
+                }
+            }
             if let Some((source_id, lead)) = source {
                 let latest = work_runs.first();
                 if work.lead != lead
@@ -159,7 +209,7 @@ impl Orchestrator {
         let id = RunId::new();
         let now = Utc::now();
         let mut run = Run {
-            origin_chat_id: new.origin_chat_id,
+            origin_chat_id: None,
             work_id,
             continuation: None,
             landed: None,
@@ -286,6 +336,9 @@ impl Orchestrator {
                 return Err(err);
             }
         };
+        if copied && run.config.worker == run.planner {
+            run.config.worker = lead.id;
+        }
         run.planner = lead.id;
         if copied {
             run.lead_note = Some(COPIED_LEAD_NOTE.into());
@@ -376,8 +429,7 @@ impl Orchestrator {
         // starts from a scheduled run_next; in the direct path the turn that asked is still
         // running, so the renewal waits for it. Subscribed before the spawn, so no turn end is
         // missed between the two.
-        let renewal = source
-            .is_some()
+        let renewal = (source.is_some() || planner.status != crossagents_core::AgentStatus::Stopped)
             .then(|| (self.bus.subscribe(), self.round_wait_limit()));
         tokio::spawn(async move {
             if let Some((events, limit)) = renewal {
@@ -403,7 +455,7 @@ impl Orchestrator {
         let previous = self.store.get_run(previous).await?;
         let constraints = self
             .store
-            .get_note(NoteScope::Team, None, brief::CONSTRAINTS_NOTE)
+            .get_note(NoteScope::Team, None, previous.work_id, brief::CONSTRAINTS_NOTE)
             .await?
             .map(|note| note.text);
         // Open questions only: a notice is for reading, and nothing waits on it.

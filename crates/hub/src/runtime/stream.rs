@@ -229,6 +229,8 @@ pub(super) struct ForwardEvents {
     pub(super) control: mpsc::UnboundedReceiver<Control>,
     pub(super) live: LiveMap,
     pub(super) generation: u64,
+    pub(super) credential: Option<String>,
+    pub(super) setup: Option<Arc<dyn super::SessionSetup>>,
     pub(super) rules: StreamRules,
     pub(super) witness: Option<crate::plugins::cli_runs::Witness>,
     pub(super) account: Option<String>,
@@ -244,6 +246,8 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
         mut control,
         live,
         generation,
+        credential,
+        setup,
         mut rules,
         mut witness,
         account,
@@ -274,6 +278,9 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                             learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                             publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
                         }
+                        if let (Some(setup), Some(token)) = (&setup, &credential) {
+                            setup.revoke_credential(token).await;
+                        }
                         set_status(&bus, id, AgentStatus::Error).await;
                         return;
                     }
@@ -296,7 +303,10 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                                 learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                                 publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
                             }
-                            set_status(&bus, id, AgentStatus::Error).await;
+                            if let (Some(setup), Some(token)) = (&setup, &credential) {
+                            setup.revoke_credential(token).await;
+                        }
+                        set_status(&bus, id, AgentStatus::Error).await;
                             return;
                         }
                     }

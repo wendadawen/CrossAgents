@@ -334,11 +334,11 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
 #[tokio::test]
 async fn files_given_with_a_run_reach_its_lead() {
     let t = TestHub::start().await;
-    let boss = t.add_agent("boss", Some("haiku")).await;
+    let boss = t.add_team_agent("boss", Some("haiku")).await;
     let mut w = t.watch().await;
     let resp = t
         .post(
-            "/v1/runs",
+            "/v1/works",
             json!({
                 "request": "Make it look like the screenshot.",
                 "planner": boss.id,
@@ -356,12 +356,13 @@ async fn files_given_with_a_run_reach_its_lead() {
     assert!(output.contains("[image image/png 4 bytes]"), "{output}");
 
     // The same checks as a message: a file messages cannot carry stops the run.
+    let other = t.add_team_agent("other-boss", Some("haiku")).await;
     let resp = t
         .post(
-            "/v1/runs",
+            "/v1/works",
             json!({
                 "request": "x",
-                "planner": boss.id,
+                "planner": other.id,
                 "attachments": [{ "name": "a.exe", "mime": "application/x-msdownload", "data": "TVo=" }],
             }),
         )

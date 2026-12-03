@@ -28,6 +28,9 @@ pub enum AgentCommand {
 #[derive(Debug, Args)]
 pub struct AddArgs {
     pub name: String,
+    /// Prepare a new session for a work group.
+    #[arg(long)]
+    pub team: bool,
     /// Plugin that runs the agent, e.g. `claude`, `codex` or `codebuddy`.
     #[arg(long)]
     pub plugin: String,
@@ -72,7 +75,8 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                 },
                 worktree: None,
             };
-            let agent: Agent = client.post("/v1/agents", &req).await?;
+            let path = if args.team { "/v1/team-agents" } else { "/v1/agents" };
+            let agent: Agent = client.post(path, &req).await?;
             if ctx.json {
                 return print_json(&agent);
             }

@@ -35,12 +35,11 @@ pub struct Transcript {
     #[serde(default)]
     #[ts(optional)]
     pub conversation_cost_usd: Option<f64>,
-    /// The work group this conversation leads (its team lives there: `PUT /v1/works/{id}/team`
-    /// changes it); `None` until it has one, which its first recruit gives it.
+    /// The work group that owns this session. Solo sessions have no group.
     #[serde(default)]
     #[ts(optional)]
     pub work_id: Option<crossagents_core::WorkId>,
-    /// The group's team, in order; empty without a group.
+    /// The other members of its work group; empty for solo sessions.
     #[serde(default)]
     pub team: Vec<crossagents_core::AgentId>,
     /// The last event folded in; follow `GET /v1/events?agent=…&since=<last_seq>` from here.

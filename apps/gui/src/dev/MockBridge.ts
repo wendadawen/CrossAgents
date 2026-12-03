@@ -216,7 +216,10 @@ export class MockBridge implements CrossAgentsBridge {
 
     if (method === "GET") {
       if (p === "/v1/info") return json(200, this.infoBody());
-      if (p === "/v1/agents") return json(200, { agents: s.agents.map((a) => ({ ...relationsFor(s, a), ...a })) });
+      if (p === "/v1/agents") return json(200, { agents: s.agents.map((a) => {
+        const work = (s.works ?? []).find((w) => w.lead === a.id || w.team.includes(a.id));
+        return { ...relationsFor(s, a), ...a, session_domain: work ? "team" : "solo", team_work_id: work?.id ?? null };
+      }) });
       if ((m = p.match(/^\/v1\/agents\/([^/]+)$/))) return this.agent(m[1]) ? json(200, this.agent(m[1])) : notFound("agent");
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/commands$/))) { const a = this.agent(m[1]); return a ? json(200, s.agentCommands?.[a.id] ?? { commands: [], known: false, note: "这个驱动不报告自带指令" }) : notFound("agent"); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/execution$/))) { const a = this.agent(m[1]); return a ? json(200, { execution: s.executions?.[a.id] ?? null }) : notFound("agent"); }
@@ -290,7 +293,7 @@ export class MockBridge implements CrossAgentsBridge {
         this.emit({ type: "device.updated", data: { device: { ...dev } } });
         return json(200, dev);
       }
-      if (p === "/v1/agents") {
+      if (p === "/v1/agents" || p === "/v1/team-agents") {
         const req = body as CreateAgentRequest;
         const name = req.name || MOCK_NAMES.find((n) => !s.agents.some((a) => a.name.toLowerCase() === n.toLowerCase())) || `Nova ${s.agents.length}`;
         const id = uid(); const cwd = req.cwd || `/Users/dev/.crossagents/chats/${id}`;

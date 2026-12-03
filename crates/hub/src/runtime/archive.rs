@@ -176,40 +176,13 @@ impl Runtime {
         // Archived or restored now: nothing is left to do once its turn ends.
         self.inner.archiving.lock().await.remove(&root.id);
         let mut ids = vec![root.id];
-        // Its team goes with it: the teammates it recruited for the work group it leads,
-        // unless another live conversation's group also has them. People picked in from
-        // existing conversations stay as they are.
-        let works = self.store().list_works().await?;
-        for work in works.iter().filter(|w| w.lead == root.id) {
-            for member in &work.team {
-                if ids.contains(member) {
-                    continue;
-                }
-                let Ok(agent) = self.store().get_agent(*member).await else {
-                    continue;
-                };
-                let recruited = agent
-                    .config
-                    .get("recruited_for")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|w| w == work.id.to_string());
-                if !recruited {
-                    continue;
-                }
-                let mut shared = false;
-                for other in works
-                    .iter()
-                    .filter(|o| o.id != work.id && o.team.contains(member))
-                {
-                    if let Ok(lead) = self.store().get_agent(other.lead).await
-                        && lead.archived_at.is_none()
-                    {
-                        shared = true;
-                        break;
+        if let Some(work_id) = self.store().team_work(root.id).await? {
+            let work = self.store().get_work(work_id).await?;
+            if work.lead == root.id {
+                for member in work.team {
+                    if !ids.contains(&member) && self.store().team_work(member).await.ok().flatten() == Some(work_id) {
+                        ids.push(member);
                     }
-                }
-                if !shared {
-                    ids.push(*member);
                 }
             }
         }

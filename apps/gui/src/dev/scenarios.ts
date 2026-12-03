@@ -115,7 +115,7 @@ function settingsScene() {
   state.agents.push(ada);
   state.devices = devices();
   state.notes = [
-    { scope: "team", run_id: null, key: "ui-rules", text: "## 界面约定\n\n保持简洁。", author: ada.id, updated_at: ago(15) },
+    { scope: "team", run_id: null, work_id: null, key: "ui-rules", text: "## 界面约定\n\n保持简洁。", author: ada.id, updated_at: ago(15) },
   ];
   state.localHub = {
     installed: true,

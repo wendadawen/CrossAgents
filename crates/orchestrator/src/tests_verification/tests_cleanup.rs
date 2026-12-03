@@ -113,53 +113,31 @@ async fn the_startup_sweep_retries_what_a_cleanup_left_behind() {
     assert!(!ended_targets.join("integration").exists());
 }
 
-/// A child run that ended before its start notice was written still leaves
-/// its result for the source chat, not a stale "started"; nothing wakes the chat.
+/// A historical source-chat relation remains on the stored run without delivering
+/// the team's new result into the separate chat.
 #[tokio::test]
-async fn a_run_that_ended_before_its_start_notice_leaves_its_result() {
+async fn closing_a_legacy_round_retains_history_without_waking_its_source_chat() {
     let f = Fixture::new(&[]).await;
     let chat = AgentId::new();
     let mut run = f.run.clone();
     run.origin_chat_id = Some(chat);
-    let started = run.clone();
-    run.status = RunStatus::Completed;
     run.summary = Some("Added notes.txt".into());
-    f.store.update_run(&run).await.unwrap();
-
-    f.orchestrator.tell_origin_started(&started).await;
-
-    let later = f.host.later.lock().await;
-    let line = &later[&(chat, format!("run:{}", run.id))];
-    assert!(
-        line.contains("completed") && line.contains("Added notes.txt"),
-        "{line}"
-    );
-    assert!(!line.contains("started"), "{line}");
+    f.orchestrator.set_run_status(&mut run, RunStatus::Completed, None).await.unwrap();
+    let stored = f.store.get_run(run.id).await.unwrap();
+    assert_eq!(stored.origin_chat_id, Some(chat));
+    let history = f.store.list_run_history(None).await.unwrap();
+    assert!(history.iter().any(|entry| entry.run_id == run.id && entry.summary.as_deref() == Some("Added notes.txt")));
     assert!(f.host.delivered_to(chat).await.is_empty());
 }
 
-/// While the run goes on the chat keeps the start notice, and the closing
-/// result replaces it on the same topic.
 #[tokio::test]
-async fn the_closing_result_replaces_the_start_notice() {
+async fn cancelling_a_legacy_round_does_not_deliver_into_the_source_chat() {
     let f = Fixture::new(&[]).await;
     let chat = AgentId::new();
     let mut run = f.run.clone();
     run.origin_chat_id = Some(chat);
-    f.store.update_run(&run).await.unwrap();
-
-    f.orchestrator.tell_origin_started(&run).await;
-    let key = (chat, format!("run:{}", run.id));
-    assert!(f.host.later.lock().await[&key].contains("work started"));
-
-    run.status = RunStatus::Completed;
-    run.summary = Some("Added notes.txt".into());
-    f.orchestrator.tell_origin_later(&run).await;
-    let line = f.host.later.lock().await[&key].clone();
-    assert!(
-        line.contains("completed") && !line.contains("work started"),
-        "{line}"
-    );
+    f.orchestrator.set_run_status(&mut run, RunStatus::Cancelled, None).await.unwrap();
+    assert_eq!(f.store.get_run(run.id).await.unwrap().origin_chat_id, Some(chat));
     assert!(f.host.delivered_to(chat).await.is_empty());
 }
 

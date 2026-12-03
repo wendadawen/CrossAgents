@@ -17,10 +17,24 @@ fn input_of(event: &crossagents_core::Event) -> Option<(&str, &MessageSource)> {
     }
 }
 
+async fn group(t: &TestHub, lead: &crossagents_core::Agent, team: Vec<crossagents_core::AgentId>) {
+    t.hub.bus.store().insert_work(&crossagents_core::Work {
+        id: crossagents_core::WorkId::new(),
+        title: "Collaboration".into(),
+        repo: lead.home.clone(),
+        lead: lead.id,
+        team,
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        archived_at: None,
+    }).await.unwrap();
+}
+
 #[tokio::test]
 async fn whoami_lists_groups_and_tools() {
     let t = TestHub::start().await;
-    let alice = t.add_agent("alice", None).await;
+    let alice = t.add_team_agent("alice", None).await;
+    group(&t, &alice, vec![]).await;
     let mut w = t.watch().await;
     t.send(alice.id, "[call whoami {}]").await;
     w.find("turn completed", |e| {
@@ -30,12 +44,12 @@ async fn whoami_lists_groups_and_tools() {
     let out = w.output();
     // A plain chat outside any run: no role's group, no run tools.
     assert!(
-        out.contains(r#""everyone","#) && out.contains(r#""conversation""#),
+        out.contains(r#""everyone""#) && !out.contains(r#""conversation""#),
         "{out}"
     );
     assert!(!out.contains(r#""assignee""#), "{out}");
     assert!(
-        out.contains("remind_set") && out.contains("work_start") && out.contains("agent_spawn"),
+        out.contains("remind_set") && !out.contains("work_start") && !out.contains("agent_spawn"),
         "{out}"
     );
     for run_tool in [
@@ -51,8 +65,9 @@ async fn whoami_lists_groups_and_tools() {
 #[tokio::test]
 async fn replies_join_the_thread_and_retries_send_once() {
     let t = TestHub::start().await;
-    let alice = t.add_agent("alice", None).await;
-    let bob = t.add_agent("bob", None).await;
+    let alice = t.add_team_agent("alice", None).await;
+    let bob = t.add_team_agent("bob", None).await;
+    group(&t, &alice, vec![bob.id]).await;
     let mut w = t.watch().await;
 
     t.send(
@@ -134,8 +149,9 @@ async fn replies_join_the_thread_and_retries_send_once() {
 #[tokio::test]
 async fn reminders_and_watches_arrive_as_one_digest() {
     let t = TestHub::start().await;
-    let alice = t.add_agent("alice", None).await;
-    let bob = t.add_agent("bob", None).await;
+    let alice = t.add_team_agent("alice", None).await;
+    let bob = t.add_team_agent("bob", None).await;
+    group(&t, &alice, vec![bob.id]).await;
     let mut w = t.watch().await;
 
     // A reminder comes due and arrives as a notice.
@@ -216,8 +232,9 @@ fn forwarded_to(
 #[tokio::test]
 async fn an_answer_only_written_reaches_the_teammate_who_asked() {
     let t = TestHub::start().await;
-    let alice = t.add_agent("alice", None).await;
-    let bob = t.add_agent("bob", None).await;
+    let alice = t.add_team_agent("alice", None).await;
+    let bob = t.add_team_agent("bob", None).await;
+    group(&t, &alice, vec![bob.id]).await;
     let mut w = t.watch().await;
 
     // Bob (the mock) answers in text only: its echo of the question.

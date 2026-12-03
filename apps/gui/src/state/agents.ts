@@ -1,11 +1,11 @@
+import { useMemo } from "react";
 import type { Agent } from "@bindings/Agent";
 import { api } from "../api";
-import { useSharedAgents, useWorks } from "./hub";
+import { useSharedAgents } from "./hub";
 import { agentModel } from "../lib/brands";
 import type { PermissionChoice } from "../lib/permission";
 import { displayName } from "../lib/text";
-import { goesByName, workGroupMembers } from "../lib/workGroup";
-import { useRunTree } from "./runTree";
+import { goesByName } from "../lib/workGroup";
 
 /** `config.setting_sources`, kept as it is when only the permission changes. */
 export function settingSourcesOf(agent: Pick<Agent, "config">): string | null {
@@ -26,16 +26,10 @@ export function useAgents() {
   return useSharedAgents();
 }
 
-let groupCache: { works: unknown; runs: unknown; members: Set<string> } | undefined;
-
-/** Everyone in a work group (lib/workGroup.ts), from the shared works and recent rounds. */
+/** Persisted product identity supplied by the Hub. */
 export function useWorkGroupMembers(): Set<string> {
-  const works = useWorks().data;
-  const runs = useRunTree().data;
-  if (!groupCache || groupCache.works !== works || groupCache.runs !== runs) {
-    groupCache = { works, runs, members: workGroupMembers(works ?? [], runs ?? []) };
-  }
-  return groupCache.members;
+  const agents = useAgents().data;
+  return useMemo(() => new Set((agents ?? []).filter((agent) => agent.session_domain === "team").map((agent) => agent.id)), [agents]);
 }
 
 /**

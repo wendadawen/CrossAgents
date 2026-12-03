@@ -19,6 +19,8 @@ pub(super) struct NotesQuery {
     scope: crossagents_core::NoteScope,
     #[serde(default)]
     run: Option<String>,
+    #[serde(default)]
+    work: Option<crossagents_core::WorkId>,
 }
 
 pub(super) async fn list_notes(
@@ -30,7 +32,7 @@ pub(super) async fn list_notes(
         _ => None,
     };
     Ok(Json(ListNotesResponse {
-        notes: state.store().list_notes(query.scope, run_id, "").await?,
+        notes: state.store().list_notes(query.scope, run_id, query.work, "").await?,
     }))
 }
 

@@ -1,5 +1,5 @@
 //! Glue between the runtime and the orchestrator: per-session agent tokens, mounting the
-//! `crossagents mcp` server into every session, and the [`AgentHost`] the orchestrator
+//! `crossagents mcp` server into owned team sessions, and the [`AgentHost`] the orchestrator
 //! uses to manage agents.
 
 use std::collections::{BTreeMap, HashSet};
@@ -20,7 +20,7 @@ use crate::runtime::{Runtime, SessionExtras, SessionSetup};
 
 pub(crate) use super::AgentTokens;
 
-/// Mounts the collaboration MCP server into each agent session.
+/// Mounts collaboration MCP only for a team session owned by a work group.
 pub(crate) struct CollabSetup {
     pub tokens: Arc<AgentTokens>,
     pub accounts: Arc<crate::accounts::Accounts>,
@@ -62,50 +62,14 @@ impl CollabSetup {
                 home.to_string_lossy().into_owned(),
             ));
         }
+        // Both open and adoption must compute exactly the same environment. A solo
+        // session (or a staged team's capability probe) has no collaboration credentials.
+        if self.accounts.store().team_work(agent.id).await?.is_none() {
+            env.retain(|(name, _)| !name.eq_ignore_ascii_case(URL_ENV) && !name.eq_ignore_ascii_case(TOKEN_ENV));
+            env.push((URL_ENV.into(), String::new()));
+            env.push((TOKEN_ENV.into(), String::new()));
+        }
         Ok(env)
-    }
-
-    /// Whether `agent` is a standalone solo chat (neither spawned/recruited by a team/run,
-    /// nor claimed/leading/participating in a work team or active run).
-    async fn is_solo_session(&self, agent: &Agent) -> bool {
-        if agent.config.get("spawned_by_run").is_some()
-            || agent.config.get("recruited_for").is_some()
-        {
-            return false;
-        }
-        let store = self.accounts.store();
-        if store.claim_of(agent.id).await.ok().flatten().is_some() {
-            return false;
-        }
-        if let Ok(works) = store.list_works().await
-            && works
-                .iter()
-                .any(|w| w.team.contains(&agent.id) || (w.lead == agent.id && !w.team.is_empty()))
-        {
-            return false;
-        }
-        if let Ok(runs) = store.list_runs().await {
-            for run in runs {
-                if run.status.is_terminal() {
-                    continue;
-                }
-                if run.planner == agent.id
-                    || run.config.worker == agent.id
-                    || run.config.reviewer == Some(agent.id)
-                    || run.config.team.contains(&agent.id)
-                {
-                    return false;
-                }
-                if let Ok(tasks) = store.list_tasks(run.id).await
-                    && tasks
-                        .iter()
-                        .any(|t| t.assignee == Some(agent.id) || t.reviewer == Some(agent.id))
-                {
-                    return false;
-                }
-            }
-        }
-        true
     }
 }
 
@@ -166,21 +130,37 @@ impl SessionSetup for CollabSetup {
         let agent_env = self.agent_env(agent).await?;
         self.accounts.check_fingerprint(agent, &agent_env).await?;
         let (permission, permissions) = self.permissions(agent).await;
-        let guide =
+        let store = self.accounts.store();
+        let work = if store.session_domain(agent.id).await? == crossagents_core::SessionDomain::Team {
+            store.team_work(agent.id).await?
+        } else {
+            None
+        };
+        if let Some(work) = work
+            && store.get_work(work).await?.archived_at.is_some()
+        {
+            return Err(CoreError::Conflict("restore the work group first".into()));
+        }
+        let team = work.is_some();
+        let guide = if team {
             crossagents_orchestrator::agent_guide(self.orchestrator.get().map(Arc::as_ref), agent)
-                .await;
+                .await
+        } else {
+            String::new()
+        };
         let instructions = instructions(agent, &guide);
         let supports_mcp = self
             .plugins
             .driver(&agent.plugin, agent.driver.as_deref())
             .is_ok_and(|resolved| resolved.driver.capabilities().mcp);
-        let attach_collab_mcp = supports_mcp || !self.is_solo_session(agent).await;
+        let attach_collab_mcp = supports_mcp && team;
         let Some((program, args)) = attach_collab_mcp
             .then(|| self.mcp_command.split_first())
             .flatten()
         else {
             return Ok(SessionExtras {
                 mcp_servers: self.extra_mcp.clone(),
+                credential: None,
                 instructions: Some(instructions),
                 env: agent_env,
                 permission,
@@ -192,8 +172,9 @@ impl SessionSetup for CollabSetup {
             .get()
             .cloned()
             .ok_or_else(|| CoreError::Agent("hub URL not known yet".into()))?;
-        let token = self.tokens.issue(agent.id).await;
-        let env = BTreeMap::from([(URL_ENV.to_owned(), url), (TOKEN_ENV.to_owned(), token)]);
+        let claim = store.claim_of(agent.id).await?;
+        let token = self.tokens.issue(agent.id, work, claim.as_ref()).await;
+        let env = BTreeMap::from([(URL_ENV.to_owned(), url), (TOKEN_ENV.to_owned(), token.clone())]);
         let mut mcp_servers = vec![McpServerSpec {
             name: "crossagents".into(),
             command: PathBuf::from(program),
@@ -204,11 +185,40 @@ impl SessionSetup for CollabSetup {
         mcp_servers.extend(self.extra_mcp.iter().cloned());
         Ok(SessionExtras {
             mcp_servers,
+            credential: Some(token),
             instructions: Some(instructions),
             env: agent_env,
             permission,
             permissions,
         })
+    }
+
+    async fn revoke_credential(&self, token: &str) {
+        self.tokens.revoke(token).await;
+    }
+
+    async fn revoke_agent_credentials(&self, agent: AgentId) {
+        self.tokens.revoke_agent(agent).await;
+    }
+
+    async fn adoption_credential(&self, agent: &Agent) -> Result<Option<String>, CoreError> {
+        let store = self.accounts.store();
+        if store.session_domain(agent.id).await? == crossagents_core::SessionDomain::Solo {
+            if self.tokens.legacy_agents.contains(&agent.id) {
+                return Err(CoreError::Conflict("restart required for a migrated solo session".into()));
+            }
+            return Ok(None);
+        }
+        let Some(work) = store.team_work(agent.id).await? else {
+            return Ok(None);
+        };
+        if self.mcp_command.is_empty() || !self.plugins.driver(&agent.plugin, agent.driver.as_deref())
+            .is_ok_and(|resolved| resolved.driver.capabilities().mcp) {
+            return Ok(None);
+        }
+        let claim = store.claim_of(agent.id).await?;
+        self.tokens.for_agent(agent.id, work, claim.as_ref()).await.map(Some)
+            .ok_or_else(|| CoreError::Conflict("restart required for a migrated team credential".into()))
     }
 
     async fn context_windows(
@@ -271,11 +281,7 @@ pub(crate) struct HubHost {
 
 #[async_trait]
 impl AgentHost for HubHost {
-    async fn tell_later(&self, agent: AgentId, topic: &str, line: &str) -> Result<(), CoreError> {
-        self.bus.store().get_agent(agent).await?;
-        self.runtime.tell_later(agent, topic, line.to_owned()).await;
-        Ok(())
-    }
+
     async fn send(
         &self,
         agent: AgentId,
@@ -352,7 +358,7 @@ impl AgentHost for HubHost {
             name_source,
             ..agent
         };
-        self.bus.store().insert_agent(&agent).await?;
+        self.bus.store().insert_team_agent(&agent).await?;
         self.bus
             .publish(EventKind::AgentCreated {
                 agent: agent.clone(),
@@ -748,12 +754,11 @@ mod tests {
             archived_at: None,
         };
 
-        // A solo chat needs its collaboration tools to start a team later.
+        // A solo chat has no collaboration server.
         let solo = make_agent("solo-agy", "antigravity", serde_json::json!({}));
         store.insert_agent(&solo).await.unwrap();
         let solo_extras = setup.prepare(&solo).await.unwrap();
-        assert_eq!(solo_extras.mcp_servers.len(), 1);
-        assert_eq!(solo_extras.mcp_servers[0].name, "crossagents");
+        assert!(solo_extras.mcp_servers.is_empty());
 
         // 2. Team Antigravity session (recruited / part of a team) -> attaches `crossagents`.
         //    The driver registers that server in agy's global file and keeps the session
@@ -763,7 +768,17 @@ mod tests {
             "antigravity",
             serde_json::json!({ "spawned_by_run": "run-1" }),
         );
-        store.insert_agent(&team).await.unwrap();
+        store.insert_team_agent(&team).await.unwrap();
+        store.insert_work(&crossagents_core::Work {
+            id: crossagents_core::WorkId::new(),
+            title: "Team".into(),
+            repo: team.cwd.clone(),
+            lead: team.id,
+            team: vec![],
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            archived_at: None,
+        }).await.unwrap();
         let team_extras = setup.prepare(&team).await.unwrap();
         assert_eq!(
             team_extras
@@ -772,11 +787,6 @@ mod tests {
                 .map(|m| m.name.as_str())
                 .collect::<Vec<_>>(),
             ["crossagents"]
-        );
-
-        assert_ne!(
-            solo_extras.mcp_servers[0].env[TOKEN_ENV],
-            team_extras.mcp_servers[0].env[TOKEN_ENV]
         );
 
         // An additional server does not shadow the collaboration server.
@@ -794,7 +804,7 @@ mod tests {
                 .iter()
                 .map(|m| m.name.as_str())
                 .collect::<Vec<_>>(),
-            ["crossagents", "custom"]
+            ["custom"]
         );
     }
 }

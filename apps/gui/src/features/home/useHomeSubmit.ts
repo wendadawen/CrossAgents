@@ -3,7 +3,6 @@ import type { Agent } from "@bindings/Agent";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "../../api";
 import { isImeEvent } from "../../lib/ime";
-import { accountOf, effortOf, speedOf } from "../../lib/models";
 import type { PermissionChoice } from "../../lib/permission";
 import type { Preset } from "../../lib/policy";
 import type { Choice, Member } from "../../lib/team";
@@ -12,7 +11,6 @@ import { sendMessage } from "../../state/outbox";
 import { createAgentOn } from "../../state/teamAgents";
 import { buildCreateRunPayload, buildStartChatPayload, leadingModel, matchSlashModel } from "./choiceModel";
 import type { Lead } from "./model";
-import { sameWorkspacePath } from "./useHomePath";
 
 export function useHomeSubmit(opts: {
   mode: "chat" | "run";
@@ -43,14 +41,13 @@ export function useHomeSubmit(opts: {
   setBusy: (b: boolean) => void;
   setError: (e: string | undefined) => void;
   onChatCreated: (agentId: string) => void;
-  onRunCreated: (workId: string | undefined, runId: string, plannerId: string) => void;
+  onRunCreated: (workId: string, runId: string) => void;
 }) {
   const {
     mode,
     ready,
     request,
     setRequest,
-    everyone,
     offered,
     chatModel,
     lead,
@@ -72,31 +69,6 @@ export function useHomeSubmit(opts: {
     onChatCreated,
     onRunCreated,
   } = opts;
-
-  async function withReasoning(agent: Agent, nextEffort: string | undefined, nextSpeed: string | undefined): Promise<Agent> {
-    const newEffort = nextEffort && effortOf(agent.config) !== nextEffort ? nextEffort : undefined;
-    const newSpeed = nextSpeed && speedOf(agent.config) !== nextSpeed ? nextSpeed : undefined;
-    if (!newEffort && !newSpeed) return agent;
-    const updated = await api.setModel(agent.id, agent.model, newEffort, newSpeed);
-    upsertAgentInCache(updated);
-    return updated;
-  }
-
-  async function agentFor(
-    choice: Choice,
-    dir: string,
-    agentEffort?: string,
-    reuse = true,
-    permission?: PermissionChoice,
-    agentSpeed?: string,
-  ): Promise<Agent> {
-    const { plugin, model, account } = choice;
-    const found = reuse && everyone.find((a) => a.plugin === plugin && a.model === model && accountOf(a) === account && sameWorkspacePath(a.cwd, dir));
-    if (found) return withReasoning(found, agentEffort, agentSpeed);
-    const created = await createAgentOn(choice, dir, agentEffort, permission, agentSpeed);
-    upsertAgentInCache(created);
-    return created;
-  }
 
   async function startChat() {
     if (!ready) return;
@@ -158,9 +130,9 @@ export function useHomeSubmit(opts: {
     setBusy(true);
     setError(undefined);
     try {
-      const planner = await agentFor(lead, cwd, effort, false, undefined, speed);
+      const planner = await createAgentOn(lead, cwd, effort, undefined, speed);
       const mates: Agent[] = [];
-      for (const m of team) mates.push(await agentFor(m, cwd, m.effort || undefined, false, workPermission, m.speed || undefined));
+      for (const m of team) mates.push(await createAgentOn(m, cwd, m.effort || undefined, workPermission, m.speed || undefined));
       const run = await api.createRun(
         buildCreateRunPayload({
           request,
@@ -170,8 +142,9 @@ export function useHomeSubmit(opts: {
           preset,
         }),
       );
+      if (!run.work_id) throw new Error("Hub 未返回工作组身份");
       clearDraft();
-      onRunCreated(run.work_id ?? undefined, run.id, run.planner);
+      onRunCreated(run.work_id, run.id);
     } catch (err) {
       setError(errorText(err));
     } finally {

@@ -101,6 +101,10 @@ impl Orchestrator {
     /// `agent` may be given a task of `run`: it is on the run's team (the Leader itself
     /// too). Tasks are not given to anyone outside the work group's team.
     pub(crate) async fn require_teammate(&self, run: &Run, agent: &Agent) -> Result<(), CoreError> {
+        if self.store.session_domain(agent.id).await? != crossagents_core::SessionDomain::Team
+            || self.store.team_work(agent.id).await? != run.work_id {
+            return Err(CoreError::Conflict(format!("{} is not on this run's team: session belongs to another domain or group", agent.name)));
+        }
         if agent.id == run.planner {
             return Ok(());
         }

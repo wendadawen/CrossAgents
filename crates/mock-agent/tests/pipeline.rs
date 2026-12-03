@@ -75,7 +75,7 @@ async fn start_run(
     body.as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
-    let resp = t.post("/v1/runs", body).await;
+    let resp = t.post("/v1/works", body).await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
     let run: Value = resp.json().await.unwrap();
     run["id"].as_str().unwrap().to_owned()
@@ -285,7 +285,7 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
     let repo = git_repo();
     let (t, boss, coder) = setup_team(repo.path()).await;
     let critic = t
-        .add_agent_in("critic", Some("opus"), repo.path())
+        .add_team_agent_in("critic", Some("opus"), repo.path())
         .await;
     let mut w = t.watch().await;
 
@@ -313,7 +313,7 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
         boss,
         coder,
         request(json!([task("g", worker, &[])])),
-        json!({ "auto_approve": true }),
+        json!({ "auto_approve": true, "team": [coder, critic.id] }),
     )
     .await;
     // The lead is not handed the report: it asks for the review once the task waits, then

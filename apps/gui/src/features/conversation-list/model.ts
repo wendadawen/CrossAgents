@@ -17,7 +17,7 @@ import { listTime } from "../../lib/listTime.ts";
 import { prettyModel } from "../../lib/models.ts";
 import { homeOf, isChat, wsKey, wsName } from "../../lib/projectView.ts";
 import { contentRows, searchTerms, type ContentRow } from "../../lib/sidebarTree.ts";
-import { conversationName, workGroupMembers } from "../../lib/workGroup.ts";
+import { conversationName } from "../../lib/workGroup.ts";
 import type { WaitItem } from "../wait";
 import { applyOrder } from "./modelOrder.ts";
 
@@ -82,7 +82,7 @@ export type ConversationListView = {
 type SavedOrder = { rows: readonly string[]; groups: readonly string[] };
 
 export type ConversationListInput = {
-  agents: readonly Agent[];
+  agents: readonly (Agent & { session_domain: "solo" | "team" })[];
   works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at" | "archived_at">[];
   /** 全部的轮和任务：用来认出执行者，和团队对话的在做 / 失败。 */
   runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[]; activity?: ExecutionActivity }[];
@@ -104,18 +104,6 @@ export type ConversationListInput = {
 const pinOfAgent = (id: string) => "s:" + id;
 const pinOfWork = (id: string) => "work:" + id;
 const path = (...parts: string[]) => "#/" + parts.map(encodeURIComponent).join("/");
-
-/** 是不是「对话」（而不是执行者或别的）：聊天目录、有标题，或由一个对话派生。 */
-function isConversation(agent: Agent, byId: ReadonlyMap<string, Agent>): boolean {
-  const seen = new Set<string>();
-  for (let a: Agent | undefined = agent; a && !seen.has(a.id); ) {
-    if (isChat(a) || a.topic) return true;
-    seen.add(a.id);
-    const by: unknown = (a.config as Record<string, unknown> | null)?.spawned_by_agent;
-    a = typeof by === "string" ? byId.get(by) : undefined;
-  }
-  return false;
-}
 
 export { applyOrder, moveTo } from "./modelOrder.ts";
 
@@ -153,7 +141,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
     }
   }
   // 名字只在工作组里出现：单人对话用主题，还没主题时是「新对话」。
-  const members = workGroupMembers(works, runs);
+  const members = new Set(agents.filter((agent) => agent.session_domain === "team").map((agent) => agent.id));
   const isExecutor = (a: Agent) => !leadIds.has(a.id) && executorIds.has(a.id);
 
   const waitingAgents = new Set<string>();
@@ -213,7 +201,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
   for (const a of agents) {
     if (workLeads.has(a.id)) continue; // 团队对话已经是一行
     if (isExecutor(a)) continue;
-    if (!isConversation(a, byId) && !waitingAgents.has(a.id)) continue;
+    if (a.session_domain !== "solo") continue;
     const inProject = !isChat(a);
     const project = inProject ? wsName(homeOf(a)) : "";
     const route = path("s", a.id);

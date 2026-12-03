@@ -16,7 +16,7 @@ export const configFor = (choice: Choice, effort?: string, speed?: string) => ({
 
 /** A new agent (the hub names it: a person's name, never the model's) working in `dir`. */
 export function createAgentOn(choice: Choice, dir: string, effort?: string, permission?: PermissionChoice, speed?: string): Promise<Agent> {
-  return api.createAgent({
+  return api.createTeamAgent({
     plugin: choice.plugin,
     driver: null,
     model: choice.model,

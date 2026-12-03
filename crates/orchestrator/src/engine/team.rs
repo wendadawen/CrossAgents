@@ -176,10 +176,8 @@ impl Orchestrator {
         if worker.id != planner {
             add(worker);
         }
-        if !config.team.is_empty() {
-            for id in config.team.iter().copied().chain(config.reviewer) {
-                add(self.store.get_agent(id).await?);
-            }
+        for id in config.team.iter().copied().chain(config.reviewer) {
+            add(self.store.get_agent(id).await?);
         }
         Ok(team)
     }

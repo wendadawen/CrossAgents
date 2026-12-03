@@ -59,6 +59,17 @@ pub struct CreateRunRequest {
     pub attachments: Option<Vec<AttachmentUpload>>,
 }
 
+/// Starts a round in an existing work group from the person's request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StartWorkRoundRequest {
+    pub request: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentUpload>,
+}
+
 /// A workspace session; availability is advisory and can change before use.
 /// Only the atomic claim_agent insertion provides exclusion; chat does not claim.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

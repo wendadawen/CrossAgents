@@ -66,7 +66,7 @@ async fn settings_and_repo_init_are_admin_but_creating_runs_is_write() {
         assert_eq!(allowed.status(), expected, "business validation: {path}");
     }
     let run = client
-        .post(format!("{base}/v1/runs"))
+        .post(format!("{base}/v1/works"))
         .bearer_auth(&tokens[0])
         .json(&json!({"planner":"missing-agent", "request":"test"}))
         .send()

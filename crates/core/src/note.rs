@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentId, RunId};
+use crate::ids::{AgentId, RunId, WorkId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -14,7 +14,7 @@ pub enum NoteScope {
     /// This run only.
     #[default]
     Run,
-    /// Everyone, across runs.
+    /// This work group, across its rounds.
     Team,
 }
 
@@ -25,6 +25,9 @@ pub struct Note {
     /// For run notes.
     #[serde(default)]
     pub run_id: Option<RunId>,
+    // For work-group notes. A missing owner records a historical note whose author is gone.
+    #[serde(default)]
+    pub work_id: Option<WorkId>,
     pub key: String,
     pub text: String,
     pub author: AgentId,

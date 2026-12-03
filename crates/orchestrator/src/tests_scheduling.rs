@@ -227,7 +227,7 @@ impl Fixture {
         let rex = agent("Rex", &repo);
         let max = agent("Max", &repo);
         for a in [&lead, &rex, &max] {
-            store.insert_agent(a).await.unwrap();
+            store.insert_team_agent(a).await.unwrap();
         }
         let run = Run {
             origin_chat_id: None,
@@ -360,6 +360,9 @@ async fn scheduled_fixture() -> (Fixture, crossagents_core::WorkId) {
         .create_work_group("rounds", f.run.repo.clone(), f.lead.id)
         .await
         .unwrap();
+    let mut work = work;
+    work.team = f.run.config.team.clone();
+    f.store.update_work(&work).await.unwrap();
     let mut old = f.run.clone();
     old.work_id = Some(work.id);
     old.status = RunStatus::Completed;
@@ -417,6 +420,9 @@ async fn scheduled_when_lead_cwd_names_a_missing_checkout() {
         .create_work_group("rounds", f.run.repo.clone(), f.lead.id)
         .await
         .unwrap();
+    let mut work = work;
+    work.team = f.run.config.team.clone();
+    f.store.update_work(&work).await.unwrap();
     let mut old = f.run.clone();
     old.work_id = Some(work.id);
     old.status = RunStatus::Completed;

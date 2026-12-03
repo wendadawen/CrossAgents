@@ -351,3 +351,94 @@ async fn shutdown_over_api_stops_hub_and_removes_hub_file() {
         .unwrap();
     assert!(!t.paths.hub_file().exists());
 }
+
+#[tokio::test]
+async fn solo_chat_cannot_enter_team_protocol() {
+    let t = TestHub::start().await;
+    let response = t.create("solo-boundary").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let agent: Agent = response.json().await.unwrap();
+    let request = json!({"planner": agent.id, "request": "team boundary", "auto_approve": false});
+    let response = t.post("/v1/runs").json(&request).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    let response = t.post("/v1/works").json(&request).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let token = t.hub.issue_agent_token(agent.id).await;
+    let response = t.client.get(t.url("/v1/me/tools"))
+        .bearer_auth(token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+
+#[tokio::test]
+async fn explicit_team_work_rejects_solo_and_foreign_members() {
+    let t = TestHub::start().await;
+    let lead: Agent = t.create_team("team-lead").await.json().await.unwrap();
+    let mate: Agent = t.create_team("team-mate").await.json().await.unwrap();
+    let solo: Agent = t.create("solo-mate").await.json().await.unwrap();
+    let request = json!({"planner": lead.id, "request": "team boundary", "team": [mate.id]});
+    let wrong = t.post("/v1/works")
+        .json(&json!({"planner": lead.id, "request": "team boundary", "team": [solo.id]}))
+        .send().await.unwrap();
+    assert_eq!(wrong.status(), StatusCode::CONFLICT);
+    let response = t.post("/v1/works").json(&request).send().await.unwrap();
+    let status = response.status();
+    let body = response.text().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let run: crossagents_core::Run = serde_json::from_str(&body).unwrap();
+    let work = run.work_id.expect("first round has a work group");
+    let store = t.hub.bus.store();
+    assert_eq!(store.team_work(lead.id).await.unwrap(), Some(work));
+    assert_eq!(store.team_work(mate.id).await.unwrap(), Some(work));
+    assert_eq!(store.team_work(solo.id).await.unwrap(), None);
+    assert_eq!(store.session_domain(solo.id).await.unwrap(), crossagents_core::SessionDomain::Solo);
+    let token = t.hub.issue_agent_token(lead.id).await;
+    let response = t.client.get(t.url("/v1/me/tools")).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let tools: Value = response.json().await.unwrap();
+    assert!(tools["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "whoami"));
+    assert!(!tools["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "work_start"));
+    let response = t.client.post(t.url("/v1/me/tools/agent_get")).bearer_auth(&token)
+        .json(&json!({"name": solo.id})).send().await.unwrap();
+    assert!(!response.status().is_success());
+    let another: Agent = t.create_team("other-lead").await.json().await.unwrap();
+    let response = t.post("/v1/works")
+        .json(&json!({"planner": another.id, "request": "new group", "team": [mate.id]}))
+        .send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    let second_work = crossagents_core::Work {
+        id: crossagents_core::WorkId::new(), title: "Independent group".into(),
+        repo: another.cwd.clone(), lead: another.id, team: vec![],
+        created_at: chrono::Utc::now(), updated_at: chrono::Utc::now(), archived_at: None,
+    };
+    store.insert_work(&second_work).await.unwrap();
+    let second_token = t.hub.issue_agent_token(another.id).await;
+    let note_url = t.url("/v1/me/tools/note_write");
+    t.client.post(&note_url).bearer_auth(&token).json(&json!({"scope":"team","key":"decision","text":"first"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let response = t.client.post(t.url("/v1/me/tools/note_read")).bearer_auth(&second_token)
+        .json(&json!({"scope":"team","key":"decision"})).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    t.client.post(&note_url).bearer_auth(&second_token).json(&json!({"scope":"team","key":"decision","text":"second"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let notes: Value = t.get("/v1/notes?scope=team").send().await.unwrap().json().await.unwrap();
+    assert_eq!(notes["notes"].as_array().unwrap().len(), 2);
+    let roster: Value = t.get("/v1/agents").send().await.unwrap().json().await.unwrap();
+    let solo_entry = roster["agents"].as_array().unwrap().iter().find(|entry| entry["id"] == json!(solo.id)).unwrap();
+    assert_eq!(solo_entry["session_domain"], "solo");
+    assert_eq!(solo_entry["team_work_id"], Value::Null);
+
+    let task = crossagents_core::TaskId::new();
+    let claim = crossagents_core::AgentClaim::new(mate.id, run.id, Some(task), crossagents_core::ClaimRole::Worker, false);
+    store.claim_agent(&claim).await.unwrap();
+    let task_token = t.hub.issue_agent_token(mate.id).await;
+    assert_eq!(t.client.get(t.url("/v1/me/tools")).bearer_auth(&task_token).send().await.unwrap().status(), StatusCode::OK);
+    store.release_agent(mate.id, run.id).await.unwrap();
+    assert_eq!(t.client.get(t.url("/v1/me/tools")).bearer_auth(&task_token).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    t.post(&format!("/v1/works/{work}/archive")).json(&json!({"archived":true}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let response = t.client.get(t.url("/v1/me/tools")).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}

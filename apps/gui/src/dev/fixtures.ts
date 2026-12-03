@@ -38,7 +38,7 @@ export const capabilitiesOf = (plugin: string): Capabilities => CAPS[driverOf(pl
 type AgentInit = {
   name: string; plugin: "claude" | "codex" | "codebuddy" | "cursor" | "mock"; model?: string;
   status?: AgentStatus; cwd?: string; home?: string;
-  createdMinutesAgo?: number; topic?: string; recruitedBy?: string; now?: AgentNow | null;
+  createdMinutesAgo?: number; topic?: string; now?: AgentNow | null;
 };
 
 export function agent(init: AgentInit): Agent & AgentRelations {
@@ -54,7 +54,7 @@ export function agent(init: AgentInit): Agent & AgentRelations {
     model: init.model ?? null,
     home: init.home ?? (init.cwd && !init.cwd.includes("/worktrees/") ? init.cwd : REPO),
     cwd: init.cwd ?? REPO,
-    config: init.recruitedBy ? { spawned_by_agent: init.recruitedBy } : {},
+    config: {},
     status: init.status ?? "idle",
     created_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
     updated_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
