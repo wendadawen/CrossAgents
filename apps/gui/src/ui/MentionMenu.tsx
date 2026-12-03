@@ -7,7 +7,7 @@ import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type R
 import type { Agent } from "@bindings/Agent";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { Avatar } from "./Avatar";
-import { VendorMark } from ".";
+import { Icon, VendorMark } from ".";
 import { agentModel } from "../lib/brands";
 import { displayName } from "../lib/text";
 import { prettyModel, vendorLabel } from "../lib/models";
@@ -17,7 +17,7 @@ import { isImeEvent } from "../lib/ime";
 import { getVisualViewportBox } from "./floating";
 import styles from "./MentionMenu.module.css";
 
-export type Mention = { key: string; token: string; search: string; label: ReactNode; sub?: ReactNode; icon?: ReactNode; group: string; /** Why this machine cannot hand work to it: greyed out, unselectable. */ unusable?: string };
+export type Mention = { key: string; token: string; search: string; label: ReactNode; metadata?: string; icon?: ReactNode; group: string; /** Why this machine cannot hand work to it: greyed out, unselectable. */ unusable?: string };
 
 /** Teammates first (by name), then every model a login offers (by id; Cursor's bases). */
 export function mentionsFor(agents: Agent[], plugins: PluginInfo[]): Mention[] {
@@ -27,7 +27,7 @@ export function mentionsFor(agents: Agent[], plugins: PluginInfo[]): Mention[] {
       token: a.name,
       search: `${a.name} ${displayName(a)} ${a.model ?? ""}`.toLowerCase(),
       label: displayName(a),
-      sub: agentModel(a),
+      metadata: agentModel(a),
       icon: <Avatar agent={a} size={16} />,
       group: "协作者",
       unusable: unusableOf(a),
@@ -45,7 +45,7 @@ export function mentionsFor(agents: Agent[], plugins: PluginInfo[]): Mention[] {
           token: m,
           search: `${m} ${prettyModel(base)} ${vendorLabel(p.name)}`.toLowerCase(),
           label: `${vendorLabel(p.name)} ${prettyModel(base)}`,
-          sub: m,
+          metadata: m,
           icon: <VendorMark plugin={p.name} size={14} />,
           group: "加进团队",
         };
@@ -63,7 +63,8 @@ const SHOWN = 10;
  */
 export function useMention(ref: RefObject<HTMLTextAreaElement | null>, setValue: (v: string) => void, candidates: Mention[]) {
   const [at, setAt] = useState<{ start: number; query: string }>();
-  const [cursor, setCursor] = useState(0);
+  const [cursor, setCursor] = useState(-1);
+  const [detail, setDetail] = useState<string>();
   const menuRef = useRef<HTMLDivElement>(null);
 
   const sync = () => {
@@ -71,9 +72,15 @@ export function useMention(ref: RefObject<HTMLTextAreaElement | null>, setValue:
     if (!el) return;
     const pos = el.selectionStart ?? el.value.length;
     const m = /(^|\s)@([^\s@]*)$/.exec(el.value.slice(0, pos));
-    if (!m) return setAt(undefined);
+    if (!m) {
+      setDetail(undefined);
+      return setAt(undefined);
+    }
     const start = pos - m[2].length - 1;
-    if (at?.start !== start || at.query !== m[2]) setCursor(0);
+    if (at?.start !== start || at.query !== m[2]) {
+      setCursor(-1);
+      setDetail(undefined);
+    }
     setAt({ start, query: m[2] });
   };
 
@@ -104,8 +111,11 @@ export function useMention(ref: RefObject<HTMLTextAreaElement | null>, setValue:
   }, [open, ref, shown.length]);
 
   const pick = (c: Mention) => {
-    // Unusable entries stay listed so the reason can be read, but cannot be named.
-    if (c.unusable) return;
+    if (c.unusable) {
+      setDetail(detail === c.key ? undefined : c.key);
+      return;
+    }
+    setDetail(undefined);
     const el = ref.current;
     if (!el || !at) return;
     const end = at.start + 1 + at.query.length;
@@ -119,23 +129,18 @@ export function useMention(ref: RefObject<HTMLTextAreaElement | null>, setValue:
     });
   };
 
-  // Arrows and Enter step over what cannot be picked, so the menu never traps on a reason.
-  const step = (from: number, delta: number) => {
-    for (let n = 1; n <= shown.length; n++) {
-      const i = (from + delta * n + shown.length * 2) % shown.length;
-      if (!shown[i].unusable) return i;
-    }
-    return from;
-  };
-  const active = !shown[cursor] || shown[cursor].unusable ? Math.max(0, shown.findIndex((c) => !c.unusable)) : cursor;
+  const step = (from: number, delta: number) => (from + delta + shown.length) % shown.length;
+  const active = shown[cursor] ? cursor : Math.max(0, shown.findIndex((c) => !c.unusable));
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (!open || isImeEvent(e)) return false;
     if (e.key === "ArrowDown") setCursor(step(active, 1));
     else if (e.key === "ArrowUp") setCursor(step(active, -1));
     else if ((e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) || e.key === "Tab") pick(shown[active]);
-    else if (e.key === "Escape") setAt(undefined);
-    else return false;
+    else if (e.key === "Escape") {
+      setAt(undefined);
+      setDetail(undefined);
+    } else return false;
     e.preventDefault();
     e.stopPropagation();
     return true;
@@ -151,24 +156,20 @@ export function useMention(ref: RefObject<HTMLTextAreaElement | null>, setValue:
             role="option"
             aria-selected={i === active}
             aria-disabled={c.unusable ? true : undefined}
-            disabled={!!c.unusable}
             title={c.unusable}
+            aria-description={c.unusable}
             className={`menu-item ${i === active ? "cursor" : ""} ${c.unusable ? "disabled" : ""}`}
-            onMouseEnter={() => !c.unusable && setCursor(i)}
+            onMouseEnter={() => setCursor(i)}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => pick(c)}
           >
             {c.icon && <span className="menu-icon">{c.icon}</span>}
             <span className="menu-text">
               <span className="menu-label">{c.label}</span>
-              {c.unusable ? (
-                <span className="menu-sub ltr" title={c.unusable}>
-                  {c.unusable}
-                </span>
-              ) : (
-                c.sub && <span className="menu-sub">{c.sub}</span>
-              )}
+              {c.metadata && <span className="menu-metadata">{c.metadata}</span>}
+              {c.unusable && detail === c.key && <span className="menu-hint" role="status">{c.unusable}</span>}
             </span>
+            {c.unusable && <span className="menu-info"><Icon name="info" size={13} /></span>}
           </button>
         </Fragment>
       ))}

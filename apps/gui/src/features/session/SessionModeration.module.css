@@ -18,7 +18,8 @@
 .head {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: var(--space-1);
   color: var(--warn-text);
 }
 
@@ -38,11 +39,6 @@
   gap: var(--space-2);
   flex-wrap: wrap;
   margin-top: var(--space-0-5);
-}
-
-.why {
-  color: var(--muted);
-  font-size: var(--text-xs);
 }
 
 .error {

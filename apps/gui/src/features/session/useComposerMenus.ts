@@ -49,9 +49,8 @@ export function useComposerMenus(opts: {
           key: "compact",
           group: "crossagents",
           name: "compact",
-          title: "压缩上下文",
-          sub: "把历史压成摘要，腾出上下文",
-          blocked: compact.blocked,
+          title: compact.busy ? "压缩中…" : "压缩上下文",
+          blocked: compact.busy ? "正在压缩" : compact.blocked,
           run: () => void compact.compact(),
         },
       ],
@@ -60,9 +59,9 @@ export function useComposerMenus(opts: {
       key: "agent",
       label: "agent 自带",
       note: agentCommands.error
-        ? `获取失败：${agentCommands.error}`
+        ? { text: `获取失败：${agentCommands.error}`, error: true }
         : agentCommands.data && !agentCommands.data.known
-          ? (agentCommands.data.note ?? "这个驱动不报告自带指令")
+          ? { text: agentCommands.data.note ?? "这个驱动不报告自带指令" }
           : undefined,
       commands:
         agentCommands.error || !agentCommands.data?.known

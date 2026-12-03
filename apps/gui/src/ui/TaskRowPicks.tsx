@@ -39,15 +39,14 @@ export function renderTaskApprovalRow(props: TaskApprovalRowProps): ReactNode {
     kind: "item",
     key: opt.key,
     label: (
-      <span title={opt.why}>
+      <span>
         {displayName(opt.agent)}
         {opt.unguarded && <> {unguardedMark}</>}
         {mcpMark(cursorMcpWarning(mcpStatus(opt.agent), permissionOf(opt.agent), task.fresh))}
       </span>
     ),
-    // Greyed out and unselectable, with the reason where the model and state would be.
-    sub: opt.why ? <span title={opt.why}>{opt.why}</span> : opt.sub,
-    subDir: "ltr",
+    metadata: { text: opt.metadata, direction: "ltr" },
+    disabledReason: opt.why,
     icon: <Avatar agent={opt.agent} size={18} />,
     on: opt.on,
     disabled: !!opt.why,

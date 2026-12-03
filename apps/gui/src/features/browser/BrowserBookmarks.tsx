@@ -23,9 +23,7 @@ export function BrowserBookmarks({ entries, onOpenUrl }: BrowserBookmarksProps) 
       ? activeFolder.children.map((child) => ({
           key: child.id,
           label: child.name,
-          sub: child.url,
-          subDir: "ltr",
-          tip: child.url,
+          metadata: { text: child.url, direction: "ltr" },
           onSelect: () => onOpenUrl(child.url),
         }))
       : [];

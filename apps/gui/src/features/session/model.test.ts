@@ -317,7 +317,7 @@ test("session/rail UX guards: stop in MoreMenu, subtracted rail, merged team per
   assert.equal(moreMenu.includes("重启会话进程…"), true);
   assert.equal(moreMenu.includes("重启进程"), true);
   assert.equal(moreMenu.includes("卡死时强停并重置后台进程，同时撤回排队消息"), true);
-  assert.equal(moreMenu.includes("more-menu"), true);
+  assert.equal(moreMenu.includes("<Menu"), true);
   assert.equal(moreMenu.includes("终止团队任务"), true);
   assert.equal(moreMenu.includes("名片"), false);
   assert.equal(header.includes("终止团队任务"), false);

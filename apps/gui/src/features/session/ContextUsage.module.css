@@ -25,7 +25,7 @@ button.caCtx.high svg.caCtxRing .fill { stroke: var(--color-danger); }
 
 .ctxMenu { bottom: auto; width: min(320px, calc(100vw - var(--space-4))); max-width: calc(100vw - var(--space-4)); overflow-y: auto; background: var(--glass-bg-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); box-shadow: var(--shadow-float), var(--glass-specular); }
 .ctxSheetBody { padding: var(--space-3) var(--space-4); overflow-y: auto; }
-.ctxMenuHead { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-1-5) var(--space-2) var(--space-1); font-size: var(--text-sm); }
+.ctxMenuHead { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-1-5) var(--space-2) var(--space-1); font-size: var(--text-sm); }
 .ctxMenuHead :global(.small) { margin-left: auto; }
 .ctxMenuBar { height: 6px; margin: var(--space-0-5) var(--space-2) var(--space-1-5); border-radius: 3px; background: var(--surface-sunk); overflow: hidden; }
 .ctxMenuBar > span { display: block; height: 100%; background: var(--text-2); }
@@ -38,8 +38,7 @@ button.caCtx.high svg.caCtxRing .fill { stroke: var(--color-danger); }
 .ctxMenuRows dt { color: var(--muted); }
 .ctxMenuRows dd { margin: 0; color: var(--text-2); text-align: right; }
 .ctxMenuEmpty { margin: 0; padding: var(--space-2-5) var(--space-2); font-size: var(--text-xs); color: var(--muted); }
-.ctxMenuAct { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2); border-top: 1px solid var(--border); }
-.ctxWhy { font-size: var(--text-xs); color: var(--muted); }
+.ctxMenuAct { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2); border-top: 1px solid var(--color-border-soft); }
 .ctxError { flex-basis: 100%; margin: 0; font-size: var(--text-xs); color: var(--danger-text); overflow-wrap: anywhere; }
 .caCtxText {}
 

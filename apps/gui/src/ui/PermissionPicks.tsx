@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import type { PermissionPolicy } from "@bindings/PermissionPolicy";
 import { useOperation } from "../lib/features";
 import { CURSOR_GUARD_REFUSED, PERMISSION_OPTIONS, cursorCannotGuard, cursorMcpPermissionHint, onWindows, permissionHint, type PermissionChoice } from "../lib/permission";
+import { InfoTip } from "./InfoTip";
 import type { MenuItem } from "./Menu";
 import styles from "./PermissionPicks.module.css";
 
@@ -28,9 +29,9 @@ export function permissionMenuItems({
       return {
         kind: "item",
         key: `perm:${option.value ?? "default"}`,
-        label: <span title={tip}>{option.short}</span>,
-        sub: tip,
-        subDir: "ltr",
+        label: option.short,
+        tip: cursorOff ? undefined : tip,
+        disabledReason: cursorOff ? tip : undefined,
         searchText: `${option.label} ${option.short}`,
         disabled: cursorOff,
         on: option.value === value,
@@ -79,6 +80,11 @@ export function PermissionPicks({
   const settings = useOperation("agent.settings");
   const denied = settings.refused ? `改 agent 的设置需要「管理」（admin）级别，这个凭据不够。hub 说：${settings.reason}` : undefined;
   const off = disabled || !!denied;
+  const cursorDetail = cursor && (value !== "mixed" || cursorWarning)
+    ? cursorWarning ?? cursorMcpPermissionHint(value === "mixed" ? null : value)
+    : undefined;
+  const detail = [denied, blocked ? CURSOR_GUARD_REFUSED : undefined, cursorDetail].filter(Boolean).join("\n");
+
   if (variant === "compact") {
     return (
       <span className="permission-compact">
@@ -103,38 +109,21 @@ export function PermissionPicks({
                 disabled={cursorOff}
                 title={cursorOff ? CURSOR_GUARD_REFUSED : permissionHint(option.value, cursor)}
               >
-                {cursorOff ? `${option.short}（Cursor 不能选）` : option.short}
+                {option.short}
               </option>
             );
           })}
         </select>
-        {/* The reason is visible, not only in the tooltip: a greyed choice alone looks broken. */}
-        {denied ? (
-          <span className="setting-hint" title={denied}>
-            要 admin 级别，这里改不了
-          </span>
-        ) : (
-          blocked && (
-            <span className="setting-hint" title={CURSOR_GUARD_REFUSED}>
-              Windows 上的 Cursor 不能选「要我确认」
-            </span>
-          )
-        )}
-        {cursor && (value !== "mixed" || cursorWarning) && (
-          <span className="setting-hint" title={cursorWarning ?? cursorMcpPermissionHint(value === "mixed" ? null : value)}>
-            {value === "bypass" && !cursorWarning ? "Cursor ACP 无同等沙箱" : "Cursor MCP 受限"}
-          </span>
-        )}
+        {cursorDetail && <span className="chip small warn">{value === "bypass" && !cursorWarning ? "ACP 无同等沙箱" : "MCP 受限"}</span>}
+        {detail && <InfoTip text={detail} />}
       </span>
     );
   }
   return (
     <div className={`permission-picks ${styles.picks}`} role="radiogroup" aria-label={label} ref={groupRef}>
-      {denied && (
-        <div className={`setting-hint ${styles.deniedHint}`} title={denied}>
-          {denied}
-        </div>
-      )}
+      {(denied || blocked) && <span className="setting-hint">
+        {denied ? "需要管理权限" : "部分选项不可用"} <InfoTip text={denied ?? CURSOR_GUARD_REFUSED} />
+      </span>}
       {PERMISSION_OPTIONS.map((option) => {
         const cursorOff = option.value === "guard" && blocked;
         const why = cursorOff ? CURSOR_GUARD_REFUSED : permissionHint(option.value, cursor);

@@ -23,7 +23,7 @@ export type TeammateOption = {
   key: string;
   on: boolean;
   why?: string;
-  sub: string;
+  metadata: string;
   unguarded: boolean;
   onPick: () => void;
 };
@@ -119,7 +119,7 @@ export function usePlanApproval(run: Run, busy: boolean) {
     await api.rejectRun(run.id, { reason });
   }
 
-  const teammateSub = (a: Agent) => {
+  const teammateMetadata = (a: Agent) => {
     const parts = [prettyModel(a.model ?? a.plugin)];
     const c = candidates.data?.find((s) => s.agent?.id === a.id);
     if (c) parts.push(t(sessionStateKey(c.state)));
@@ -148,7 +148,7 @@ export function usePlanApproval(run: Run, busy: boolean) {
       key,
       on,
       why: whyOf(a),
-      sub: teammateSub(a),
+      metadata: teammateMetadata(a),
       unguarded: unguardedOf(a),
       onPick,
     });

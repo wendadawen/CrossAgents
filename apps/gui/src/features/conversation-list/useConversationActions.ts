@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText } from "../../api";
 import { storedSet, togglePinned } from "../../lib/pins";
 import { ownChatDir } from "../../lib/sidebarTree";
 import { useHubInfo } from "../../state/hub";
 import { navigate } from "../../state/router";
 import { selectWorkspace, useWorkspaces } from "../../state/workspace";
+import { Icon } from "../../ui";
+import { Pencil } from "lucide-react";
 import type { MenuItem } from "../../ui/Menu";
 import { moveTo, type ConversationGroup, type ConversationRow as RowModel } from "./model";
 
@@ -119,26 +121,27 @@ export function useConversationActions(opts: {
     const { row } = state;
     if (state.step === "move") {
       const items: MenuItem[] = [];
-      if (row.projectKey) items.push({ label: "移出项目", onSelect: () => moveRow(row, null, "") });
+      if (row.projectKey) items.push({ label: "移出项目", icon: createElement(Icon, { name: "folder" }), onSelect: () => moveRow(row, null, "") });
       for (const ws of workspaces.list) {
         if (ws.key === row.projectKey) continue;
-        items.push({ label: ws.name, onSelect: () => moveRow(row, ws.path, ws.name) });
+        items.push({ label: ws.name, metadata: { text: ws.path }, icon: createElement(Icon, { name: "folder" }), onSelect: () => moveRow(row, ws.path, ws.name) });
       }
       return items.length ? items : [{ label: "没有别的项目", disabled: true, onSelect: () => {} }];
     }
-    const items: MenuItem[] = [{ label: "重命名", onSelect: () => setEditingKey(row.key) }];
+    const items: MenuItem[] = [{ label: "重命名", icon: createElement(Pencil, { size: 14, strokeWidth: 1.75, "aria-hidden": true }), onSelect: () => setEditingKey(row.key) }];
     if (row.movable) {
       items.push({
         label: "移到项目…",
+        icon: createElement(Icon, { name: "folder" }),
         onSelect: () => {
           // The menu closes on a choice; the project list opens in its place.
           requestAnimationFrame(() => setMenu({ row, step: "move" }));
         },
       });
     }
-    if (!row.archived) items.push({ label: row.pinned ? "取消置顶" : "置顶", onSelect: () => togglePinned(row.pinKey) });
+    if (!row.archived) items.push({ label: row.pinned ? "取消置顶" : "置顶", icon: createElement(Icon, { name: "pin" }), onSelect: () => togglePinned(row.pinKey) });
     if (row.kind === "agent" || row.kind === "team") {
-      items.push(row.archived ? { label: "恢复", onSelect: () => archive(row, false) } : { label: "归档", onSelect: () => archive(row, true) });
+      items.push(row.archived ? { label: "恢复", icon: createElement(Icon, { name: "restore" }), onSelect: () => archive(row, false) } : { label: "归档", icon: createElement(Icon, { name: "archive" }), onSelect: () => archive(row, true) });
     }
     return items;
   };

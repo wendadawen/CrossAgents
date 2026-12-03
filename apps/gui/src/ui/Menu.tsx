@@ -16,44 +16,44 @@ import { filterMenu } from "../lib/menuSearch";
 import { usePlatform } from "../platform";
 import { AdaptiveSheet } from "./AdaptiveSheet";
 import { Icon } from "./Marks";
+import { InfoTip } from "./InfoTip";
 import { useFloatingMenu } from "./useFloatingMenu";
 import styles from "./Menu.module.css";
 
+type MenuActionItem = {
+  kind?: "item";
+  key?: string;
+  label: ReactNode;
+  /** Facts needed to distinguish options, such as a model ID or path. */
+  metadata?: { text: string; direction?: "ltr" };
+  /** Visible only with desktop keyboard interaction. */
+  shortcut?: string;
+  /** A disabled action can reveal this on demand without executing. */
+  disabledReason?: string;
+  searchText?: string;
+  icon?: ReactNode;
+  on?: boolean;
+  danger?: boolean;
+  armed?: boolean;
+  disabled?: boolean;
+  confirm?: string;
+  href?: string;
+  /** Optional explanation; never part of the default row text. */
+  tip?: string;
+  dataItem?: string;
+  starred?: boolean;
+  onToggleStar?: () => void;
+  keepOpen?: boolean;
+  onSelect?: () => void;
+  onPick?: () => void;
+};
+
 export type MenuItem =
-  | {
-      kind?: "item";
-      key?: string;
-      label: ReactNode;
-      sub?: ReactNode;
-      subDir?: "ltr";
-      searchText?: string;
-      icon?: ReactNode;
-      on?: boolean;
-      danger?: boolean;
-      armed?: boolean;
-      disabled?: boolean;
-      confirm?: string;
-      href?: string;
-      tip?: string;
-      dataItem?: string;
-      starred?: boolean;
-      onToggleStar?: () => void;
-      keepOpen?: boolean;
-      onSelect?: () => void;
-      onPick?: () => void;
-    }
+  | MenuActionItem
   | { kind: "separator"; key?: string }
   | { kind: "header"; key?: string; label: ReactNode };
 
-export type MoreItem = {
-  key: string;
-  label: ReactNode;
-  href?: string;
-  danger?: boolean;
-  disabled?: boolean;
-  confirm?: string;
-  onPick?: () => void;
-};
+export type MoreItem = Pick<MenuActionItem, "label" | "icon" | "href" | "danger" | "disabled" | "disabledReason" | "tip" | "confirm" | "onPick"> & { key: string };
 
 export type MenuProps = {
   /** The button that opened the menu; the layer sits next to it and focus returns to it. */
@@ -64,17 +64,30 @@ export type MenuProps = {
   align?: "start" | "end";
   /** Preferred vertical side when room permits. */
   prefer?: "below" | "above";
-  /** Render as a bottom sheet on narrow or touch screens. */
-  sheetOnNarrow?: boolean;
   /** Sheet title on narrow screens. */
   title?: ReactNode;
   /** Accessible label for the menu container. */
   label?: string;
-  /** Extra class on the floating menu panel. */
-  menuClassName?: string;
 };
 
-function MenuRows({ items, onDone, compactRows }: { items: MenuItem[]; onDone: (refocus: boolean) => void; compactRows?: boolean }) {
+function MenuText({ item, label, showReason }: { item: MenuActionItem; label: ReactNode; showReason: boolean }) {
+  return (
+    <span className="menu-text">
+      <span className="menu-label">{label}</span>
+      {item.metadata && <span className={`menu-metadata ${item.metadata.direction ?? ""}`}>{item.metadata.text}</span>}
+      {item.disabledReason && showReason && <span className="menu-hint" role="status">{item.disabledReason}</span>}
+    </span>
+  );
+}
+
+function MenuRows({ items, onDone, showShortcut, touch, detail, setDetail }: {
+  items: MenuItem[];
+  onDone: (refocus: boolean) => void;
+  showShortcut: boolean;
+  touch: boolean;
+  detail: string | undefined;
+  setDetail: (key: string | undefined) => void;
+}) {
   const [armed, setArmed] = useState<string>();
   return (
     <>
@@ -88,15 +101,15 @@ function MenuRows({ items, onDone, compactRows }: { items: MenuItem[]; onDone: (
         const body = (
           <>
             {item.icon !== undefined && <span className={styles.icon}>{item.icon}</span>}
-            <span className={styles.text}>
-              <span className={styles.label}>{label}</span>
-              {item.sub && <span className={compactRows ? `menu-sub ${item.subDir === "ltr" ? "ltr" : ""}` : styles.sub}>{item.sub}</span>}
-            </span>
+            <MenuText item={item} label={label} showReason={detail === itemKey} />
+            {showShortcut && item.shortcut && <kbd className={styles.shortcut}>{item.shortcut}</kbd>}
+            {touch && !item.disabled && item.tip && <InfoTip text={item.tip} focusable={false} />}
+            {item.disabledReason && <span className="menu-info"><Icon name="info" size={13} /></span>}
           </>
         );
-        if (item.href) {
+        if (item.href && !item.disabled) {
           return (
-            <a key={itemKey} role="menuitem" className={cls} href={item.href} target="_blank" rel="noreferrer" title={item.tip} onClick={() => onDone(false)}>
+            <a key={itemKey} role="menuitem" className={cls} href={item.href} target="_blank" rel="noreferrer" title={item.tip ?? item.metadata?.text} aria-description={item.tip} onClick={() => onDone(false)}>
               {body}
             </a>
           );
@@ -108,10 +121,15 @@ function MenuRows({ items, onDone, compactRows }: { items: MenuItem[]; onDone: (
             role="menuitem"
             data-item={item.dataItem}
             className={cls}
-            disabled={item.disabled}
-            title={item.tip ?? (typeof item.sub === "string" ? item.sub : undefined)}
+            disabled={item.disabled && !item.disabledReason}
+            aria-disabled={item.disabled || undefined}
+            aria-description={item.disabledReason ?? item.tip}
+            title={item.disabledReason ?? item.tip ?? item.metadata?.text}
             onClick={() => {
-              if (item.disabled) return;
+              if (item.disabled) {
+                if (item.disabledReason) setDetail(detail === itemKey ? undefined : itemKey);
+                return;
+              }
               if (item.confirm && armed !== itemKey) {
                 setArmed(itemKey);
                 return;
@@ -136,13 +154,13 @@ export function Menu({
   onClose,
   align = "end",
   prefer = "below",
-  sheetOnNarrow = false,
   title,
   label,
-  menuClassName,
 }: MenuProps) {
   const { layout, input } = usePlatform();
-  const useSheet = sheetOnNarrow && (layout === "narrow" || input === "touch");
+  const [detail, setDetail] = useState<string>();
+  const showShortcut = layout !== "narrow" && input !== "touch";
+  const useSheet = layout === "narrow" || input === "touch";
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -164,18 +182,8 @@ export function Menu({
     prefer,
     onClose: () => close(false),
     onAfterOpen: () => ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus(),
-    layoutKey: items.length,
+    layoutKey: items.length + (detail ? 1 : 0),
   });
-
-  if (useSheet) {
-    return (
-      <AdaptiveSheet open title={title ?? label ?? "操作"} onClose={() => close(false)} className="ca-row-sheet">
-        <div className={styles.sheetList} role="menu" aria-label={label}>
-          <MenuRows items={items} onDone={close} />
-        </div>
-      </AdaptiveSheet>
-    );
-  }
 
   const onKeyDown = (e: KeyboardEvent) => {
     const buttons = Array.from(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []);
@@ -197,13 +205,23 @@ export function Menu({
     }
   };
 
+  if (useSheet) {
+    return (
+      <AdaptiveSheet open title={title ?? label ?? "操作"} onClose={() => close(false)} className="ca-row-sheet" variant="actions">
+        <div ref={ref} className={styles.sheetList} role="menu" aria-label={label} onKeyDown={onKeyDown}>
+          <MenuRows items={items} onDone={close} showShortcut={showShortcut} touch={input === "touch"} detail={detail} setDetail={setDetail} />
+        </div>
+      </AdaptiveSheet>
+    );
+  }
+
   const menuStyle: CSSProperties = place
     ? { top: place.top, left: place.left, bottom: "auto", maxWidth: place.maxWidth, maxHeight: place.maxHeight }
     : { top: 0, left: 0, bottom: "auto", visibility: "hidden" };
 
   return createPortal(
-    <div ref={ref} className={`menu ${styles.pop} ${menuClassName ?? ""}`.trim()} role="menu" aria-label={label} style={menuStyle} onKeyDown={onKeyDown}>
-      <MenuRows items={items} onDone={close} compactRows />
+    <div ref={ref} className={`menu ${styles.pop}`} role="menu" aria-label={label} style={menuStyle} onKeyDown={onKeyDown}>
+      <MenuRows items={items} onDone={close} showShortcut={showShortcut} touch={input === "touch"} detail={detail} setDetail={setDetail} />
     </div>,
     document.body,
   );
@@ -214,16 +232,6 @@ export function MoreMenu({ items, title, label = "更多操作" }: { items: More
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   if (!items.length) return null;
-  const menuItems: MenuItem[] = items.map((item) => ({
-    kind: "item",
-    key: item.key,
-    label: item.label,
-    href: item.href,
-    danger: item.danger,
-    disabled: item.disabled,
-    confirm: item.confirm,
-    onSelect: item.onPick,
-  }));
   return (
     <>
       <button
@@ -237,7 +245,7 @@ export function MoreMenu({ items, title, label = "更多操作" }: { items: More
       >
         <MoreHorizontal size={16} aria-hidden="true" />
       </button>
-      {open && <Menu anchorRef={button} items={menuItems} onClose={() => setOpen(false)} align="end" sheetOnNarrow title={title} label={label} />}
+      {open && <Menu anchorRef={button} items={items} onClose={() => setOpen(false)} align="end" title={title} label={label} />}
     </>
   );
 }
@@ -245,7 +253,7 @@ export function MoreMenu({ items, title, label = "更多操作" }: { items: More
 export type ChipMenuProps = {
   icon?: ReactNode;
   label: ReactNode;
-  title?: string;
+  title: string;
   items: MenuItem[];
   align?: "left" | "right";
   up?: boolean;
@@ -256,6 +264,7 @@ export type ChipMenuProps = {
   emptyText?: string;
   footer?: ReactNode;
   openSignal?: number;
+  variant?: "icon-only";
 };
 
 type SearchableItem = Extract<MenuItem, { kind?: "item" }> & { kind: "item"; key: string };
@@ -277,22 +286,27 @@ export function ChipMenu({
   emptyText = "没有匹配项",
   footer,
   openSignal,
+  variant,
 }: ChipMenuProps) {
   const [open, setOpen] = useState(false);
   const [cursor, setCursor] = useState(-1);
   const [query, setQuery] = useState("");
+  const [detail, setDetail] = useState<string>();
   const ref = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const listId = useId();
-  const touch = usePlatform().input === "touch";
+  const { input, layout } = usePlatform();
+  const touch = input === "touch";
+  const showShortcut = !touch && layout !== "narrow";
 
   const normalized: SearchableEntry[] = items
     .filter((i): i is Exclude<MenuItem, { kind: "separator" }> => i.kind !== "separator")
     .map((i, idx): SearchableEntry => (i.kind === "header" ? { ...i, key: i.key ?? String(idx) } : { ...i, kind: "item", key: i.key ?? String(idx) }));
   const visible = filterMenu(normalized, searchable ? query : "");
   const picks = visible.filter((i): i is SearchableItem => i.kind === "item");
-  const activeCursor = cursor >= 0 && cursor < picks.length ? cursor : picks.findIndex((i) => !i.disabled);
+  const firstEnabled = picks.findIndex((i) => !i.disabled);
+  const activeCursor = cursor >= 0 && cursor < picks.length ? cursor : firstEnabled >= 0 ? firstEnabled : picks.findIndex((i) => !!i.disabledReason);
 
   const place = useFloatingMenu({
     open,
@@ -305,7 +319,7 @@ export function ChipMenu({
     onAfterOpen: () => {
       if (!touch) menu.current?.querySelector<HTMLInputElement>(".menu-search")?.focus();
     },
-    layoutKey: visible.length + query.length,
+    layoutKey: visible.length + query.length + (detail ? 1 : 0),
   });
 
   useEffect(() => {
@@ -315,6 +329,7 @@ export function ChipMenu({
 
   const show = useCallback(() => {
     setQuery("");
+    setDetail(undefined);
     const all = normalized.filter((i): i is SearchableItem => i.kind === "item");
     const on = all.findIndex((i) => i.on && !i.disabled);
     setCursor(on >= 0 ? on : all.findIndex((i) => !i.disabled));
@@ -332,13 +347,17 @@ export function ChipMenu({
   const step = (from: number, delta: number) => {
     for (let n = 1; n <= picks.length; n++) {
       const i = (from + delta * n + picks.length * 2) % picks.length;
-      if (!picks[i]?.disabled) return i;
+      if (!picks[i]?.disabled || picks[i]?.disabledReason) return i;
     }
     return from;
   };
   const pick = (i: number) => {
     const item = picks[i];
-    if (!item || item.disabled) return;
+    if (!item) return;
+    if (item.disabled) {
+      if (item.disabledReason) setDetail(detail === item.key ? undefined : item.key);
+      return;
+    }
     (item.onSelect ?? item.onPick)?.();
     if (!item.keepOpen) {
       setOpen(false);
@@ -376,16 +395,19 @@ export function ChipMenu({
       <button
         ref={trigger}
         type="button"
-        className={`chip-pick ${open ? "open" : ""}`}
+        className={variant === "icon-only" ? `${styles.iconOnly} ${open ? styles.iconOpen : ""}` : `chip-pick ${open ? "open" : ""}`}
         onClick={() => (open ? setOpen(false) : show())}
         title={title}
+        aria-label={variant === "icon-only" ? title : undefined}
         aria-haspopup="listbox"
         aria-controls={open ? listId : undefined}
         aria-expanded={open}
       >
         {icon}
-        <span className="chip-label">{label}</span>
-        <Icon name="chevron" size={12} />
+        {variant !== "icon-only" && <>
+          <span className="chip-label">{label}</span>
+          <Icon name="chevron" size={12} />
+        </>}
       </button>
       {open &&
         createPortal(
@@ -404,6 +426,7 @@ export function ChipMenu({
                 onChange={(e) => {
                   setQuery(e.target.value);
                   setCursor(-1);
+                  setDetail(undefined);
                 }}
               />
             )}
@@ -423,15 +446,17 @@ export function ChipMenu({
                     role="option"
                     aria-selected={!!item.on}
                     aria-disabled={item.disabled || undefined}
+                    aria-description={item.disabledReason ?? item.tip}
+                    title={item.disabledReason ?? item.tip ?? item.metadata?.text}
                     className={`menu-item ${i === activeCursor ? "cursor" : ""} ${item.disabled ? "disabled" : ""}`}
-                    onMouseEnter={() => !item.disabled && setCursor(i)}
+                    onMouseEnter={() => (!item.disabled || item.disabledReason) && setCursor(i)}
                     onClick={() => pick(i)}
                   >
                     {item.icon && <span className="menu-icon">{item.icon}</span>}
-                    <span className="menu-text">
-                      <span className="menu-label">{item.label}</span>
-                      {item.sub && <span className={`menu-sub ${item.subDir === "ltr" ? "ltr" : ""}`}>{item.sub}</span>}
-                    </span>
+                    <MenuText item={item} label={item.label} showReason={detail === item.key} />
+                    {showShortcut && item.shortcut && <kbd className={styles.shortcut}>{item.shortcut}</kbd>}
+                    {touch && !item.disabled && item.tip && <InfoTip text={item.tip} focusable={false} />}
+                    {item.disabledReason && <span className="menu-info"><Icon name="info" size={13} /></span>}
                     {item.onToggleStar && (
                       <button
                         type="button"

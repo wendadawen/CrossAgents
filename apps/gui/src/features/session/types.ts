@@ -16,7 +16,8 @@ export type RoundMark = { id: string; n: number; title: string; status: RunStatu
 export type HeaderMenuItem = {
   key: string;
   label: string;
-  sub?: string;
+  tip?: string;
+  shortcut?: string;
   icon?: IconName;
   danger?: boolean;
   onPick: () => void;
