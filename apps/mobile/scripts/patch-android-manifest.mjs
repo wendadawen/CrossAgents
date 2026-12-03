@@ -273,7 +273,7 @@ export function applyAndroidPatches(androidGenRoot, opts = {}) {
   const pkgDir = path.join(mainDir, "java", "dev", "crossagents", "android");
   mkdirSync(pkgDir, { recursive: true });
 
-  for (const name of ["ApkUpdateFileProvider.kt", "KeepAliveService.kt", "KeepAliveBridge.kt"]) {
+  for (const name of ["ApkUpdateFileProvider.kt", "KeepAliveService.kt", "KeepAliveBridge.kt", "MediaSavePlugin.kt"]) {
     copyFileSync(path.join(srcDir, name), path.join(pkgDir, name));
   }
 

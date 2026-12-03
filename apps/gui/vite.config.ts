@@ -145,6 +145,21 @@ function remoteHtmlPlugin(target: "android" | "web"): Plugin {
   };
 }
 
+// Keep third-party licenses in the frontend bundle itself on every target.
+function noticesPlugin(): Plugin {
+  return {
+    name: "crossagents-third-party-notices",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "third-party-notices.txt",
+        source: readFileSync(new URL("../../NOTICE", import.meta.url), "utf8"),
+      });
+    },
+  };
+}
+
 export default defineConfig(({ command, mode }) => {
   // `npm run preview:mock` (or VITE_MOCK=1): the page answers itself with made-up data, no hub
   // needed (src/dev/). Everything behind `__MOCK__` is dropped from other builds.
@@ -159,6 +174,7 @@ export default defineConfig(({ command, mode }) => {
       ...(target !== "web" ? [wasmStubPlugin()] : []),
       ...(target !== "desktop" ? [remoteHtmlPlugin(target)] : []),
       react(),
+      noticesPlugin(),
       ...(mock ? [] : [hubProxy()]),
       devCsp(),
       ...(mode === "tauri" ? [{
