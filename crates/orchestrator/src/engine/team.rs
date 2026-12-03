@@ -78,8 +78,13 @@ impl Orchestrator {
             && self.store.list_runs().await?.iter().any(|old| {
                 old.work_id == run.work_id && old.planner == planner.id && old.status.is_terminal()
             });
-        self.may_take_self_with_move(run, planner, restore, run.works_in_checkout() && !same_checkout)
-            .await?;
+        self.may_take_self_with_move(
+            run,
+            planner,
+            restore,
+            run.works_in_checkout() && !same_checkout,
+        )
+        .await?;
         if !allow_serving_person && self.host.serving_person(planner.id).await {
             return Err(CoreError::Busy(format!(
                 "{} is answering a person, or a person's message waits for it: try again later",
@@ -110,10 +115,7 @@ impl Orchestrator {
             let _ = self.host.send_home(planner.id).await;
             return Err(err);
         }
-        Ok((
-            self.store.get_agent(planner.id).await?,
-            false,
-        ))
+        Ok((self.store.get_agent(planner.id).await?, false))
     }
 
     /// A lead of its own for a run proposed from a conversation: an independent session with
@@ -214,6 +216,37 @@ impl Orchestrator {
         Ok(team)
     }
 
+    /// Teammates a plan may name, plus the lead (a task may be given back to them).
+    pub(crate) async fn assignment_scope(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
+        let mut team = self.assignable_team(run).await?;
+        if !team.iter().any(|agent| agent.id == run.planner)
+            && let Ok(lead) = self.store.get_agent(run.planner).await
+        {
+            team.push(lead);
+        }
+        Ok(team)
+    }
+
+    /// Who a workflow route (`next` / `on_reject`) may name: the run's worker, reviewer
+    /// and team. The lead is included only when they are already one of those.
+    pub(crate) async fn handoff_scope(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
+        let mut ids = vec![run.config.worker];
+        if let Some(id) = run.config.reviewer {
+            ids.push(id);
+        }
+        ids.extend(run.config.team.iter().copied());
+        let mut agents: Vec<Agent> = Vec::new();
+        for id in ids {
+            if agents.iter().any(|agent| agent.id == id) {
+                continue;
+            }
+            if let Ok(agent) = self.store.get_agent(id).await {
+                agents.push(agent);
+            }
+        }
+        Ok(agents)
+    }
+
     /// Resolves LLM-supplied `PlannedTaskInput` rows (whose `assignee` / `reviewer` may be
     /// teammate names or ids) into stored `PlannedTask` values carrying strict `AgentId`s.
     pub(crate) async fn resolve_plan_inputs(
@@ -221,7 +254,7 @@ impl Orchestrator {
         run: &Run,
         inputs: Vec<PlannedTaskInput>,
     ) -> Result<Vec<PlannedTask>, CoreError> {
-        let team = self.assignable_team(run).await?;
+        let team = self.assignment_scope(run).await?;
         let mut problems = Vec::new();
         let mut resolved = Vec::with_capacity(inputs.len());
         for input in inputs {
@@ -238,7 +271,7 @@ impl Orchestrator {
                     },
                     &mut problems,
                 )
-                .await;
+                .await?;
             let reviewer = self
                 .pick_by_ref(
                     run,
@@ -252,7 +285,7 @@ impl Orchestrator {
                     },
                     &mut problems,
                 )
-                .await;
+                .await?;
             self.check_worker_usable(run, &input.key, worker, &mut problems)
                 .await?;
             resolved.push(input.into_planned(worker, reviewer));
@@ -331,12 +364,9 @@ impl Orchestrator {
             .store
             .get_agent(worker.unwrap_or(run.config.worker))
             .await
-            && let Some(reason) = crate::approval::unusable_for(
-                self.store.as_ref(),
-                &agent,
-                Some(&run.config.policy),
-            )
-            .await?
+            && let Some(reason) =
+                crate::approval::unusable_for(self.store.as_ref(), &agent, Some(&run.config.policy))
+                    .await?
         {
             problems.push(format!("task {task:?}: {}: {reason}", agent.name));
         }
@@ -344,6 +374,7 @@ impl Orchestrator {
     }
 
     /// Boundary lookup for an LLM-provided teammate name or agent id.
+    /// `team` is the only set of agents the field may name.
     async fn pick_by_ref(
         &self,
         run: &Run,
@@ -351,47 +382,48 @@ impl Orchestrator {
         raw: Option<&str>,
         spec: PickSpec<'_>,
         problems: &mut Vec<String>,
-    ) -> Option<AgentId> {
+    ) -> Result<Option<AgentId>, CoreError> {
         let PickSpec {
             task,
             field,
             fresh,
             restore,
         } = spec;
-        let Some(raw) = raw else {
+        let Some(raw) = raw.map(str::trim).filter(|name| !name.is_empty()) else {
             if !fresh {
                 problems.push(format!(
                     "task {task:?}: fresh: false needs {field}: the session that works on it itself"
                 ));
             }
-            return None;
+            return Ok(None);
         };
-        let mate = Self::parse_agent_id(raw).ok().and_then(|id| {
-            team.iter()
-                .find(|a| a.id == id)
-                .cloned()
-        });
-        let mate = match mate {
-            Some(agent) => Some(agent),
-            None => match Self::parse_agent_id(raw) {
-                Ok(id) if id == run.planner => self.store.get_agent(id).await.ok(),
-                _ => None,
-            },
+        let picked = match self.resolve_address(raw, team).await? {
+            crate::tools::address::Resolved::One(agent) => Some(agent),
+            crate::tools::address::Resolved::Ambiguous(count) => {
+                problems.push(format!(
+                    "task {task:?}: {raw:?} names {count} teammates for {field}; pass an agent id"
+                ));
+                None
+            }
+            crate::tools::address::Resolved::OutOfScope(_) => {
+                let known: Vec<&str> = team.iter().map(|a| a.name.as_str()).collect();
+                problems.push(format!(
+                    "task {task:?}: no teammate named {raw:?} for {field} (team: {}; only the work group's teammates take tasks)",
+                    if known.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        known.join(", ")
+                    }
+                ));
+                None
+            }
         };
-        let Some(agent) = mate else {
-            let known: Vec<&str> = team.iter().map(|a| a.name.as_str()).collect();
-            problems.push(format!(
-                "task {task:?}: no teammate named {raw:?} for {field} (team: {}; only the work group's teammates take tasks)",
-                if known.is_empty() {
-                    "none".to_owned()
-                } else {
-                    known.join(", ")
-                }
-            ));
-            return None;
+        let Some(agent) = picked else {
+            return Ok(None);
         };
-        self.validate_picked_agent(run, &agent, task, fresh, restore, problems)
-            .await
+        Ok(self
+            .validate_picked_agent(run, &agent, task, fresh, restore, problems)
+            .await)
     }
 
     /// Strict validation for an already-resolved `AgentId`.

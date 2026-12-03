@@ -1,7 +1,9 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, ClaimRole, CoreError, EventKind, Handoff, HandoffId, HandoffKind, NoticeClass,
-    PlannedTask, Run, Task, TaskStatus,
+    PlannedTask, Run, Task, TaskSpec, TaskStatus,
 };
 
 use crate::brief;
@@ -152,32 +154,52 @@ impl Orchestrator {
     }
 
     pub(crate) async fn name_of(&self, agent: AgentId) -> Option<String> {
-        self.store
-            .get_agent(agent)
-            .await
-            .ok()
-            .map(|a| a.name)
+        self.store.get_agent(agent).await.ok().map(|a| a.name)
     }
 
     // -----------------------------------------------------------------------------------
     // Workflow handoffs
 
     /// Checks the routing a plan or a task sets, before anything it says takes effect: a
-    /// `next` or `on_reject` that names no step of the run (or of the plan) and no session of
-    /// the workspace, one that names the task itself, and a `next` step in an earlier stage —
-    /// which the stage gate would never release. `Err` lists every problem, so one answer
-    /// fixes them all.
+    /// `next` or `on_reject` that names no step of the run (or of the plan) and no teammate
+    /// the run can hand work to, one that names the task itself, and a `next` step in an
+    /// earlier stage — which the stage gate would never release. `Err` lists every problem,
+    /// so one answer fixes them all.
     ///
     /// `plan_submit`, `task_create` and `task_update` call it; nothing is created or changed
-    /// when it refuses.
-    pub(crate) async fn check_routes(&self, tasks: &[PlannedTask]) -> Result<(), String> {
+    /// when it refuses. A teammate is named from [`Self::handoff_scope`] only.
+    pub(crate) async fn check_routes(
+        &self,
+        run: &Run,
+        tasks: &[PlannedTask],
+    ) -> Result<(), String> {
+        let scope = self
+            .handoff_scope(run)
+            .await
+            .map_err(|err| err.to_string())?;
+        let keys: HashSet<&str> = tasks.iter().map(|task| task.key.as_str()).collect();
         let mut sessions = Vec::new();
+        let mut problems = Vec::new();
         for name in route_names(tasks) {
-            if self.agent_by_ref(&name).await.is_ok() {
-                sessions.push(name);
+            // A step key wins over a teammate of the same name; it is not an address.
+            if keys.contains(name.as_str()) {
+                continue;
+            }
+            match self
+                .resolve_address(&name, &scope)
+                .await
+                .map_err(|err| err.to_string())?
+            {
+                crate::tools::address::Resolved::One(_) => sessions.push(name),
+                crate::tools::address::Resolved::Ambiguous(count) => {
+                    problems.push(format!(
+                        "{name:?} names {count} teammates; pass an agent id"
+                    ));
+                }
+                crate::tools::address::Resolved::OutOfScope(_) => {}
             }
         }
-        let problems = route_problems(tasks, &sessions);
+        problems.extend(route_problems(tasks, &sessions));
         if problems.is_empty() {
             Ok(())
         } else {
@@ -185,10 +207,68 @@ impl Orchestrator {
         }
     }
 
+    /// Rewrites a teammate name in `next` / `on_reject` to that teammate's id.
+    /// A step key is left as written. Called once the route has been accepted, so the
+    /// stored task keeps an id and a later rename does not retarget the handoff.
+    pub(crate) async fn bind_routes(
+        &self,
+        run: &Run,
+        tasks: &mut [PlannedTask],
+        existing: &[Task],
+    ) -> Result<(), CoreError> {
+        let keys: HashSet<String> = tasks
+            .iter()
+            .map(|task| task.key.clone())
+            .chain(existing.iter().map(|task| task.key.clone()))
+            .collect();
+        for task in tasks.iter_mut() {
+            self.bind_route_fields(run, &keys, &mut task.spec).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn bind_route_fields(
+        &self,
+        run: &Run,
+        keys: &HashSet<String>,
+        spec: &mut TaskSpec,
+    ) -> Result<(), CoreError> {
+        let scope = self.handoff_scope(run).await?;
+        for field in [&mut spec.next, &mut spec.on_reject] {
+            let Some(raw) = field.clone() else {
+                continue;
+            };
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = trimmed.strip_prefix('#').map(str::trim).unwrap_or(trimmed);
+            if trimmed.starts_with('#') || keys.contains(key) {
+                continue;
+            }
+            match self.resolve_address(trimmed, &scope).await? {
+                crate::tools::address::Resolved::One(agent) => {
+                    *field = Some(agent.id.to_string());
+                }
+                crate::tools::address::Resolved::Ambiguous(count) => {
+                    return Err(CoreError::Conflict(format!(
+                        "{trimmed:?} names {count} teammates; pass an agent id"
+                    )));
+                }
+                crate::tools::address::Resolved::OutOfScope(_) => {
+                    return Err(CoreError::Conflict(format!(
+                        "{trimmed:?} names no teammate of this run"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Whether the same work has gone back to `target` [`MAX_BOUNCES`] times already: then
     /// it stops there, with the lead told why.
     async fn bounce_stopped(&self, run: &Run, task: &Task, target: &Target) -> bool {
-        let key = (task.id, target.name().to_owned());
+        let key = (task.id, target.name());
         let count = crate::engine::lock_unpoisoned(&self.bounces)
             .get(&key)
             .copied()
@@ -211,7 +291,7 @@ impl Orchestrator {
     }
 
     fn record_bounce(&self, task: &Task, target: &Target) {
-        let key = (task.id, target.name().to_owned());
+        let key = (task.id, target.name());
         *crate::engine::lock_unpoisoned(&self.bounces)
             .entry(key)
             .or_default() += 1;
@@ -226,7 +306,7 @@ impl Orchestrator {
         let Some(target) = Target::of(raw, &tasks) else {
             return Ok(Route::None);
         };
-        let Some(agent) = self.reject_route(&tasks, &target).await else {
+        let Some(agent) = self.reject_route(run, &tasks, &target).await else {
             return Ok(Route::None);
         };
         if task.worker_template == Some(agent.id) {
@@ -258,13 +338,13 @@ impl Orchestrator {
         match self.route_back(run, task).await? {
             Route::None | Route::Own(_) => Ok(ReviewReturn::Own),
             Route::Elsewhere(_, target) => {
-                let key = (task.id, target.name().to_owned());
+                let key = (task.id, target.name());
                 let count = crate::engine::lock_unpoisoned(&self.bounces)
                     .get(&key)
                     .copied()
                     .unwrap_or(0);
                 if count >= MAX_BOUNCES {
-                    Ok(ReviewReturn::Stopped(target.name().to_owned()))
+                    Ok(ReviewReturn::Stopped(target.name()))
                 } else {
                     Ok(ReviewReturn::Elsewhere)
                 }
@@ -350,10 +430,10 @@ impl Orchestrator {
                     about: format!("#{key} is released: it starts as its other dependencies allow"),
                 }))
             }
-            Target::Teammate(name) => {
-                let Some(agent) = self.teammate(run, &name).await else {
+            Target::Teammate(id) => {
+                let Some(agent) = self.teammate(run, id).await else {
                     tracing::warn!(
-                        task = %task.key, next = %name,
+                        task = %task.key, next = %id,
                         "spec.next names no step and no teammate of the run"
                     );
                     return Ok(None);

@@ -148,7 +148,6 @@ fn parse_message_id(raw: &str) -> Result<MessageId, CoreError> {
         .map_err(|_| CoreError::Conflict(format!("invalid message id {raw:?}")))
 }
 
-
 fn task_brief(task: &Task) -> Value {
     json!({ "task_id": task.id, "key": task.key, "title": task.title, "status": task.status })
 }
@@ -315,22 +314,22 @@ impl Orchestrator {
         Ok(json!({ "agents": agents }))
     }
 
-    /// The agent addressed by immutable id. An unknown id says which teammates exist now.
+    /// The teammate addressed by name or id, inside the caller's workspace.
+    /// An unknown name says which teammates exist now.
     async fn recipient(&self, caller: &Agent, name: &str) -> Result<Agent, CoreError> {
-        match self.agent_by_ref(name).await {
+        match self.address_workspace(caller, name).await {
             Err(CoreError::NotFound { .. }) => {
                 let names: Vec<String> = self
-                    .store()
-                    .list_agents()
+                    .collab_scope(caller)
                     .await?
                     .into_iter()
-                    .filter(|a| a.archived_at.is_none() && a.id != caller.id)
-                    .map(|a| format!("{} ({})", a.name, a.id))
+                    .filter(|agent| agent.archived_at.is_none() && agent.id != caller.id)
+                    .map(|agent| format!("{} ({})", agent.name, agent.id))
                     .collect();
                 Err(CoreError::NotFound {
                     kind: "agent",
                     id: format!(
-                        "{name} (teammates now: {}. Pass an agent id; call agent_list for details, or agent_spawn to recruit one)",
+                        "{name} (teammates now: {}. Pass a name or an agent id; call agent_list for details, or agent_spawn to recruit one)",
                         if names.is_empty() {
                             "none".to_owned()
                         } else {
@@ -343,8 +342,8 @@ impl Orchestrator {
         }
     }
 
-    pub(crate) async fn agent_get(&self, name: &str) -> Result<Value, CoreError> {
-        let agent = self.agent_by_ref(name).await?;
+    pub(crate) async fn agent_get(&self, caller: &Agent, name: &str) -> Result<Value, CoreError> {
+        let agent = self.address_workspace(caller, name).await?;
         let tasks = self.current_tasks().await?;
         Ok(json!({
             "name": agent.name,
@@ -396,6 +395,14 @@ impl Orchestrator {
                 "no recipients (@team is empty outside a run)".into(),
             ));
         }
+        let mut recipients = Vec::with_capacity(names.len());
+        for name in names {
+            let target = self.recipient(caller, &name).await?;
+            if target.id == caller.id {
+                return Err(CoreError::Conflict("you cannot message yourself".into()));
+            }
+            recipients.push((name, target.id));
+        }
         // A reply to the message that carried a task question answers it.
         if let Some(parent) = reply_to {
             self.reply_closes_question(caller, parent).await;
@@ -418,13 +425,9 @@ impl Orchestrator {
         };
         let mut sent = Vec::new();
         let mut repeated = true;
-        for name in names {
-            let target = self.recipient(caller, &name).await?;
-            if target.id == caller.id {
-                return Err(CoreError::Conflict("you cannot message yourself".into()));
-            }
+        for (name, target) in recipients {
             let mut state = self.messaging.lock().await;
-            let dedup = (caller.id, target.id, a.text.clone());
+            let dedup = (caller.id, target, a.text.clone());
             if let Some((_, id)) = state.recent.get(&dedup) {
                 sent.push(json!({ "to": name, "message_id": id }));
                 continue;
@@ -439,15 +442,13 @@ impl Orchestrator {
                 attachments: Vec::new(),
             };
             state.recent.insert(dedup, (Instant::now(), id));
-            state
-                .sent
-                .insert(id, (Instant::now(), caller.id, target.id));
+            state.sent.insert(id, (Instant::now(), caller.id, target));
             drop(state);
             let host = self.host.clone();
             let now = a.now;
             tokio::spawn(async move {
-                if let Err(err) = host.send_envelope(target.id, envelope, now).await {
-                    tracing::warn!(agent = %target.id, error = %err, "cannot deliver message");
+                if let Err(err) = host.send_envelope(target, envelope, now).await {
+                    tracing::warn!(agent = %target, error = %err, "cannot deliver message");
                 }
             });
             sent.push(json!({ "to": name, "message_id": id }));

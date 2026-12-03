@@ -57,25 +57,68 @@ impl Orchestrator {
         }
     }
 
-    /// An agent the lead may manage: on the run's team, working on one of its tasks, or
+    /// Agents the lead may manage: on the run's team, working on one of its tasks, or
     /// recruited by it.
-    async fn run_member(&self, run: &Run, name: &str) -> Result<Agent, CoreError> {
-        let agent = self.agent_by_ref(name).await?;
+    async fn run_member_agents(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
         let tasks = self.store.list_tasks(run.id).await?;
-        let member = run.config.team.contains(&agent.id)
-            || run.config.worker == agent.id
-            || spawned_by(&agent).as_deref() == Some(run.id.to_string().as_str())
-            || tasks
-                .iter()
-                .any(|t| t.assignee == Some(agent.id) || t.reviewer == Some(agent.id));
-        if member {
-            Ok(agent)
-        } else {
-            Err(CoreError::Conflict(format!(
-                "{} is not part of your run",
-                agent.name
-            )))
+        let run_id = run.id.to_string();
+        let mut agents = Vec::new();
+        for agent in self.store.list_agents().await? {
+            let member = run.config.team.contains(&agent.id)
+                || run.config.worker == agent.id
+                || spawned_by(&agent).as_deref() == Some(run_id.as_str())
+                || tasks
+                    .iter()
+                    .any(|task| task.assignee == Some(agent.id) || task.reviewer == Some(agent.id));
+            if member {
+                agents.push(agent);
+            }
         }
+        Ok(agents)
+    }
+
+    /// An agent the lead may manage, named or identified from [`Self::run_member_agents`].
+    async fn run_member(&self, run: &Run, name: &str) -> Result<Agent, CoreError> {
+        let scope = self.run_member_agents(run).await?;
+        match self.resolve_address(name, &scope).await? {
+            crate::tools::address::Resolved::One(agent) => Ok(agent),
+            crate::tools::address::Resolved::OutOfScope(Some(agent)) => Err(CoreError::Conflict(
+                format!("{} is not part of your run", agent.name),
+            )),
+            crate::tools::address::Resolved::OutOfScope(None) => Err(CoreError::NotFound {
+                kind: "agent",
+                id: name.trim().to_owned(),
+            }),
+            crate::tools::address::Resolved::Ambiguous(count) => Err(CoreError::Conflict(format!(
+                "{:?} names {count} agents in your run; pass an agent id",
+                name.trim()
+            ))),
+        }
+    }
+
+    /// Teammates `caller` may retire: its work group's team, and the run it leads.
+    async fn retire_scope(&self, caller: &Agent) -> Result<Vec<Agent>, CoreError> {
+        let mut scope: Vec<Agent> = Vec::new();
+        if let Some(work) = self.work_led_by(caller.id).await? {
+            for id in work.team {
+                if let Ok(agent) = self.store.get_agent(id).await
+                    && scope.iter().all(|known| known.id != agent.id)
+                {
+                    scope.push(agent);
+                }
+            }
+        }
+        if let Some((run, _)) = self.run_of(caller.id).await?
+            && run.planner == caller.id
+            && !run.status.is_terminal()
+        {
+            for agent in self.run_member_agents(&run).await? {
+                if scope.iter().all(|known| known.id != agent.id) {
+                    scope.push(agent);
+                }
+            }
+        }
+        Ok(scope)
     }
 
     /// `agent_spawn`: a run's lead recruits for the run; a conversation outside any run
@@ -183,10 +226,7 @@ impl Orchestrator {
         }
         // Defaults: the run's default worker's plugin (and model, unless one is named); a
         // model it cannot run goes to the plugin that can.
-        let default = self
-            .store
-            .get_agent(run.config.worker)
-            .await?;
+        let default = self.store.get_agent(run.config.worker).await?;
         let (plugin, model) = self.recruit_target(&default, &a).await?;
         let mut config = serde_json::Map::new();
         config.insert(SPAWNED_BY.into(), json!(run.id));
@@ -387,12 +427,24 @@ impl Orchestrator {
             name: String,
         }
         let a: A = args(input)?;
-        let agent = match self.agent_by_ref(&a.name).await {
-            Ok(agent) => agent,
-            Err(CoreError::NotFound { .. }) => {
+        let scope = self.retire_scope(caller).await?;
+        let agent = match self.resolve_address(&a.name, &scope).await? {
+            crate::tools::address::Resolved::One(agent) => agent,
+            crate::tools::address::Resolved::OutOfScope(None) => {
                 return Ok(json!({ "retired": false, "repeated": true }));
             }
-            Err(err) => return Err(err),
+            crate::tools::address::Resolved::OutOfScope(Some(agent)) => {
+                return Err(CoreError::Conflict(format!(
+                    "{} is not a teammate you can retire",
+                    agent.name
+                )));
+            }
+            crate::tools::address::Resolved::Ambiguous(count) => {
+                return Err(CoreError::Conflict(format!(
+                    "{:?} names {count} teammates; pass an agent id",
+                    a.name.trim()
+                )));
+            }
         };
         // A teammate already retired (a retried call) is retired.
         if agent.archived_at.is_some()

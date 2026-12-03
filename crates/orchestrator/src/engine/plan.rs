@@ -57,10 +57,11 @@ impl Orchestrator {
             .map_err(|problems| CoreError::Conflict(format!("the plan is invalid:\n{problems}")))?;
         // A handoff that names nothing, or a step the stage gate could never release, is
         // refused here, before anything of it takes effect.
-        self.check_routes(&draft)
+        self.check_routes(&run, &draft)
             .await
             .map_err(|problems| CoreError::Conflict(format!("the plan is invalid:\n{problems}")))?;
-        let tasks = self.resolve_plan_inputs(&run, inputs).await?;
+        let mut tasks = self.resolve_plan_inputs(&run, inputs).await?;
+        self.bind_routes(&run, &mut tasks, &[]).await?;
         let keys = tasks.iter().map(|t| t.key.clone()).collect();
         run.plan = tasks;
         run.note = None;
@@ -139,7 +140,8 @@ impl Orchestrator {
             if !run.plan.iter().any(|t| t.key == key) {
                 return Err(CoreError::Conflict(format!("the plan has no task {key:?}")));
             }
-            let clean = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+            let clean =
+                |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
             let pick = TaskOverride {
                 model: clean(pick.model),
                 effort: clean(pick.effort).map(|e| e.to_lowercase()),
@@ -195,10 +197,7 @@ impl Orchestrator {
             if planned.fresh {
                 who.push(format!("#{} 交给 {name}（新会话）", planned.key));
             } else {
-                who.push(format!(
-                    "#{} 交给 {name}（接着它当前的对话）",
-                    planned.key
-                ));
+                who.push(format!("#{} 交给 {name}（接着它当前的对话）", planned.key));
             }
         }
         for (planned, (worker_template, reviewer_template)) in run.plan.iter().zip(assignments) {

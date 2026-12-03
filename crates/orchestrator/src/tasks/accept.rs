@@ -43,9 +43,8 @@ impl Orchestrator {
         Self::require_issuer(&run, &task, caller)?;
         let a: A = args(input)?;
         let template = match &a.reviewer {
-            // Any session may review: its role is how it was made, not what it may do
-            // (whether it can take this one itself is checked below).
-            Some(name) => self.agent_by_ref(name).await?.id,
+            // Any session of the caller's workspace may review. Someone outside it is refused.
+            Some(name) => self.address_workspace(caller, name).await?.id,
             None => task
                 .reviewer_template
                 .or(run.config.reviewer)
