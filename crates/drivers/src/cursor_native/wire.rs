@@ -383,7 +383,7 @@ mod tests {
     fn current_cli_tool_call_replay_preserves_identity_title_status_and_results() {
         let events = replay_tool_calls(TOOL_CALLS.lines());
         assert_eq!(events.len(), 12);
-        for (pair, (id, title, kind, status, duration)) in events.chunks_exact(4).zip([
+        for (pair, (id, title, kind, status, duration)) in events.as_chunks::<4>().0.iter().zip([
             (
                 "read-1",
                 "Read /fixture/fixture.txt",
