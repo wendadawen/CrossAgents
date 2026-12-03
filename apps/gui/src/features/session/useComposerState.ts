@@ -12,7 +12,6 @@ import { usePlatform } from "../../platform";
 import { usePlugins } from "../../state/hub";
 import { sendMessage } from "../../state/outbox";
 import { useHeld } from "../../lib/useHeld";
-import { useAutoHeight } from "../../lib/autoHeight";
 import { useComposerMenus } from "./useComposerMenus";
 
 export function useComposerState(opts: {
@@ -65,8 +64,6 @@ export function useComposerState(opts: {
     narrow,
     touch,
   });
-
-  useAutoHeight(ref, 240, [draft, plan]);
 
   // Leaving the conversation unmounts the composer, so what was typed and attached is kept
   // under this agent's own key and comes back when you return (lib/draft.ts). Restored once
@@ -180,6 +177,7 @@ export function useComposerState(opts: {
   return {
     ref,
     touch,
+    narrow,
     plan,
     deferred,
     setDeferred,

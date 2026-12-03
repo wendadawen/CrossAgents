@@ -8,8 +8,6 @@ export type SlashCommand = {
   name: string;
   /** One line saying what it does. */
   title: string;
-  /** A second line: how it runs here, or what it takes. */
-  sub?: string;
   /** The group it is listed under. */
   group: string;
   /** Why it cannot run now, in the words on screen; absent when it can. */

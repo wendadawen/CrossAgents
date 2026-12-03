@@ -196,9 +196,9 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
 }
 
 /** The phone's composer stays one row through focus and short input, then grows with wrapped text. */
-async function verifyMobileComposerLayout(page, errors) {
-  const inputSelector = ".pane .composer textarea";
-  const sendSelector = ".pane .composer button.send";
+async function verifyMobileComposerLayout(page, errors, composerSelector) {
+  const inputSelector = `${composerSelector} textarea`;
+  const sendSelector = `${composerSelector} button.send`;
   await waitUntil(page, `!!document.querySelector(${JSON.stringify(inputSelector)}) && !!document.querySelector(${JSON.stringify(sendSelector)})`,
     "Mobile composer and send control rendered", 10_000, errors);
 
@@ -214,7 +214,9 @@ async function verifyMobileComposerLayout(page, errors) {
       const cs = getComputedStyle(composer);
       const verticalInsets = [cs.paddingTop, cs.paddingBottom, cs.borderTopWidth, cs.borderBottomWidth]
         .reduce((sum, value) => sum + parseFloat(value), 0);
-      const rowHeight = Math.max(textBox.height, ...[...composer.querySelectorAll("button")].map(button => button.getBoundingClientRect().height));
+      const controls = [...composer.querySelectorAll("button")].map(button => button.getBoundingClientRect())
+        .filter(box => box.width > 0 && box.height > 0);
+      const rowHeight = Math.max(textBox.height, ...controls.map(box => box.height));
       const contains = box => box.top >= card.top - 1 && box.bottom <= card.bottom + 1 &&
         box.left >= card.left - 1 && box.right <= card.right + 1 && box.width > 0 && box.height > 0;
       return {
@@ -222,11 +224,14 @@ async function verifyMobileComposerLayout(page, errors) {
         focused: document.activeElement === input,
         composerHeight: card.height,
         inputHeight: textBox.height,
+        inputWidth: textBox.width,
         rowHeight,
         verticalInsets,
         centerDelta: Math.abs((textBox.top + textBox.bottom - sendBox.top - sendBox.bottom) / 2),
-        sendOnRight: sendBox.left > textBox.left,
+        sendOnRight: sendBox.left >= textBox.right - 1,
         contained: contains(textBox) && contains(sendBox),
+        controlsSameRow: controls.every(box => contains(box) &&
+          Math.abs((box.top + box.bottom - sendBox.top - sendBox.bottom) / 2) <= 4),
         lineHeight: parseFloat(getComputedStyle(input).lineHeight),
       };
     })()`);
@@ -234,7 +239,7 @@ async function verifyMobileComposerLayout(page, errors) {
 
   function assertSingleRow(state, label) {
     const context = `${label}: ${JSON.stringify(state)}`;
-    assert.ok(state.contained && state.sendOnRight && state.centerDelta <= 4, context);
+    assert.ok(state.contained && state.controlsSameRow && state.sendOnRight && state.centerDelta <= 4 && state.inputWidth >= 80, context);
     assert.ok(state.composerHeight <= state.rowHeight + state.verticalInsets + 2, context);
   }
 
@@ -248,7 +253,7 @@ async function verifyMobileComposerLayout(page, errors) {
 
   await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).blur()`);
   const empty = await measure();
-  assert.equal(empty.value, "", "Expected a fresh session draft");
+  assert.equal(empty.value, "", "Expected a fresh composer draft");
   assertSingleRow(empty, "Empty phone composer");
   try {
     await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).focus()`);
@@ -266,7 +271,7 @@ async function verifyMobileComposerLayout(page, errors) {
     assert.ok(long.contained && long.inputHeight >= short.inputHeight + short.lineHeight - 2 &&
       long.composerHeight >= short.composerHeight + short.lineHeight - 2, JSON.stringify({ short, long }));
   } finally {
-    // Leave the real session draft empty so later transcript/file checks run against the initial state.
+    // Leave the draft empty before returning to the caller.
     await page.evaluate(`(() => {
       const input = document.querySelector(${JSON.stringify(inputSelector)});
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
@@ -824,7 +829,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           assert.equal(folderNewBtn, true, "Expected Cursor-style '+' button on agent-ws project folder");
           await waitUntil(
             page,
-            'location.hash === "#/new" && !!document.querySelector(".home-composer") && document.body.innerText.includes("agent-ws")',
+            `location.hash === "#/new" && !!document.querySelector(".home-composer") && document.querySelector('.home-composer button[aria-label="会话设置"]')?.title.includes("agent-ws")`,
             "Clicking folder '+' opened #/new pre-selected to agent-ws",
             10_000,
             consoleErrors,
@@ -897,6 +902,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
       await phone.navigate(`${uiSrv.url}/#/s/${encodeURIComponent(agent.id)}`);
       for (const [hash, readyExpr] of [
         [`#/s/${encodeURIComponent(agent.id)}`, '!!document.querySelector(".pane .composer") && !!document.querySelector(".ca-chat-head")'],
+        ["#/new", '!!document.querySelector(".home-composer")'],
         ["#/settings/hosts", '!!document.querySelector(".settings-section")'],
         ["#/settings/device", 'Boolean(document.querySelector(\'[data-role="hub"]\')?.innerText?.includes("Real-Hub-Alpha"))'],
         ["#/settings/services", '!!document.querySelector(".services-page")'],
@@ -928,8 +934,32 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
             await waitUntil(phone, "innerWidth === 390", "390px settings viewport restored", 5_000, mobileErrors);
           }
         }
+        if (hash === "#/new") {
+          const setupSelector = '.home-composer button[aria-label="会话设置"]';
+          await waitUntil(phone, `document.querySelector(${JSON.stringify(setupSelector)})?.getAttribute("aria-expanded") === "false"`,
+            "Fresh solo composer starts with setup collapsed", 5_000, mobileErrors);
+          await verifyMobileComposerLayout(phone, mobileErrors, ".home-composer");
+          await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true });
+          try {
+            await waitUntil(phone, "innerWidth === 320", "320px compact composer viewport", 5_000, mobileErrors);
+            await verifyMobileComposerLayout(phone, mobileErrors, ".home-composer");
+          } finally {
+            await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+            await waitUntil(phone, "innerWidth === 390", "390px composer viewport restored", 5_000, mobileErrors);
+          }
+          await phone.evaluate(`document.querySelector(${JSON.stringify(setupSelector)}).click()`);
+          await waitUntil(phone, `document.querySelector('.home-composer button[aria-expanded="true"]') && [...document.querySelectorAll("button[aria-pressed]")].some(button => button.textContent === "团队" && button.getAttribute("aria-pressed") === "false")`,
+            "Solo setup exposes an explicit team switch", 5_000, mobileErrors);
+          await phone.evaluate(`[...document.querySelectorAll("button[aria-pressed]")].find(button => button.textContent === "团队").click()`);
+          await waitUntil(phone, `!!document.querySelector('.home-composer button.send[aria-label="开始"]')`,
+            "Explicit team mode changes the primary action to start", 5_000, mobileErrors);
+          await phone.evaluate(`[...document.querySelectorAll("button[aria-pressed]")].find(button => button.textContent === "团队").click()`);
+          await waitUntil(phone, `!!document.querySelector('.home-composer button.send[aria-label="发送"]')`,
+            "Returning to solo mode restores the send action", 5_000, mobileErrors);
+          await phone.evaluate(`document.querySelector(${JSON.stringify(setupSelector)}).click()`);
+        }
         if (hash.startsWith("#/s/")) {
-          await verifyMobileComposerLayout(phone, mobileErrors);
+          await verifyMobileComposerLayout(phone, mobileErrors, ".pane .composer");
           await verifyMarkdownCodeOverflow(phone, mobileErrors, true);
           await verifyCommandLogChrome(phone, mobileErrors);
           await verifyPdfChrome(phone, mobileErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
@@ -944,7 +974,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
       assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);
       assert.deepEqual(mobileErrors, [], `Unexpected mobile console errors: ${mobileErrors.join(" | ")}`);
       console.log(
-        "[PASS] Real-Hub Test 4 — Narrow 390x844 mobile Chrome DOM: session & all 4 Settings pages have zero overflow, zero deleted UI, zero errors",
+        "[PASS] Real-Hub Test 4 — Narrow mobile Chrome DOM: new chat, session & all 4 Settings pages have zero overflow, zero deleted UI, zero errors",
       );
     } finally {
       await phone.close();
