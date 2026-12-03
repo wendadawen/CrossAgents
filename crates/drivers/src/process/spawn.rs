@@ -186,7 +186,7 @@ fn hide_node_child_windows(command: &mut Command) {
 }
 
 #[cfg(windows)]
-fn node_windows_hide_script() -> Option<&'static PathBuf> {
+pub(super) fn node_windows_hide_script() -> Option<&'static PathBuf> {
     static SCRIPT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     SCRIPT
         .get_or_init(|| {

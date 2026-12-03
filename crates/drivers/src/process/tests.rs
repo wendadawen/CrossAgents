@@ -370,11 +370,11 @@ use super::*;
     #[cfg(windows)]
     #[test]
     fn hide_console_preloads_the_node_windows_hide_patch() {
-        let Some(script) = node_windows_hide_script() else {
+        let Some(script) = super::spawn::node_windows_hide_script() else {
             return;
         };
         assert!(script.is_file());
-        let mut cmd = Command::new("node");
+        let mut cmd = tokio::process::Command::new("node");
         cmd.env("NODE_OPTIONS", "--max-old-space-size=4096");
         hide_console(&mut cmd);
         hide_console(&mut cmd);

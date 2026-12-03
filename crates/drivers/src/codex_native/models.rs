@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::path::Path;
 
 /// Reasoning effort levels from one `models_cache.json` entry's `supported_reasoning_levels`.
