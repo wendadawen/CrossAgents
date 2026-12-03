@@ -46,8 +46,12 @@ impl SqliteStore {
             .map(String::as_str)
             .partition(|t| t.chars().count() >= 3);
 
+        let short_patterns: Vec<String> = short.iter().map(|s| like_pattern(s)).collect();
         let mut rows: Vec<SqliteRow> = Vec::new();
         if !long.is_empty() {
+            let short_sql: String = (0..short_patterns.len())
+                .map(|i| format!(" AND d.text LIKE ?{} ESCAPE '\\'", i + 4))
+                .collect();
             let fts_and = long
                 .iter()
                 .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
@@ -60,17 +64,19 @@ impl SqliteStore {
                  JOIN session_search_docs d ON d.id = f.id
                  JOIN agents a ON a.id = d.agent_id
                  WHERE session_search_fts MATCH ?1
-                   AND (?2 IS NULL OR d.agent_id = ?2){archived_sql}
+                   AND (?2 IS NULL OR d.agent_id = ?2){archived_sql}{short_sql}
                  ORDER BY bm25(session_search_fts), d.seq DESC
                  LIMIT ?3"
             );
-            rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-                .bind(&fts_and)
-                .bind(&agent_filter)
-                .bind(fetch_limit)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(storage)?;
+            rows = query_search_rows(
+                &self.pool,
+                &sql,
+                &fts_and,
+                &agent_filter,
+                fetch_limit,
+                &short_patterns,
+            )
+            .await?;
 
             if rows.is_empty() && long.len() > 1 {
                 let fts_or = long
@@ -78,33 +84,39 @@ impl SqliteStore {
                     .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
                     .collect::<Vec<_>>()
                     .join(" OR ");
-                rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-                    .bind(&fts_or)
-                    .bind(&agent_filter)
-                    .bind(fetch_limit)
-                    .fetch_all(&self.pool)
-                    .await
-                    .map_err(storage)?;
+                rows = query_search_rows(
+                    &self.pool,
+                    &sql,
+                    &fts_or,
+                    &agent_filter,
+                    fetch_limit,
+                    &short_patterns,
+                )
+                .await?;
             }
-        } else if let Some(first_short) = short.first() {
-            let pattern = like_pattern(first_short);
+        } else if let Some((first_short, rest_short)) = short_patterns.split_first() {
+            let extra_short_sql: String = (0..rest_short.len())
+                .map(|i| format!(" AND d.text LIKE ?{} ESCAPE '\\'", i + 4))
+                .collect();
             let sql = format!(
                 "SELECT d.id, d.agent_id, d.message_id, d.seq, d.role, d.ts, d.text,
                         a.name AS agent_name, a.topic AS agent_topic, a.cwd AS agent_cwd, a.archived_at AS agent_archived
                  FROM session_search_docs d
                  JOIN agents a ON a.id = d.agent_id
                  WHERE d.text LIKE ?1 ESCAPE '\\'
-                   AND (?2 IS NULL OR d.agent_id = ?2){archived_sql}
+                   AND (?2 IS NULL OR d.agent_id = ?2){archived_sql}{extra_short_sql}
                  ORDER BY d.seq DESC
                  LIMIT ?3"
             );
-            rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-                .bind(&pattern)
-                .bind(&agent_filter)
-                .bind(fetch_limit)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(storage)?;
+            rows = query_search_rows(
+                &self.pool,
+                &sql,
+                first_short,
+                &agent_filter,
+                fetch_limit,
+                rest_short,
+            )
+            .await?;
         }
 
         let term_refs: Vec<&str> = terms.iter().map(String::as_str).collect();
@@ -409,7 +421,27 @@ impl SqliteStore {
                     .await
                     .map_err(storage)?;
             }
+            let mut live_agents: HashMap<String, bool> = HashMap::new();
             for (doc_id, delta) in deltas {
+                let exists = match live_agents.get(&delta.agent_id) {
+                    Some(&ok) => ok,
+                    None => {
+                        let ok: bool = sqlx::query_scalar::<_, i64>(
+                            "SELECT EXISTS(SELECT 1 FROM agents WHERE id = ?)",
+                        )
+                        .bind(&delta.agent_id)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(storage)?
+                            != 0;
+                        live_agents.insert(delta.agent_id.clone(), ok);
+                        ok
+                    }
+                };
+                if !exists {
+                    continue;
+                }
+                let mut fts_unchanged = false;
                 let final_text = if delta.append {
                     let prev: Option<String> =
                         sqlx::query_scalar("SELECT text FROM session_search_docs WHERE id = ?")
@@ -418,10 +450,12 @@ impl SqliteStore {
                             .await
                             .map_err(storage)?;
                     if let Some(mut existing) = prev {
-                        if existing.len() < MAX_INDEXED_DOC_BYTES {
-                            let room = MAX_INDEXED_DOC_BYTES - existing.len();
+                        let before_len = existing.len();
+                        if before_len < MAX_INDEXED_DOC_BYTES {
+                            let room = MAX_INDEXED_DOC_BYTES - before_len;
                             existing.push_str(truncate_utf8(&delta.text, room));
                         }
+                        fts_unchanged = existing.len() == before_len;
                         existing
                     } else {
                         delta.text
@@ -449,17 +483,19 @@ impl SqliteStore {
                 .await
                 .map_err(storage)?;
 
-                sqlx::query("DELETE FROM session_search_fts WHERE id = ?")
-                    .bind(&doc_id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(storage)?;
-                sqlx::query("INSERT INTO session_search_fts (id, text) VALUES (?, ?)")
-                    .bind(&doc_id)
-                    .bind(&final_text)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(storage)?;
+                if !fts_unchanged {
+                    sqlx::query("DELETE FROM session_search_fts WHERE id = ?")
+                        .bind(&doc_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(storage)?;
+                    sqlx::query("INSERT INTO session_search_fts (id, text) VALUES (?, ?)")
+                        .bind(&doc_id)
+                        .bind(&final_text)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(storage)?;
+                }
             }
 
             sqlx::query(
@@ -475,6 +511,24 @@ impl SqliteStore {
         }
         Ok(())
     }
+}
+
+async fn query_search_rows(
+    pool: &sqlx::SqlitePool,
+    sql: &str,
+    primary_match: &str,
+    agent_filter: &Option<String>,
+    fetch_limit: i64,
+    extra_short_patterns: &[String],
+) -> Result<Vec<SqliteRow>, CoreError> {
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(primary_match)
+        .bind(agent_filter)
+        .bind(fetch_limit);
+    for pattern in extra_short_patterns {
+        query = query.bind(pattern);
+    }
+    query.fetch_all(pool).await.map_err(storage)
 }
 
 fn like_pattern(term: &str) -> String {

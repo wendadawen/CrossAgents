@@ -827,3 +827,124 @@ async fn clearing_a_topic_removes_its_search_document() {
     assert_eq!(search_one(&store, "hiring").await.len(), 1);
     assert!(search_one(&store, "roadmap").await.is_empty());
 }
+
+#[tokio::test]
+async fn delete_agent_prevents_concurrent_or_deferred_fts_reinsertion() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let a = agent("ephemeral");
+    store.insert_agent(&a).await.unwrap();
+    let m1 = MessageId::new();
+    store
+        .append_event(text_input(a.id, m1, "secret_ephemeral_prompt"))
+        .await
+        .unwrap();
+    store
+        .append_event(text_output(a.id, "secret_ephemeral_reply"))
+        .await
+        .unwrap();
+
+    // Concurrent delete + search must serialize on search_sync and leave zero rows behind.
+    let (del, res) = tokio::join!(store.delete_agent(a.id), async {
+        store
+            .search_sessions(&SessionSearchQuery {
+                query: "secret_ephemeral_prompt".into(),
+                include_archived: true,
+                limit: 10,
+                ..Default::default()
+            })
+            .await
+    });
+    del.unwrap();
+    res.unwrap();
+
+    // Even if more events existed or a subsequent sync runs, deleted agent rows never reappear.
+    store
+        .append_event(text_output(a.id, "post_delete_output"))
+        .await
+        .unwrap();
+    assert!(search_one(&store, "secret_ephemeral_prompt").await.is_empty());
+    assert!(search_one(&store, "post_delete_output").await.is_empty());
+
+    let docs_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_search_docs WHERE agent_id = ?")
+            .bind(a.id.to_string())
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(docs_count, 0);
+    let fts_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_search_fts")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(fts_count, 0);
+}
+
+#[tokio::test]
+async fn mixed_long_and_short_terms_do_not_drop_matches_past_200_long_docs() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let a = agent("many-docs");
+    store.insert_agent(&a).await.unwrap();
+
+    let target_msg = MessageId::new();
+    store
+        .append_event(text_input(a.id, target_msg, "deployment pipeline v2 ready"))
+        .await
+        .unwrap();
+    for i in 0..210 {
+        store
+            .append_event(text_input(
+                a.id,
+                MessageId::new(),
+                &format!("deployment pipeline revision {i}"),
+            ))
+            .await
+            .unwrap();
+    }
+
+    let hits = search_one(&store, "deployment v2").await;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].message_id, Some(target_msg));
+}
+
+#[tokio::test]
+async fn saturated_indexed_doc_skips_redundant_fts_rewrite() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let a = agent("long-output");
+    store.insert_agent(&a).await.unwrap();
+    let m1 = MessageId::new();
+    store
+        .append_event(EventKind::AgentTurnStarted {
+            id: a.id,
+            message_id: m1,
+        })
+        .await
+        .unwrap();
+    let full_chunk = "saturated_marker ".repeat(128 * 1024 / "saturated_marker ".len() + 1);
+    store
+        .append_event(text_output(a.id, &full_chunk))
+        .await
+        .unwrap();
+
+    assert_eq!(search_one(&store, "saturated_marker").await.len(), 1);
+    let doc_id = format!("out:{}:{}", a.id, m1);
+    let rowid_before: i64 =
+        sqlx::query_scalar("SELECT rowid FROM session_search_fts WHERE id = ?")
+            .bind(&doc_id)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+
+    // Appending after the 128 KiB cap leaves indexed text unchanged, so FTS row is not rewritten.
+    store
+        .append_event(text_output(a.id, "ignored_tail_token"))
+        .await
+        .unwrap();
+    assert_eq!(search_one(&store, "saturated_marker").await.len(), 1);
+    let rowid_after: i64 =
+        sqlx::query_scalar("SELECT rowid FROM session_search_fts WHERE id = ?")
+            .bind(&doc_id)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(rowid_after, rowid_before);
+}

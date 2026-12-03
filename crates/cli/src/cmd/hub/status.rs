@@ -204,24 +204,25 @@ struct Reason {
 async fn error_reasons(client: &Client, agents: &[Agent]) -> Vec<Reason> {
     /// A stuck hub should not turn one command into an endless wait.
     const MAX: usize = 20;
-    let mut reasons = Vec::new();
-    for agent in agents
-        .iter()
-        .filter(|a| a.status == AgentStatus::Error)
-        .take(MAX)
-    {
-        let reason = client
-            .get::<Transcript>(&format!("/v1/agents/{}/transcript", agent.id))
-            .await
-            .ok()
-            .and_then(|t| t.latest_error().map(|(msg, _)| msg.to_owned()))
-            .unwrap_or_else(|| "no reason recorded".to_owned());
-        reasons.push(Reason {
-            name: agent.name.clone(),
-            reason: first_line(&reason),
-        });
-    }
-    reasons
+    futures::future::join_all(
+        agents
+            .iter()
+            .filter(|a| a.status == AgentStatus::Error)
+            .take(MAX)
+            .map(|agent| async move {
+                let reason = client
+                    .get::<Transcript>(&format!("/v1/agents/{}/transcript", agent.id))
+                    .await
+                    .ok()
+                    .and_then(|t| t.latest_error().map(|(msg, _)| msg.to_owned()))
+                    .unwrap_or_else(|| "no reason recorded".to_owned());
+                Reason {
+                    name: agent.name.clone(),
+                    reason: first_line(&reason),
+                }
+            }),
+    )
+    .await
 }
 
 /// One line, cut short: status is read in a terminal.

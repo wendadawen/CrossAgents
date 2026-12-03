@@ -128,6 +128,7 @@ impl SqliteStore {
     }
 
     pub(super) async fn delete_agent_impl(&self, id: AgentId) -> Result<(), CoreError> {
+        let _sync_guard = self.search_sync.lock().await;
         let mut tx = self
             .pool
             .begin_with("BEGIN IMMEDIATE")

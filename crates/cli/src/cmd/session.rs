@@ -269,7 +269,10 @@ fn read_attachments(paths: &[PathBuf]) -> Result<Vec<AttachmentUpload>> {
         let size = std::fs::metadata(path)
             .with_context(|| format!("cannot read {}", path.display()))?
             .len() as usize;
-        let Some(mime) = mime_of(path).filter(|m| attachment_mime_ok(m)) else {
+        let Some(mime) = crossagents_core::attachment::type_for_path(path)
+            .map(|spec| spec.mime)
+            .filter(|m| attachment_mime_ok(m))
+        else {
             bail!("{name}: files of this type cannot be sent (images, PDF, JSON and text can)");
         };
         if size > MAX_ATTACHMENT_BYTES {
@@ -301,28 +304,6 @@ fn read_attachments(paths: &[PathBuf]) -> Result<Vec<AttachmentUpload>> {
             })
         })
         .collect()
-}
-
-/// A file's type by its extension, as the GUI guesses it (apps/gui/src/lib/attachments.ts);
-/// code and logs count as plain text.
-fn mime_of(path: &Path) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    Some(match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "pdf" => "application/pdf",
-        "json" => "application/json",
-        "md" => "text/markdown",
-        "csv" => "text/csv",
-        "html" => "text/html",
-        "css" => "text/css",
-        "txt" | "log" | "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go"
-        | "java" | "c" | "h" | "cpp" | "toml" | "yaml" | "yml" | "sh" | "ps1" | "sql" | "xml"
-        | "ini" | "cfg" => "text/plain",
-        _ => return None,
-    })
 }
 
 async fn print_agent_events(events: impl Stream<Item = Result<Event>>, agent: Agent) {

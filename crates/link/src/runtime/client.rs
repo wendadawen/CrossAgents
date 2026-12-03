@@ -273,12 +273,23 @@ impl Link {
         let Some(connection) = self.connection().await else {
             return;
         };
-        let Some(Tunnel { send, recv, reply }) = self.open_tunnel(&connection).await else {
-            // The connection broke, stalled or answered garbage: forget it so the next
-            // request re-dials.
-            self.forget_if_same(&connection).await;
-            return;
+        let tunnel = match self.open_tunnel(&connection).await {
+            Some(tunnel) => tunnel,
+            None => {
+                // The connection broke, stalled or answered garbage (e.g. a stale idle QUIC
+                // socket): forget it, re-dial once, and retry before giving up.
+                self.forget_if_same(&connection).await;
+                let Some(fresh) = self.connection().await else {
+                    return;
+                };
+                let Some(tunnel) = self.open_tunnel(&fresh).await else {
+                    self.forget_if_same(&fresh).await;
+                    return;
+                };
+                tunnel
+            }
         };
+        let Tunnel { send, recv, reply } = tunnel;
         if !reply.ok {
             if reply.code.as_deref() == Some("unauthorized") {
                 (self.events)(Event::Unauthorized {

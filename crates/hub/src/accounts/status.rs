@@ -7,7 +7,9 @@ use crossagents_core::{
     Account, AccountProvider, AccountStatus, AgentId, CoreError, DataSource, EventKind, RateLimits,
 };
 
-use super::judge::{Fit, Health, expiring_of, judge_for_model_with_top, matching_top_group};
+use super::judge::{
+    Fit, Health, ModelJudgeInput, expiring_of, judge_for_model_with_top, matching_top_group,
+};
 use super::models::{
     cached_fresh_model_ids, clear_if_logged_out, is_model_read_loading, set_claude_default_model,
 };
@@ -313,16 +315,16 @@ impl Accounts {
         let model = model
             .filter(|m| !matches!(*m, "" | "default" | "auto"))
             .or(default_model.as_deref());
-        let health = judge_for_model_with_top(
-            &windows,
-            &groups,
+        let health = judge_for_model_with_top(ModelJudgeInput {
+            windows: &windows,
+            groups: &groups,
             model,
-            reached.as_deref(),
-            credits.as_ref(),
-            top_group.as_deref(),
-            refusal.as_deref(),
-            &account.provider,
-        );
+            reached: reached.as_deref(),
+            credits: credits.as_ref(),
+            top_group: top_group.as_deref(),
+            refusal: refusal.as_deref(),
+            provider: &account.provider,
+        });
         let now = Utc::now();
         let running: Vec<&crossagents_core::RateWindow> = windows
             .iter()

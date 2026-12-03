@@ -13,6 +13,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use crossagents_core::{EventBus, EventKind};
+use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -41,6 +42,7 @@ pub(crate) struct WebPushService {
     public_key: String,
     subs: Mutex<Vec<PushSubscriptionRecord>>,
     write_lock: Mutex<()>,
+    client_cache: Mutex<Option<(Option<String>, reqwest::Client)>>,
 }
 
 impl WebPushService {
@@ -76,6 +78,7 @@ impl WebPushService {
             public_key,
             subs: Mutex::new(subs),
             write_lock: Mutex::new(()),
+            client_cache: Mutex::new(None),
         })
     }
 
@@ -87,16 +90,40 @@ impl WebPushService {
         self.home.join("web-push-subscriptions.json")
     }
 
+    async fn client_for_proxy(&self, proxy: Option<&str>) -> Result<reqwest::Client, String> {
+        let key = proxy.map(str::to_owned);
+        let mut cache = self.client_cache.lock().await;
+        if let Some((cached_key, client)) = cache.as_ref()
+            && *cached_key == key
+        {
+            return Ok(client.clone());
+        }
+        let client =
+            crossagents_plugins::http_client_for_proxy_async(proxy, Duration::from_secs(15), None)
+                .await?;
+        *cache = Some((key, client.clone()));
+        Ok(client)
+    }
+
     async fn save_subs(&self) {
         let _write = self.write_lock.lock().await;
         let bytes = {
             let subs = self.subs.lock().await;
             serde_json::to_vec_pretty(&*subs)
         };
-        if let Ok(bytes) = bytes
-            && let Err(err) = crate::paths::write_atomic(&self.subs_path(), &bytes)
-        {
-            tracing::warn!(error = %err, "web_push: cannot persist subscriptions");
+        if let Ok(bytes) = bytes {
+            let path = self.subs_path();
+            match tokio::task::spawn_blocking(move || crate::paths::write_atomic(&path, &bytes))
+                .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    tracing::warn!(error = %err, "web_push: cannot persist subscriptions");
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "web_push: save task panicked");
+                }
+            }
         }
     }
 
@@ -258,54 +285,68 @@ impl WebPushService {
             .as_ref()
             .and_then(|n| crate::transport::link::resolve_proxy(n.default_proxy().as_deref()))
             .or_else(crate::transport::link::hub_proxy);
-        let client = crossagents_plugins::http_client_for_proxy_async(
-            proxy.as_deref(),
-            Duration::from_secs(15),
-            None,
-        )
-        .await?;
+        let client = self.client_for_proxy(proxy.as_deref()).await?;
+
+        enum DeliveryOutcome {
+            Sent,
+            Gone(String),
+            Failed,
+        }
+
+        let outcomes: Vec<DeliveryOutcome> = stream::iter(targets)
+            .map(|sub| {
+                let client = &client;
+                async move {
+                    let req = match self.build_request(&sub, payload) {
+                        Ok(r) => r,
+                        Err(err) => {
+                            tracing::warn!(endpoint = %sub.endpoint, error = %err, "web_push: build failed");
+                            return DeliveryOutcome::Failed;
+                        }
+                    };
+                    let mut builder = client
+                        .post(req.uri().to_string())
+                        .header("TTL", "3600")
+                        .header("Urgency", "high");
+                    for (name, val) in req.headers() {
+                        if let Ok(v) = val.to_str() {
+                            builder = builder.header(name.as_str(), v);
+                        }
+                    }
+                    match builder.body(req.into_body()).send().await {
+                        Ok(resp) if resp.status().is_success() => DeliveryOutcome::Sent,
+                        Ok(resp) if matches!(resp.status().as_u16(), 404 | 410) => {
+                            tracing::info!(endpoint = %sub.endpoint, status = %resp.status(), "web_push: subscription expired, removing");
+                            DeliveryOutcome::Gone(sub.endpoint)
+                        }
+                        Ok(resp) => {
+                            let status = resp.status();
+                            let text = resp.text().await.unwrap_or_default();
+                            tracing::warn!(endpoint = %sub.endpoint, %status, body = %text, "web_push: delivery rejected");
+                            DeliveryOutcome::Failed
+                        }
+                        Err(err) => {
+                            tracing::warn!(endpoint = %sub.endpoint, error = %err, "web_push: delivery error");
+                            DeliveryOutcome::Failed
+                        }
+                    }
+                }
+            })
+            .buffer_unordered(8)
+            .collect()
+            .await;
 
         let mut sent = 0usize;
         let mut failed = 0usize;
         let mut gone_endpoints = Vec::<String>::new();
-
-        for sub in targets {
-            let req = match self.build_request(&sub, payload) {
-                Ok(r) => r,
-                Err(err) => {
-                    tracing::warn!(endpoint = %sub.endpoint, error = %err, "web_push: build failed");
-                    failed += 1;
-                    continue;
-                }
-            };
-            let mut builder = client
-                .post(req.uri().to_string())
-                .header("TTL", "3600")
-                .header("Urgency", "high");
-            for (name, val) in req.headers() {
-                if let Ok(v) = val.to_str() {
-                    builder = builder.header(name.as_str(), v);
-                }
-            }
-            match builder.body(req.into_body()).send().await {
-                Ok(resp) if resp.status().is_success() => {
-                    sent += 1;
-                }
-                Ok(resp) if resp.status().as_u16() == 404 || resp.status().as_u16() == 410 => {
-                    tracing::info!(endpoint = %sub.endpoint, status = %resp.status(), "web_push: subscription expired, removing");
-                    gone_endpoints.push(sub.endpoint);
+        for outcome in outcomes {
+            match outcome {
+                DeliveryOutcome::Sent => sent += 1,
+                DeliveryOutcome::Gone(ep) => {
+                    gone_endpoints.push(ep);
                     failed += 1;
                 }
-                Ok(resp) => {
-                    let status = resp.status();
-                    let text = resp.text().await.unwrap_or_default();
-                    tracing::warn!(endpoint = %sub.endpoint, %status, body = %text, "web_push: delivery rejected");
-                    failed += 1;
-                }
-                Err(err) => {
-                    tracing::warn!(endpoint = %sub.endpoint, error = %err, "web_push: delivery error");
-                    failed += 1;
-                }
+                DeliveryOutcome::Failed => failed += 1,
             }
         }
 

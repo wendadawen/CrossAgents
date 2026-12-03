@@ -29,8 +29,9 @@ pub(crate) struct Price {
 pub(crate) type Prices = HashMap<String, Price>;
 
 /// The price table in the hub home (`prices.toml`), by model id; empty without one.
-pub(crate) fn price_table(home: &Path) -> Prices {
-    std::fs::read_to_string(home.join("prices.toml"))
+pub(crate) async fn price_table(home: &Path) -> Prices {
+    tokio::fs::read_to_string(home.join("prices.toml"))
+        .await
         .ok()
         .and_then(|s| toml::from_str(&s).ok())
         .unwrap_or_default()
@@ -350,7 +351,7 @@ pub(crate) async fn compute_for_groups(
     if groups.is_empty() {
         return Ok(Vec::new());
     }
-    let prices = price_table(home);
+    let prices = price_table(home).await;
     let need_ledger = groups
         .iter()
         .any(|by| matches!(by, UsageGroup::Run | UsageGroup::Task));
@@ -377,12 +378,40 @@ pub(crate) async fn compute_for_groups(
     if let Some(ledger) = ledger.as_ref() {
         let need_task_rows = groups.contains(&UsageGroup::Task);
         let need_run_tasks = groups.contains(&UsageGroup::Run);
+        let run_ids: HashSet<RunId> = ledger
+            .tasks()
+            .filter(|(_, spend)| need_task_rows || (need_run_tasks && spend.run.is_some()))
+            .filter_map(|(_, spend)| spend.run)
+            .collect();
+        let prefetched = futures::future::join_all(run_ids.into_iter().map(|run_id| async move {
+            (run_id, store.list_tasks(run_id).await)
+        }))
+        .await;
+        let mut rework_by_task: HashMap<TaskId, u32> = HashMap::new();
+        let mut fetched_runs: HashSet<RunId> = HashSet::new();
+        for (run_id, result) in prefetched {
+            if let Ok(tasks) = result {
+                fetched_runs.insert(run_id);
+                for task in tasks {
+                    rework_by_task.insert(task.id, task.report.rework.len() as u32);
+                }
+            }
+        }
         let now = Utc::now();
         for (id, spend) in ledger.tasks() {
             if !need_task_rows && !(need_run_tasks && spend.run.is_some()) {
                 continue;
             }
-            let row = task_row(store, ledger, id, spend, now).await;
+            let row = task_row(
+                store,
+                ledger,
+                id,
+                spend,
+                now,
+                &rework_by_task,
+                &fetched_runs,
+            )
+            .await;
             if need_run_tasks && let Some(run) = spend.run {
                 if need_task_rows {
                     by_run.entry(run.to_string()).or_default().push(row.clone());
@@ -422,19 +451,27 @@ pub(crate) async fn compute_for_groups(
     Ok(responses)
 }
 
-/// One task's row: its figures from the ledger, and its rework count from the task.
+/// One task's row: its figures from the ledger, and its rework count from pre-fetched run tasks.
 async fn task_row(
     store: &dyn Store,
     ledger: &TaskLedger,
     id: TaskId,
     spend: &TaskSpend,
     now: DateTime<Utc>,
+    rework_by_task: &HashMap<TaskId, u32>,
+    fetched_runs: &HashSet<RunId>,
 ) -> UsageRow {
-    let rework = store
-        .get_task(id)
-        .await
-        .ok()
-        .map(|t| t.report.rework.len() as u32);
+    let rework = if let Some(&count) = rework_by_task.get(&id) {
+        Some(count)
+    } else if spend.run.is_some_and(|r| fetched_runs.contains(&r)) {
+        None
+    } else {
+        store
+            .get_task(id)
+            .await
+            .ok()
+            .map(|t| t.report.rework.len() as u32)
+    };
     let requests_known = spend.requests_seen && !spend.requests_missing;
     let mut notes = Vec::new();
     if !spend.unpriced.is_empty() {

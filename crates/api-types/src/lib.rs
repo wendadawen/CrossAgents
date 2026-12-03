@@ -28,6 +28,7 @@ mod plugins;
 mod push;
 mod runs;
 mod terminal;
+pub mod trace;
 mod transcript;
 
 pub use accounts::*;

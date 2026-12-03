@@ -218,9 +218,11 @@ impl Accounts {
             None => None,
         };
         if !machine_login {
-            std::fs::create_dir_all(&home).map_err(|e| {
-                CoreError::Storage(format!("cannot create {}: {e}", home.display()))
-            })?;
+            let home_dir = home.clone();
+            tokio::task::spawn_blocking(move || std::fs::create_dir_all(&home_dir))
+                .await
+                .map_err(|e| CoreError::Storage(format!("cannot create {}: {e}", home.display())))?
+                .map_err(|e| CoreError::Storage(format!("cannot create {}: {e}", home.display())))?;
         }
         let account = Account {
             api: api.as_ref().map(|(api, _)| api.clone()),
@@ -239,12 +241,20 @@ impl Accounts {
             created_at: Utc::now(),
         };
         if let Some((_, key)) = &api {
-            crossagents_core::write_api_key(&account.home, key)
+            let home_dir = account.home.clone();
+            let key = key.clone();
+            tokio::task::spawn_blocking(move || crossagents_core::write_api_key(&home_dir, &key))
+                .await
+                .map_err(|e| CoreError::Storage(format!("cannot store the key: {e}")))?
                 .map_err(|e| CoreError::Storage(format!("cannot store the key: {e}")))?;
         }
         if let Err(err) = self.store().insert_account(&account).await {
             if account.api.is_some() {
-                crossagents_core::remove_api_key(&account.home);
+                let home_dir = account.home.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crossagents_core::remove_api_key(&home_dir)
+                })
+                .await;
             }
             return Err(err);
         }
@@ -309,7 +319,11 @@ impl Accounts {
             }
             if same_path(&current.home, &managed_old) {
                 let new_home = self.root.join(&new_id);
-                if new_home.exists() {
+                let check_home = new_home.clone();
+                let exists = tokio::task::spawn_blocking(move || check_home.exists())
+                    .await
+                    .map_err(|e| CoreError::Storage(format!("检查账号目录失败：{e}")))?;
+                if exists {
                     return Err(CoreError::Conflict(format!(
                         "目标账号目录已存在：{}",
                         new_home.display()
@@ -323,7 +337,11 @@ impl Accounts {
             None
         };
         if let Some(key) = &new_key {
-            crossagents_core::write_api_key(&current.home, key)
+            let home_dir = current.home.clone();
+            let key = key.clone();
+            tokio::task::spawn_blocking(move || crossagents_core::write_api_key(&home_dir, &key))
+                .await
+                .map_err(|e| CoreError::Storage(format!("cannot store the key: {e}")))?
                 .map_err(|e| CoreError::Storage(format!("cannot store the key: {e}")))?;
         }
 
@@ -355,22 +373,31 @@ impl Accounts {
         updated.api = api;
         let mut renamed_dir: Option<(PathBuf, PathBuf)> = None;
         if let Some(new_home) = rename_target {
-            if current.home.exists() {
-                std::fs::rename(&current.home, &new_home).map_err(|e| {
-                    CoreError::Storage(format!("无法重命名账号目录：{}", e))
-                })?;
+            let old_home = current.home.clone();
+            let target_home = new_home.clone();
+            let renamed = tokio::task::spawn_blocking(move || -> Result<bool, CoreError> {
+                if old_home.exists() {
+                    std::fs::rename(&old_home, &target_home)
+                        .map_err(|e| CoreError::Storage(format!("无法重命名账号目录：{e}")))?;
+                    Ok(true)
+                } else {
+                    std::fs::create_dir_all(&target_home)
+                        .map_err(|e| CoreError::Storage(format!("无法创建目标账号目录：{e}")))?;
+                    Ok(false)
+                }
+            })
+            .await
+            .map_err(|e| CoreError::Storage(format!("操作账号目录失败：{e}")))??;
+            if renamed {
                 renamed_dir = Some((current.home.clone(), new_home.clone()));
-            } else {
-                std::fs::create_dir_all(&new_home).map_err(|e| {
-                    CoreError::Storage(format!("无法创建目标账号目录：{}", e))
-                })?;
             }
             updated.home = new_home;
         }
 
         if let Err(err) = self.store().rename_account(id, &updated).await {
             if let Some((old_dir, new_dir)) = renamed_dir {
-                let _ = std::fs::rename(&new_dir, &old_dir);
+                let _ =
+                    tokio::task::spawn_blocking(move || std::fs::rename(&new_dir, &old_dir)).await;
             }
             return Err(err);
         }
@@ -422,7 +449,9 @@ impl Accounts {
         let account = self.store().get_account(id).await.ok();
         self.store().delete_account(id).await?;
         if let Some(account) = account.filter(|a| a.api.is_some()) {
-            crossagents_core::remove_api_key(&account.home);
+            let home_dir = account.home;
+            let _ = tokio::task::spawn_blocking(move || crossagents_core::remove_api_key(&home_dir))
+                .await;
         }
         self.forget_account_state(id);
         if let Some(mut login) = self.logins.lock().await.remove(id) {

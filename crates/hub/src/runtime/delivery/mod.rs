@@ -13,7 +13,7 @@ use crossagents_core::{
 
 use super::inbox::{Delivery, Inbox};
 use super::lifecycle::Live;
-use super::stream::{forward_events, run_turns};
+use super::stream::{ForwardEvents, forward_events, run_turns};
 use super::{Channels, Runtime, publish, set_status};
 use crate::runtime::stream_rules::{self, StreamRules};
 
@@ -254,18 +254,18 @@ impl Runtime {
                 .remove(&id);
             inbox
         };
-        tokio::spawn(forward_events(
-            self.inner.bus.clone(),
+        tokio::spawn(forward_events(ForwardEvents {
+            bus: self.inner.bus.clone(),
             id,
             events,
-            control_rx,
-            self.inner.live.clone(),
+            control: control_rx,
+            live: self.inner.live.clone(),
             generation,
             rules,
             witness,
             account,
             adopted,
-        ));
+        }));
         if adopted.is_none() && inbox.is_idle() {
             set_status(&self.inner.bus, id, AgentStatus::Idle).await;
         }

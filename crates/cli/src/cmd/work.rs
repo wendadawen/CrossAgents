@@ -94,16 +94,24 @@ pub struct WorkRow {
 
 async fn ls(ctx: &Context, client: &Client) -> Result<()> {
     let list: ListWorksResponse = client.get("/v1/works").await?;
-    let mut rows = Vec::with_capacity(list.works.len());
-    for work in list.works {
-        let detail: WorkDetail = client.get(&format!("/v1/works/{}", work.id)).await?;
-        let all = rounds(&detail);
-        rows.push(WorkRow {
-            rounds: all.len(),
-            latest: latest(&all).cloned(),
-            work,
-        });
-    }
+    let details: Vec<(Work, WorkDetail)> = futures::future::try_join_all(
+        list.works.into_iter().map(|work| async move {
+            let detail: WorkDetail = client.get(&format!("/v1/works/{}", work.id)).await?;
+            Ok::<_, anyhow::Error>((work, detail))
+        }),
+    )
+    .await?;
+    let rows: Vec<WorkRow> = details
+        .into_iter()
+        .map(|(work, detail)| {
+            let all = rounds(&detail);
+            WorkRow {
+                rounds: all.len(),
+                latest: latest(&all).cloned(),
+                work,
+            }
+        })
+        .collect();
     if ctx.json {
         return print_json(&rows);
     }

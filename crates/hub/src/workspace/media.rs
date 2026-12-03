@@ -75,169 +75,19 @@ fn percent_decode(s: &str) -> String {
 
 /// Classifies a path by extension into the media/document types clients can preview or download.
 pub(crate) fn spec_of_path(path: &Path) -> Option<MediaSpec> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    let spec = match ext.as_str() {
-        "png" => MediaSpec {
-            kind: MediaKind::Image,
-            mime: "image/png",
-        },
-        "jpg" | "jpeg" => MediaSpec {
-            kind: MediaKind::Image,
-            mime: "image/jpeg",
-        },
-        "gif" => MediaSpec {
-            kind: MediaKind::Image,
-            mime: "image/gif",
-        },
-        "webp" => MediaSpec {
-            kind: MediaKind::Image,
-            mime: "image/webp",
-        },
-        "bmp" => MediaSpec {
-            kind: MediaKind::Image,
-            mime: "image/bmp",
-        },
-        "svg" => MediaSpec {
-            kind: MediaKind::Image,
-            mime: "image/svg+xml",
-        },
-        "mp3" => MediaSpec {
-            kind: MediaKind::Audio,
-            mime: "audio/mpeg",
-        },
-        "wav" => MediaSpec {
-            kind: MediaKind::Audio,
-            mime: "audio/wav",
-        },
-        "m4a" => MediaSpec {
-            kind: MediaKind::Audio,
-            mime: "audio/mp4",
-        },
-        "ogg" | "oga" => MediaSpec {
-            kind: MediaKind::Audio,
-            mime: "audio/ogg",
-        },
-        "opus" => MediaSpec {
-            kind: MediaKind::Audio,
-            mime: "audio/opus",
-        },
-        "weba" => MediaSpec {
-            kind: MediaKind::Audio,
-            mime: "audio/webm",
-        },
-        "flac" => MediaSpec {
-            kind: MediaKind::Audio,
-            mime: "audio/flac",
-        },
-        "aac" => MediaSpec {
-            kind: MediaKind::Audio,
-            mime: "audio/aac",
-        },
-        "mp4" => MediaSpec {
-            kind: MediaKind::Video,
-            mime: "video/mp4",
-        },
-        "webm" => MediaSpec {
-            kind: MediaKind::Video,
-            mime: "video/webm",
-        },
-        "mov" => MediaSpec {
-            kind: MediaKind::Video,
-            mime: "video/quicktime",
-        },
-        "m4v" => MediaSpec {
-            kind: MediaKind::Video,
-            mime: "video/x-m4v",
-        },
-        "ogv" => MediaSpec {
-            kind: MediaKind::Video,
-            mime: "video/ogg",
-        },
-        "mkv" => MediaSpec {
-            kind: MediaKind::Video,
-            mime: "video/x-matroska",
-        },
-        "pdf" => MediaSpec {
-            kind: MediaKind::Pdf,
-            mime: "application/pdf",
-        },
-        "txt" | "log" | "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go"
-        | "java" | "c" | "h" | "cpp" | "cc" | "hpp" | "toml" | "yaml" | "yml" | "sh" | "ps1"
-        | "sql" | "ini" | "cfg" | "env" => MediaSpec {
-            kind: MediaKind::Text,
-            mime: "text/plain",
-        },
-        "md" | "markdown" => MediaSpec {
-            kind: MediaKind::Text,
-            mime: "text/markdown",
-        },
-        "json" => MediaSpec {
-            kind: MediaKind::Text,
-            mime: "application/json",
-        },
-        "csv" => MediaSpec {
-            kind: MediaKind::Text,
-            mime: "text/csv",
-        },
-        "xml" => MediaSpec {
-            kind: MediaKind::Text,
-            mime: "application/xml",
-        },
-        "html" | "htm" => MediaSpec {
-            kind: MediaKind::Text,
-            mime: "text/html",
-        },
-        "css" => MediaSpec {
-            kind: MediaKind::Text,
-            mime: "text/css",
-        },
-        "rtf" => MediaSpec {
-            kind: MediaKind::Text,
-            mime: "application/rtf",
-        },
-        "zip" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/zip",
-        },
-        "gz" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/gzip",
-        },
-        "tar" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/x-tar",
-        },
-        "doc" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/msword",
-        },
-        "docx" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        },
-        "xls" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/vnd.ms-excel",
-        },
-        "xlsx" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        },
-        "ppt" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/vnd.ms-powerpoint",
-        },
-        "pptx" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        },
-        "epub" => MediaSpec {
-            kind: MediaKind::File,
-            mime: "application/epub+zip",
-        },
-        _ => return None,
+    let spec = crossagents_core::attachment::type_for_path(path)?;
+    let kind = match spec.kind {
+        crossagents_core::AttachmentKind::Image => MediaKind::Image,
+        crossagents_core::AttachmentKind::Audio => MediaKind::Audio,
+        crossagents_core::AttachmentKind::Video => MediaKind::Video,
+        crossagents_core::AttachmentKind::Pdf => MediaKind::Pdf,
+        crossagents_core::AttachmentKind::Text => MediaKind::Text,
+        crossagents_core::AttachmentKind::File => MediaKind::File,
     };
-    Some(spec)
+    Some(MediaSpec {
+        kind,
+        mime: spec.mime,
+    })
 }
 
 /// Locates `input` inside the agent's working directory, system temp directory, or the agent's
