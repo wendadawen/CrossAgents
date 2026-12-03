@@ -7,7 +7,7 @@ const now = Date.parse("2026-11-30T12:00:00");
 const iso = (d: string) => new Date(d).toISOString();
 type SessionAgent = ConversationListInput["agents"][number];
 const agent = (id: string, extra: Partial<SessionAgent> & Record<string, unknown> = {}): SessionAgent =>
-  ({ id, name: id, plugin: "claude", model: null, home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", session_domain: "solo", topic: id, archived_at: null,
+  ({ id, name: id, plugin: "claude", model: null, home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", session_domain: "solo", team_work_id: null, topic: id, archived_at: null,
     created_at: iso("2026-11-30T09:00:00"), ...extra }) as SessionAgent;
 const base = (extra: Partial<ConversationListInput> = {}): ConversationListInput => ({
   agents: [], works: [], runs: [], waits: [], busyAgentIds: new Set(), failedAgentIds: new Set(),

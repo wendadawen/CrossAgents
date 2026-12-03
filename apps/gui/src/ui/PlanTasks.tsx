@@ -31,7 +31,7 @@ export function PlanTasks({ run, agents, pick }: { run: Run; agents?: Agent[]; p
               {pick ? (
                 pick(task)
               ) : worker ? (
-                <Who agent={worker} />
+                <Who agent={worker} roundId={run.id} />
               ) : (
                 <span className={`${rw.whoChip} ${rw.whoChipDefault}`} title="未指定，交给默认队员">
                   {fallback ? <Avatar agent={fallback} size={18} /> : null}
@@ -39,7 +39,7 @@ export function PlanTasks({ run, agents, pick }: { run: Run; agents?: Agent[]; p
                   <span className="muted">· 默认</span>
                 </span>
               )}
-              {reviewer && <Who agent={reviewer} label="审" />}
+              {reviewer && <Who agent={reviewer} roundId={run.id} label="审" />}
             </div>
             <details>
               <summary>规格</summary>
@@ -53,9 +53,9 @@ export function PlanTasks({ run, agents, pick }: { run: Run; agents?: Agent[]; p
 }
 
 /** A teammate as a small chip: avatar, name, what it is doing now (else its note or model). */
-function Who({ agent, label }: { agent: Agent; label?: string }) {
+function Who({ agent, label, roundId }: { agent: Agent; label?: string; roundId: string }) {
   return (
-    <a className={rw.whoChip} href={sessionHref(agent)} title={agentLine(agent)}>
+    <a className={rw.whoChip} href={sessionHref(agent, roundId)} title={agentLine(agent)}>
       {label && <span className={rw.whoLabel}>{label}</span>}
       <Avatar agent={agent} size={18} />
       {agent.name}

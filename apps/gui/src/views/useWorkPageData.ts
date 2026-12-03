@@ -2,20 +2,12 @@ import { useMemo } from "react";
 import type { WorkRound } from "@bindings/WorkRound";
 import { api, errorText } from "../api";
 import { WORK_RENAMED_TOAST } from "../lib/WorkTitleEditor";
-import { useAgents } from "../state/agents";
-import { useHubData } from "../state/hub";
 import { waitingInRun } from "../state/notices";
-import { isRunTreeEvent } from "../state/runTree";
-import { useQuestions } from "../state/humanItems";
+import type { WorkContext } from "../lib/workGroupContext";
+export type { WorkContext } from "../lib/workGroupContext";
 
-export function useWorkPageData({ workId, roundId }: { workId: string; roundId?: string }) {
-  const detail = useHubData(
-    () => api.getWork(workId),
-    [workId],
-    (e) => isRunTreeEvent(e) || e.type.startsWith("work."),
-  );
-  const agents = useAgents();
-  const questions = useQuestions();
+export function useWorkPageData(context: WorkContext) {
+  const { detail, agents, questions, selected, runDetail } = context;
 
   const { places, rounds } = useMemo(() => {
     const places: WorkRound[] = detail.data?.rounds ?? [];
@@ -26,13 +18,7 @@ export function useWorkPageData({ workId, roundId }: { workId: string; roundId?:
     });
     return { places, rounds };
   }, [detail.data]);
-  const selected = rounds.find((r) => r.id === roundId) ?? rounds[rounds.length - 1];
   const selectedId = selected?.id;
-  const runDetail = useHubData(
-    () => selectedId ? api.getRun(selectedId) : Promise.resolve(undefined),
-    [selectedId],
-    isRunTreeEvent,
-  );
 
   const currentDetail = runDetail.data?.run.id === selectedId ? runDetail.data : undefined;
   const currentRun = currentDetail?.run ?? selected;

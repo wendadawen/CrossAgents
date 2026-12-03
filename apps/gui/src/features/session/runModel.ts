@@ -66,7 +66,7 @@ export function linesOf(run: Run, tasks: Task[], agents?: Agent[], taskActivity?
       const who = doerOf(task, agents);
       const href =
         who && task.runs?.some((r) => r.agent === who.id)
-          ? `#/s/${encodeURIComponent(who.id)}/segment/${encodeURIComponent(task.id)}`
+          ? `#/s/${encodeURIComponent(who.id)}/segment/${encodeURIComponent(task.id)}/${encodeURIComponent(run.id)}`
           : runHash(run, task.id);
       return { key: task.id, title: task.title, word, who, href, tip };
     });

@@ -68,7 +68,7 @@ export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Ru
           </TcSection>
         )}
         <div className={rw.tcActions}>
-          {owner && <a href={sessionHref(owner)}>打开 {displayName(owner)}</a>}
+          {owner && <a href={sessionHref(owner, run.id)}>打开 {displayName(owner)}</a>}
           <a href={runHash(run, task.id)}>任务详情</a>
           {task.attempts > 1 && <span className="muted">第 {task.attempts} 次尝试</span>}
         </div>

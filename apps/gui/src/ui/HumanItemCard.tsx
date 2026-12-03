@@ -118,7 +118,7 @@ export function HumanItemCard({
     variant === "question" && own ? null : agent ? (
       <a
         className={whoClass}
-        href={sessionHref(agent)}
+        href={sessionHref(agent, item.run_id)}
         title={variant === "inline" ? `打开 ${displayName(agent)} 的会话` : undefined}
       >
         <Avatar agent={agent} size={variant === "inline" ? 16 : 18} />

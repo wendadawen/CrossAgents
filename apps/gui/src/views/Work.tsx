@@ -11,7 +11,7 @@ import { openTool } from "../state/panes";
 import { replaceNavigate } from "../state/router";
 import { ErrorBox } from "../ui";
 import { Ending } from "./Run";
-import { useWorkPageData } from "./useWorkPageData";
+import { useWorkPageData, type WorkContext } from "./useWorkPageData";
 import { DeleteRunDialog } from "./widgets/deleteRun";
 import { FileScopeProvider } from "../ui/Prose";
 import workStyles from "./Work.module.css";
@@ -26,7 +26,9 @@ function marksOf(runs: Run[], places: WorkRound[]): RoundMark[] {
   });
 }
 
-export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { workId: string; roundId?: string; selectedTask?: string; confirmDelete?: boolean }) {
+export function WorkView({ context, selectedTask, confirmDelete, questionId, focusMessageId, focusSegment }: { context: WorkContext; selectedTask?: string; confirmDelete?: boolean; questionId?: string; focusMessageId?: string; focusSegment?: string }) {
+  const workId = context.target.workId!;
+  const roundId = context.requestedRound;
   const {
     detail,
     agents,
@@ -44,7 +46,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
     roundNo,
     reloadAll,
     renameWork,
-  } = useWorkPageData({ workId, roundId });
+  } = useWorkPageData(context);
   const marks = useMemo(() => marksOf(rounds, places), [rounds, places]);
 
   const [renaming, setRenaming] = useState(false);
@@ -63,7 +65,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
   // Picking a round (or arriving with one in the route) brings its separator into view. Without
   // one in the route the conversation opens at its end, as a conversation does.
   useEffect(() => {
-    if (!roundId) return;
+    if (!roundId || (context.target.agentId && context.target.agentId !== detail.data?.work.lead)) return;
     const find = () => document.querySelector(`[data-round="${CSS.escape(roundId)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
     const frame = requestAnimationFrame(find);
     const later = setTimeout(find, 400);
@@ -71,7 +73,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
       cancelAnimationFrame(frame);
       clearTimeout(later);
     };
-  }, [roundId, marks.length]);
+  }, [roundId, marks.length, context.target.agentId, detail.data?.work.lead]);
 
   if (!detail.data) {
     return (
@@ -87,15 +89,16 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
     );
   }
   const { work } = detail.data;
-  const leadIdentity = agents.data?.find((agent) => agent.id === work.lead);
-  const historyOnly = leadIdentity !== undefined && leadIdentity.team_work_id !== work.id;
-
+  const conversation = context.target.agentId ?? work.lead;
+  const isLead = conversation === work.lead;
+  const identity = agents.data?.find((agent) => agent.id === conversation);
+  const historyOnly = identity?.team_work_id !== work.id;
 
   const menu: HeaderMenuItem[] = [
-    ...(currentRun && isVersionedRun(currentRun) ? [{ key: "graph", label: "看改动", sub: "在右侧查看当前分支与提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
+    ...(isLead && currentRun && isVersionedRun(currentRun) ? [{ key: "graph", label: "看改动", sub: "在右侧查看当前分支与提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
   ];
 
-  const title = renaming ? (
+  const title = !isLead ? undefined : renaming ? (
     <WorkTitleEditor
       className={workStyles.workTitleInput}
       label="团队名称"
@@ -134,27 +137,39 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
   // Only the closing line (the Leader wrapping up) stands under the conversation; a finished round
   // shows nothing there (one that awaits a merge is in 「等你」 on the list).
   const bottom =
-    currentRun && currentRun.status === "running" && activity === "working" && allEnded ? (
+    isLead && currentRun && currentRun.status === "running" && activity === "working" && allEnded ? (
       <Ending key={currentRun.id} run={currentRun} closing onDone={reloadAll} title={`第 ${roundNo} 轮在收尾`} />
     ) : undefined;
 
-  const picker = <RoundPicker workId={workId} rounds={rounds} places={places} selected={selected} deleted={deleted} />;
+  const picker = <RoundPicker workId={workId} agentId={context.target.agentId} rounds={rounds} places={places} selected={selected} deleted={deleted} />;
   // No round yet: nothing to show beside the conversation, so it is a conversation like any other.
-  const side = currentRun ? <RunSide run={currentRun} activity={activity} taskActivity={taskActivity} tasks={tasks} agents={agents.data} asks={asks} picker={picker} selectedTask={selectedTask} /> : (
+  const side = context.waitingForFocus ? (
+    <span className="muted">加载中…</span>
+  ) : context.focusError ? (
+    <ErrorBox error={context.focusError} />
+  ) : roundId && !currentRun ? (
+    <ErrorBox error="本轮不存在或已删除" />
+  ) : currentRun ? (
+    <RunSide run={currentRun} activity={activity} taskActivity={taskActivity} tasks={tasks} tasksLoading={!runDetail.data && !runDetail.error} agents={agents.data} asks={asks} picker={picker} selectedTask={selectedTask} />
+  ) : (
     <TeamPanel workId={work.id} team={work.team} repo={work.repo} lead={work.lead} agents={agents.data} resetKey={work.id} />
   );
 
   const page = (
     <SessionView
-      key={work.lead}
-      name={work.lead}
-      startRoundWorkId={!currentRun ? work.id : undefined}
+      key={conversation}
+      name={conversation}
+      questionId={questionId}
+      focusMessageId={focusMessageId}
+      focusSegment={focusSegment}
+      startRoundWorkId={isLead && !currentRun && !roundId && !context.waitingForFocus && !context.focusError ? work.id : undefined}
       historyOnly={historyOnly}
-      activeRun={currentRun}
+      activeRun={isLead ? currentRun : undefined}
+      contextRun={runDetail.data}
       onRunStopped={reloadAll}
       head={{
         title,
-        loadingTitle: work.title,
+        loadingTitle: isLead ? work.title : identity?.name,
         state: word,
         pin: pinKey.work(work.id),
         menu,
@@ -165,15 +180,14 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
       bottom={bottom}
       side={side}
       sideLabel="执行进度"
-      rounds={marks}
+      rounds={isLead ? marks : undefined}
     />
   );
 
-  if (!currentRun) return page;
   return (
-    <FileScopeProvider value={{ kind: "run", run: currentRun.id }}>
+    <FileScopeProvider value={isLead && currentRun ? { kind: "run", run: currentRun.id } : null}>
       {page}
-      {deleting && runDetail.data?.run.id === currentRun.id && (
+      {deleting && currentRun && runDetail.data?.run.id === currentRun.id && (
         <DeleteRunDialog
           detail={runDetail.data}
           onClose={() => {

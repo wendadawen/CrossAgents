@@ -5,6 +5,8 @@ import type { Work } from "@bindings/Work";
 import { api } from "../../api";
 import { onConvSearch } from "../../lib/convSearch";
 import { usePinned } from "../../lib/pins";
+import { workRouteContext } from "../../lib/workGroup";
+import { sessionHref } from "../../lib/text";
 import { deliverySnapshot, subscribeActivity, useUnread } from "../../state/activity";
 import { toConversationListView, type ConversationListInput } from "./model";
 
@@ -72,13 +74,9 @@ export function useConversationSearch(opts: {
   const failedAgentIds = useMemo(() => new Set(Object.keys(unread).filter((id) => unread[id]?.kind === "error")), [unread]);
 
   const currentRoute = useMemo(() => {
-    const [section, id] = route;
-    if (section === "s" && id) {
-      const lower = id.toLowerCase();
-      const found = agents.find((a) => a.id === id || a.name.toLowerCase() === lower);
-      return `#/s/${encodeURIComponent(found?.id ?? id)}`;
-    }
-    return section === "work" && id ? `#/work/${encodeURIComponent(id)}` : "";
+    const target = workRouteContext(route, agents);
+    if (target.workId) return `#/work/${encodeURIComponent(target.workId)}`;
+    return target.agentId ? sessionHref(target.agentId) : "";
   }, [route, agents]);
 
   const view = useMemo(
