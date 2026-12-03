@@ -17,6 +17,7 @@
 
 mod parse;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -48,6 +49,25 @@ const USER_AGENT: &str = concat!("CrossAgents/", env!("CARGO_PKG_VERSION"));
 
 const NOT_INSTALLED: &str =
     "the Cursor CLI is not installed (irm 'https://cursor.com/install?win32=true' | iex)";
+
+/// Machine-login probe/login env keys stripped from parent shells so ambient API tokens do
+/// not override Cursor's browser/keychain login checks or interactive login.
+const CURSOR_AUTH_ENV_KEYS: [&str; 2] = ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
+
+fn cursor_auth_env_removals() -> Vec<OsString> {
+    let mut keys: Vec<OsString> = CURSOR_AUTH_ENV_KEYS.iter().map(OsString::from).collect();
+    for (key, _) in std::env::vars_os() {
+        if let Some(name) = key.to_str()
+            && CURSOR_AUTH_ENV_KEYS
+                .iter()
+                .any(|target| name.eq_ignore_ascii_case(target))
+            && !keys.contains(&key)
+        {
+            keys.push(key);
+        }
+    }
+    keys
+}
 
 /// Cached status read alongside the discovered models.
 type LiveEntry = (AccountStatus, Vec<ModelInfo>);
@@ -102,6 +122,9 @@ impl CursorAccounts {
         let mut child = tokio::process::Command::new(&program_path);
         child.args(rest).args(args);
         crossagents_drivers::process::strip_inherited_account_env(&mut child);
+        for key in cursor_auth_env_removals() {
+            child.env_remove(key);
+        }
         let mut env = crate::proxy_env_with_base(
             system_proxy_env(),
             account.proxy.as_deref(),
@@ -513,12 +536,13 @@ impl AccountProvider for CursorAccounts {
     fn login_command(&self, account: &Account) -> LoginCommand {
         let mut command = self.command().unwrap_or_else(|| vec!["agent".into()]);
         command.push("login".into());
-        let combined = vec![
-            ("NO_OPEN_BROWSER".to_owned(), "1".to_owned()),
-            // The login is the browser's, whatever the hub's environment says.
-            ("CURSOR_API_KEY".to_owned(), String::new()),
-            ("CURSOR_AUTH_TOKEN".to_owned(), String::new()),
-        ];
+        let mut combined = vec![("NO_OPEN_BROWSER".to_owned(), "1".to_owned())];
+        // The login is the browser's, whatever the hub's environment says.
+        for key in cursor_auth_env_removals() {
+            if let Ok(name) = key.into_string() {
+                combined.push((name, String::new()));
+            }
+        }
         let (env, env_remove) = crate::login_env_with_proxy(combined, account.proxy.as_deref());
         LoginCommand {
             command,

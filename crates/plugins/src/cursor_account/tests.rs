@@ -426,4 +426,10 @@ async fn cli_command_strips_inherited_account_env() {
     for key in crossagents_core::inherited_account_env_keys() {
         assert_eq!(envs.get(&key), Some(&None), "{key} must not be inherited");
     }
+
+    let login = provider.login_command(&acct);
+    assert!(!login.env.contains_key("CURSOR_API_KEY"));
+    assert!(!login.env.contains_key("CURSOR_AUTH_TOKEN"));
+    assert!(login.env_remove.iter().any(|k| k == "CURSOR_API_KEY"));
+    assert!(login.env_remove.iter().any(|k| k == "CURSOR_AUTH_TOKEN"));
 }

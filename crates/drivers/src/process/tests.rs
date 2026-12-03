@@ -851,3 +851,55 @@ use super::*;
         // With explicit direct (no proxy) and no overrides, direct is allowed.
         assert_eq!(resolve_egress(&direct_env, None, "antigravity"), EgressPolicy::AllowDirect);
     }
+
+    #[test]
+    fn strip_account_env_removes_multi_account_vars_and_keeps_machine_login_vars() {
+        let mut cmd = tokio::process::Command::new("echo");
+        super::env::strip_account_env_among(
+            &mut cmd,
+            [
+                "ANTHROPIC_API_KEY",
+                "CLAUDE_CONFIG_DIR",
+                "OPENAI_API_KEY",
+                "CODEX_HOME",
+                "QODER_CONFIG_DIR",
+                "CROSSAGENTS_RELAY_KEY",
+                "CURSOR_API_KEY",
+                "CURSOR_AUTH_TOKEN",
+                "CURSOR_DATA_DIR",
+                "CODEBUDDY_API_KEY",
+                "PATH",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        let envs: std::collections::BTreeMap<String, Option<String>> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        for scrubbed in [
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CONFIG_DIR",
+            "OPENAI_API_KEY",
+            "CODEX_HOME",
+            "QODER_CONFIG_DIR",
+            "CROSSAGENTS_RELAY_KEY",
+        ] {
+            assert_eq!(envs.get(scrubbed), Some(&None), "{scrubbed} must be removed");
+        }
+        for kept in [
+            "CURSOR_API_KEY",
+            "CURSOR_AUTH_TOKEN",
+            "CURSOR_DATA_DIR",
+            "CODEBUDDY_API_KEY",
+            "PATH",
+        ] {
+            assert_eq!(envs.get(kept), None, "{kept} must stay untouched");
+        }
+    }

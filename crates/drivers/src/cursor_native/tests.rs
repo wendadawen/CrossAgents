@@ -48,15 +48,16 @@ async fn cli_command_withholds_internal_and_inherited_env() {
         .collect();
     assert!(!envs.contains_key(crossagents_core::EGRESS_ENV));
     assert_eq!(envs.get("HTTPS_PROXY"), Some(&None), "empty proxy removes");
+    assert!(!crossagents_core::is_inherited_account_env_key(
+        "CURSOR_API_KEY"
+    ));
     assert_eq!(
         envs.get("CURSOR_API_KEY"),
         Some(&Some("account-key".to_owned())),
         "the account's own value wins"
     );
     for key in crossagents_core::inherited_account_env_keys() {
-        if key != "CURSOR_API_KEY" {
-            assert_eq!(envs.get(&key), Some(&None), "{key} must not be inherited");
-        }
+        assert_eq!(envs.get(&key), Some(&None), "{key} must not be inherited");
     }
 }
 

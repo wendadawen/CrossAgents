@@ -173,14 +173,24 @@ pub fn apply_proxy_env(cmd: &mut tokio::process::Command, proxy: Option<&str>) {
     }
 }
 
+pub(super) fn strip_account_env_among(
+    cmd: &mut Command,
+    names: impl IntoIterator<Item = String>,
+) {
+    for key in crossagents_core::account_env_keys_among(names) {
+        cmd.env_remove(key);
+    }
+}
+
 /// Removes from `cmd` the routing, credential and config-directory variables it would
 /// inherit from this process (`ANTHROPIC_*`, `CLAUDE_CONFIG_DIR`, `OPENAI_API_KEY`,
 /// `CODEX_HOME`, `QODER_*`, … see [`crossagents_core::is_inherited_account_env_key`]). Call
 /// it before the account's own environment is applied: that is set after, and wins.
 pub fn strip_inherited_account_env(cmd: &mut Command) {
-    for key in crossagents_core::inherited_account_env_keys() {
-        cmd.env_remove(key);
-    }
+    strip_account_env_among(
+        cmd,
+        std::env::vars_os().filter_map(|(key, _)| key.into_string().ok()),
+    );
 }
 
 /// Applies `env` onto a [`tokio::process::Command`], turning empty proxy values (`"direct"`
