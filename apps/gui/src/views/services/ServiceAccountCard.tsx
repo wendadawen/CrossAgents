@@ -7,9 +7,9 @@ import { parseModelList, relayHint } from "../../lib/accounts";
 import { vendorName } from "../../lib/brands";
 import { planLabel } from "../../lib/quota";
 import { useArmed } from "../../lib/useArmed";
-import { ErrorBox, Field } from "../../ui";
+import { ErrorBox, Field, Icon, OneLine } from "../../ui";
 import { MoreMenu, type MoreItem } from "../../ui/Menu";
-import { checkIsRecent, lastCheckTip } from "../../ui/selfCheck";
+import { presentSelfCheck } from "../../ui/selfCheck";
 import { RelayFields } from "./AccountForms";
 import { withoutAddresses } from "./redact";
 import styles from "./Services.module.css";
@@ -25,20 +25,16 @@ const CHECK_TONES: Record<string, string> = {
   danger: styles.serviceAccountCheckDanger,
 };
 
-function selfCheckBadge(status?: string | null) {
+function selfCheckTone(status?: string | null) {
   switch (status) {
     case "ok":
-      return { cls: "ok", label: "自检通过" };
+      return "ok";
     case "auth_required":
-      return { cls: "warn", label: "未登录" };
     case "quota_error":
-      return { cls: "warn", label: "额度不足" };
     case "network_error":
-      return { cls: "warn", label: "网络受阻" };
-    case "protocol_failed":
-      return { cls: "danger", label: "协议异常" };
+      return "warn";
     default:
-      return { cls: "danger", label: "自检失败" };
+      return "danger";
   }
 }
 
@@ -191,13 +187,11 @@ export function ServiceAccountCard({
     }
   }
 
-  const checkBadge = selfCheck?.status ? selfCheckBadge(selfCheck.status) : undefined;
-  const checkSeconds =
-    selfCheck?.latency_ms != null ? `${(selfCheck.latency_ms / 1000).toFixed(1)}s` : undefined;
-  const checkDetail = checkBadge ? [checkBadge.label, selfCheck?.message, checkSeconds].filter(Boolean).join(" · ") : undefined;
-  // A result older than RECENT_CHECK_MS is no news: it moves to the dot's hover tip.
-  const checkLine = isChecking ? "正在自检…" : checkDetail && checkIsRecent(selfCheck?.checked_at) ? checkDetail : undefined;
-  const checkTip = checkDetail ? lastCheckTip(selfCheck?.checked_at, checkDetail) : undefined;
+  const checkTone = selfCheckTone(selfCheck?.status);
+  const check = presentSelfCheck({
+    checking: isChecking, status: selfCheck?.status, checkedAt: selfCheck?.checked_at,
+    message: selfCheck?.message, latencyMs: selfCheck?.latency_ms,
+  });
   // 已登录 is the dot's colour; any other state is said in words first. A relay shows its host.
   const meta = [statusTone === "ok" ? undefined : statusText, ...(relay ? [host] : [status.email, plan])]
     .filter(Boolean)
@@ -233,7 +227,7 @@ export function ServiceAccountCard({
   return (
     <article className={`${styles.serviceAccountCard}${atRisk ? ` ${styles.serviceAccountRisk}` : blocked ? ` ${styles.serviceAccountBlocked}` : ""}`}>
       <div className={styles.serviceAccountHead}>
-        <span className={`${styles.serviceAccountDot} ${DOT_TONES[statusTone] ?? ""}`.trim()} role="img" aria-label={statusText} title={checkTip ? `${statusText}\n${checkTip}` : statusText} />
+        <span className={`${styles.serviceAccountDot} ${DOT_TONES[statusTone] ?? ""}`.trim()} role="img" aria-label={statusText} title={check.detail ? `${statusText}\n${check.detail}` : statusText} />
         <strong className={styles.serviceAccountName}>{displayName}</strong>
         <span className={styles.serviceAccountActs}>
           {canLogin && (
@@ -352,12 +346,13 @@ export function ServiceAccountCard({
         </div>
       )}
 
-      {checkLine && (
+      {check.line && (
         <div
-          className={`${styles.serviceAccountCheck} ${isChecking ? "" : (CHECK_TONES[checkBadge?.cls ?? ""] ?? "")}`.trim()}
-          title={checkTip}
+          className={`${styles.serviceAccountCheck} ${isChecking ? "" : (CHECK_TONES[checkTone] ?? "")}`.trim()}
         >
-          {checkLine}
+          {!isChecking && check.detail ? (
+            <OneLine tone={checkTone} icon={<Icon name="info" size={13} />} title={check.line}>{check.detail}</OneLine>
+          ) : check.line}
         </div>
       )}
 
