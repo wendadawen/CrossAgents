@@ -208,3 +208,22 @@ test("isSessionEventRelevant rejects unrelated agents even before first transcri
   assert.equal(isSessionEventRelevant(inputEvent(6, "m3", "agent-1"), t, "agent-1"), true);
   assert.equal(isSessionEventRelevant(inputEvent(7, "m4", "agent-other"), t, "agent-1"), false);
 });
+
+test("recovery snapshot and buffered SSE preserve the complete command log", () => {
+  const snapshot = makeTranscript(10, ["running"]);
+  const turn = turnsOf(snapshot)[0];
+  turn.started_at = turn.sent_at;
+  turn.items = [{ type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "in_progress", output: "prefix\n", detail: { command: "printf log", changes: [] } }];
+  const call = { id: "agent-1", tool_call_id: "cmd" };
+  const event = (seq: number, type: HubEvent["type"], data: object) => ({ seq, type, data, ts: turn.sent_at }) as HubEvent;
+  const result = reconcileTranscriptWithBuffer(snapshot, [
+    event(12, "agent.tool_detail", { ...call, detail: { exit_code: 7, changes: [] } }),
+    event(11, "agent.tool_output", { ...call, text: "suffix\n" }),
+    event(13, "agent.tool_call_updated", { ...call, title: "Finished", status: "failed" }),
+  ], applyEvent);
+  assert.deepEqual(turnsOf(result)[0].items[0], {
+    type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "failed",
+    output: "prefix\nsuffix\n", detail: { command: "printf log", exit_code: 7, changes: [] },
+  });
+  assert.equal(result.last_seq, 13);
+});

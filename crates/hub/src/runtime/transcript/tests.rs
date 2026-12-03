@@ -954,3 +954,119 @@ fn folds_lead_rounds_handoffs_and_segments_in_exact_seq_order() {
 
 #[path = "round_tests.rs"]
 mod round_tests;
+
+#[test]
+fn command_details_survive_updates_and_active_snapshot() {
+    let id = AgentId::new();
+    let message_id = MessageId::new();
+    let call = "command-1";
+    let mut fold = Fold::default();
+    let kinds = [
+        EventKind::AgentInput {
+            id,
+            message_id,
+            text: "run".into(),
+            from: None,
+            reply_to: None,
+            thread: None,
+            reply_excerpt: None,
+            attachments: vec![],
+            notices: vec![],
+            queued: false,
+            queued_reason: None,
+        },
+        EventKind::AgentTurnStarted { id, message_id },
+        EventKind::AgentToolCall {
+            id,
+            tool_call_id: call.into(),
+            title: "Run".into(),
+            kind: Some("execute".into()),
+            status: ToolStatus::InProgress,
+        },
+        EventKind::AgentToolDetail {
+            id,
+            tool_call_id: call.into(),
+            detail: ToolDetail {
+                command: Some("printf command-log".into()),
+                cwd: Some("/repo".into()),
+                ..Default::default()
+            },
+        },
+        EventKind::AgentToolOutput {
+            id,
+            tool_call_id: call.into(),
+            text: "command-log".into(),
+        },
+        EventKind::AgentToolDetail {
+            id,
+            tool_call_id: call.into(),
+            detail: ToolDetail {
+                exit_code: Some(7),
+                duration_ms: Some(25),
+                ..Default::default()
+            },
+        },
+        EventKind::AgentToolCallUpdated {
+            id,
+            tool_call_id: call.into(),
+            title: Some("Finished".into()),
+            status: Some(ToolStatus::Failed),
+        },
+    ];
+    for (i, kind) in kinds.into_iter().enumerate() {
+        fold.push(&ev(i as u64 + 1, kind));
+    }
+    let (entries, _, _) = fold.page(Some(1), None, true);
+    let TranscriptItem::ToolCall {
+        title,
+        status,
+        output,
+        detail,
+        has_detail,
+        ..
+    } = &entries[0].as_turn().unwrap().items[0]
+    else {
+        panic!("expected command");
+    };
+    assert_eq!(title, "printf command-log");
+    assert_eq!(*status, ToolStatus::Failed);
+    assert_eq!(output.as_deref(), Some("command-log"));
+    assert_eq!(*has_detail, None);
+    let detail = detail.as_ref().unwrap();
+    assert_eq!(detail.command.as_deref(), Some("printf command-log"));
+    assert_eq!(detail.cwd.as_deref(), Some("/repo"));
+    assert_eq!(detail.exit_code, Some(7));
+    assert_eq!(detail.duration_ms, Some(25));
+
+    fold.push(&ev(
+        8,
+        EventKind::AgentToolCall {
+            id,
+            tool_call_id: "exit-only".into(),
+            title: "true".into(),
+            kind: Some("execute".into()),
+            status: ToolStatus::Completed,
+        },
+    ));
+    fold.push(&ev(
+        9,
+        EventKind::AgentToolDetail {
+            id,
+            tool_call_id: "exit-only".into(),
+            detail: ToolDetail { exit_code: Some(0), ..Default::default() },
+        },
+    ));
+    fold.push(&ev(
+        10,
+        EventKind::AgentTurnCompleted { id, message_id, stop_reason: StopReason::EndTurn },
+    ));
+    let (completed, _, _) = fold.page(Some(1), None, true);
+    let TranscriptItem::ToolCall { has_detail, detail, .. } = &completed[0].as_turn().unwrap().items[1]
+    else {
+        panic!("expected exit-only command");
+    };
+    assert_eq!(*has_detail, Some(true));
+    assert!(detail.is_none());
+    let (_, detail) = fold.tool_call("exit-only").unwrap();
+    assert_eq!(detail.unwrap().exit_code, Some(0));
+}

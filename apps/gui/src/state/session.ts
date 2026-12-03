@@ -80,8 +80,11 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
 
   const reload = useCallback(() => {
     const mine = ++generation.current;
+    // The reducer needs the complete tool payload as its baseline for subsequent SSE deltas.
+    // Keep the already loaded history in the snapshot window when recovering a connection.
+    const limit = page ? Math.max(page, current.current?.entries.length ?? 0) : undefined;
     api
-      .transcript(key, page ? { limit: page } : undefined)
+      .transcript(key, { limit, slim: false })
       .then((raw) => {
         const fetched = assertValidTranscript(raw);
         const merged = page ? keepEarlier(current.current, fetched) : fetched;
@@ -224,7 +227,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     const firstSeq = t?.entries[0]?.seq;
     if (!page || !t?.has_more || firstSeq === undefined) return Promise.resolve([]);
     if (earlier.current) return earlier.current;
-    const asked = api.transcript(key, all ? { before: firstSeq } : { limit: page, before: firstSeq }).then(
+    const asked = api.transcript(key, { limit: all ? undefined : page, before: firstSeq, slim: false }).then(
       (rawOlder) => {
         const older = assertValidTranscript(rawOlder);
         const next = applyEarlierPage(t, current.current, older);
