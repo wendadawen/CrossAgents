@@ -2,9 +2,10 @@
 //! dangerous, and the question that holds the agent's request until they answer.
 
 use chrono::Utc;
+use crossagents_core::driver::CommandInvocation;
 use crossagents_core::{
     Agent, ApprovalPolicy, AskPolicy, HumanAction, HumanItem, HumanItemKind, HumanItemStatus,
-    PermissionPolicy, Run, RunPolicy, Task,
+    PermissionPolicy, PermissionRequest, Run, RunPolicy, Task,
 };
 
 use crate::engine::Orchestrator;
@@ -68,10 +69,25 @@ fn unusable_on_platform(
 pub(crate) const ALLOW: &str = "允许";
 pub(crate) const DENY: &str = "拒绝";
 
-/// Why the action needs the person's yes, or `None` when it is safe. `kind` is the
-/// request's (`command`, `file_change`, …), `title` its one line (the command, the path).
-pub fn danger(kind: &str, title: &str) -> Option<&'static str> {
-    let text = title.to_lowercase().replace('\\', "/");
+/// Why the action needs the person's yes, or `None` when it is safe.
+pub fn danger(request: &PermissionRequest) -> Option<&'static str> {
+    let kind = request.kind.as_str();
+    let joined;
+    let text = if matches!(kind, "command" | "execute") {
+        match &request.command {
+            Some(CommandInvocation::Argv(argv))
+                if argv.first().is_some_and(|arg| !arg.trim().is_empty()) =>
+            {
+                joined = argv.join(" ");
+                joined.as_str()
+            }
+            Some(CommandInvocation::Shell(command)) if !command.trim().is_empty() => command,
+            _ => return Some("cannot verify command details"),
+        }
+    } else {
+        &request.title
+    };
+    let text = text.to_lowercase().replace('\\', "/");
     let words: Vec<&str> = text.split_whitespace().collect();
     let has = |seq: &[&str]| words.windows(seq.len()).any(|w| w == seq);
     let ci_path = [
@@ -83,14 +99,17 @@ pub fn danger(kind: &str, title: &str) -> Option<&'static str> {
     ]
     .iter()
     .any(|p| text.contains(p));
-    if ci_path && !(matches!(kind, "command" | "execute") && reads_ci(title)) {
+    if ci_path
+        && !(matches!(kind, "command" | "execute")
+            && request.command.as_ref().is_some_and(direct_ci_read))
+    {
         return Some("changes CI configuration");
     }
     if kind == "file_change" {
         return None;
     }
     // `git push`, also with options before it (`git -C dir push`), in any command of a chain.
-    let git_push = text.split([';', '&', '|']).any(|segment| {
+    let git_push = text.split([';', '&', '|', '\n', '\r']).any(|segment| {
         let mut words = segment.split_whitespace();
         if !words
             .next()
@@ -145,130 +164,36 @@ pub fn danger(kind: &str, title: &str) -> Option<&'static str> {
     None
 }
 
-/// Recognize literal inspection commands, including simple chains and pipelines
-/// where every command is recognized. Other syntax keeps the CI path guard.
-fn reads_ci(title: &str) -> bool {
-    if title.chars().any(|c| c.is_control() && c != '\t') {
+/// Only a direct argv for a standard Unix reader with literal file operands can
+/// establish the CI exception. Shell text, PATH resolution and configurable tools
+/// cannot establish that guarantee from the permission request.
+fn direct_ci_read(command: &CommandInvocation) -> bool {
+    if !cfg!(unix) {
         return false;
     }
-    let mut input = title.trim_matches([' ', '\t']);
-    if let Some((shell, rest)) = input.split_once(' ')
-        && matches!(
-            shell,
-            "/bin/zsh" | "/bin/bash" | "/bin/sh" | "zsh" | "bash" | "sh"
-        )
-    {
-        let Some((flag, script)) = rest.trim_start_matches([' ', '\t']).split_once(' ') else {
-            return false;
-        };
-        let script = script.trim_start_matches([' ', '\t']);
-        if !matches!(flag, "-c" | "-lc") || !script.starts_with(['\'', '"']) {
-            return false;
-        }
-        let Some((script, rest)) = literal_word(script) else {
-            return false;
-        };
-        if !rest.trim_matches([' ', '\t']).is_empty() {
-            return false;
-        }
-        input = script;
-    }
-
-    let mut words = Vec::new();
-    loop {
-        input = input.trim_start_matches([' ', '\t']);
-        if input.is_empty() {
-            return read_only_command(&words);
-        }
-        if let Some(rest) = input
-            .strip_prefix("&&")
-            .or_else(|| input.strip_prefix("||"))
-            .or_else(|| input.strip_prefix(['|', ';']))
-        {
-            if !read_only_command(&words) {
-                return false;
-            }
-            words.clear();
-            input = rest;
-        } else if let Some((word, rest)) = literal_word(input) {
-            words.push(word);
-            input = rest;
-        } else {
-            return false;
-        }
-    }
-}
-
-/// One unexpanded word, with optional quotes around the entire word. Reject
-/// escapes, substitutions, redirections, globbing and concatenated shell words.
-fn literal_word(input: &str) -> Option<(&str, &str)> {
-    if input.starts_with(['\'', '"']) {
-        let quote = input.chars().next()?;
-        let (word, rest) = input[1..].split_once(quote)?;
-        if word.contains('\\') || (quote == '"' && word.contains(['$', '`', '!', '%'])) {
-            return None;
-        }
-        if !rest.is_empty() && !rest.starts_with([' ', '\t', '|', ';', '&']) {
-            return None;
-        }
-        Some((word, rest))
-    } else {
-        let end = input
-            .find([' ', '\t', '|', ';', '&'])
-            .unwrap_or(input.len());
-        let (word, rest) = input.split_at(end);
-        (!word.is_empty()
-            && word
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_:./,+@".contains(c)))
-        .then_some((word, rest))
-    }
-}
-
-fn read_only_command(words: &[&str]) -> bool {
-    fn options(args: &[&str], allowed: &[&str]) -> bool {
-        args.iter()
-            .all(|arg| !arg.starts_with('-') || *arg == "--" || allowed.contains(arg))
-    }
-    match words {
-        ["cat", args @ ..] => options(args, &["-n", "-b"]),
-        ["head" | "tail", args @ ..] => args.iter().all(|arg| {
-            options(&[*arg], &["-n", "-c"])
-                || arg
-                    .strip_prefix('-')
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        }),
-        ["ls", args @ ..] => options(args, &["-a", "-l", "-la", "-al"]),
-        ["rg", args @ ..] => options(args, &["-n", "-i", "-l", "-F", "--files", "--line-number"]),
-        ["grep", args @ ..] => options(args, &["-n", "-i", "-l", "-F", "-E", "-r", "-R"]),
-        ["command", "-v", names @ ..] => {
-            !names.is_empty() && names.iter().all(|name| !name.starts_with('-'))
-        }
-        ["sed", "-n", script, files @ ..] => {
-            // Only numeric line addresses followed by a print command (no sed programs).
-            let line = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-            script
-                .strip_suffix('p')
-                .is_some_and(|addresses| match addresses.split_once(',') {
-                    Some((start, end)) => line(start) && (line(end) || end == "$"),
-                    None => line(addresses),
-                })
-                && files.iter().all(|file| !file.starts_with('-'))
-        }
-        ["git", "diff" | "show", args @ ..] => options(
-            args,
-            &[
-                "--check",
-                "--stat",
-                "--name-only",
-                "--cached",
-                "--no-ext-diff",
-                "--no-textconv",
-            ],
-        ),
-        ["git", "status", args @ ..] => options(args, &["--short", "--porcelain"]),
-        _ => false,
-    }
+    let CommandInvocation::Argv(argv) = command else {
+        return false;
+    };
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let file = match words.as_slice() {
+        [
+            "/bin/cat" | "/usr/bin/cat" | "/bin/head" | "/usr/bin/head" | "/bin/tail"
+            | "/usr/bin/tail",
+            file,
+        ] => *file,
+        [
+            "/bin/head" | "/usr/bin/head" | "/bin/tail" | "/usr/bin/tail",
+            "-n",
+            count,
+            file,
+        ] if !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()) => *file,
+        _ => return false,
+    };
+    !file.is_empty()
+        && !file.starts_with('-')
+        && file
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
 }
 
 fn guards_with_run(agent: &Agent, guarded_run: bool) -> bool {
@@ -381,6 +306,34 @@ impl Orchestrator {
 mod tests {
     use super::*;
 
+    fn request(kind: &str, title: &str, command: Option<CommandInvocation>) -> PermissionRequest {
+        PermissionRequest {
+            id: "test".into(),
+            turn_id: None,
+            kind: kind.into(),
+            title: title.into(),
+            command,
+        }
+    }
+
+    fn shell_request(kind: &str, text: &str) -> PermissionRequest {
+        request(
+            kind,
+            text,
+            matches!(kind, "command" | "execute").then(|| CommandInvocation::Shell(text.into())),
+        )
+    }
+
+    fn argv_request(title: &str, argv: &[&str]) -> PermissionRequest {
+        request(
+            "command",
+            title,
+            Some(CommandInvocation::Argv(
+                argv.iter().map(|arg| (*arg).into()).collect(),
+            )),
+        )
+    }
+
     #[test]
     fn cursor_windows_permissions_follow_run_policy() {
         let mut agent = Agent {
@@ -437,7 +390,10 @@ mod tests {
             ("file_change", "Edit .github/workflows/ci.yml"),
             ("command", "echo x > .github/workflows/ci.yml"),
         ] {
-            assert!(danger(kind, title).is_some(), "{title} should ask");
+            assert!(
+                danger(&shell_request(kind, title)).is_some(),
+                "{title} should ask"
+            );
         }
         for (kind, title) in [
             ("command", "cargo test --workspace"),
@@ -447,12 +403,15 @@ mod tests {
             ("file_change", "Edit src/main.rs"),
             ("command", "git status"),
         ] {
-            assert!(danger(kind, title).is_none(), "{title} should not ask");
+            assert!(
+                danger(&shell_request(kind, title)).is_none(),
+                "{title} should not ask"
+            );
         }
     }
 
     #[test]
-    fn ci_inspection_is_read_only() {
+    fn ci_inspection_titles_without_structured_commands_still_ask() {
         for title in [
             "rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head",
             "cat .github/workflows/ci.yml",
@@ -466,7 +425,14 @@ mod tests {
             r#"/bin/zsh -lc "git diff --check; git status --short; command -v node; command -v crossagents; rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head""#,
         ] {
             for kind in ["command", "execute"] {
-                assert_eq!(danger(kind, title), None, "{title} should not ask");
+                assert!(
+                    danger(&request(kind, title, None)).is_some(),
+                    "{title} should ask without command provenance"
+                );
+                assert!(
+                    danger(&shell_request(kind, title)).is_some(),
+                    "{title} should ask when only shell text is available"
+                );
             }
         }
     }
@@ -496,9 +462,87 @@ mod tests {
             r#"/bin/zsh -lc "rustfmt src/main.rs; git diff --check; rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head""#,
         ] {
             for kind in ["command", "execute"] {
-                assert!(danger(kind, title).is_some(), "{title} should ask");
+                assert!(
+                    danger(&shell_request(kind, title)).is_some(),
+                    "{title} should ask"
+                );
             }
         }
-        assert!(danger("file_change", "cat .github/workflows/ci.yml").is_some());
+        assert!(
+            danger(&request(
+                "file_change",
+                "cat .github/workflows/ci.yml",
+                None
+            ))
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn only_direct_system_readers_can_skip_ci_approval() {
+        for argv in [
+            &["/bin/cat", ".github/workflows/ci.yml"][..],
+            &["/usr/bin/head", "-n", "20", ".gitlab-ci.yml"][..],
+            &["/usr/bin/tail", "azure-pipelines.yml"][..],
+        ] {
+            assert_eq!(
+                danger(&argv_request("display only", argv)).is_none(),
+                cfg!(unix),
+                "{argv:?}"
+            );
+        }
+        for argv in [
+            &["cat", ".github/workflows/ci.yml"][..],
+            &["./cat", ".github/workflows/ci.yml"][..],
+            &["/bin/cat", ".github/workflows/ci.yml", "other.yml"][..],
+            &["/usr/bin/head", "--unknown", ".github/workflows/ci.yml"][..],
+            &["/usr/bin/git", "diff", "--", ".github/workflows/ci.yml"][..],
+            &[
+                "/usr/bin/rg",
+                "--no-config",
+                "pattern",
+                ".github/workflows/ci.yml",
+            ][..],
+            &["/usr/bin/sed", "-n", "1,20p", ".github/workflows/ci.yml"][..],
+            &["/bin/zsh", "-lc", "cat .github/workflows/ci.yml"][..],
+            &[
+                "/bin/zsh",
+                "-lc",
+                "rustfmt src/main.rs; git diff --check; rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head",
+            ][..],
+            &["/bin/cat .github/workflows/ci.yml"][..],
+        ] {
+            assert!(
+                danger(&argv_request("cat .github/workflows/ci.yml", argv)).is_some(),
+                "{argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn complete_command_drives_approval_instead_of_display_title() {
+        for command in [
+            "cat .github/workflows/ci.yml\necho x > .github/workflows/ci.yml",
+            "git status\ngit push origin main",
+            "npm publish",
+        ] {
+            assert!(
+                danger(&request(
+                    "command",
+                    "cat source.txt",
+                    Some(CommandInvocation::Shell(command.into()))
+                ))
+                .is_some()
+            );
+        }
+        assert!(
+            danger(&argv_request(
+                "git status",
+                &["git", "push", "origin", "main"]
+            ))
+            .is_some()
+        );
+        assert!(danger(&request("command", "cargo test --workspace", None)).is_some());
+        assert!(danger(&request("execute", "Read a file", None)).is_some());
     }
 }

@@ -8,7 +8,8 @@
 //! - `[sleep MS]`  keep the turn running for MS milliseconds (woken early by a steer)
 //! - `[wait-steer]` keep the turn running until steered or interrupted
 //! - `[tool]`      ask for command approval, then say `permission=<decision>`; `[tool CMD]`
-//!   asks about the command CMD
+//!   asks about CMD; `[tool-argv PROGRAM ARG ...]` uses the argv approval protocol,
+//!   `[tool-reason TEXT]` sends only the approval reason
 //! - `[write P=C]` write file P (relative to the thread's cwd), report a file change and diff
 //! - `[history]`   say `history=<earlier inputs joined by |>`
 //! - `[tier]`      say `tier=<service tier the thread runs on, or ->` and whether this
@@ -387,26 +388,57 @@ impl MockAppServer {
         if status == "completed"
             && let Some(command) = tool
         {
+            let (command, approval_method, approval_params) = if let Some(argv) =
+                command.strip_prefix("-argv ")
+            {
+                (
+                    argv.to_owned(),
+                    "execCommandApproval",
+                    json!({"conversationId": tid, "callId": format!("exec-{uid}"),
+                        "command": argv.split_whitespace().collect::<Vec<_>>(), "cwd": thread["cwd"], "parsedCmd": []}),
+                )
+            } else {
+                let mut params = json!({ "kind": "command", "threadId": tid, "turnId": uid, "itemId": format!("exec-{uid}"),
+                    "cwd": thread["cwd"], "startedAtMs": 0,
+                    "availableDecisions": ["accept", "acceptForSession", "decline", "cancel"] });
+                let command = if let Some(reason) = command.strip_prefix("-reason ") {
+                    params["reason"] = json!(reason);
+                    reason.to_owned()
+                } else {
+                    params["command"] = json!(command);
+                    command
+                };
+                (command, "item/commandExecution/requestApproval", params)
+            };
             let item = json!({ "type": "commandExecution", "id": format!("exec-{uid}"), "command": command,
                 "cwd": thread["cwd"], "status": "inProgress" });
-            self.notify("item/started", json!({ "threadId": tid, "turnId": uid, "item": item })).await;
+            self.notify(
+                "item/started",
+                json!({ "threadId": tid, "turnId": uid, "item": item }),
+            )
+            .await;
             let answer: Result<Value, RpcError> = self
                 .peer()
                 .await
-                .request(
-                    "item/commandExecution/requestApproval",
-                    json!({ "kind": "command", "threadId": tid, "turnId": uid, "itemId": format!("exec-{uid}"),
-                        "command": command, "cwd": thread["cwd"], "startedAtMs": 0,
-                        "availableDecisions": ["accept", "acceptForSession", "decline", "cancel"] }),
-                )
+                .request(approval_method, approval_params)
                 .await;
             let decision = answer
                 .ok()
                 .and_then(|a| a["decision"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| "error".into());
             let mut item = item;
-            item["status"] = if decision.starts_with("accept") { "completed" } else { "declined" }.into();
-            self.notify("item/completed", json!({ "threadId": tid, "turnId": uid, "item": item })).await;
+            item["status"] =
+                if decision.starts_with("accept") || decision.starts_with("approved") {
+                    "completed"
+                } else {
+                    "declined"
+                }
+                .into();
+            self.notify(
+                "item/completed",
+                json!({ "threadId": tid, "turnId": uid, "item": item }),
+            )
+            .await;
             self.say(tid, uid, &format!("permission={decision} ")).await;
         }
         if status == "completed" {

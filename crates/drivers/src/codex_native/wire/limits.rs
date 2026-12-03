@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
+use crossagents_core::driver::CommandInvocation;
 use crossagents_core::{
-    Credits, LimitGroup, PermissionDecision, PermissionRequest, RateLimits, RateWindow,
-    ResetCredit,
+    Credits, LimitGroup, PermissionDecision, PermissionRequest, RateLimits, RateWindow, ResetCredit,
 };
 use serde_json::{Map, Value, json};
 
@@ -124,18 +124,37 @@ pub(crate) fn rate_limits_read(result: &Value) -> Option<RateLimits> {
 /// The request as the hub sees it, or `None` for requests that are not permission asks.
 pub(crate) fn permission_request(method: &str, params: &Value) -> Option<PermissionRequest> {
     let str_of = |key: &str| params.get(key).and_then(Value::as_str);
+    let mut command = None;
     let (kind, title) = match method {
         method::COMMAND_APPROVAL | method::LEGACY_EXEC_APPROVAL => {
-            let command = match params.get("command") {
-                Some(Value::Array(parts)) => parts
+            // Only execCommandApproval defines an argv. The current protocol defines
+            // a command string and its optional parsed actions are for display.
+            command = match (method, params.get("command")) {
+                (method::LEGACY_EXEC_APPROVAL, Some(Value::Array(parts))) => parts
                     .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                Some(Value::String(command)) => command.clone(),
-                _ => str_of("reason").unwrap_or("run a command").to_owned(),
+                    .map(|part| part.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+                    .filter(|argv| argv.first().is_some_and(|arg| !arg.trim().is_empty()))
+                    .map(CommandInvocation::Argv),
+                (method::COMMAND_APPROVAL, Some(Value::String(text)))
+                    if !text.trim().is_empty()
+                        && params
+                            .get("kind")
+                            .is_none_or(|kind| kind.as_str() == Some("command")) =>
+                {
+                    Some(CommandInvocation::Shell(text.clone()))
+                }
+                _ => None,
             };
-            ("command", command)
+            let title = match &command {
+                Some(CommandInvocation::Argv(argv)) => argv.join(" "),
+                Some(CommandInvocation::Shell(text)) => text.clone(),
+                None => str_of("reason")
+                    .or_else(|| str_of("command").filter(|text| !text.trim().is_empty()))
+                    .unwrap_or("run a command")
+                    .to_owned(),
+            };
+            ("command", title)
         }
         method::FILE_CHANGE_APPROVAL | method::LEGACY_PATCH_APPROVAL => (
             "file_change",
@@ -162,6 +181,7 @@ pub(crate) fn permission_request(method: &str, params: &Value) -> Option<Permiss
         turn_id: str_of("turnId").map(str::to_owned),
         kind: kind.to_owned(),
         title,
+        command,
     })
 }
 

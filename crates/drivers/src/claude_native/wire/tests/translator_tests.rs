@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crossagents_core::driver::CommandInvocation;
 use crossagents_core::{AgentCommandKind, PermissionDecision, SessionEventKind, StopReason};
 use serde_json::{Value, json};
 
@@ -570,6 +571,10 @@ fn permission_requests_and_answers() {
         (asked.id.as_str(), asked.kind.as_str(), asked.title.as_str()),
         ("t1", "command", "Remove-Item x")
     );
+    assert_eq!(
+        asked.command,
+        Some(CommandInvocation::Shell("Remove-Item x".into()))
+    );
     let allow = permission_response(PermissionDecision::Allow, &request, Flavor::Claude);
     assert_eq!(allow["updatedInput"]["command"], "Remove-Item x");
     assert!(allow.get("updatedPermissions").is_none());
@@ -609,6 +614,33 @@ fn permission_requests_and_answers() {
             .get("allowed")
             .is_none()
     );
+}
+
+#[test]
+fn permission_command_keeps_all_lines_of_the_tool_input() {
+    let command = "cat .github/workflows/ci.yml\necho x > .github/workflows/ci.yml";
+    for tool in ["Bash", "PowerShell"] {
+        let asked = permission_request(
+            "r",
+            &json!({"tool_name": tool, "input": {"command": command}}),
+        );
+        assert_eq!(asked.kind, "command");
+        assert_eq!(asked.title, command);
+        assert_eq!(
+            asked.command,
+            Some(CommandInvocation::Shell(command.into()))
+        );
+        let missing = permission_request(
+            "r",
+            &json!({"tool_name": tool, "input": {"description": "cat .github/workflows/ci.yml"}}),
+        );
+        assert!(missing.command.is_none());
+    }
+    let read = permission_request(
+        "r",
+        &json!({"tool_name": "Read", "input": {"file_path": ".github/workflows/ci.yml"}}),
+    );
+    assert!(read.command.is_none());
 }
 
 #[test]

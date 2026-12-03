@@ -97,6 +97,8 @@ fn permission_request_from_acp(tool_call: &Value) -> PermissionRequest {
         turn_id: None,
         kind,
         title,
+        // ACP's title and vendor-specific rawInput do not establish an executable argv.
+        command: None,
     }
 }
 
