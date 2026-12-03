@@ -38,7 +38,7 @@ fn the_built_in_descriptions_say_what_the_functions_said() {
     assert_eq!(codebuddy.driver, Some(DriverKind::CodebuddyNative));
     assert!(codebuddy.native_command.is_empty());
     // The copy inside WorkBuddy is never looked for.
-    assert!(codebuddy.locate.bundled.is_empty());
+    assert_eq!(codebuddy.locate.bundled, Default::default());
 }
 
 #[test]

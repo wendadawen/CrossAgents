@@ -236,7 +236,7 @@ impl Cli {
     }
 
     /// What to say when a session is asked of a CLI that is not installed.
-    pub(crate) fn missing_message(&self, name: &str) -> Option<String> {
+    pub fn missing_message(&self, name: &str) -> Option<String> {
         self.inner
             .install
             .missing_message(name, &Machine::default())

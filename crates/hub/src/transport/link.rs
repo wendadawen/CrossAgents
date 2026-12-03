@@ -238,14 +238,18 @@ impl LinkService {
 
     /// Re-binds the P2P entrance when Hub's `default_proxy` changes so `iroh` picks up the
     /// updated HTTP/SOCKS5/`direct` route immediately.
-    pub(crate) async fn reload_for_network(&self, state: &Arc<AppState>, hub: SocketAddr) {
+    pub(crate) async fn reload_for_network<A: LinkAccess + 'static>(
+        &self,
+        access: &Arc<A>,
+        hub: SocketAddr,
+    ) {
         let _op = self.op_lock.lock().await;
         let config = self.config();
         if !config.enabled {
             return;
         }
         self.stop().await;
-        let _ = self.start(state, hub, &config).await;
+        let _ = self.start(access, hub, &config).await;
     }
 
     /// Closes the entrance (hub stopping, or turned off).
@@ -360,7 +364,7 @@ impl LinkService {
     }
 
     /// Takes a pairing code's secret: returns its granted level once, while it has not expired.
-    async fn take(&self, secret: &str) -> Option<DeviceLevel> {
+    pub(crate) async fn take(&self, secret: &str) -> Option<DeviceLevel> {
         let mut invites = self.invites.lock().await;
         match invites.remove(&digest(secret)) {
             Some((expires, level)) if expires > Utc::now() => Some(level),

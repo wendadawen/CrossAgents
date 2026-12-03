@@ -9,7 +9,7 @@ use crossagents_api_types::{
 };
 use crossagents_core::EventKind;
 
-use super::{ApiResult, AppState, hub_addr, stop_idle_agents_without_own_proxy};
+use super::{ApiResult, AppError, AppState, hub_addr, stop_idle_agents_without_own_proxy};
 
 async fn collect_configured_proxies(state: &AppState) -> Vec<String> {
     let mut urls = Vec::new();

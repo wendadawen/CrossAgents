@@ -36,6 +36,7 @@ pub(crate) enum CliLookup {
     /// Look up the CLI on demand so an install while the hub runs is picked up.
     Live(Option<Cli>),
     /// A fixed command (or `None` to simulate an uninstalled CLI) for tests.
+    #[cfg(test)]
     Fixed(Option<Vec<String>>),
 }
 
@@ -47,6 +48,7 @@ impl CliLookup {
     pub(crate) fn command(&self) -> Option<Vec<String>> {
         match self {
             Self::Live(cli) => cli.as_ref().and_then(Cli::command),
+            #[cfg(test)]
             Self::Fixed(command) => command.clone(),
         }
     }

@@ -394,12 +394,7 @@ impl Locator {
         }
     }
 
-    /// The CLI this description names, on this machine.
-    pub fn locate(&self) -> Option<Located> {
-        self.locate_in(&Machine::default())
-    }
-
-    /// [`Self::locate`], reading `machine` instead of this process's environment.
+    /// Locates the CLI reading `machine` instead of this process's environment.
     pub(super) fn locate_in(&self, machine: &Machine) -> Option<Located> {
         if let Some(var) = self.env.get()
             && let Some(value) = machine.var(var).filter(|value| !value.is_empty())
