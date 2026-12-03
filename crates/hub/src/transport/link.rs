@@ -461,7 +461,7 @@ impl Gate for HubGate {
         let Some(level) = access.take_invite(secret).await else {
             return Err(Refusal::new(
                 "expired",
-                "这个配对码已经用过、过期，或主机的 hub 重启过：在主机上重新生成一个",
+                "这个配对码已经用过、过期，或 Hub 重启过，请在 Hub 上重新生成一个",
             ));
         };
         let created = access

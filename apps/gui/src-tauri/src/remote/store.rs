@@ -24,9 +24,9 @@ pub(super) fn normalize_hub_id(raw: Option<&str>) -> Option<String> {
 
 pub(super) fn validate_direct_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    let url = Url::parse(trimmed).map_err(|_| "主机地址无效".to_owned())?;
+    let url = Url::parse(trimmed).map_err(|_| "Hub 地址无效".to_owned())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none_or(str::is_empty) {
-        return Err("主机地址必须是有效的 http:// 或 https:// 网址".into());
+        return Err("Hub 地址必须是有效的 http:// 或 https:// 网址".into());
     }
     Ok(trimmed.to_owned())
 }
@@ -110,7 +110,7 @@ pub(super) fn validate_token(token: &str) -> Result<(), String> {
     if TOKEN_RE.as_ref().is_some_and(|re| re.is_match(token)) {
         Ok(())
     } else {
-        Err("主机没有提供有效的设备凭据".into())
+        Err("Hub 没有提供有效的客户端凭据".into())
     }
 }
 

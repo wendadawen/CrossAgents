@@ -152,16 +152,16 @@ pub(super) async fn post_hub_name(
     if status == StatusCode::FORBIDDEN {
         return Err(RenameError::Forbidden(
             extract_error_message(&body)
-                .unwrap_or_else(|| "需要该主机的管理员权限才能修改主机名称".into()),
+                .unwrap_or_else(|| "需要该 Hub 的管理员权限才能修改 Hub 名称".into()),
         ));
     }
     if !status.is_success() {
         return Err(RenameError::Failed(
-            extract_error_message(&body).unwrap_or_else(|| format!("修改主机名称失败（HTTP {status}）")),
+            extract_error_message(&body).unwrap_or_else(|| format!("修改 Hub 名称失败（HTTP {status}）")),
         ));
     }
     serde_json::from_str::<HubInfoPayload>(&body)
-        .map_err(|_| RenameError::Failed("主机返回了无效的响应".into()))
+        .map_err(|_| RenameError::Failed("Hub 返回了无效的响应".into()))
 }
 
 pub(super) async fn post_self_device_name(
@@ -339,10 +339,10 @@ impl Remote {
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .or_else(|| saved_idx.map(|i| state.saved.hosts[i].pairing.target.host.as_str()))
-                .unwrap_or("未命名主机");
+                .unwrap_or("未命名 Hub");
             let cleaned = clean_host_name(raw_host);
             let display_name = if cleaned.is_empty() {
-                "未命名主机".to_owned()
+                "未命名 Hub".to_owned()
             } else {
                 cleaned
             };
@@ -364,7 +364,7 @@ impl Remote {
             }
             let bytes = serde_json::to_vec(&state.saved).ok();
             state.revoked_notice = Some(format!(
-                "主机「{display_name}」的设备授权已被吊销，已自动移除"
+                "Hub「{display_name}」的客户端授权已被吊销，已自动移除"
             ));
             (was_active, removed.map(|h| h.pairing.device_id), bytes)
         };
@@ -387,7 +387,7 @@ impl Remote {
         name: &str,
     ) -> Result<(), String> {
         let Some(hub) = self.connected_hub(host_id)? else {
-            return Err("主机当前离线，无法重命名".into());
+            return Err("Hub 当前离线，无法重命名".into());
         };
         match post_hub_name(client, &hub, name.trim()).await {
             Ok(info) => {
@@ -396,7 +396,7 @@ impl Remote {
             }
             Err(RenameError::Unauthorized) => {
                 self.unauthorized(&hub).await;
-                Err("设备授权已失效或已被主机吊销".into())
+                Err("客户端授权已失效或已被 Hub 吊销".into())
             }
             Err(RenameError::Forbidden(msg)) | Err(RenameError::Failed(msg)) => Err(msg),
         }

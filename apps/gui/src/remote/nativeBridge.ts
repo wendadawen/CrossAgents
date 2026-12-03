@@ -108,7 +108,7 @@ export async function nativeRedeemInvite(
     relay: p.relay ?? null,
     customRelay: Boolean(p.custom_relay),
     addrs: p.addrs ?? [],
-    host: p.host || "CrossAgents 主机",
+    host: p.host || "CrossAgents Hub",
     deviceId: p.device.id,
     deviceName: p.device.name,
     token: p.token,
@@ -181,8 +181,8 @@ export class TauriNativeIrohTransport implements HubTransport {
   ): Promise<TauriNativeIrohTransport> {
     const tauri = getTauriCore();
     if (!tauri) throw new TransportError("bad_config", "当前不是 Android 原生环境");
-    if (!record.endpoint) throw new TransportError("bad_config", "缺少主机公钥配置");
-    onStage?.("正在通过原生 QUIC 连接主机…");
+    if (!record.endpoint) throw new TransportError("bad_config", "缺少 Hub 公钥配置");
+    onStage?.("正在通过原生 QUIC 连接 Hub…");
 
     let instance: TauriNativeIrohTransport | undefined;
     let bufferedDirect: boolean | undefined;

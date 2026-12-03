@@ -173,15 +173,15 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
     },
     async switchHost(hostId) {
       const target = state.hosts.find((h) => h.id === hostId);
-      if (!target) throw new Error(`未知主机: ${hostId}`);
+      if (!target) throw new Error(`未知 Hub: ${hostId}`);
       set({ ...state, activeHostId: hostId });
       if (target.status !== "connected") connect(hostId);
       return copy();
     },
     async renameHost(hostId, name) {
       const target = state.hosts.find((h) => h.id === hostId);
-      if (!target) throw new Error(`未知主机: ${hostId}`);
-      if (target.status !== "connected") throw new Error("主机当前离线，无法重命名");
+      if (!target) throw new Error(`未知 Hub: ${hostId}`);
+      if (target.status !== "connected") throw new Error("Hub 当前离线，无法重命名");
       const trimmed = name.trim();
       set({
         ...state,

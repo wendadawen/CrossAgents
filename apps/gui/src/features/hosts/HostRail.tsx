@@ -27,8 +27,8 @@ export function HostRailExpandButton({ forceShow = false }: HostRailExpandButton
   }
 
   return (
-    <Tooltip text="展开主机栏">
-      <IconButton label="展开主机栏" onClick={() => setHostRailCollapsed(false)}>
+    <Tooltip text="展开 Hub 栏">
+      <IconButton label="展开 Hub 栏" onClick={() => setHostRailCollapsed(false)}>
         <PanelLeftOpen size={16} strokeWidth={1.75} />
       </IconButton>
     </Tooltip>
@@ -43,7 +43,7 @@ export function HostRail() {
   if (hosts.length <= 1 || collapsed) return null;
 
   return (
-    <nav className={styles.rail} aria-label="主机栏">
+    <nav className={styles.rail} aria-label="Hub 栏">
       <div className={styles.brandTile} aria-hidden="true">
         <BrandMark size={18} />
       </div>
@@ -80,12 +80,12 @@ export function HostRail() {
           );
         })}
         <div className={styles.tileRow}>
-          <Tooltip text="配对新主机">
+          <Tooltip text="连接新 Hub">
             <button
               type="button"
               className={styles.addTile}
               onClick={openAddHostModal}
-              aria-label="配对新主机"
+              aria-label="连接新 Hub"
             >
               <Plus size={16} strokeWidth={1.75} />
             </button>
@@ -93,12 +93,12 @@ export function HostRail() {
         </div>
       </div>
       <div className={styles.footer}>
-        <Tooltip text="收起主机栏">
+        <Tooltip text="收起 Hub 栏">
           <button
             type="button"
             className={styles.collapseBtn}
             onClick={() => setHostRailCollapsed(true)}
-            aria-label="收起主机栏"
+            aria-label="收起 Hub 栏"
           >
             <PanelLeftClose size={16} strokeWidth={1.75} />
           </button>

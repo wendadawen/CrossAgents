@@ -49,7 +49,7 @@ export function crossHostWaitLabel(hosts: readonly HostSummary[], total: number)
   if (hosts.length === 0 || total <= 0) return null;
   const first = hosts[0];
   if (hosts.length === 1) return `${first.name} · ${first.waitingCount} 项等你`;
-  return `${first.name} 等 ${hosts.length} 台主机 · ${total} 项等你`;
+  return `${first.name} 等 ${hosts.length} 个 Hub · ${total} 项等你`;
 }
 
 /** Counts hosts currently in a connected state. */

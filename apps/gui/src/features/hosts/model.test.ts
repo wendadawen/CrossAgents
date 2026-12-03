@@ -99,7 +99,7 @@ test("crossHostWaitLabel formats single and multi-host waiting summaries", () =>
       [makeHost({ id: "a", name: "Linux-GPU", waitingCount: 2 }), makeHost({ id: "b", name: "Office", waitingCount: 1 })],
       3,
     ),
-    "Linux-GPU 等 2 台主机 · 3 项等你",
+    "Linux-GPU 等 2 个 Hub · 3 项等你",
   );
   assert.equal(
     onlineHostCount([makeHost({ id: "a", status: "connected" }), makeHost({ id: "b", status: "offline" })]),

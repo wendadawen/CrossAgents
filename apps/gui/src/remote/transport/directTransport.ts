@@ -105,11 +105,11 @@ export class DirectHttpTransport implements HubTransport {
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch (err) {
-      throw new TransportError("hub_offline", `无法访问主机地址：${err instanceof Error ? err.message : String(err)}`);
+      throw new TransportError("hub_offline", `无法访问 Hub 地址：${err instanceof Error ? err.message : String(err)}`);
     }
     const text = await res.text();
     if (res.status === 401) {
-      throw new TransportError("unauthorized", "设备授权已失效或被主机吊销", 401);
+      throw new TransportError("unauthorized", "客户端授权已失效或被 Hub 吊销", 401);
     }
     return { status: res.status, body: text };
   }
@@ -135,7 +135,7 @@ export class DirectHttpTransport implements HubTransport {
           signal: controller.signal,
         });
         if (res.status === 401) {
-          onError(new TransportError("unauthorized", "设备授权已失效或被主机吊销", 401));
+          onError(new TransportError("unauthorized", "客户端授权已失效或被 Hub 吊销", 401));
           return;
         }
         if (!res.ok || !res.body) {

@@ -26,7 +26,7 @@ test("connectionPill reports unpaired/empty states without local fallback", () =
   assert.deepEqual(connectionPill(undefined, undefined), {
     label: "未连接",
     tone: "muted",
-    title: "尚未连接主机；点击前往连接设置",
+    title: "尚未连接 Hub；点击前往连接设置",
   });
 
   const emptyState: ConnectionState = {

@@ -148,10 +148,10 @@ export async function enableWebPush(transport: HubTransport): Promise<string> {
 
   const keyRes = await transport.request("GET", "/v1/push/vapid-key");
   if (keyRes.status === 404) {
-    throw new Error("主机版本偏旧，尚不支持免费 Web Push，请将主机更新到最新版。");
+    throw new Error("Hub 版本偏旧，尚不支持免费 Web Push，请将 Hub 更新到最新版。");
   }
   if (keyRes.status >= 400) {
-    throw new Error(`无法读取主机推送公钥（HTTP ${keyRes.status}）`);
+    throw new Error(`无法读取 Hub 推送公钥（HTTP ${keyRes.status}）`);
   }
   const { public_key } = JSON.parse(keyRes.body) as { public_key: string };
 
@@ -172,7 +172,7 @@ export async function enableWebPush(transport: HubTransport): Promise<string> {
     auth,
   });
   if (saveRes.status >= 400) {
-    throw new Error(`向主机注册推送订阅失败（HTTP ${saveRes.status}）`);
+    throw new Error(`向 Hub 注册推送订阅失败（HTTP ${saveRes.status}）`);
   }
   return sub.endpoint;
 }

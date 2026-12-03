@@ -38,11 +38,11 @@ export function VersionMismatchView({ hub, gui }: VersionMismatch) {
           </div>
           {error && <p className={styles.versionMismatchError}>{error}</p>}
           <p className="muted small">
-            若当前连接的是远程主机，请在该主机升级并重启 Hub（<code>crossagents hub start</code>），完成后这里会自动重连。
+            若当前连接的是远程 Hub，请在该 Hub 所在机器上升级并重启 Hub（<code>crossagents hub start</code>），完成后这里会自动重连。
           </p>
         </>
       ) : (
-        <p>请将目标主机的 Hub 与本客户端更新到同一版本并重启 Hub（<code>crossagents hub start</code>），完成后这里会自动重连。</p>
+        <p>请将目标 Hub 与本客户端更新到同一版本并重启 Hub（<code>crossagents hub start</code>），完成后这里会自动重连。</p>
       )}
     </div>
   );

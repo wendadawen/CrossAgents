@@ -73,9 +73,9 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
       {quota.data && !accounts.length && !adding && (
         <p
           className="setting-hint"
-          title={multi ? "点右上角「添加账号」" : `先在当前主机登录 ${vendorName(provider)} 的 CLI`}
+          title={multi ? "点右上角「添加账号」" : `先在当前 Hub 所在机器登录 ${vendorName(provider)} 的 CLI`}
         >
-          {multi ? `暂无 ${vendorName(provider)} 账号` : "未找到主机登录"}
+          {multi ? `暂无 ${vendorName(provider)} 账号` : "未在这台机器上找到登录"}
         </p>
       )}
     </section>

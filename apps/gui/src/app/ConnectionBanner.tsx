@@ -43,7 +43,7 @@ export function ConnectionBanner() {
               </Button>
             }
           >
-            {snap.detail || "设备授权已被主机吊销"}
+            {snap.detail || "客户端授权已被 Hub 吊销"}
           </Banner>
         );
       } else if (snap.phase === "offline") {
@@ -57,7 +57,7 @@ export function ConnectionBanner() {
             }
             onClose={() => setClosed(key)}
           >
-            {snap.detail || "与主机连接中断"}
+            {snap.detail || "与 Hub 连接中断"}
           </Banner>
         );
       }

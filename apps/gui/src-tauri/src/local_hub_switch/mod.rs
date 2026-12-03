@@ -458,7 +458,7 @@ async fn probe_device_token(client: &Client, url: &str, token: &str) -> Result<O
         .await
         .map_err(|err| format!("无法验证本机客户端凭据：{}", err.without_url()))?;
     match response.status() {
-        StatusCode::OK => response.json::<HubInfoPayload>().await.map(Some).map_err(|_| "本机 Hub 返回了无效的主机信息".to_owned()),
+        StatusCode::OK => response.json::<HubInfoPayload>().await.map(Some).map_err(|_| "本机 Hub 返回了无效信息".to_owned()),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Ok(None),
         status => Err(format!("验证本机客户端凭据失败（HTTP {status}）")),
     }

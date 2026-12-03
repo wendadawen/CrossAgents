@@ -50,7 +50,7 @@ pub fn decode_invite(code: &str) -> Result<Invite, String> {
     invite
         .endpoint
         .parse::<EndpointId>()
-        .map_err(|e| format!("配对码中不包含有效的主机公钥：{e}"))?;
+        .map_err(|e| format!("配对码中不包含有效的 Hub 公钥：{e}"))?;
     Ok(invite)
 }
 
@@ -113,7 +113,7 @@ pub fn parse_target(
     let id = endpoint
         .trim()
         .parse::<EndpointId>()
-        .map_err(|e| format!("无效的主机公钥：{e}"))?;
+        .map_err(|e| format!("无效的 Hub 公钥：{e}"))?;
     let relay_url = match relay.map(str::trim).filter(|r| !r.is_empty()) {
         Some(raw) => Some(sanitize_relay_url(raw)?),
         None => None,
@@ -135,7 +135,7 @@ pub fn candidate_relays(
 ) -> Result<Vec<RelayUrl>, String> {
     if custom_relay {
         let relay = preferred.ok_or_else(|| {
-            "主机配置了自建中继，但配对信息里缺少中继地址，请重新扫码配对".to_owned()
+            "Hub 配置了自建中继，但配对信息里缺少中继地址，请重新扫码配对".to_owned()
         })?;
         return Ok(vec![relay]);
     }
@@ -170,12 +170,12 @@ pub async fn read_reply_line<R: AsyncBufRead + Unpin>(recv: &mut R) -> Result<Re
     recv.take(MAX_LINE as u64)
         .read_until(b'\n', &mut line)
         .await
-        .map_err(|e| format!("读取主机握手应答失败：{e}"))?;
+        .map_err(|e| format!("读取 Hub 握手应答失败：{e}"))?;
     decode_json_line(&line).map_err(|err| match err {
-        LineFrameError::TooLong => "主机握手应答超过长度限制".into(),
-        LineFrameError::ClosedBeforeNewline => "主机在完成握手前关闭了连接".into(),
-        LineFrameError::InvalidUtf8(e) => format!("主机返回了无效的 UTF-8 应答：{e}"),
-        LineFrameError::InvalidJson(e) => format!("主机返回了无效的 JSON 应答：{e}"),
+        LineFrameError::TooLong => "Hub 握手应答超过长度限制".into(),
+        LineFrameError::ClosedBeforeNewline => "Hub 在完成握手前关闭了连接".into(),
+        LineFrameError::InvalidUtf8(e) => format!("Hub 返回了无效的 UTF-8 应答：{e}"),
+        LineFrameError::InvalidJson(e) => format!("Hub 返回了无效的 JSON 应答：{e}"),
     })
 }
 
@@ -217,7 +217,7 @@ pub async fn open_pipelined_tunnel(
     if !reply.ok {
         return Err(TunnelHandshakeError {
             code: reply.code.unwrap_or_else(|| "error".into()),
-            message: reply.error.unwrap_or_else(|| "主机拒绝了隧道请求".into()),
+            message: reply.error.unwrap_or_else(|| "Hub 拒绝了隧道请求".into()),
         });
     }
     Ok((send, recv))

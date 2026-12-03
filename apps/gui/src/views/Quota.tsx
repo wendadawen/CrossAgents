@@ -29,7 +29,7 @@ export function QuotaSection({ hostName }: { hostName?: string } = {}) {
 
   return (
     <section className={styles.quotaSection}>
-      {hostName && <p className="muted small">当前主机：{hostName}</p>}
+      {hostName && <p className="muted small">当前 Hub：{hostName}</p>}
       <ErrorBox error={quota.error} />
       {quota.data && !accounts.length && (
         <p className={`muted ${styles.quotaEmpty}`}>还没有账号。<a href="#/settings/services">去「设置 → AI 服务」添加</a></p>

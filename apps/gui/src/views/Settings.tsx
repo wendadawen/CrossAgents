@@ -33,8 +33,8 @@ const GROUPS: { key: string; label: string; pages: Page[] }[] = [
     key: "connect",
     label: "连接与Hub",
     pages: [
-      { key: "hosts", label: "我的连接", icon: Cable, hint: "管理客户端名称、已连接主机与本机服务" },
-      { key: "device", label: "我的Hub", icon: MonitorSmartphone, hint: "管理当前主机名称、共享配对码与已授权客户端" },
+      { key: "hosts", label: "我的连接", icon: Cable, hint: "管理客户端名称、已连接 Hub 服务与本机服务" },
+      { key: "device", label: "我的Hub", icon: MonitorSmartphone, hint: "管理当前 Hub 名称、共享配对码与已授权客户端" },
     ],
   },
   {
@@ -161,13 +161,13 @@ export function SettingsView({ page }: { page?: string }) {
   const valueOf = (key: SettingsPageKey): string | undefined => {
     switch (key) {
       case "hosts":
-        return activeHost ? (hosts.length > 1 ? `${activeHost.name} · ${hosts.length} 台` : activeHost.name) : undefined;
+        return activeHost ? (hosts.length > 1 ? `${activeHost.name} · ${hosts.length} 个` : activeHost.name) : undefined;
       case "services":
         return serviceCount ? `${serviceCount} 个` : undefined;
       case "preferences":
         return __BUILD__.version;
       case "device":
-        return undefined;
+        return activeHost?.name;
     }
   };
 

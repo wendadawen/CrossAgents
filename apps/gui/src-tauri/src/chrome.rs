@@ -149,7 +149,7 @@ impl Queue {
         self.host_id = normalized.map(str::to_owned);
         self.commands.clear();
         for send in self.pending.drain().map(|(_, send)| send) {
-            let _ = send.send(Err("主机已切换，Chrome 操作已取消".into()));
+            let _ = send.send(Err("Hub 已切换，Chrome 操作已取消".into()));
         }
         true
     }
@@ -161,11 +161,11 @@ fn authorize_request_host(
 ) -> Result<String, String> {
     let host_id = active
         .filter(|host| !host.is_empty())
-        .ok_or_else(|| "尚未连接任何主机".to_owned())?;
+        .ok_or_else(|| "尚未连接任何 Hub".to_owned())?;
     if let Some(requested) = requested.filter(|host| !host.is_empty())
         && requested != host_id
     {
-        return Err("跨主机 Chrome 操作已拒绝：请求不属于当前主机".into());
+        return Err("跨 Hub 的 Chrome 操作已拒绝：请求不属于当前 Hub".into());
     }
     Ok(host_id.to_owned())
 }
@@ -292,7 +292,7 @@ impl Chrome {
         {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if state.host_id.as_deref() != Some(expected_host) {
-                return Err("主机已切换，Chrome 操作已取消".into());
+                return Err("Hub 已切换，Chrome 操作已取消".into());
             }
             if !state.connected() {
                 return Err("请先在 Chrome 加载 CrossAgents 扩展".into());

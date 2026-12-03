@@ -66,7 +66,7 @@ export function RelayFields({
           placeholder="https://relay.example.com/v1"
         />
       </Field>
-      <Field label="Key" hint={keyHint ? `${keyHint}；只存在主机本地，不会再显示` : "只存在主机本地，不会再显示"}>
+      <Field label="Key" hint={keyHint ? `${keyHint}；只存在这台机器本地，不会再显示` : "只存在这台机器本地，不会再显示"}>
         <input
           type="password"
           value={keyValue}
@@ -156,7 +156,7 @@ export function AddAccount({
         </div>
       )}
       <div className={styles.accountFormFields}>
-        <Field label="名称" hint="账号保存在当前主机上">
+        <Field label="名称" hint="账号保存在当前 Hub 所在的机器上">
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}

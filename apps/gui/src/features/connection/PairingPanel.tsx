@@ -24,7 +24,7 @@ export function PairingPanel({ canScanQr, onPairCode, onSubscribePairStep, onCan
     <div className={`setting-card ${styles.pairingWrap}`} data-section="join">
       <div className={styles.pairingHead}>
         <h3 className={`title-with-tip ${styles.pairingTitle}`}>
-          配对新主机
+          连接新 Hub
           <InfoTip text="粘贴配对码即可加密连接，无需配置端口；将自动使用当前客户端名称。" />
         </h3>
         {onCancel && (

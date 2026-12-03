@@ -67,12 +67,12 @@ test("connectionPill covers unpaired, direct, P2P 直连, 经中继, 连接中 a
   const baseSnap: RemoteClientSnapshot = {
     platform: "android",
     phase: "connecting",
-    detail: "正在通过原生 QUIC 连接主机…",
+    detail: "正在通过原生 QUIC 连接 Hub…",
     pairing: { mode: "iroh", host: "dev-mac", deviceId: "d1", deviceName: "phone", token: "t", pairedAt: "2026-11-08T10:00:00Z" },
   };
   const mobileConnecting = connectionPill(undefined, baseSnap);
   assert.equal(mobileConnecting.label, "连接中");
-  assert.equal(mobileConnecting.title, "正在通过原生 QUIC 连接主机…");
+  assert.equal(mobileConnecting.title, "正在通过原生 QUIC 连接 Hub…");
 
   const mobileP2p = connectionPill(undefined, {
     ...baseSnap,

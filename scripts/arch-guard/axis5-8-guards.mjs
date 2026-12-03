@@ -57,6 +57,75 @@ export function checkAxis5(root, ratchet) {
  * Axis 6d: Detects banned legacy subordinate-node/hub copy (`中心`, `远端执行节点`) in
  * comment-stripped production TS/TSX or Rust source.
  */
+/**
+ * User-visible product copy must say Hub, not the retired name 主机.
+ * Physical machines stay 机器/设备.
+ */
+const HUB_PRODUCT_COPY_DIRS = [
+  "apps/gui/src/app",
+  "apps/gui/src/dev",
+  "apps/gui/src/features/connection",
+  "apps/gui/src/features/conversation-list",
+  "apps/gui/src/features/files",
+  "apps/gui/src/features/home",
+  "apps/gui/src/features/hosts",
+  "apps/gui/src/remote",
+  "apps/gui/src/views/services",
+  "apps/gui/src-tauri/src",
+  "apps/android/android-src",
+  "apps/android/src-tauri/src",
+  "apps/android/wasm/src",
+];
+
+const HUB_PRODUCT_COPY_FILES = [
+  "apps/gui/src/lib/connection.ts",
+  "apps/gui/src/lib/hosts.ts",
+  "apps/gui/src/lib/link.ts",
+  "apps/gui/src/ui/PairingCodeForm.tsx",
+  "apps/gui/src/views/Devices.tsx",
+  "apps/gui/src/views/DeviceRow.tsx",
+  "apps/gui/src/views/useDevicesData.ts",
+  "apps/gui/src/views/Quota.tsx",
+  "apps/gui/src/views/Services.tsx",
+  "apps/gui/src/views/Settings.tsx",
+  "crates/hub/src/api/system.rs",
+  "crates/hub/src/transport/link.rs",
+];
+
+export function checkHubProductCopy(src, file = "<input>", { isRust = false, isKt = false } = {}) {
+  const prod = isRust ? rustProdCode(src) : src;
+  const clean = stripComments(prod, { backticks: !isRust && !isKt, rust: isRust });
+  const violations = [];
+  const bannedRe = /主机/g;
+  let m;
+  while ((m = bannedRe.exec(clean)) !== null) {
+    const line = clean.slice(0, m.index).split("\n").length;
+    violations.push(`Legacy product copy '主机' in ${file}:${line}`);
+  }
+  return violations;
+}
+
+export function scanHubProductCopy(root) {
+  const failures = [];
+  const consider = (rel, src, kind) => {
+    if (/\.test\.tsx?$/.test(rel) || isRustTestFile(rel)) return;
+    failures.push(...checkHubProductCopy(src, rel, kind));
+  };
+  for (const dir of HUB_PRODUCT_COPY_DIRS) {
+    const ext = dir.endsWith("android-src") ? ".kt" : dir.includes("src-tauri") || dir.endsWith("wasm/src") ? ".rs" : ".ts";
+    const pred = (p) => (ext === ".ts" ? /\.tsx?$/.test(p) : p.endsWith(ext));
+    for (const rel of walkFiles(root, dir, pred)) {
+      consider(rel, readFileSync(resolve(root, rel), "utf8"), { isRust: ext === ".rs", isKt: ext === ".kt" });
+    }
+  }
+  for (const rel of HUB_PRODUCT_COPY_FILES) {
+    const abs = resolve(root, rel);
+    if (!existsSync(abs)) continue;
+    consider(rel, readFileSync(abs, "utf8"), { isRust: rel.endsWith(".rs") });
+  }
+  return failures;
+}
+
 export function checkLegacyTerminology(src, file = "<input>", { isRust = false, isKt = false, isMarkdown = false } = {}) {
   const prod = isRust ? rustProdCode(src) : src;
   const clean = isMarkdown
@@ -155,10 +224,13 @@ export function checkAxis6(root, guiGraph, ratchet) {
     }
   }
 
+  const hubProductHits = scanHubProductCopy(root);
+  failures.push(...hubProductHits);
+
   return {
     failures,
     notes: [],
-    summary: `no phone/mobile.css, strict CSP, no AppShell will-change: transform, legacyTerms=${legacyTermHits}`,
+    summary: `no phone/mobile.css, strict CSP, no AppShell will-change: transform, legacyTerms=${legacyTermHits}, hubProductCopy=${hubProductHits.length}`,
   };
 }
 

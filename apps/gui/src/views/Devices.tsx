@@ -1,7 +1,6 @@
-// 设置 → 设备 (docs/SECURITY-MODEL.md): the credentials the hub has issued, and revoking
-// one. Reading the list is read; revoking is admin, so a credential too weak to revoke greys only
-// the button and says which level is missing (the hub's own 403 message). The page and its entry
-// stay as they are: the list is still worth seeing.
+// 设置 → 我的Hub: the selected Hub, and the clients it has authorized.
+// Reading the list is read; renaming the Hub or revoking a client is admin, so a credential too
+// weak to do that greys only the buttons and says which level is missing.
 
 import { useState, type FormEvent } from "react";
 import { ErrorBox, SettingLabel } from "../ui";
@@ -29,7 +28,7 @@ export function DevicesPage() {
             {editingHub ? (
               <InlineNameForm
                 initial={hub?.machine?.hostname ?? ""}
-                placeholder="输入主机名称（留空恢复默认主机名）"
+                placeholder="输入 Hub 名称（留空恢复默认机器名）"
                 allowEmpty
                 onSave={saveHubName}
                 onCancel={() => setEditingHub(false)}
@@ -37,8 +36,8 @@ export function DevicesPage() {
             ) : (
               <div className="setting-label">
                 <OsIcon os={hub?.machine?.os} size={16} />
-                {hub?.machine?.hostname || "当前主机"}
-                <span className="chip small ok">当前主机</span>
+                {hub?.machine?.hostname || "未命名 Hub"}
+                <span className="chip small ok">当前 Hub</span>
               </div>
             )}
             {!hub?.machine && <div className="setting-hint">{hub ? "未上报所在机器" : "读取中…"}</div>}
@@ -49,7 +48,7 @@ export function DevicesPage() {
                 type="button"
                 className="ghost small"
                 disabled={!!refused}
-                title={refused ?? "修改主机名称（留空恢复系统主机名）"}
+                title={refused ?? "修改 Hub 名称（留空恢复系统机器名）"}
                 onClick={() => setEditingHub(true)}
               >
                 改名
@@ -60,32 +59,37 @@ export function DevicesPage() {
       </div>
       <ErrorBox error={devices.error ?? error} />
       {refused && (
-        <div className="notice">需要管理权限才能修改或吊销设备（{refused}）。</div>
+        <div className="notice">需要管理员权限才能修改 Hub 名称或吊销客户端（{refused}）。</div>
       )}
-      {devices.data === undefined ? null : !list.length ? (
-        <div className="setting-card">
-          <div className="setting-line">
-            <SettingLabel
-              label="暂无已配对设备"
-              hint="在下方「共享本机」生成配对码，或在目标主机生成配对码后即可配对。"
-            />
+      <section className="settings-section" data-section="clients">
+        <div className="settings-head">
+          <h2>连接的客户端</h2>
+        </div>
+        {devices.data === undefined ? null : !list.length ? (
+          <div className="setting-card">
+            <div className="setting-line">
+              <SettingLabel
+                label="暂无已授权客户端"
+                hint="通过下方「共享 Hub」邀请客户端连接当前 Hub。"
+              />
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="setting-card">
-          {list.map((device) => (
-            <DeviceRow
-              key={device.id}
-              device={device}
-              refused={refused}
-              onLevel={setDeviceLevel}
-              onRevoke={revokeDevice}
-              now={now}
-              thisWindow={isThisWindow(device, thisDevice)}
-            />
-          ))}
-        </div>
-      )}
+        ) : (
+          <div className="setting-card">
+            {list.map((device) => (
+              <DeviceRow
+                key={device.id}
+                device={device}
+                refused={refused}
+                onLevel={setDeviceLevel}
+                onRevoke={revokeDevice}
+                now={now}
+                thisWindow={isThisWindow(device, thisDevice)}
+              />
+            ))}
+          </div>
+        )}
+      </section>
     </>
   );
 }

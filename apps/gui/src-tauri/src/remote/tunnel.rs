@@ -183,7 +183,7 @@ pub(super) async fn probe_url(
         return Err(Failure::Revoked);
     }
     if !response.status().is_success() {
-        return Err(Failure::Offline(format!("主机返回 HTTP {}", response.status())));
+        return Err(Failure::Offline(format!("Hub 返回 HTTP {}", response.status())));
     }
     response
         .json::<HubInfoPayload>()
@@ -213,7 +213,7 @@ pub(super) async fn probe_link(
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    Err(Failure::Offline("主机暂时没有回应".into()))
+    Err(Failure::Offline("Hub 暂时没有回应".into()))
 }
 
 pub(super) fn spawn_link_event_watcher<F>(

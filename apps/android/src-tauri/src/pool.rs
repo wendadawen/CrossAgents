@@ -150,7 +150,7 @@ impl<S: PoolSession> LinkPool<S> {
             Some(id) => guard
                 .get(&id)
                 .cloned()
-                .ok_or_else(|| json_err("disconnected", "主机连接已断开，请重新连接")),
+                .ok_or_else(|| json_err("disconnected", "与 Hub 的连接已断开，请重新连接")),
             None => {
                 if guard.len() == 1
                     && let Some(only) = guard.values().next()
@@ -158,9 +158,9 @@ impl<S: PoolSession> LinkPool<S> {
                     return Ok(Arc::clone(only));
                 }
                 if guard.is_empty() {
-                    Err(json_err("disconnected", "尚未建立到主机的连接"))
+                    Err(json_err("disconnected", "尚未建立到 Hub 的连接"))
                 } else {
-                    Err(json_err("bad_config", "存在多个主机连接，必须指定 sessionId"))
+                    Err(json_err("bad_config", "存在多个 Hub 连接，必须指定 sessionId"))
                 }
             }
         }
