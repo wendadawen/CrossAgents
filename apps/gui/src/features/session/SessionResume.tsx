@@ -3,8 +3,7 @@ import type { Agent } from "@bindings/Agent";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import { ErrorBox, Icon } from "../../ui";
 import { writeClipboard } from "../../lib/clipboard";
-import { isImeEvent } from "../../lib/ime";
-import { useAutoFocus } from "../../platform/input";
+import { WorkTitleEditor } from "../../lib/WorkTitleEditor";
 import styles from "./Session.module.css";
 import resumeStyles from "./SessionResume.module.css";
 
@@ -89,37 +88,17 @@ export function AgentName({
   onRename: (name: string) => Promise<unknown>;
 }) {
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(agent.name);
-  const [error, setError] = useState<string>();
-  const canAutoFocus = useAutoFocus();
-  async function save() {
-    const name = value.trim();
-    if (!name || name === agent.name) return setEditing(false);
-    try {
-      await onRename(name);
-      setEditing(false);
-      setError(undefined);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }
   if (editing) {
     return (
-      <input
-        className={`name-edit ${error ? "bad" : ""}`}
-        autoFocus={canAutoFocus}
-        value={value}
+      <WorkTitleEditor
+        value={agent.name}
+        placement={small ? "secondary" : "primary"}
         maxLength={32}
-        title={error ?? "Enter 保存 · Esc 取消"}
-        aria-label="新名字"
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={() => void save()}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !isImeEvent(e)) void save();
-          if (e.key === "Escape" && !isImeEvent(e)) {
-            setEditing(false);
-            setError(undefined);
-          }
+        label="新名字"
+        onCancel={() => setEditing(false)}
+        onSave={async (name) => {
+          await onRename(name);
+          setEditing(false);
         }}
       />
     );
@@ -127,11 +106,9 @@ export function AgentName({
   const generated = agent.name_source === "generated";
   return (
     <button
+      type="button"
       className={small ? "ca-chat-name name-button" : "title name-button"}
-      onClick={() => {
-        setValue(agent.name);
-        setEditing(true);
-      }}
+      onClick={() => setEditing(true)}
       title={generated ? "名字是自动起的，点一下改名" : "点一下改名"}
     >
       {agent.name}

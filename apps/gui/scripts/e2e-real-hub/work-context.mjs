@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hubRequest, waitUntil } from "./harness.mjs";
+import { verifyTitleEditor } from "./title-editor.mjs";
 
 export async function createWorkContext(hub) {
   const call = async (method, path, body) => {
@@ -102,4 +103,5 @@ export async function verifyWorkContext(page, fixture, solo, narrow, consoleErro
   await page.evaluate(`location.hash = ${JSON.stringify(`#/s/${member.id}/round/${first.id}`)}; location.hash = ${JSON.stringify(`#/s/${solo.id}`)}`);
   await waitUntil(page, `document.querySelector('.ca-chat-title')?.innerText === ${JSON.stringify(solo.topic || "新对话")} && !document.querySelector('button[aria-label="执行进度"], button[aria-label="收起执行进度"], aside[aria-label="执行进度"]')`, "Solo has no team progress after rapid navigation", 10_000, consoleErrors);
   console.log(`[PASS] Real-Hub ${narrow ? "narrow" : "wide"} work context — member, round selection, reload, links and isolated solo`);
+  await verifyTitleEditor(page, fixture, solo, narrow, consoleErrors);
 }

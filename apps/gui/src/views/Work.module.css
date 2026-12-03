@@ -17,41 +17,6 @@
   color: var(--text-2);
 }
 
-.workTitleBtn {
-  display: block;
-  max-width: 100%;
-  min-width: 0;
-  margin-left: calc(-1 * var(--space-1-5));
-  padding: var(--space-0-5) var(--space-1-5);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  font: inherit;
-  font-size: var(--fs-title);
-  font-weight: var(--fw-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: text;
-}
-.workTitleBtn:hover:not(:disabled) { background: var(--hover-soft); color: var(--ink); }
-.workTitleBtn:focus-visible { outline: 2px solid var(--act); outline-offset: -2px; }
-
-.workTitleInput {
-  width: min(36ch, 100%);
-  max-width: 100%;
-  min-width: 0;
-  height: var(--ctl-h);
-  padding: 0 var(--space-2);
-  font: inherit;
-  font-size: var(--fs-title);
-  font-weight: var(--fw-strong);
-  border: 1px solid var(--act);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-}
-
 /* ---- The round's end, in the conversation ----------------------------------------------- */
 
 .endWrap { display: flex; flex-direction: column; gap: var(--space-1-5); }
@@ -64,7 +29,3 @@
 .endDetail { padding: var(--space-3) var(--space-4); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--surface); font-size: var(--fs-ui); }
 .endDetail > p { margin: 0 0 var(--space-1-5); }
 .endBy { margin-left: var(--space-1-5); color: var(--ink-3); }
-
-@container app (max-width: 719px) {
-  .workTitleBtn { margin-left: 0; padding: 0; font-size: var(--fs-ph-title); line-height: 1.25; }
-}
