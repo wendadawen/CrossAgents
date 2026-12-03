@@ -7,6 +7,7 @@ import type { LinkStatus } from "@bindings/LinkStatus";
 import { ApiError, api, errorText } from "../../api";
 import { useFeatureSupport } from "../../lib/features";
 import { useHosts } from "../../lib/useHosts";
+import { useHubInfo } from "../../state/hub";
 import { HostGuideView } from "./HostGuide";
 import { hostActionErrorText } from "./model";
 
@@ -18,6 +19,7 @@ export type HostGuideProps = {
 /** Self-contained sharing & invite guide for the currently connected Hub (embedded in Settings -> Device). */
 export function HostGuide({ hostName }: HostGuideProps = {}) {
   const { activeHost, activeHostId } = useHosts();
+  const hub = useHubInfo();
   const linkSupport = useFeatureSupport("link");
   const [status, setStatus] = useState<LinkStatus>();
   const [invite, setInvite] = useState<LinkInvite>();
@@ -81,7 +83,7 @@ export function HostGuide({ hostName }: HostGuideProps = {}) {
     }
   }
 
-  const targetName = hostName?.trim() || activeHost?.name;
+  const targetName = hostName?.trim() || activeHost?.name || hub.data?.machine?.hostname;
   const heading = targetName ? `共享 Hub（${targetName}）` : "共享 Hub";
 
   return (

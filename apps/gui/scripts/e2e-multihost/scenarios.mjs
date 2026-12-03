@@ -133,6 +133,15 @@ export async function runDesktopTests(desktopUrl) {
     );
     await saveShot(page, "ca-e2e-04-host-switch.png");
 
+    // Sharing and current Hub labels follow the selected remote Hub.
+    await page.evaluate(`location.hash = "#/settings/device"`);
+    await waitUntil(page, `(() => {
+      const row = document.querySelector('[data-role="hub"]');
+      const heading = document.querySelector('[data-section="host"] h2');
+      return row?.innerText.includes("MacBook-Air") && row.innerText.includes("当前 Hub")
+        && heading?.innerText.includes("共享 Hub（MacBook-Air）");
+    })()`, "My Hub and sharing title follow the selected MacBook-Air");
+
     // Switch back to Studio-Alpha and verify restoration with zero Host B leak
     await page.evaluate(`(() => {
       const tile = [...document.querySelectorAll('nav[aria-label="Hub 栏"] button')].find((b) => (b.getAttribute('aria-label') || '').includes('Studio-Alpha'));

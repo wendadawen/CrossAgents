@@ -239,7 +239,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
       );
       const devicePage = await page.evaluate(`document.body.innerText`);
       assert.ok(devicePage.includes("连接的客户端"), "我的Hub should title the client list 连接的客户端");
-      assert.ok(devicePage.includes("共享 Hub"), "我的Hub should offer 共享 Hub");
+      assert.ok(devicePage.includes(`共享 Hub（${initialInfo.machine.hostname}）`), "我的Hub should name the Hub in the sharing heading");
 
       // Assert Settings nav renders exact 4 canonical pages under 连接与Hub, sits flush-left beside the sidebar,
       // and removes deleted Git / Notes / Hub pages & 收起分类 button.
@@ -496,6 +496,10 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           `[mobile 390px ${hash}] horizontal overflow: doc=${check.doc}, body=${check.body}, inner=${check.inner}`,
         );
         assertNoLegacyCopy(check.text, `mobile 390px ${hash}`);
+        if (hash === "#/settings/device") {
+          assert.ok(check.text.includes("连接的客户端"), "Mobile My Hub includes the client list title");
+          assert.ok(check.text.includes("共享 Hub（Real-Hub-Alpha）"), "Mobile sharing title names the current Hub");
+        }
         if (hash.startsWith("#/s/")) {
           for (const bannedUi of ["自定义规则", "改动与文件", "名片"]) {
             assert.equal(check.text.includes(bannedUi), false, `[mobile 390px ${hash}] Deleted UI '${bannedUi}' must not appear`);
