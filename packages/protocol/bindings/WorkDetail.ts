@@ -2,10 +2,16 @@
 import type { Run } from "./Run";
 import type { RunHistory } from "./RunHistory";
 import type { Work } from "./Work";
+import type { WorkRound } from "./WorkRound";
 
 export type WorkDetail = { work: Work, runs: Array<Run>, 
 /**
  * What the work group's rounds left behind, including the ones since deleted
  * (`RunHistory.deleted`): the work's history outlives its runs.
  */
-history: Array<RunHistory>, };
+history: Array<RunHistory>, 
+/**
+ * Every round of this work, oldest first, including deleted ones. This is the
+ * round number the conversation and the picker both use.
+ */
+rounds: Array<WorkRound>, };

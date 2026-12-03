@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
+import type { WorkRound } from "@bindings/WorkRound";
 import { ProgressStrip, RoundPicker, RunNeeds, RunSide, SessionView, headWord, type HeaderMenuItem, type RoundMark } from "../features/session";
 import { pinKey } from "../lib/pins";
 import { WorkTitleEditor } from "../lib/WorkTitleEditor";
@@ -17,8 +18,12 @@ import workStyles from "./Work.module.css";
 import { isVersionedRun } from "../lib/runMode.ts";
 
 /** How a round reads in the conversation's separators. */
-function marksOf(runs: Run[]): RoundMark[] {
-  return runs.map((run, i) => ({ id: run.id, n: i + 1, title: run.title, status: run.status, at: run.created_at }));
+function marksOf(runs: Run[], places: WorkRound[]): RoundMark[] {
+  const byId = new Map(runs.map((run) => [run.id, run]));
+  return places.flatMap((place) => {
+    const run = byId.get(place.run_id);
+    return run ? [{ id: run.id, n: place.round, title: run.title, status: run.status, at: run.created_at }] : [];
+  });
 }
 
 export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { workId: string; roundId?: string; selectedTask?: string; confirmDelete?: boolean }) {
@@ -32,12 +37,13 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
     tasks,
     asks,
     allEnded,
+    places,
     deleted,
     roundNo,
     reloadAll,
     renameWork,
   } = useWorkPageData({ workId, roundId });
-  const marks = useMemo(() => marksOf(rounds), [rounds]);
+  const marks = useMemo(() => marksOf(rounds, places), [rounds, places]);
 
   const [renaming, setRenaming] = useState(false);
   // `#/work/<id>/<round>/delete` opens the confirmation for the round (a link the person can be sent).
@@ -127,7 +133,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
       <Ending key={currentRun.id} run={currentRun} closing onDone={reloadAll} title={`第 ${roundNo} 轮在收尾`} />
     ) : undefined;
 
-  const picker = <RoundPicker workId={workId} rounds={rounds} selected={selected} deleted={deleted} />;
+  const picker = <RoundPicker workId={workId} rounds={rounds} places={places} selected={selected} deleted={deleted} />;
   // No round yet: nothing to show beside the conversation, so it is a conversation like any other.
   const side = currentRun ? <RunSide run={currentRun} tasks={tasks} agents={agents.data} asks={asks} picker={picker} selectedTask={selectedTask} /> : undefined;
 

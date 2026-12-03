@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { WorkRound } from "@bindings/WorkRound";
 import { api, errorText } from "../api";
 import { WORK_RENAMED_TOAST } from "../lib/WorkTitleEditor";
 import { useAgents } from "../state/agents";
@@ -16,7 +17,15 @@ export function useWorkPageData({ workId, roundId }: { workId: string; roundId?:
   const agents = useAgents();
   const questions = useQuestions();
 
-  const rounds = useMemo(() => (detail.data?.runs ?? []).slice().sort((a, b) => a.created_at.localeCompare(b.created_at)), [detail.data]);
+  const { places, rounds } = useMemo(() => {
+    const places: WorkRound[] = detail.data?.rounds ?? [];
+    const runs = new Map((detail.data?.runs ?? []).map((run) => [run.id, run]));
+    const rounds = places.flatMap((place) => {
+      const run = runs.get(place.run_id);
+      return run ? [run] : [];
+    });
+    return { places, rounds };
+  }, [detail.data]);
   const selected = rounds.find((r) => r.id === roundId) ?? rounds[rounds.length - 1];
   const runDetail = useRun(selected?.id ?? "");
 
@@ -25,11 +34,15 @@ export function useWorkPageData({ workId, roundId }: { workId: string; roundId?:
   // Only what needs a hand counts as 等你; a notice (a run_finish summary) does not.
   const asks = currentRun ? waitingInRun(questions.data?.items ?? [], currentRun) : [];
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
-  const deleted = (detail.data?.history ?? [])
-    .filter((h) => h.deleted)
-    .map((h) => ({ id: h.run_id, title: h.title, at: h.ended_at ?? h.created_at }))
-    .sort((a, b) => b.at.localeCompare(a.at));
-  const roundNo = currentRun ? rounds.findIndex((r) => r.id === currentRun.id) + 1 : 0;
+  const history = detail.data?.history ?? [];
+  const deleted = places
+    .filter((place) => place.deleted)
+    .map((place) => {
+      const row = history.find((item) => item.run_id === place.run_id);
+      return { id: place.run_id, title: row?.title ?? "", at: row?.ended_at ?? row?.created_at ?? "", n: place.round };
+    })
+    .reverse();
+  const roundNo = currentRun ? places.find((place) => place.run_id === currentRun.id)?.round ?? 0 : 0;
 
   const reloadAll = () => {
     detail.reload();
@@ -56,6 +69,7 @@ export function useWorkPageData({ workId, roundId }: { workId: string; roundId?:
     tasks,
     asks,
     allEnded,
+    places,
     deleted,
     roundNo,
     reloadAll,

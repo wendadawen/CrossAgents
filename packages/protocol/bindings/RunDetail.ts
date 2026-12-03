@@ -2,4 +2,8 @@
 import type { Run } from "./Run";
 import type { Task } from "./Task";
 
-export type RunDetail = { run: Run, tasks: Array<Task>, };
+export type RunDetail = { run: Run, 
+/**
+ * Authoritative 1-based round number. Ungrouped runs are round 1.
+ */
+round?: number, tasks: Array<Task>, };

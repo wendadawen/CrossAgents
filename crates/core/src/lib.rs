@@ -59,10 +59,10 @@ pub use ids::{AgentId, HandoffId, MessageId, RunId, SessionId, TaskId, WorkId};
 pub use model::{
     Agent, AgentStatus, CONTEXT_LOST, CheckResult, ChecksState, ContinuationState,
     FindingAnswer, FindingStatus, Health, HistoryTask, LandMode, Landing, LeadPlace, NameSource,
-    PassedChecks, PlannedTask, Retention, Run, RunConfig, RunHistory, RunMode, RunRecord,
-    RunStatus, Scope, Task, TaskReport, TaskRun, TaskRunOutcome, TaskSpec, Work, WorkspaceOwner,
-    WorkspaceVcs,
-    validate_agent_name, validate_slug,
+    PassedChecks, PlannedTask, Retention, RoundPlace, RoundSeat, Run, RunConfig, RunHistory,
+    RunMode, RunRecord, RunStatus, Scope, Task, TaskReport, TaskRun, TaskRunOutcome, TaskSpec,
+    Work, WorkspaceOwner, WorkspaceVcs, round_places, seats_of, validate_agent_name,
+    validate_slug,
 };
 pub use note::{Note, NoteScope};
 pub use notify::{NoticeClass, PendingNotice, Reminder, Watch, WatchOn, WatchTarget};

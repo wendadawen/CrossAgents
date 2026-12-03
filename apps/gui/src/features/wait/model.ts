@@ -49,6 +49,7 @@ export type WaitItem = {
 export type WaitRun = {
   run: Run & { pending_since?: string | null };
   tasks: readonly Task[];
+  round?: number;
 };
 
 export type WaitInput = {
@@ -83,14 +84,6 @@ function humanText(item: HumanItem, agentWho: string): { kind: WaitKind; text: s
   }
   if (item.action === "work") return { kind: "confirm", text: `${who} 想开始：${item.text.trim()}`, doneWord: "已确认", who };
   return { kind: "question", text: `${who} 问：${item.text.trim()}`, doneWord: "已回答", who };
-}
-
-/** 同一个作品（work_id）的轮按创建时间排号，第一轮是 1；没有 work_id 的算第 1 轮。 */
-export function roundNumber(run: Run, runs: readonly { run: Run }[]): number {
-  if (!run.work_id) return 1;
-  const own = Date.parse(run.created_at);
-  const before = runs.filter(({ run: other }) => other.id !== run.id && other.work_id === run.work_id && Date.parse(other.created_at) < own).length;
-  return before + 1;
 }
 
 /** 一轮做完了，还没合并：与 features/session/runModel.ts 的 awaitsLanding 一致（在原目录里做的没有合并这回事）。 */
@@ -149,8 +142,8 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
   /** 「看看」去的地方：团队对话里带上轮的 id，已在该工作组页时也真的切到那一轮，而不是地址没变、停在最新一轮。 */
   const roundRoute = (run: Run, conversation: { route: string }) => (run.work_id && workById.has(run.work_id) ? `${conversation.route}/${encodeURIComponent(run.id)}` : conversation.route);
 
-  for (const { run } of runs) {
-    const round = roundNumber(run, runs);
+  for (const { run, round } of runs) {
+    const roundLabel = round != null ? `第 ${round} 轮` : run.work_id ? "这轮" : "第 1 轮";
     // 真有一个待处理的 approval 条目时，计划卡不再重复。
     const hasApproval = items.some((i) => i.status === "open" && i.action === "approval" && i.run_id === run.id && !i.task_id);
     const planner = byAgent.get(run.planner);
@@ -160,7 +153,7 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
       add(`run:${run.id}`, {
         id: run.id,
         kind: "plan",
-        text: `第 ${round} 轮的计划，等你批准`,
+        text: `${roundLabel}的计划，等你批准`,
         conversation,
         route: roundRoute(run, conversation),
         who,
@@ -177,7 +170,7 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
       add(`run:${run.id}`, {
         id: run.id,
         kind: "merge",
-        text: `第 ${round} 轮做完了，等你合并`,
+        text: `${roundLabel}做完了，等你合并`,
         conversation,
         route: roundRoute(run, conversation),
         who,

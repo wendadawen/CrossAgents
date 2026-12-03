@@ -24,7 +24,7 @@ const DEBOUNCE_MS = 250;
 const MAX_WAIT_MS = 400;
 
 export function isRunTreeEvent(e: HubEvent): boolean {
-  return e.type.startsWith("run.") || e.type === "task.status_changed" || e.type === "task.handed_off";
+  return e.type.startsWith("run.") || e.type === "work.updated" || e.type === "task.status_changed" || e.type === "task.handed_off";
 }
 
 export function runIdFromEvent(e: HubEvent): string | undefined {
@@ -175,6 +175,10 @@ export function startRunTreeEvents() {
       const next = foldRunTreeEvent(list, e);
       return next === list ? undefined : next;
     });
+    if (e.type === "work.updated") {
+      void refreshHubResource(RUN_TREE_KEY);
+      return;
+    }
     if (e.type === "run.deleted") {
       pendingRunIds.delete(e.data.run_id);
       return;

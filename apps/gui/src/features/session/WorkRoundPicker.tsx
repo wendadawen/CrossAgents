@@ -1,4 +1,5 @@
 import type { Run } from "@bindings/Run";
+import type { WorkRound } from "@bindings/WorkRound";
 import { full as time } from "../../lib/time";
 import { stClass } from "../../lib/taskWord";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
@@ -13,26 +14,31 @@ import workStyles from "./WorkSide.module.css";
 export function RoundPicker({
   workId,
   rounds,
+  places,
   selected,
   deleted,
 }: {
   workId: string;
   rounds: Run[];
+  places: WorkRound[];
   selected?: Run;
-  deleted: { id: string; title: string; at: string }[];
+  deleted: { id: string; title: string; at: string; n: number }[];
 }) {
   if (!selected) return null;
-  const n = rounds.findIndex((r) => r.id === selected.id) + 1;
+  const numbers = new Map(places.map((place) => [place.run_id, place.round]));
+  const n = numbers.get(selected.id);
+  if (n == null) return null;
+  const total = places.length;
   const items: MenuItem[] = [
     ...rounds
-      .map((run, i): MenuItem => {
+      .map((run): MenuItem => {
         const word = runWord(run);
         return {
           kind: "item",
           key: run.id,
           label: (
             <span className={workStyles.roundItem}>
-              <span>第 {i + 1} 轮</span>
+              <span>第 {numbers.get(run.id)} 轮</span>
               <span className={`v3-st ${stClass(word.tone)}`}>{word.word}</span>
             </span>
           ),
@@ -49,7 +55,7 @@ export function RoundPicker({
       (d): MenuItem => ({
         kind: "item",
         key: `deleted-${d.id}`,
-        label: d.title,
+        label: `第 ${d.n} 轮 · ${d.title}`,
         sub: `删除于 ${time(d.at)}`,
         subDir: "ltr",
         disabled: true,
@@ -64,7 +70,7 @@ export function RoundPicker({
       label={
         <>
           第 {n} 轮
-          {rounds.length > 1 && <span className={workStyles.roundOf}> / {rounds.length}</span>}
+          {total > 1 && <span className={workStyles.roundOf}> / {total}</span>}
         </>
       }
       title="这个团队的每一轮"

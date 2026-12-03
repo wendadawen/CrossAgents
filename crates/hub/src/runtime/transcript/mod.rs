@@ -13,6 +13,7 @@ mod cache;
 mod timeline;
 
 pub(crate) use cache::{FoldCache, FoldSlot};
+pub(crate) use timeline::apply_round_places;
 
 /// Folds an agent's events, oldest first, into a single chronological timeline.
 #[derive(Debug, Default)]
