@@ -22,6 +22,20 @@ pub(crate) struct ProxyUrl {
     pub(crate) auth: Option<String>,
 }
 
+/// The host of a base URL: no scheme, credentials, port or path.
+pub(crate) fn url_host(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let rest = raw.split_once("://").map_or(raw, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    // `host:port`, and `[::1]:port` for the rare IPv6 gateway.
+    let host = match authority.strip_prefix('[') {
+        Some(r) => r.split_once(']').map_or(r, |(h, _)| h),
+        None => authority.split(':').next().unwrap_or(authority),
+    };
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
 pub(crate) fn parse_host_port(host_port: &str, default_port: Option<u16>) -> Option<(&str, u16)> {
     if host_port.is_empty()
         || host_port

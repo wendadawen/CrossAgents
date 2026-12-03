@@ -80,9 +80,13 @@ impl CursorAccounts {
         self.command.command()
     }
 
-    /// The CLI's answer to `args`, as text. An empty-value env entry means "do not let the
-    /// child see this variable".
-    async fn output(&self, account: &Account, args: &[&str]) -> Result<String, String> {
+    /// Builds the child command for `args`, stripping inherited vendor/account credentials so
+    /// parent-shell `CURSOR_API_KEY`/`CURSOR_AUTH_TOKEN` never leaks into CLI probes.
+    async fn build_command(
+        &self,
+        account: &Account,
+        args: &[&str],
+    ) -> Result<tokio::process::Command, String> {
         let Some(command) = self.command() else {
             return Err(NOT_INSTALLED.into());
         };
@@ -97,6 +101,7 @@ impl CursorAccounts {
         let program_path = resolve_program(program);
         let mut child = tokio::process::Command::new(&program_path);
         child.args(rest).args(args);
+        crossagents_drivers::process::strip_inherited_account_env(&mut child);
         let mut env = crate::proxy_env_with_base(
             system_proxy_env(),
             account.proxy.as_deref(),
@@ -113,28 +118,42 @@ impl CursorAccounts {
                 child.env(key, value);
             }
         }
-        crossagents_drivers::process::apply_cli_path_with_env(&mut child, &program_path, &clean_env);
+        crossagents_drivers::process::apply_cli_path_with_env(
+            &mut child,
+            &program_path,
+            &clean_env,
+        );
         child
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         hide_console(&mut child);
-        let output =
-            match crossagents_drivers::process::output_with_timeout(&mut child, CLI_TIMEOUT).await
-            {
-                Ok(output) => output,
-                Err(crossagents_drivers::process::TimedOutputError::TimedOut) => {
-                    return Err(format!(
-                        "`agent {}` did not answer in {} s",
-                        args.join(" "),
-                        CLI_TIMEOUT.as_secs()
-                    ));
-                }
-                Err(crossagents_drivers::process::TimedOutputError::Io(e)) => {
-                    return Err(format!("cannot run the Cursor CLI: {e}"));
-                }
-            };
+        Ok(child)
+    }
+
+    /// The CLI's answer to `args`, as text. An empty-value env entry means "do not let the
+    /// child see this variable".
+    async fn output(&self, account: &Account, args: &[&str]) -> Result<String, String> {
+        let mut child = self.build_command(account, args).await?;
+        let output = match crossagents_drivers::process::output_with_timeout(
+            &mut child,
+            CLI_TIMEOUT,
+        )
+        .await
+        {
+            Ok(output) => output,
+            Err(crossagents_drivers::process::TimedOutputError::TimedOut) => {
+                return Err(format!(
+                    "`agent {}` did not answer in {} s",
+                    args.join(" "),
+                    CLI_TIMEOUT.as_secs()
+                ));
+            }
+            Err(crossagents_drivers::process::TimedOutputError::Io(e)) => {
+                return Err(format!("cannot run the Cursor CLI: {e}"));
+            }
+        };
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
             let err = err.trim();

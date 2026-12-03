@@ -206,7 +206,7 @@ impl Orchestrator {
             text: format!("{who} 想要执行（{why}）：\n{title}"),
             options: vec![ALLOW.into(), DENY.into()],
             default: Some(DENY.into()),
-            timeout_at: Some(Utc::now() + chrono::Duration::seconds((minutes * 60.0) as i64)),
+            timeout_at: Some(Utc::now() + crate::human::ask_timeout_duration(minutes)),
             status: HumanItemStatus::Open,
             answer: None,
             answered_at: None,

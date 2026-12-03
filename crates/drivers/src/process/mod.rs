@@ -10,6 +10,10 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::Mutex;
 
+pub(crate) use env::{
+    ProxyUrl, apply_env_with_proxy_overrides, ensure_cli_path_in_env, normalize_direct_proxy_env,
+    resolve_egress, system_proxy_env_for,
+};
 pub use env::{
     apply_cli_path, apply_cli_path_with_env, apply_proxy_env, common_tool_dirs,
     effective_proxy_url, explicit_proxy_env, is_explicit_proxy_url, is_proxy_env_key,
@@ -17,13 +21,9 @@ pub use env::{
     redact_proxy_url, strip_inherited_account_env, system_proxy_env, system_proxy_url,
     without_internal_env,
 };
-pub(crate) use env::{
-    ProxyUrl, apply_env_with_proxy_overrides, ensure_cli_path_in_env, normalize_direct_proxy_env,
-    resolve_egress, system_proxy_env_for,
-};
 pub use net_probe::{candidate_echo, proxy_echo};
 pub(crate) use net_probe::{check_proxy, proxy_auth_header, socks5_connect};
-pub(crate) use proxy_url::parse_host_port;
+pub(crate) use proxy_url::{parse_host_port, url_host};
 pub use spawn::{
     TimedOutputError, hide_console, output_with_timeout, resolve_program,
     stop_inheriting_std_handles,

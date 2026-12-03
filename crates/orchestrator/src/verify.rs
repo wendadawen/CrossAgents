@@ -273,8 +273,18 @@ impl Verifier for ShellVerifier {
         // One acquisition for the whole group: the checks in a checkout take turns with
         // whatever else works there (an agent's `crossagents exec`, another check), not with
         // each other.
+        let worktrees = self.worktrees.clone();
+        let dir_buf = dir.to_path_buf();
+        let resources = tokio::task::spawn_blocking(move || {
+            worktrees
+                .as_deref()
+                .map(|root| resources_in(root, &dir_buf))
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default();
         let request = exec::Request {
-            resources: self.resources_in(dir),
+            resources,
             command: commands
                 .iter()
                 .map(|c| c.as_str())
@@ -381,29 +391,24 @@ impl Verifier for ShellVerifier {
     }
 }
 
-impl ShellVerifier {
-    /// The resources a check in `dir` holds: those its worktree
-    /// declares, at the same paths its commands get from [`worktree_env`], so a check and an
-    /// agent's `exec` ask for the same lock. Empty outside the worktrees, or for a checkout
-    /// that declares none: such a check runs as it did before.
-    fn resources_in(&self, dir: &Path) -> Vec<exec::Resource> {
-        let Some(root) = self.worktrees.as_deref() else {
-            return Vec::new();
-        };
-        let Some(env) = crate::workspace::worktree_run_env(root, dir) else {
-            return Vec::new();
-        };
-        env.resources
-            .iter()
-            .map(|resource| {
-                let access = match resource.access {
-                    crate::project::ResourceAccess::Shared => exec::Access::Shared,
-                    crate::project::ResourceAccess::Exclusive => exec::Access::Exclusive,
-                };
-                exec::Resource::new(resource.name.clone(), resource.path.clone(), access)
-            })
-            .collect()
-    }
+/// The resources a check in `dir` holds: those its worktree
+/// declares, at the same paths its commands get from [`worktree_env`], so a check and an
+/// agent's `exec` ask for the same lock. Empty outside the worktrees, or for a checkout
+/// that declares none: such a check runs as it did before.
+fn resources_in(root: &Path, dir: &Path) -> Vec<exec::Resource> {
+    let Some(env) = crate::workspace::worktree_run_env(root, dir) else {
+        return Vec::new();
+    };
+    env.resources
+        .iter()
+        .map(|resource| {
+            let access = match resource.access {
+                crate::project::ResourceAccess::Shared => exec::Access::Shared,
+                crate::project::ResourceAccess::Exclusive => exec::Access::Exclusive,
+            };
+            exec::Resource::new(resource.name.clone(), resource.path.clone(), access)
+        })
+        .collect()
 }
 
 /// The group could not get the checkout's resources, so no command ran. A timeout says who
@@ -433,7 +438,11 @@ fn without_lock(request: &exec::Request, error: exec::ExecError) -> CheckResult 
 /// One command in `dir` with its own time limit (`workspace_run`), building in the run's
 /// shared target when `dir` is under `worktrees` and holding its resources.
 /// Never fails: problems are in the result.
-pub(crate) async fn run_command(dir: &Path, command: &str, verifier: &ShellVerifier) -> CheckResult {
+pub(crate) async fn run_command(
+    dir: &Path,
+    command: &str,
+    verifier: &ShellVerifier,
+) -> CheckResult {
     let mut results = verifier.check(dir, &[command.to_owned()]).await;
     results.pop().unwrap_or(CheckResult {
         command: command.to_owned(),
@@ -613,7 +622,10 @@ mod tests {
         let out = failure_output(&text, 2_000);
         assert!(out.len() <= 2_200, "{}", out.len());
         let summary = out.split("\n\n").next().unwrap();
-        assert!(summary.contains("panicked at crates/hub/tests/api.rs:12:5"), "{out}");
+        assert!(
+            summary.contains("panicked at crates/hub/tests/api.rs:12:5"),
+            "{out}"
+        );
         assert!(summary.contains("left: 1"), "{out}");
         assert!(summary.contains("api::lands ... FAILED"), "{out}");
         // The end is still there, and what it holds is not repeated in the summary.

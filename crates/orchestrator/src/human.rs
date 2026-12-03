@@ -12,6 +12,23 @@ use serde_json::{Value, json};
 
 use crate::engine::Orchestrator;
 
+/// Converts a configured timeout in minutes to a finite, non-negative duration, clamping
+/// NaN, negative, or out-of-range values before casting to `i64`.
+pub(crate) fn ask_timeout_duration(minutes: f64) -> chrono::Duration {
+    // 100 years in milliseconds: well within both `i64` and `DateTime<Utc>` bounds.
+    const MAX_MS: f64 = 100.0 * 365.0 * 24.0 * 60.0 * 60_000.0;
+    let ms = minutes * 60_000.0;
+    if ms.is_nan() || ms <= 0.0 {
+        return chrono::Duration::zero();
+    }
+    let clamped = if ms.is_infinite() || ms > MAX_MS {
+        MAX_MS
+    } else {
+        ms
+    };
+    chrono::Duration::milliseconds(clamped.round() as i64)
+}
+
 fn item_id(prefix: &str) -> String {
     let id = uuid::Uuid::new_v4().simple().to_string();
     format!("{prefix}-{}", &id[..10])
@@ -48,10 +65,8 @@ impl Orchestrator {
                     .into(),
             ));
         }
-        let timeout_at = (policy.human_ask == AskPolicy::Timeout).then(|| {
-            Utc::now()
-                + chrono::Duration::milliseconds((policy.ask_timeout_minutes * 60_000.0) as i64)
-        });
+        let timeout_at = (policy.human_ask == AskPolicy::Timeout)
+            .then(|| Utc::now() + ask_timeout_duration(policy.ask_timeout_minutes));
         let default = a.default.or_else(|| a.options.first().cloned());
         if timeout_at.is_some() && default.is_none() {
             return Err(CoreError::Conflict(format!(
@@ -258,7 +273,10 @@ impl Orchestrator {
     }
 
     /// Every answer in the run that was a default rather than the person's choice.
-    pub(crate) async fn defaulted_decisions(&self, run: RunId) -> Result<Vec<HumanItem>, CoreError> {
+    pub(crate) async fn defaulted_decisions(
+        &self,
+        run: RunId,
+    ) -> Result<Vec<HumanItem>, CoreError> {
         Ok(self
             .store()
             .list_human_items(false)
@@ -278,5 +296,30 @@ impl Orchestrator {
                 tracing::warn!(%agent, error = %err, "cannot deliver an answer");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ask_timeout_duration;
+
+    #[test]
+    fn ask_timeout_duration_clamps_non_finite_negative_and_overflow() {
+        assert_eq!(ask_timeout_duration(f64::NAN), chrono::Duration::zero());
+        assert_eq!(
+            ask_timeout_duration(f64::NEG_INFINITY),
+            chrono::Duration::zero()
+        );
+        assert_eq!(ask_timeout_duration(-5.0), chrono::Duration::zero());
+        assert_eq!(ask_timeout_duration(0.0), chrono::Duration::zero());
+        assert_eq!(
+            ask_timeout_duration(0.5),
+            chrono::Duration::milliseconds(30_000)
+        );
+        assert_eq!(ask_timeout_duration(30.0), chrono::Duration::minutes(30));
+        let max = chrono::Duration::days(100 * 365);
+        assert_eq!(ask_timeout_duration(f64::INFINITY), max);
+        assert_eq!(ask_timeout_duration(1e30), max);
+        assert_eq!(ask_timeout_duration(f64::MAX), max);
     }
 }

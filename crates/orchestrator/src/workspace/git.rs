@@ -290,7 +290,9 @@ impl WorkspaceProvider for GitWorkspaces {
         path: &Path,
     ) -> Result<(), CoreError> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| CoreError::Storage(e.to_string()))?;
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| CoreError::Storage(e.to_string()))?;
         }
         git(
             repo,
@@ -354,7 +356,9 @@ impl WorkspaceProvider for GitWorkspaces {
 
     async fn checkout(&self, repo: &Path, branch: &str, path: &Path) -> Result<(), CoreError> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| CoreError::Storage(e.to_string()))?;
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| CoreError::Storage(e.to_string()))?;
         }
         git(repo, &["worktree", "add", &path_arg(path), branch]).await?;
         Ok(())
@@ -410,7 +414,7 @@ impl WorkspaceProvider for GitWorkspaces {
             check_checkout(repo, base, branch).await?;
             None
         } else {
-            let dir = tempfile_dir(repo)?;
+            let dir = tempfile_dir(repo).await?;
             git(repo, &["worktree", "add", &path_arg(&dir), base])
                 .await
                 .map_err(|e| {
@@ -460,7 +464,7 @@ impl WorkspaceProvider for GitWorkspaces {
         path: &Path,
         branch: Option<&str>,
     ) -> Result<(), CoreError> {
-        if path.exists() {
+        if tokio::fs::try_exists(path).await.unwrap_or(false) {
             git(repo, &["worktree", "remove", "--force", &path_arg(path)]).await?;
         }
         if let Some(branch) = branch {
@@ -553,9 +557,11 @@ impl WorkspaceProvider for GitWorkspaces {
 }
 
 /// A fresh directory next to the repository's git dir for a temporary worktree.
-fn tempfile_dir(repo: &Path) -> Result<PathBuf, CoreError> {
+async fn tempfile_dir(repo: &Path) -> Result<PathBuf, CoreError> {
     let base = std::env::temp_dir().join("crossagents-land");
-    std::fs::create_dir_all(&base).map_err(|e| CoreError::Storage(e.to_string()))?;
+    tokio::fs::create_dir_all(&base)
+        .await
+        .map_err(|e| CoreError::Storage(e.to_string()))?;
     let name = format!(
         "{}-{}",
         repo.file_name().and_then(|n| n.to_str()).unwrap_or("repo"),
@@ -563,7 +569,7 @@ fn tempfile_dir(repo: &Path) -> Result<PathBuf, CoreError> {
     );
     let mut dir = base.join(&name);
     let mut n = 0;
-    while dir.exists() {
+    while tokio::fs::try_exists(&dir).await.unwrap_or(false) {
         n += 1;
         dir = base.join(format!("{name}-{n}"));
     }

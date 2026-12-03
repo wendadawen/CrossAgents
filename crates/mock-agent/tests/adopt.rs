@@ -147,26 +147,30 @@ async fn takes_over(plugin: &str, model: &str, echo: &str) {
         .await
         .unwrap();
     assert_eq!(adopted["status"], "running", "{adopted}");
-    let deadline = std::time::Instant::now() + wait_limit();
-    let (events, completed) = loop {
-        let events = t.events("").await;
-        let completed = events.iter().find_map(|e| match &e.kind {
-            EventKind::AgentTurnCompleted {
-                message_id,
-                stop_reason,
-                ..
-            } if *message_id == long => Some(*stop_reason),
-            _ => None,
-        });
-        if completed.is_some() {
-            break (events, completed);
+    let mut w = t.watch().await;
+    let already_completed = t.events("").await.into_iter().find_map(|e| match &e.kind {
+        EventKind::AgentTurnCompleted {
+            message_id,
+            stop_reason,
+            ..
+        } if *message_id == long => Some(*stop_reason),
+        _ => None,
+    });
+    let completed = match already_completed {
+        Some(reason) => Some(reason),
+        None => {
+            let ev = w
+                .until("long turn completed", |e| {
+                    matches!(&e.kind, EventKind::AgentTurnCompleted { message_id, .. } if *message_id == long)
+                })
+                .await;
+            match ev.kind {
+                EventKind::AgentTurnCompleted { stop_reason, .. } => Some(stop_reason),
+                _ => None,
+            }
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the long turn did not end"
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
     };
+    let events = t.events("").await;
     assert_eq!(completed, Some(StopReason::EndTurn));
     assert!(
         events
@@ -258,7 +262,12 @@ async fn host_died_is_interrupted() {
         _ => None,
     });
     assert_eq!(completed, Some(StopReason::Interrupted));
-    let agent: Value = t.get(&format!("/v1/agents/{}", cx.id)).await.json().await.unwrap();
+    let agent: Value = t
+        .get(&format!("/v1/agents/{}", cx.id))
+        .await
+        .json()
+        .await
+        .unwrap();
     assert_eq!(agent["status"], "stopped", "{agent}");
     assert!(crossagents_drivers::host::records(&runtimes).is_empty());
 

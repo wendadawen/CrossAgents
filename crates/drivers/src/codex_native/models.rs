@@ -58,7 +58,8 @@ pub fn parse_model_speeds(entry: &serde_json::Value) -> Vec<crossagents_core::Mo
 
 /// Reasoning effort levels `model` takes from `home/models_cache.json`, or `None` when
 /// the cache does not declare them for `model`.
-pub fn cached_model_efforts(home: &Path, model: &str) -> Option<Vec<String>> {
+#[cfg(test)]
+pub(super) fn cached_model_efforts(home: &Path, model: &str) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(home.join("models_cache.json")).ok()?;
     let cache = serde_json::from_str::<serde_json::Value>(&text).ok()?;
     cache["models"]

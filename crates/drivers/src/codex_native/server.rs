@@ -52,24 +52,12 @@ fn session_env<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-/// The host of a base URL: no scheme, credentials, port or path.
-fn url_host(raw: &str) -> Option<String> {
-    let rest = raw.split_once("://").map_or(raw, |(_, r)| r);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    let authority = authority.rsplit('@').next().unwrap_or(authority);
-    let host = match authority.strip_prefix('[') {
-        Some(r) => r.split_once(']').map_or(r, |(h, _)| h),
-        None => authority.split(':').next().unwrap_or(authority),
-    };
-    (!host.is_empty()).then(|| host.to_owned())
-}
-
 /// The host Codex reaches, which [`check_proxy`] checks first. Only the session's own
 /// environment counts: the CLI does not inherit the hub's `OPENAI_*`.
 pub(super) fn codex_api_host(env: &[(String, String)]) -> String {
     if let Some(host) = session_env(env, RELAY_BASE_URL_ENV)
         .or_else(|| session_env(env, "OPENAI_BASE_URL"))
-        .and_then(url_host)
+        .and_then(crate::process::url_host)
     {
         return host;
     }
@@ -103,9 +91,15 @@ pub(super) fn toml_string(text: &str) -> String {
 /// variable named by `env_key`, which the account's environment sets.
 pub fn relay_overrides(base_url: &str) -> Vec<String> {
     let provider = |field: &str, value: String| {
-        ["-c".to_owned(), format!("model_providers.{RELAY_PROVIDER}.{field}={value}")]
+        [
+            "-c".to_owned(),
+            format!("model_providers.{RELAY_PROVIDER}.{field}={value}"),
+        ]
     };
-    let mut args = vec!["-c".to_owned(), format!("model_provider={}", toml_string(RELAY_PROVIDER))];
+    let mut args = vec![
+        "-c".to_owned(),
+        format!("model_provider={}", toml_string(RELAY_PROVIDER)),
+    ];
     args.extend(provider("name", toml_string("Relay")));
     args.extend(provider("base_url", toml_string(base_url)));
     args.extend(provider("env_key", toml_string(RELAY_KEY_ENV)));

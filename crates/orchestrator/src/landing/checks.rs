@@ -33,7 +33,7 @@ impl Orchestrator {
             .inplace_checks_dir(run)
             .await
             .unwrap_or_else(|| self.integration_path(run));
-        if run.landed.is_some() || !dir.exists() {
+        if run.landed.is_some() || !tokio::fs::try_exists(&dir).await.unwrap_or(false) {
             return Ok(());
         }
         let tasks = self.store.list_tasks(run.id).await?;
@@ -45,7 +45,10 @@ impl Orchestrator {
         // What the checks are about, taken before they run: for a lead in the person's
         // directory that is the content, since there is no commit to bind them to.
         let snapshot = self.checks_snapshot_of(run).await;
-        let checks = project::run_checks(&dir)
+        let check_dir = dir.clone();
+        let checks = tokio::task::spawn_blocking(move || project::run_checks(&check_dir))
+            .await
+            .map_err(|e| CoreError::Storage(format!("run checks task failed: {e}")))?
             .map_err(|e| CoreError::Conflict(format!("{e}; fix it, then call {tool} again")))?;
         // Not checked is said as such, never left to read as passed.
         if checks.checks.is_empty() {
@@ -138,9 +141,14 @@ impl Orchestrator {
             )));
         }
         // What the toolchain's own messages suggest is only noted: they do not prove it.
-        let presets = project::run_env(&dir)
-            .map(|env| env.presets)
-            .unwrap_or_else(|_| crate::presets::detect(&dir));
+        let hint_dir = dir.clone();
+        let presets = tokio::task::spawn_blocking(move || {
+            project::run_env(&hint_dir)
+                .map(|env| env.presets)
+                .unwrap_or_else(|_| crate::presets::detect(&hint_dir))
+        })
+        .await
+        .unwrap_or_default();
         let hints = crate::running::hints(&bad.output, &presets);
         let maybe = if hints.is_empty() {
             String::new()
@@ -170,7 +178,10 @@ impl Orchestrator {
         if !ws.uncommitted(dir).await.ok()?.is_empty() {
             return None;
         }
-        ws.head(dir).await.ok().filter(|head| !head.trim().is_empty())
+        ws.head(dir)
+            .await
+            .ok()
+            .filter(|head| !head.trim().is_empty())
     }
 
     /// Keeps on the run how its checks went, and what content they were about (`snapshot`,
@@ -252,5 +263,4 @@ impl Orchestrator {
             dir.display()
         )))
     }
-
 }

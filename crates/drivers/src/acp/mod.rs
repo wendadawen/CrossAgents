@@ -42,7 +42,6 @@ impl AcpDriver {
             model_env,
         }
     }
-
 }
 
 #[async_trait]
@@ -110,7 +109,7 @@ pub struct AcpLaunch {
 
 impl AcpLaunch {
     /// Builds a launch from a command line (`["npx", "-y", "pkg"]`).
-    pub fn from_command(command: &[String], cwd: PathBuf) -> Result<Self, CoreError> {
+    pub(crate) fn from_command(command: &[String], cwd: PathBuf) -> Result<Self, CoreError> {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| CoreError::Agent("empty launch command".into()))?;

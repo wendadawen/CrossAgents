@@ -15,9 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Utc;
-use crossagents_core::{
-    Agent, CoreError, Run, Task, TaskId, TaskReport,
-};
+use crossagents_core::{Agent, CoreError, Run, Task, TaskId, TaskReport};
 use serde_json::{Value, json};
 
 use crate::engine::Orchestrator;
@@ -92,7 +90,13 @@ impl Orchestrator {
     /// [`TaskChecks`] for `task`, whose worktree is `dir` and whose changes are against
     /// `base`. A `crossagents.toml` that does not parse adds nothing here: the run's own
     /// checks refuse it before landing, with the reason.
-    pub(super) async fn task_checks(&self, run: &Run, task: &Task, dir: &Path, base: &str) -> TaskChecks {
+    pub(super) async fn task_checks(
+        &self,
+        run: &Run,
+        task: &Task,
+        dir: &Path,
+        base: &str,
+    ) -> TaskChecks {
         let listed = if base.is_empty() {
             None
         } else {
@@ -106,8 +110,9 @@ impl Orchestrator {
         };
         let mut declared = task.spec.acceptance.clone();
         let mut timeout = self.verifier.default_timeout();
-        match crate::project::run_checks(dir) {
-            Ok(checks) => {
+        let check_dir = dir.to_path_buf();
+        match tokio::task::spawn_blocking(move || crate::project::run_checks(&check_dir)).await {
+            Ok(Ok(checks)) => {
                 let project = checks.task_commands_for(listed.as_deref().unwrap_or(&[]));
                 if !project.is_empty() {
                     timeout = timeout.max(checks.timeout);
@@ -118,15 +123,15 @@ impl Orchestrator {
                     }
                 }
             }
+            Ok(Err(err)) => {
+                tracing::warn!(task = %task.key, error = %err, "cannot read the project's task checks")
+            }
             Err(err) => {
                 tracing::warn!(task = %task.key, error = %err, "cannot read the project's task checks")
             }
         }
-        let env = crate::project::check_env(
-            crate::project::CheckLevel::Task,
-            base,
-            listed.as_deref(),
-        );
+        let env =
+            crate::project::check_env(crate::project::CheckLevel::Task, base, listed.as_deref());
         TaskChecks {
             declared,
             timeout,
@@ -187,7 +192,11 @@ impl Orchestrator {
     }
 
     /// The task named by `input.task`, with its run.
-    pub(super) async fn task_arg(&self, caller: &Agent, input: &Value) -> Result<(Run, Task), CoreError> {
+    pub(super) async fn task_arg(
+        &self,
+        caller: &Agent,
+        input: &Value,
+    ) -> Result<(Run, Task), CoreError> {
         let task = self.find_task(caller, task_field(input, "task")?).await?;
         let run = self.store.get_run(task.run_id).await?;
         Ok((run, task))
