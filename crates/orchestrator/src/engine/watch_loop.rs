@@ -12,35 +12,42 @@ use crate::brief;
 use super::{Orchestrator, lock_unpoisoned};
 
 impl Orchestrator {
-    /// Completed when every task merged, or when some did not but the run branch changes
-    /// something and the project's checks passed on it: the lead took over what the tasks
-    /// left. Otherwise failed. `changed` is `has_changes`.
+    /// Closing a round records delivery independently of task cancellations and verification.
+    /// A failed task or check makes the round fail even when some work was delivered.
+    /// If all tasks were cancelled and nothing was delivered, the round was abandoned.
     pub(crate) async fn finish_run(
         &self,
         run: &mut Run,
         tasks: &[Task],
         changed: bool,
     ) -> Result<(), CoreError> {
-        let merged = tasks
+        let failed = tasks
             .iter()
-            .filter(|t| t.status == TaskStatus::Merged)
+            .filter(|t| t.status == TaskStatus::Failed)
             .count();
-        let missed = tasks.len() - merged;
-        let checked = changed && crate::verify::all_passed(&run.checks);
-        let (status, note) = match missed {
-            0 => (RunStatus::Completed, None),
-            _ if checked => (
-                RunStatus::Completed,
-                Some(format!(
-                    "{missed} of {} tasks did not merge; the run branch has the rest and passed the checks",
-                    tasks.len()
-                )),
-            ),
-            _ => (
-                RunStatus::Failed,
-                Some(format!("{missed} of {} tasks did not merge", tasks.len())),
-            ),
+        let cancelled = tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Cancelled)
+            .count();
+        let checks_failed = run.checks.iter().any(|check| !check.passed);
+        let status = if failed > 0 || checks_failed {
+            RunStatus::Failed
+        } else if !changed && cancelled > 0 && cancelled == tasks.len() {
+            RunStatus::Cancelled
+        } else {
+            RunStatus::Completed
         };
+        let mut reasons = Vec::new();
+        if failed > 0 {
+            reasons.push(format!("{failed} of {} tasks failed", tasks.len()));
+        }
+        if cancelled > 0 {
+            reasons.push(format!("{cancelled} of {} tasks cancelled", tasks.len()));
+        }
+        if checks_failed {
+            reasons.push("the project's checks failed".into());
+        }
+        let note = (!reasons.is_empty()).then(|| reasons.join(", "));
         // Ending scheduling does not end the conversation or discard its workspace.
         // Release occupancy without moving or archiving the lead. Explicit cleanup owns
         // those operations; a future run_next can claim this session and reuse its tree.

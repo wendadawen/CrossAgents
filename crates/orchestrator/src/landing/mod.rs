@@ -213,7 +213,7 @@ impl Orchestrator {
         }))
     }
 
-    /// Closes the run: completed if anything merged, else failed. Open tasks are refused
+    /// Closes the run with its task, delivery and verification outcomes. Open tasks are refused
     /// unless `cancel_open`. The person gets the summary, with every decision that was a
     /// default rather than theirs.
     ///
@@ -304,10 +304,9 @@ impl Orchestrator {
         self.commit_lead(&run, &format!("crossagents: {}", run.title))
             .await?;
         let tasks = self.store.list_tasks(id).await?;
-        let changed = self.has_changes(&run, &tasks).await?;
-        if !changed && run.works_in_checkout() {
-            run.nothing_to_land = true;
-        }
+        // A landed branch may no longer differ from its base, but it delivered work.
+        let changed = run.landed.is_some() || self.has_changes(&run, &tasks).await?;
+        run.nothing_to_land = !changed && run.works_in_checkout();
         // Closing is the person's usual way out, and it does not run the checks itself: a
         // result about other content cannot close the run.
         self.require_checks_current(&run).await?;
@@ -323,6 +322,20 @@ impl Orchestrator {
         text.push_str("\n\n— ");
         if !tasks.is_empty() {
             text.push_str(&format!("{merged}/{} 个任务已合并，", tasks.len()));
+            let failed = tasks
+                .iter()
+                .filter(|t| t.status == TaskStatus::Failed)
+                .count();
+            let cancelled = tasks
+                .iter()
+                .filter(|t| t.status == TaskStatus::Cancelled)
+                .count();
+            if failed > 0 {
+                text.push_str(&format!("{failed} 个失败，"));
+            }
+            if cancelled > 0 {
+                text.push_str(&format!("{cancelled} 个取消，"));
+            }
         }
         match &run.landed {
             _ if run.leads_in_place() && changed => {
@@ -341,6 +354,7 @@ impl Orchestrator {
                 "\n验收：这次的改动不涉及 {} 里声明的 {declared} 项检查，未执行验证",
                 project::FILE
             )),
+            _ if changed && run.checks.is_empty() => text.push_str("\n验收：未执行验证"),
             _ => {}
         }
         if !run.checks.is_empty() {
