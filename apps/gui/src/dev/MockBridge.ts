@@ -13,6 +13,7 @@ import type { Transcript } from "@bindings/Transcript";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { CrossAgentsBridge, HubResponse, LocalHubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import { FEATURES, operationOf } from "../lib/featureModel";
+import { permissionOf, type CursorMcpStatus } from "../lib/permission";
 import { applyEvent } from "../state/session";
 import { createMockBrowser, type MockBrowser } from "./browser.mock";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
@@ -218,7 +219,11 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/info") return json(200, this.infoBody());
       if (p === "/v1/agents") return json(200, { agents: s.agents.map((a) => {
         const work = (s.works ?? []).find((w) => w.lead === a.id || w.team.includes(a.id));
-        return { ...relationsFor(s, a), ...a, session_domain: work ? "team" : "solo", team_work_id: work?.id ?? null };
+        const permission = permissionOf(a);
+        const cursor_mcp: CursorMcpStatus | undefined = (a.driver ?? driverOf(a.plugin)) === "cursor-native"
+          ? (permission === "bypass" ? "acp_eligible" : permission === null ? "explicit_bypass_required" : "controlled")
+          : undefined;
+        return { ...relationsFor(s, a), ...a, cursor_mcp, session_domain: work ? "team" : "solo", team_work_id: work?.id ?? null };
       }) });
       if ((m = p.match(/^\/v1\/agents\/([^/]+)$/))) return this.agent(m[1]) ? json(200, this.agent(m[1])) : notFound("agent");
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/commands$/))) { const a = this.agent(m[1]); return a ? json(200, s.agentCommands?.[a.id] ?? { commands: [], known: false, note: "这个驱动不报告自带指令" }) : notFound("agent"); }

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use crossagents_core::{
-    AttachmentSupport, Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession,
+    Agent, AttachmentSupport, Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession,
     PermissionPolicy, Prompt, SessionEvent, SessionEventKind, SessionSpec, StopReason, TokenUsage,
     TurnOutcome,
 };
@@ -40,12 +40,11 @@ const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Cursor CLI can keep stdout pipes open after printing `"type": "result"`; drain briefly
 /// for trailing lines, then kill the process tree instead of hanging the turn.
 const RESULT_GRACE: Duration = Duration::from_millis(150);
-const ACP_ID_PREFIX: &str = "cursor-acp:";
+pub const ACP_ID_PREFIX: &str = "cursor-acp:";
 
-fn explicitly_unrestricted(spec: &SessionSpec) -> bool {
-    spec.permission == PermissionPolicy::Bypass
-        && spec
-            .agent
+pub fn explicitly_unrestricted(agent: &Agent, permission: PermissionPolicy) -> bool {
+    permission == PermissionPolicy::Bypass
+        && agent
             .config
             .get("permission")
             .and_then(|value| serde_json::from_value::<PermissionPolicy>(value.clone()).ok())
@@ -108,7 +107,7 @@ impl CursorNativeDriver {
         session_id: Option<&str>,
         spec: SessionSpec,
     ) -> Result<Box<dyn DriverSession>, CoreError> {
-        if !explicitly_unrestricted(&spec) {
+        if !explicitly_unrestricted(&spec.agent, spec.permission) {
             return Err(CoreError::Agent("Cursor ACP requires an explicit unrestricted permission setting. This protocol lacks the equivalent headless sandbox. Start a new session for a different permission mode.".into()));
         }
         let command = self.command(&spec)?;
@@ -190,7 +189,7 @@ impl Driver for CursorNativeDriver {
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn DriverSession>, CoreError> {
         validate_mcp_servers(&spec)?;
         validate_platform_permission(cfg!(windows), spec.permission)?;
-        if !spec.mcp_servers.is_empty() && explicitly_unrestricted(&spec) {
+        if !spec.mcp_servers.is_empty() && explicitly_unrestricted(&spec.agent, spec.permission) {
             return self.open_acp(None, spec).await;
         }
         let command = self.command(&spec)?;
@@ -343,7 +342,7 @@ impl CursorSession {
     fn new(id: String, command: Vec<String>, spec: SessionSpec) -> Result<Self, CoreError> {
         let files = SessionFiles::new(&spec.mcp_servers)?;
         if files.plugin().is_some() {
-            let message = if explicitly_unrestricted(&spec) {
+            let message = if explicitly_unrestricted(&spec.agent, spec.permission) {
                 "This stored Cursor headless session can discover MCP tools but cannot present per-tool approvals. New explicitly unrestricted sessions with MCP servers use Cursor ACP."
             } else if spec.permission == PermissionPolicy::Bypass {
                 "Cursor headless mode can discover MCP tools but may reject calls requiring approval. Cursor ACP requires an explicit unrestricted permission setting."

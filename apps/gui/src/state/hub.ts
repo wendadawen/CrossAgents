@@ -39,7 +39,11 @@ function clearRetryTimer() {
 }
 
 const isHubInfoEvent = (e: HubEvent) => e.type === "hub.changed" || e.type === "hub.started";
-const isAgentEvent = (e: HubEvent) => e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed" || e.type === "agent.status_changed" || e.type === "work.created" || e.type === "work.updated";
+const isAgentEvent = (e: HubEvent) =>
+  e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed"
+  || e.type === "agent.status_changed" || e.type === "agent.session_started"
+  || e.type === "work.created" || e.type === "work.updated"
+  || e.type === "run.status_changed" || e.type === "task.status_changed" || e.type === "task.handed_off";
 const isWorkEvent = (e: HubEvent) => e.type.startsWith("work.") || e.type.startsWith("run.");
 const isQuestionEvent = (e: HubEvent) => e.type.startsWith("human.");
 const isNetworkEvent = (e: HubEvent) => e.type === "network.changed" || e.type === "account.created" || e.type === "account.updated" || e.type === "account.removed";

@@ -251,10 +251,10 @@ impl SessionSetup for CollabSetup {
         let Some(orchestrator) = self.orchestrator.get() else {
             return (None, Some(guard));
         };
-        if !orchestrator.guards(agent).await {
-            return (None, None);
-        }
-        (Some(crossagents_core::PermissionPolicy::Guard), Some(guard))
+        let permission = orchestrator.effective_permission(agent, None).await;
+        let handler = (permission == crossagents_core::PermissionPolicy::Guard)
+            .then_some(guard as Arc<dyn crossagents_core::PermissionHandler>);
+        (Some(permission), handler)
     }
 }
 

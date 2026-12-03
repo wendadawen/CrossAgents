@@ -1,7 +1,8 @@
 import type { RefObject } from "react";
 import type { PermissionPolicy } from "@bindings/PermissionPolicy";
 import { useOperation } from "../lib/features";
-import { CURSOR_GUARD_REFUSED, PERMISSION_OPTIONS, cursorCannotGuard, permissionHint, type PermissionChoice } from "../lib/permission";
+import { CURSOR_GUARD_REFUSED, PERMISSION_OPTIONS, cursorCannotGuard, cursorMcpPermissionHint, onWindows, permissionHint, type PermissionChoice } from "../lib/permission";
+import { usePlugins } from "../state/hub";
 import type { MenuItem } from "./Menu";
 import styles from "./PermissionPicks.module.css";
 
@@ -10,19 +11,21 @@ export function permissionMenuItems({
   value,
   onChange,
   plugin,
+  cursorNative = false,
   header = "权限",
 }: {
   value: PermissionChoice;
   onChange: (choice: PermissionChoice) => void;
   plugin?: string;
+  cursorNative?: boolean;
   header?: string;
 }): MenuItem[] {
-  const blocked = !!plugin && cursorCannotGuard({ plugin });
+  const blocked = cursorNative ? onWindows() : cursorCannotGuard({ plugin });
   return [
     { kind: "header", key: "permission", label: header },
     ...PERMISSION_OPTIONS.map((option): MenuItem => {
       const cursorOff = option.value === "guard" && blocked;
-      const tip = cursorOff ? CURSOR_GUARD_REFUSED : option.hint;
+      const tip = cursorOff ? CURSOR_GUARD_REFUSED : permissionHint(option.value, cursorNative);
       return {
         kind: "item",
         key: `perm:${option.value ?? "default"}`,
@@ -48,6 +51,8 @@ export function PermissionPicks({
   value,
   onChange,
   plugin,
+  cursorNative,
+  cursorWarning,
   variant = "stack",
   label = "权限",
   disabled = false,
@@ -58,13 +63,19 @@ export function PermissionPicks({
   onChange: (choice: PermissionChoice) => void;
   /** The agent (or the plugin a new agent would run on): Cursor on Windows cannot guard. */
   plugin?: string;
+  /** Resolved driver or a draft containing at least one native Cursor teammate. */
+  cursorNative?: boolean;
+  /** A stored session's particular limitation (for example, a headless conversation). */
+  cursorWarning?: string;
   variant?: "stack" | "compact";
   label?: string;
   disabled?: boolean;
   groupRef?: RefObject<HTMLDivElement | null>;
   radioName?: string;
 }) {
-  const blocked = !!plugin && cursorCannotGuard({ plugin });
+  const plugins = usePlugins();
+  const cursor = cursorNative ?? plugins.data?.some((info) => info.name === plugin && info.driver === "cursor-native") ?? false;
+  const blocked = cursor ? onWindows() : cursorCannotGuard({ plugin });
   // Since #retier the setting is admin (access.rs): a write device's 403 greys the picker and
   // says which level is missing, instead of failing when the form is saved.
   const settings = useOperation("agent.settings");
@@ -75,7 +86,7 @@ export function PermissionPicks({
       <span className="permission-compact">
         <select
           aria-label={label}
-          title={denied ?? (blocked ? CURSOR_GUARD_REFUSED : value === "mixed" ? "队员权限不一致，选择一个可统一应用" : permissionHint(value))}
+          title={denied ?? (blocked ? CURSOR_GUARD_REFUSED : value === "mixed" ? "队员权限不一致，选择一个可统一应用" : permissionHint(value, cursor))}
           value={value ?? ""}
           disabled={off}
           onChange={(e) => onChange(e.target.value === "" ? null : (e.target.value as PermissionPolicy))}
@@ -92,7 +103,7 @@ export function PermissionPicks({
                 key={option.value ?? "default"}
                 value={option.value ?? ""}
                 disabled={cursorOff}
-                title={cursorOff ? CURSOR_GUARD_REFUSED : option.hint}
+                title={cursorOff ? CURSOR_GUARD_REFUSED : permissionHint(option.value, cursor)}
               >
                 {cursorOff ? `${option.short}（Cursor 不能选）` : option.short}
               </option>
@@ -111,6 +122,11 @@ export function PermissionPicks({
             </span>
           )
         )}
+        {cursor && value !== "mixed" && (
+          <span className="setting-hint" title={cursorWarning ?? cursorMcpPermissionHint(value)}>
+            {value === "bypass" && !cursorWarning ? "Cursor ACP 无同等沙箱" : "Cursor MCP 受限"}
+          </span>
+        )}
       </span>
     );
   }
@@ -123,7 +139,7 @@ export function PermissionPicks({
       )}
       {PERMISSION_OPTIONS.map((option) => {
         const cursorOff = option.value === "guard" && blocked;
-        const why = cursorOff ? CURSOR_GUARD_REFUSED : option.hint;
+        const why = cursorOff ? CURSOR_GUARD_REFUSED : permissionHint(option.value, cursor);
         return (
           <label
             key={option.value ?? "default"}
