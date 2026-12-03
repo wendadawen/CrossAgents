@@ -47,20 +47,43 @@ const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
-const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const MATH_DOLLAR_OPEN = /^[ \t]*\$\$(.*)$/;
 const MATH_BRACKET_OPEN = /^[ \t]*\\\[(.*)$/;
 const MATH_DOLLAR_CLOSE = /^(.*?)\$\$[ \t]*$/;
 const MATH_BRACKET_CLOSE = /^(.*?)\\\][ \t]*$/;
 
 const indentOf = (s: string) => s.replace(/\t/g, "    ").length;
-const cells = (line: string) =>
-  line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((c) => c.trim());
+/** GFM escapes a table pipe at the block level, including in inline code. */
+function cells(line: string): string[] {
+  line = line.trim();
+  const result: string[] = [];
+  let cell = "";
+  let cellStart = 0;
+  let escaped = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === "|" && !escaped) {
+      if (i > 0) result.push(cell.trim());
+      cell = "";
+      cellStart = i + 1;
+    } else {
+      if (char === "|") cell = cell.slice(0, -1);
+      cell += char;
+    }
+    escaped = char === "\\" && !escaped;
+  }
+  if (cellStart < line.length) result.push(cell.trim());
+  return result;
+}
+
+function isTableRow(line: string): boolean {
+  // GFM body rows can have a single cell without any pipes. A blank or another block ends the table.
+  return !!line.trim() && !(
+    FENCE.test(line) || MATH_DOLLAR_OPEN.test(line) || MATH_BRACKET_OPEN.test(line) ||
+    HEADING.test(line) || RULE.test(line) || QUOTE.test(line) || ITEM.test(line)
+  );
+}
 
 /** Block structure of `text`. */
 export function parseBlocks(text: string): Block[] {
@@ -157,15 +180,21 @@ export function parseBlocks(text: string): Block[] {
       i++;
       continue;
     }
-    if (line.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]) && lines[i + 1].includes("-")) {
-      flush();
+    if (line.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
       const head = cells(line);
-      const align = cells(lines[i + 1]).map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : undefined));
-      const rows: string[][] = [];
-      i += 2;
-      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
-      blocks.push({ t: "table", head, align, rows });
-      continue;
+      const delimiter = cells(lines[i + 1]);
+      if (head.length === delimiter.length) {
+        flush();
+        const align = delimiter.map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : undefined));
+        const rows: string[][] = [];
+        i += 2;
+        while (i < lines.length && isTableRow(lines[i])) {
+          const row = cells(lines[i++]);
+          rows.push(head.map((_, col) => row[col] ?? ""));
+        }
+        blocks.push({ t: "table", head, align, rows });
+        continue;
+      }
     }
     if (QUOTE.test(line)) {
       flush();

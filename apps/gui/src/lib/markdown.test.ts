@@ -76,6 +76,83 @@ test("headings, fences, quotes, rules and tables", () => {
   }
 });
 
+test("GFM table escapes keep plain text and inline code in their five original columns", () => {
+  const [table] = parseBlocks([
+    "| Name | Plain | Code | Link | Media |",
+    "| :-- | -- | :--: | --: | -- |",
+    "| Example | A\\|B | `x\\|y` | [a\\|b](https://example.com) | ![c\\|d](demo.mp4) |",
+    "| Next | **A\\|B** | `a\\|b` | [x](javascript:alert) | ![x](a.png) |",
+  ].join("\n"));
+  assert.equal(table.t, "table");
+  if (table.t !== "table") return;
+  assert.deepEqual(table.align, ["left", undefined, "center", "right", undefined]);
+  assert.deepEqual(table.rows, [
+    ["Example", "A|B", "`x|y`", "[a|b](https://example.com)", "![c|d](demo.mp4)"],
+    ["Next", "**A|B**", "`a|b`", "[x](javascript:alert)", "![x](a.png)"],
+  ]);
+  assert.deepEqual(table.rows[0].map(parseInline), [
+    [{ t: "text", text: "Example" }],
+    [{ t: "text", text: "A|B" }],
+    [{ t: "code", text: "x|y" }],
+    [{ t: "link", href: "https://example.com", children: [{ t: "text", text: "a|b" }] }],
+    [{ t: "media", kind: "video", alt: "c|d", path: "demo.mp4" }],
+  ]);
+  assert.deepEqual(table.rows[1].slice(1).map(parseInline), [
+    [{ t: "strong", children: [{ t: "text", text: "A|B" }] }],
+    [{ t: "code", text: "a|b" }],
+    [{ t: "text", text: "[x](javascript:alert)" }],
+    [{ t: "image", alt: "x", path: "a.png" }],
+  ]);
+});
+
+test("table delimiters respect escaped edge pipes and backslash parity", () => {
+  const [table] = parseBlocks([
+    String.raw`\|left | right\|`,
+    "--- | ---",
+    String.raw`a\\| b\|`,
+    "| " + String.raw`a\\\|b` + " | `" + String.raw`c\|d` + "` |",
+    "|| empty |",
+  ].join("\n"));
+  assert.deepEqual(table, {
+    t: "table", head: ["|left", "right|"], align: [undefined, undefined],
+    rows: [[String.raw`a\\`, "b|"], [String.raw`a\\|b`, "`c|d`"], ["", "empty"]],
+  });
+  // Table processing removes the pipe escape inside code spans, but ordinary code is verbatim.
+  assert.deepEqual(parseInline("`" + String.raw`c\|d` + "`"), [{ t: "code", text: String.raw`c\|d` }]);
+});
+
+test("GFM tables require equal header and delimiter widths and normalize every body row", () => {
+  assert.deepEqual(parseBlocks("| A | B |\n| --- |\n| x | y |"), [
+    { t: "p", text: "| A | B |\n| --- |\n| x | y |" },
+  ]);
+  assert.deepEqual(parseBlocks("A | B\n--- | --- | ---"), [
+    { t: "p", text: "A | B\n--- | --- | ---" },
+  ]);
+  assert.deepEqual(parseBlocks("| A | B |\n| - | - |\n| x |\nsolo\n| y | z | surplus |\n# After | table"), [
+    { t: "table", head: ["A", "B"], align: [undefined, undefined], rows: [["x", ""], ["solo", ""], ["y", "z"]] },
+    { t: "h", level: 1, text: "After | table" },
+  ]);
+});
+
+test("streamed table prefixes preserve row widths and share completed chunks with following prose", () => {
+  const tableSource = "| Name | Code | Value |\n| --- | --- | --- |\n| row | `a\\|b` | c\\|d |\n| next | `x\\|y` | z |";
+  const source = "Before\n\n" + tableSource + "\n\nAfter | prose";
+  for (let end = 1; end <= source.length; end++) {
+    const prefix = source.slice(0, end);
+    const blocks = splitStableMarkdown(prefix).flatMap(parseBlocks);
+    assert.deepEqual(blocks, parseBlocks(prefix), `stream prefix ${end}`);
+    for (const block of blocks) {
+      if (block.t === "table") {
+        assert.equal(block.head.length, block.align.length);
+        assert.ok(block.rows.every((row) => row.length === block.head.length), `stream prefix ${end}`);
+      }
+    }
+  }
+  const chunks = splitStableMarkdown(source);
+  assert.deepEqual(chunks, ["Before", tableSource, "After | prose"]);
+  assert.deepEqual(splitStableMarkdown(source + " continues").slice(0, -1), chunks.slice(0, -1));
+});
+
 test("inline: italic, strikethrough, safe links, snake_case stays text", () => {
   assert.deepEqual(parseInline("*斜体* ~~删除~~"), [
     { t: "em", children: [{ t: "text", text: "斜体" }] },
