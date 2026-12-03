@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
@@ -193,6 +195,110 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
   );
 }
 
+const longCode = [
+  "代码布局 / ASCII layout",
+  "  | -> " + "中文 English pipeline / ".repeat(7) + "END",
+].join("\n");
+const shortCode = "  | -> ok\n  +---+";
+const codeMarkdown = ["```text", longCode, "```", "", "```", shortCode, "```"].join("\n");
+const markdownFile = "code-overflow.md";
+const mermaidSource = "flowchart LR\nA --> B";
+
+/** Persist the same Markdown in a real transcript and a workspace file. */
+function seedMarkdownOverflow(hub, agent) {
+  writeFileSync(join(agent.cwd, markdownFile), codeMarkdown);
+  const id = agent.id;
+  const message_id = randomUUID();
+  const db = new DatabaseSync(join(hub.home, "state.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    const insert = db.prepare("INSERT INTO events (id, ts, schema, type, data, agent_id, message_id) VALUES (?, ?, 1, ?, ?, ?, ?)");
+    for (const [type, data] of [
+      ["agent.input", { id, message_id, text: codeMarkdown, queued: false }],
+      ["agent.turn_started", { id, message_id }],
+      ["agent.output", { id, stream: "text", text: [codeMarkdown, "```mermaid\n" + mermaidSource + "\n```", "[打开 Markdown](" + markdownFile + ")"].join("\n\n") }],
+      ["agent.turn_completed", { id, message_id, stop_reason: "end_turn" }],
+    ]) {
+      insert.run(randomUUID(), new Date().toISOString(), type, JSON.stringify(data), id, type === "agent.input" ? message_id : null);
+    }
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+}
+
+export async function verifyMarkdownCodeOverflow(page, errors = [], touch = false) {
+  async function verifyBlocks(selector) {
+    await waitUntil(page, `[...document.querySelectorAll(${JSON.stringify(selector + " pre")})].some(pre => pre.textContent === ${JSON.stringify(longCode)})`,
+      `Long fenced code rendered in ${selector}`, 10_000, errors);
+    const state = await page.evaluate(`(() => {
+      const blocks = [...document.querySelectorAll(${JSON.stringify(selector + " pre")})];
+      const long = blocks.find(pre => pre.textContent === ${JSON.stringify(longCode)});
+      const short = blocks.find(pre => pre.textContent === ${JSON.stringify(shortCode)});
+      const rect = long.getBoundingClientRect();
+      const prose = long.closest(".prose").getBoundingClientRect();
+      const css = getComputedStyle(long);
+      const range = document.createRange();
+      range.setStart(long.firstChild, long.textContent.length - 3);
+      range.setEnd(long.firstChild, long.textContent.length);
+      const endBefore = range.getBoundingClientRect().right;
+      long.scrollLeft = long.scrollWidth;
+      const endAfter = range.getBoundingClientRect().right;
+      const scrollLeft = long.scrollLeft;
+      long.scrollLeft = 0;
+      return {
+        contained: rect.left >= prose.left && rect.right <= prose.right + 1 && rect.right <= innerWidth + 1,
+        overflowX: css.overflowX,
+        whiteSpace: css.whiteSpace,
+        padding: parseFloat(css.paddingInlineStart),
+        radius: parseFloat(css.borderTopLeftRadius),
+        client: long.clientWidth,
+        width: long.scrollWidth,
+        scrollLeft,
+        endBefore,
+        endAfter,
+        right: rect.right,
+        shortFits: !!short && short.scrollWidth <= short.clientWidth,
+        pageFits: document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth,
+        convoFits: [...document.querySelectorAll(".convo")].every(el => el.scrollWidth <= el.clientWidth + 1),
+      };
+    })()`);
+    const context = `${selector}: ${JSON.stringify(state)}`;
+    assert.equal(state.overflowX, "auto", context);
+    assert.equal(state.whiteSpace, "pre", context);
+    assert.ok(state.padding > 0 && state.radius > 0, context);
+    assert.ok(state.contained && state.pageFits && state.convoFits, context);
+    assert.ok(state.width > state.client && state.scrollLeft > 0, context);
+    assert.ok(state.endBefore > state.right && state.endAfter <= state.right + 1, context);
+    assert.ok(state.shortFits, context);
+  }
+
+  await verifyBlocks(".agent-text .prose");
+  await verifyBlocks(".bubble .prose");
+  if (touch) {
+    const point = await page.evaluate(`(() => {
+      const pre = [...document.querySelectorAll(".agent-text .prose pre")].find(el => el.textContent === ${JSON.stringify(longCode)});
+      pre.scrollIntoView({ block: "center" });
+      const rect = pre.getBoundingClientRect();
+      return { x: Math.round(rect.right - 25), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    await page.send("Input.synthesizeScrollGesture", { ...point, xDistance: -150, yDistance: 0, gestureSourceType: "touch", preventFling: true });
+    await waitUntil(page, `[...document.querySelectorAll(".agent-text .prose pre")].some(el => el.textContent === ${JSON.stringify(longCode)} && el.scrollLeft > 0)`,
+      "Touch gesture scrolled the fenced code", 5_000, errors);
+  }
+  await waitUntil(page, '!!document.querySelector(".agent-text .mermaid-diagram svg")', "Mermaid diagram rendered", 10_000, errors);
+  await page.evaluate('document.querySelector(".agent-text .mermaid-toggle").click()');
+  await waitUntil(page, `document.querySelector(".agent-text .mermaid-block pre")?.textContent === ${JSON.stringify(mermaidSource)}`,
+    "Mermaid source preserved", 5_000, errors);
+  await page.evaluate('document.querySelector(".agent-text .mermaid-toggle").click()');
+  await waitUntil(page, '!!document.querySelector(".agent-text .mermaid-diagram svg")', "Mermaid diagram restored", 5_000, errors);
+  await page.evaluate(`document.querySelector('button.file-link[title="${markdownFile}"]').click()`);
+  await verifyBlocks(".prose-doc");
+  await page.evaluate(`document.querySelector('[role="dialog"][aria-label="文件查看器"] button[aria-label="关闭"]').click()`);
+  await waitUntil(page, `!document.querySelector('[role="dialog"][aria-label="文件查看器"]')`, "Markdown preview closed", 10_000, errors);
+  console.log("[PASS] Real-Hub Markdown — reply, user bubble and file preview preserve and scroll fenced code");
+}
+
 /** Test 3 & 4 — Real Headless Chrome DOM (Desktop 1280x800 + Mobile 390x844) against REAL Hub */
 /** Open the persisted command on the shared session and reveal the beginning of its long output. */
 export async function verifyCommandLogChrome(page, consoleErrors = []) {
@@ -244,6 +350,7 @@ export async function verifyPdfChrome(page, errors = [], expectedPdf) {
 }
 
 export async function runTest3RealChromeDom(hub, initialInfo, agent) {
+  seedMarkdownOverflow(hub, agent);
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
   let workContext;
   try {
@@ -447,6 +554,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           const redundantAuthor = await page.evaluate(`document.querySelectorAll('.ca-chat-by').length`);
           assert.equal(redundantAuthor, 0, `[wide ${hash}] Redundant per-reply avatar/name header (.ca-chat-by) must not appear`);
 
+          await verifyMarkdownCodeOverflow(page, consoleErrors);
           await verifySessionUxAndFloatingViewer(page, consoleErrors);
           await verifyCommandLogChrome(page, consoleErrors);
           await verifyPdfChrome(page, consoleErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
@@ -559,6 +667,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           assert.ok(check.text.includes("共享 Hub（Real-Hub-Alpha）"), "Mobile sharing title names the current Hub");
         }
         if (hash.startsWith("#/s/")) {
+          await verifyMarkdownCodeOverflow(phone, mobileErrors, true);
           await verifyCommandLogChrome(phone, mobileErrors);
           await verifyPdfChrome(phone, mobileErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
           assert.equal(await phone.evaluate("document.documentElement.scrollWidth > innerWidth"), false);
