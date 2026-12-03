@@ -17,8 +17,8 @@ use super::wire::{
     CancelNotification, ClientCapabilities, ContentBlock, EnvVariable, Implementation,
     InitializeRequest, InitializeResponse, McpServerStdio, NewSessionRequest, NewSessionResponse,
     PROTOCOL_VERSION, PromptRequest, PromptResponse, ResumeSessionRequest, ResumeSessionResponse,
-    SessionMode, SetSessionConfigOptionRequest, SetSessionModeRequest, find_select_option, is_effort_option,
-    method, split_effort_suffix,
+    SessionMode, SetSessionConfigOptionRequest, SetSessionModeRequest, find_select_option,
+    is_effort_option, method, split_effort_suffix,
 };
 use super::{AcpOptions, ImageTurnOptions};
 use crate::jsonrpc::{RpcError, RpcPeer};
@@ -29,6 +29,10 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(180);
 pub struct AcpSession {
     peer: RpcPeer,
     session_id: String,
+    published_id: String,
+    reloadable: bool,
+    turn: Mutex<()>,
+    model_options: Mutex<Vec<Value>>,
     process: crate::launch::ProcessHandle,
     pending_instructions: Mutex<Option<String>>,
     events: mpsc::UnboundedSender<SessionEvent>,
@@ -42,6 +46,13 @@ pub struct AcpSession {
     pub agent_info: Option<Implementation>,
 }
 
+/// A driver that persists ACP sessions can reload the same vendor session. The
+/// hub-facing prefix distinguishes it from that driver's other session protocol.
+struct Reloadable<'a> {
+    id: Option<&'a str>,
+    prefix: &'static str,
+}
+
 fn emit(events: &mpsc::UnboundedSender<SessionEvent>, kind: SessionEventKind) {
     let _ = events.send(kind.into());
 }
@@ -49,14 +60,23 @@ fn emit(events: &mpsc::UnboundedSender<SessionEvent>, kind: SessionEventKind) {
 impl AcpSession {
     /// Spawns the agent, performs the ACP handshake and opens a session.
     pub async fn start(opts: AcpOptions) -> Result<Self, CoreError> {
-        Self::start_inner(opts, None, None).await
+        Self::start_inner(opts, None, None, None).await
     }
 
     pub(crate) async fn start_with_permissions(
         opts: AcpOptions,
         permissions: Option<Arc<dyn PermissionHandler>>,
     ) -> Result<Self, CoreError> {
-        Self::start_inner(opts, permissions, None).await
+        Self::start_inner(opts, permissions, None, None).await
+    }
+
+    pub(crate) async fn start_reloadable(
+        opts: AcpOptions,
+        permissions: Option<Arc<dyn PermissionHandler>>,
+        id: Option<&str>,
+        prefix: &'static str,
+    ) -> Result<Self, CoreError> {
+        Self::start_inner(opts, permissions, None, Some(Reloadable { id, prefix })).await
     }
 
     /// Opens the ACP side of an Antigravity conversation for an image turn.
@@ -64,13 +84,14 @@ impl AcpSession {
         opts: AcpOptions,
         image: ImageTurnOptions,
     ) -> Result<Self, CoreError> {
-        Self::start_inner(opts, None, Some(image)).await
+        Self::start_inner(opts, None, Some(image), None).await
     }
 
     async fn start_inner(
         opts: AcpOptions,
         permissions: Option<Arc<dyn PermissionHandler>>,
         image: Option<ImageTurnOptions>,
+        reloadable: Option<Reloadable<'_>>,
     ) -> Result<Self, CoreError> {
         let AcpOptions {
             launch,
@@ -102,8 +123,10 @@ impl AcpSession {
             events: events.clone(),
             permission,
             permissions,
+            once_only: reloadable.is_some(),
+            session_id: Default::default(),
         });
-        let (peer, reader) = RpcPeer::spawn(stdout, stdin, handler);
+        let (peer, reader) = RpcPeer::spawn(stdout, stdin, handler.clone());
 
         let shutting_down = Arc::new(AtomicBool::new(false));
         let watch_exit = image.is_none();
@@ -157,8 +180,26 @@ impl AcpSession {
                 cwd: launch.cwd.display().to_string(),
                 mcp_servers: mcp_servers.iter().map(to_wire_mcp).collect(),
             };
+            if reloadable.is_some() && !init.agent_capabilities.load_session {
+                return Err(RpcError::method_not_found(method::SESSION_LOAD));
+            }
             let session: NewSessionResponse =
-                if let Some(id) = image.as_ref().and_then(|image| image.resume.as_ref()) {
+                if let Some(id) = reloadable.as_ref().and_then(|r| r.id) {
+                    let response: ResumeSessionResponse = peer
+                        .request(
+                            method::SESSION_LOAD,
+                            ResumeSessionRequest {
+                                session_id: id.into(),
+                                session: request,
+                            },
+                        )
+                        .await?;
+                    NewSessionResponse {
+                        session_id: id.into(),
+                        modes: response.modes,
+                        config_options: response.config_options,
+                    }
+                } else if let Some(id) = image.as_ref().and_then(|image| image.resume.as_ref()) {
                     if init
                         .agent_capabilities
                         .session_capabilities
@@ -207,18 +248,29 @@ impl AcpSession {
                 "agent speaks a different ACP version"
             );
         }
+        // One ACP process belongs to one reloadable session. Set the expected
+        // identity before accepting live updates or permission requests.
+        let _ = handler.session_id.set(session.session_id.clone());
+        let published_id = match &reloadable {
+            Some(r) => format!("{}{}", r.prefix, session.session_id),
+            None => session.session_id.clone(),
+        };
 
-        if image.is_none() {
+        if image.is_none() && reloadable.is_none() {
             emit(
                 &events,
                 SessionEventKind::Started {
-                    session_id: session.session_id.clone(),
+                    session_id: published_id.clone(),
                 },
             );
         }
         let this = Self {
             peer,
             session_id: session.session_id.clone(),
+            published_id,
+            reloadable: reloadable.is_some(),
+            turn: Mutex::new(()),
+            model_options: Mutex::new(session.config_options.clone().unwrap_or_default()),
             process,
             pending_instructions: Mutex::new(instructions),
             events: events.clone(),
@@ -253,6 +305,27 @@ impl AcpSession {
                     return Err(err);
                 }
             }
+        } else if reloadable.is_some() {
+            // Use the normal per-request permission callback even when the user
+            // chose an unrestricted session. Never select a vendor bypass mode.
+            if let Some(model) = model.as_deref() {
+                let configured =
+                    tokio::time::timeout(INIT_TIMEOUT, this.set_model(Some(model), None))
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(CoreError::Agent("ACP model selection timed out".into()))
+                        });
+                if let Err(err) = configured {
+                    this.shutdown().await;
+                    return Err(err);
+                }
+            }
+            emit(
+                &this.events,
+                SessionEventKind::Started {
+                    session_id: this.published_id.clone(),
+                },
+            );
         } else {
             this.configure(&session, permission, model.as_deref()).await;
         }
@@ -482,6 +555,10 @@ impl AcpSession {
 
     /// Sends one turn's blocks and waits for it to end.
     async fn run_prompt(&self, prompt: Vec<ContentBlock>) -> Result<TurnOutcome, CoreError> {
+        let _turn = self.turn.lock().await;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err(CoreError::Agent("the session has ended".into()));
+        }
         emit(
             &self.events,
             SessionEventKind::TurnStarted { turn_id: None },
@@ -515,7 +592,7 @@ impl AcpSession {
 #[async_trait]
 impl DriverSession for AcpSession {
     fn session_id(&self) -> &str {
-        &self.session_id
+        &self.published_id
     }
 
     async fn prompt(&self, text: &str) -> Result<TurnOutcome, CoreError> {
@@ -543,6 +620,75 @@ impl DriverSession for AcpSession {
                 },
             )
             .map_err(|e| CoreError::Agent(e.to_string()))
+    }
+
+    async fn suspend(&self) -> Result<(), CoreError> {
+        if !self.reloadable {
+            return Err(CoreError::Agent(
+                "this ACP session cannot be suspended".into(),
+            ));
+        }
+        let _turn = self
+            .turn
+            .try_lock()
+            .map_err(|_| CoreError::Agent("a turn is running".into()))?;
+        self.shutdown().await;
+        Ok(())
+    }
+
+    async fn set_model(&self, model: Option<&str>, effort: Option<&str>) -> Result<(), CoreError> {
+        if !self.reloadable {
+            return Err(CoreError::Agent(
+                "this ACP session cannot switch models".into(),
+            ));
+        }
+        let _turn = self
+            .turn
+            .try_lock()
+            .map_err(|_| CoreError::Agent("a turn is running".into()))?;
+        let mut options = self.model_options.lock().await;
+        let Some(model) = model else {
+            return Ok(());
+        };
+        let option = find_select_option(&options, |id, category| {
+            category == Some("model") || id == "model"
+        })
+        .ok_or_else(|| CoreError::Agent("this ACP agent offers no model selector".into()))?;
+        let value = option
+            .resolve(model)
+            .ok_or_else(|| CoreError::Agent(format!("ACP model {model:?} is not offered")))?;
+        if value.value != option.current {
+            let response: ResumeSessionResponse = self
+                .peer
+                .request(
+                    method::SESSION_SET_CONFIG_OPTION,
+                    SetSessionConfigOptionRequest {
+                        session_id: self.session_id.clone(),
+                        config_id: option.id.clone(),
+                        value: value.value.clone(),
+                    },
+                )
+                .await
+                .map_err(|err| CoreError::Agent(err.to_string()))?;
+            let updated = response.config_options.ok_or_else(|| {
+                CoreError::Agent("ACP model selection did not return updated config options".into())
+            })?;
+            let current = find_select_option(&updated, |id, _| id == option.id)
+                .ok_or_else(|| CoreError::Agent("ACP model selector disappeared".into()))?;
+            if current.current != value.value {
+                return Err(CoreError::Agent(format!(
+                    "ACP selected model {:?} instead of {:?}",
+                    current.current, value.value
+                )));
+            }
+            *options = updated;
+        }
+        if let Some(effort) = effort {
+            self.set_effort(&options, effort, None)
+                .await
+                .map_err(|err| CoreError::Agent(err.to_string()))?;
+        }
+        Ok(())
     }
 
     async fn shutdown(&self) {

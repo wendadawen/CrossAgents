@@ -120,6 +120,12 @@ impl ToolCalls {
         } else {
             ToolStatus::Completed
         };
+        let mcp_rejected = !started
+            && call.variant == "mcpToolCall"
+            && detail
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("User rejected MCP"));
         let event = if started {
             self.active.insert(id.into(), call);
             SessionEventKind::ToolCall {
@@ -135,13 +141,19 @@ impl ToolCalls {
                 status: Some(status),
             }
         };
-        vec![
+        let mut events = vec![
             event,
             SessionEventKind::ToolDetail {
                 tool_call_id: id.into(),
                 detail,
             },
-        ]
+        ];
+        if mcp_rejected {
+            events.push(SessionEventKind::Warning {
+                message: "Cursor reported 'User rejected MCP'. Headless Cursor has no per-tool approval callback. The tool call did not complete.".into(),
+            });
+        }
+        events
     }
 }
 

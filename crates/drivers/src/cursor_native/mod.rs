@@ -1,6 +1,7 @@
 //! `cursor-native`: one `agent -p` process per turn, with Cursor persisting the chat id.
-//! Session MCP configuration lives only in an ephemeral Agent Plugin, never in the repo
-//! or the user's Cursor configuration. Opening instructions are prepended once.
+//! Sandboxed and ordinary sessions use the headless CLI. Explicitly unrestricted
+//! sessions with MCP servers use the CLI's ACP protocol and per-call permission requests.
+//! Session MCP configuration is supplied to the vendor per session.
 //!
 //! On Windows `agent` is `agent.cmd`, and that runs `cursor-agent.ps1` to choose
 //! `node.exe` and `index.js`. A newline cannot be an argument of the batch file, so
@@ -27,6 +28,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::mpsc;
 
+use crate::acp::{AcpLaunch, AcpOptions, AcpSession};
 use crate::launch::{LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
 use crate::process::{check_proxy, resolve_egress, system_proxy_env_for};
@@ -38,6 +40,30 @@ const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Cursor CLI can keep stdout pipes open after printing `"type": "result"`; drain briefly
 /// for trailing lines, then kill the process tree instead of hanging the turn.
 const RESULT_GRACE: Duration = Duration::from_millis(150);
+const ACP_ID_PREFIX: &str = "cursor-acp:";
+
+fn explicitly_unrestricted(spec: &SessionSpec) -> bool {
+    spec.permission == PermissionPolicy::Bypass
+        && spec
+            .agent
+            .config
+            .get("permission")
+            .and_then(|value| serde_json::from_value::<PermissionPolicy>(value.clone()).ok())
+            == Some(PermissionPolicy::Bypass)
+}
+
+fn validate_mcp_servers(spec: &SessionSpec) -> Result<(), CoreError> {
+    let mut names = std::collections::HashSet::new();
+    for server in &spec.mcp_servers {
+        if !names.insert(&server.name) {
+            return Err(CoreError::Agent(format!(
+                "duplicate Cursor session MCP server: {}",
+                server.name
+            )));
+        }
+    }
+    Ok(())
+}
 
 fn validate_platform_permission(
     windows: bool,
@@ -76,6 +102,44 @@ impl CursorNativeDriver {
             )
         })
     }
+
+    async fn open_acp(
+        &self,
+        session_id: Option<&str>,
+        spec: SessionSpec,
+    ) -> Result<Box<dyn DriverSession>, CoreError> {
+        if !explicitly_unrestricted(&spec) {
+            return Err(CoreError::Agent("Cursor ACP requires an explicit unrestricted permission setting. This protocol lacks the equivalent headless sandbox. Start a new session for a different permission mode.".into()));
+        }
+        let command = self.command(&spec)?;
+        let (program, args) = crate::argv::launch_command(&command, vec!["acp".into()])
+            .ok_or_else(|| CoreError::Agent("empty Cursor launch command".into()))?;
+        let egress = resolve_egress(&spec.env, None, "cursor");
+        let extra = check_proxy(&spec.env, Some("api2.cursor.sh"), egress).await?;
+        let mut env = system_proxy_env_for(&spec.env);
+        env.extend(spec.env);
+        env.extend(extra);
+        let session = AcpSession::start_reloadable(
+            AcpOptions {
+                launch: AcpLaunch {
+                    program: program.to_string_lossy().into_owned(),
+                    args,
+                    env,
+                    cwd: spec.agent.cwd,
+                },
+                mcp_servers: spec.mcp_servers,
+                permission: spec.permission,
+                model: spec.agent.model,
+                instructions: spec.instructions,
+                events: spec.events,
+            },
+            spec.permissions,
+            session_id,
+            ACP_ID_PREFIX,
+        )
+        .await?;
+        Ok(Box::new(session))
+    }
 }
 
 #[async_trait]
@@ -90,6 +154,8 @@ impl Driver for CursorNativeDriver {
         Capabilities {
             streaming: true,
             interrupt: true,
+            // Headless mode discovers MCP tools. Actual per-tool approval uses ACP
+            // only in explicitly unrestricted sessions; guarded sessions keep their sandbox.
             mcp: true,
             resume: true,
             set_model: true,
@@ -122,7 +188,11 @@ impl Driver for CursorNativeDriver {
     }
 
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn DriverSession>, CoreError> {
+        validate_mcp_servers(&spec)?;
         validate_platform_permission(cfg!(windows), spec.permission)?;
+        if !spec.mcp_servers.is_empty() && explicitly_unrestricted(&spec) {
+            return self.open_acp(None, spec).await;
+        }
         let command = self.command(&spec)?;
         let (program, args) = crate::argv::launch_command(&command, vec!["create-chat".into()])
             .ok_or_else(|| CoreError::Agent("empty Cursor launch command".into()))?;
@@ -232,6 +302,13 @@ impl Driver for CursorNativeDriver {
         session_id: &str,
         spec: SessionSpec,
     ) -> Result<Box<dyn DriverSession>, CoreError> {
+        validate_mcp_servers(&spec)?;
+        if let Some(id) = session_id.strip_prefix(ACP_ID_PREFIX) {
+            if id.is_empty() {
+                return Err(CoreError::Agent("invalid Cursor ACP session id".into()));
+            }
+            return self.open_acp(Some(id), spec).await;
+        }
         validate_platform_permission(cfg!(windows), spec.permission)?;
         let command = self.command(&spec)?;
         Ok(Box::new(CursorSession::new(
@@ -265,9 +342,24 @@ struct CursorSession {
 impl CursorSession {
     fn new(id: String, command: Vec<String>, spec: SessionSpec) -> Result<Self, CoreError> {
         let files = SessionFiles::new(&spec.mcp_servers)?;
+        if files.plugin().is_some() {
+            let message = if explicitly_unrestricted(&spec) {
+                "This stored Cursor headless session can discover MCP tools but cannot present per-tool approvals. New explicitly unrestricted sessions with MCP servers use Cursor ACP."
+            } else if spec.permission == PermissionPolicy::Bypass {
+                "Cursor headless mode can discover MCP tools but may reject calls requiring approval. Cursor ACP requires an explicit unrestricted permission setting."
+            } else {
+                "Cursor headless mode can discover MCP tools but may reject calls requiring approval. Cursor ACP lacks equivalent sandbox protection and requires an explicitly unrestricted session."
+            };
+            let _ = spec.events.send(
+                SessionEventKind::Warning {
+                    message: message.into(),
+                }
+                .into(),
+            );
+        }
         if spec.permission != PermissionPolicy::Bypass && spec.permissions.is_some() {
             let _ = spec.events.send(SessionEventKind::Warning {
-                message: "Cursor CLI does not support per-action permission callbacks; on macOS and Linux, --sandbox=enabled limits it instead (--force is used only for bypass sessions). Cursor sandbox is unavailable on Windows.".into(),
+                message: "Cursor headless mode does not support per-action permission callbacks. On macOS and Linux, --sandbox=enabled limits it instead. Cursor sandbox is unavailable on Windows.".into(),
             }.into());
         }
         let _ = spec.events.send(

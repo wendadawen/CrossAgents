@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use crossagents_core::{
@@ -19,6 +19,18 @@ pub(super) struct ClientHandler {
     pub(super) events: mpsc::UnboundedSender<SessionEvent>,
     pub(super) permission: PermissionPolicy,
     pub(super) permissions: Option<Arc<dyn PermissionHandler>>,
+    pub(super) once_only: bool,
+    pub(super) session_id: OnceLock<String>,
+}
+
+impl ClientHandler {
+    fn matches_session(&self, id: Option<&str>) -> bool {
+        !self.once_only
+            || self
+                .session_id
+                .get()
+                .is_some_and(|expected| id == Some(expected.as_str()))
+    }
 }
 
 #[async_trait]
@@ -28,20 +40,40 @@ impl RpcHandler for ClientHandler {
             method::SESSION_REQUEST_PERMISSION => {
                 let req: RequestPermissionRequest =
                     serde_json::from_value(params).map_err(RpcError::invalid_params)?;
-                let outcome = match &self.permissions {
-                    Some(handler) => {
-                        let asked = permission_request_from_acp(&req.tool_call);
-                        let decision = handler.decide(&asked).await;
-                        let _ = self.events.send(
-                            SessionEventKind::PermissionRequested {
-                                request: asked,
-                                decision,
+                let outcome = if !self.matches_session(req.session_id.as_deref()) {
+                    PermissionOutcome::Cancelled
+                } else if self.once_only || self.permissions.is_some() {
+                    let asked = permission_request_from_acp(&req.tool_call);
+                    let decision = match &self.permissions {
+                        Some(handler) => handler.decide(&asked).await,
+                        None => match self.permission {
+                            PermissionPolicy::Bypass => PermissionDecision::Allow,
+                            PermissionPolicy::Guard | PermissionPolicy::Deny => {
+                                PermissionDecision::Deny
                             }
-                            .into(),
-                        );
-                        outcome_for_decision(decision, &req.options)
-                    }
-                    None => choose_permission(self.permission, &req.options),
+                        },
+                    };
+                    let (outcome, decision) = if self.once_only {
+                        let outcome = outcome_once(decision, &req.options);
+                        let decision = match (&outcome, decision) {
+                            (PermissionOutcome::Cancelled, _) => PermissionDecision::Cancel,
+                            (_, PermissionDecision::AllowForSession) => PermissionDecision::Allow,
+                            (_, decision) => decision,
+                        };
+                        (outcome, decision)
+                    } else {
+                        (outcome_for_decision(decision, &req.options), decision)
+                    };
+                    let _ = self.events.send(
+                        SessionEventKind::PermissionRequested {
+                            request: asked,
+                            decision,
+                        }
+                        .into(),
+                    );
+                    outcome
+                } else {
+                    choose_permission(self.permission, &req.options)
                 };
                 serde_json::to_value(RequestPermissionResponse { outcome })
                     .map_err(|e| RpcError::new(crate::jsonrpc::INTERNAL_ERROR, e.to_string()))
@@ -57,6 +89,9 @@ impl RpcHandler for ClientHandler {
         let Ok(note) = serde_json::from_value::<SessionNotification>(params) else {
             return;
         };
+        if !self.matches_session(note.session_id.as_deref()) {
+            return;
+        }
         let detail = parse_detail(&note.update);
         if let Some(kind) = parse_update(&note.update) {
             let _ = self
@@ -67,6 +102,19 @@ impl RpcHandler for ClientHandler {
             let _ = self.events.send(SessionEvent::with_raw(kind, note.update));
         }
     }
+}
+
+// An allow_always option can write a vendor's global allowlist. A reloadable
+// session reauthorizes each request and must never save a vendor-wide grant.
+fn outcome_once(decision: PermissionDecision, options: &[PermissionOption]) -> PermissionOutcome {
+    match decision {
+        PermissionDecision::Allow | PermissionDecision::AllowForSession => {
+            pick_option(options, &["allow_once"])
+        }
+        PermissionDecision::Deny => pick_option(options, &["reject_once"]),
+        PermissionDecision::Cancel => None,
+    }
+    .unwrap_or(PermissionOutcome::Cancelled)
 }
 
 fn permission_request_from_acp(tool_call: &Value) -> PermissionRequest {
