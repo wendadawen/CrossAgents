@@ -56,7 +56,7 @@ export function ConversationRow({ row, selected, editing, dragging, dropMark, ge
       {...(editing ? {} : gesture)}
     >
       {editing ? (
-        <WorkTitleEditor className={styles.rename} label="对话名称" value={row.title} onSave={(title) => onRename(row, title)} onCancel={onEndRename} />
+        <WorkTitleEditor placement="list" label="对话名称" value={row.title} onSave={(title) => onRename(row, title)} onCancel={onEndRename} />
       ) : (
         <>
           <a className={styles.open} href={row.route} draggable={false} aria-current={selected ? "page" : undefined} title={tooltip}>

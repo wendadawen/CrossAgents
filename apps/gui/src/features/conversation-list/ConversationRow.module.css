@@ -46,12 +46,6 @@
 @media (hover: none) {
   .open { min-height: var(--hit); }
 }
-.rename {
-  flex: 1; min-width: 0; min-height: calc(var(--hit) - var(--space-2)); margin: var(--space-1) var(--space-2);
-  padding: 0 var(--space-2); border: 1px solid var(--color-line-strong); border-radius: var(--radius-sm);
-  background: var(--color-canvas); color: var(--color-text); font: inherit; font-size: var(--text-md);
-}
-.rename:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 .dragging { opacity: 0.4; }
 .before::before, .after::after {
   content: ""; position: absolute; left: var(--space-2); right: var(--space-2); height: 2px; border-radius: var(--radius-full);
