@@ -9,7 +9,7 @@ import { workGroups } from "../../lib/workGroups";
 import { PeerMessage } from "./PeerMessage";
 import { Bubble, PersonMessage, fromPerson } from "./SessionMessage";
 import { TurnEnded } from "./SessionSteer";
-import { TurnChanges, TurnFoot, WaitingTurn } from "./LiveStatus";
+import { TurnFoot, WaitingTurn } from "./LiveStatus";
 import { LiveLine } from "./LiveTurn";
 import { Steps } from "./ToolSteps";
 import { TurnItem } from "./TurnItem";
@@ -90,7 +90,6 @@ export const TurnRow = memo(function TurnRow({
         </ShownLive.Provider>
       </TurnEnded.Provider>
       {turn.completed_at && <TurnFoot turn={turn} />}
-      {turn.completed_at && turn.diff && <TurnChanges turn={turn} agent={agent} />}
     </div>
   );
 });

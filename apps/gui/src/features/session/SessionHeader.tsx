@@ -43,7 +43,6 @@ export function SessionHeader({
   onCancelTurn,
   onInterruptTask,
   onStopAgent,
-  onOpenGraph,
   extras,
 }: {
   agent: Agent;
@@ -64,14 +63,13 @@ export function SessionHeader({
   onCancelTurn: () => Promise<unknown>;
   onInterruptTask: () => Promise<unknown>;
   onStopAgent: () => Promise<unknown>;
-  onOpenGraph: () => void;
   extras?: HeaderExtras;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const stop = useArmed();
   const pin = extras?.pin ?? `s:${agent.id}`;
-  const { narrow, toggles, items: view } = useViewItems(pin);
+  const { narrow, toggles, items: view } = useViewItems(pin, Boolean(extras?.sub));
   const kind = relationKind(agent);
   const leading = kind ? kind === "lead" : x?.role === "lead";
   const taskDetail = x ? runs.find((d) => d.run.id === x.run_id) : undefined;
@@ -86,8 +84,6 @@ export function SessionHeader({
           word: assignedTask && taskDetail ? taskWord(assignedTask, taskDetail.tasks, taskDetail.task_activity?.[assignedTask.id]) : activityWord(undefined),
         }
       : undefined;
-  const external = agent.plugin === "external";
-  const group = !!extras?.title;
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -159,7 +155,6 @@ export function SessionHeader({
               : undefined
           }
           toggleResume={onToggleResume}
-          graph={!external && !group ? onOpenGraph : undefined}
         />
       </div>
       {resumeOpen && <ResumePanel data={resumeData} error={resumeError} onClose={onToggleResume} />}

@@ -1,9 +1,12 @@
-// A work group: the conversation with its Leader, plus one column for 「执行进度」.
+// A team conversation with the shared round context alongside it.
 
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
 import type { WorkRound } from "@bindings/WorkRound";
-import { ProgressStrip, RoundPicker, RunNeeds, RunSide, SessionView, TeamPanel, headWord, type RoundMark } from "../features/session";
+import { planWaitsForPerson } from "../lib/policy";
+import { worksInCheckout } from "../lib/runMode";
+import { ProgressStrip, RoundPicker, RunSide, SessionView, TeamPanel, TeamQuestions, headWord, type RoundMark } from "../features/session";
+import { lookupQuestion, pending } from "../lib/questionRoute";
 import { pinKey } from "../lib/pins";
 import { WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { NarrowBackButton } from "../shell/BackButton";
@@ -37,7 +40,6 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
     activity,
     taskActivity,
     tasks,
-    asks,
     allEnded,
     places,
     deleted,
@@ -46,6 +48,13 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
     renameWork,
   } = useWorkPageData(context);
   const marks = useMemo(() => marksOf(rounds, places), [rounds, places]);
+
+  const questionLookup = lookupQuestion({ id: questionId, items: context.questions.data?.items.filter((item) => item.from === context.target.agentId), loading: context.questions.loading, error: context.questions.error });
+  useEffect(() => {
+    if (questionId && questionLookup === "handled" && !context.waitingForFocus && context.target.agentId) {
+      replaceNavigate("s", context.target.agentId, ...(roundId ? ["round", roundId] : []));
+    }
+  }, [questionId, questionLookup, context.waitingForFocus, context.target.agentId, roundId]);
 
   const [renaming, setRenaming] = useState(false);
   // `#/work/<id>/<round>/delete` opens the confirmation for the round (a link the person can be sent).
@@ -91,10 +100,16 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
   const isLead = conversation === work.lead;
   const identity = agents.data?.find((agent) => agent.id === conversation);
   const historyOnly = identity?.team_work_id !== work.id;
+  const pendingItems = pending(context.questions.data?.items ?? []);
+  const teamIds = new Set([work.lead, ...work.team]);
+  const asks = pendingItems.filter((item) =>
+    (item.id === questionId && item.from === conversation) ||
+    (item.run_id ? item.run_id === currentRun?.id : item.from === currentRun?.planner || (!roundId && teamIds.has(item.from))),
+  );
+  const questionError = questionLookup === "failed" ? context.questions.error : questionLookup === "missing" ? "找不到这条待办" : undefined;
 
   const title = !isLead ? undefined : renaming ? (
     <WorkTitleEditor
-      className={workStyles.workTitleInput}
       label="团队名称"
       value={work.title}
       onCancel={() => setRenaming(false)}
@@ -104,7 +119,7 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
       }}
     />
   ) : (
-    <button type="button" className={`title ca-chat-title ${workStyles.workTitleBtn}`} title="点击改名" onClick={() => setRenaming(true)}>
+    <button type="button" className="title ca-chat-title name-button" title="点击改名" onClick={() => setRenaming(true)}>
       {work.title}
     </button>
   );
@@ -120,23 +135,18 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
     </>
   );
 
-  // With no side beside the conversation, what needs the person stands above it.
-  const top = currentRun ? (
-    <div className="run-head">
-      <RunNeeds run={currentRun} asks={asks} agents={agents.data} place="top" />
-      <ErrorBox error={runDetail.error} />
-    </div>
-  ) : null;
+  const closing = currentRun?.status === "running" && activity === "working" && allEnded;
+  const landable = currentRun?.status === "completed" && !currentRun.landed && !currentRun.nothing_to_land && worksInCheckout(currentRun);
+  const ending = currentRun && (closing || landable) ? (
+    <Ending key={currentRun.id} run={currentRun} closing={closing} onDone={reloadAll} title={closing ? `第 ${roundNo} 轮在收尾` : undefined} />
+  ) : undefined;
 
-  // Only the closing line (the Leader wrapping up) stands under the conversation; a finished round
-  // shows nothing there (one that awaits a merge is in 「等你」 on the list).
-  const bottom =
-    isLead && currentRun && currentRun.status === "running" && activity === "working" && allEnded ? (
-      <Ending key={currentRun.id} run={currentRun} closing onDone={reloadAll} title={`第 ${roundNo} 轮在收尾`} />
-    ) : undefined;
-
+  const dismissSideRequest = () => {
+    if (context.target.agentId) replaceNavigate("s", conversation, ...(currentRun ? ["round", currentRun.id] : []));
+    else replaceNavigate("work", workId, ...(currentRun ? [currentRun.id] : []));
+  };
   const picker = <RoundPicker workId={workId} agentId={context.target.agentId} rounds={rounds} places={places} selected={selected} deleted={deleted} />;
-  // No round yet: nothing to show beside the conversation, so it is a conversation like any other.
+  // Before the first round, the same sidebar carries the team and its questions.
   const side = context.waitingForFocus ? (
     <span className="muted">加载中…</span>
   ) : context.focusError ? (
@@ -144,9 +154,28 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
   ) : roundId && !currentRun ? (
     <ErrorBox error="本轮不存在或已删除" />
   ) : currentRun ? (
-    <RunSide run={currentRun} activity={activity} taskActivity={taskActivity} tasks={tasks} tasksLoading={!runDetail.data && !runDetail.error} agents={agents.data} asks={asks} picker={picker} selectedTask={selectedTask} />
+    <RunSide
+      run={currentRun}
+      activity={activity}
+      taskActivity={taskActivity}
+      tasks={tasks}
+      tasksLoading={!runDetail.data && !runDetail.error}
+      agents={agents.data}
+      asks={asks}
+      questionError={questionError}
+      picker={picker}
+      ending={ending}
+      selectedTask={selectedTask}
+      detail={{ data: runDetail.data?.run.id === currentRun.id ? runDetail.data : undefined, error: runDetail.error }}
+      agentId={context.target.agentId}
+      questionId={questionId}
+      onPlanDone={reloadAll}
+    />
   ) : (
-    <TeamPanel workId={work.id} team={work.team} repo={work.repo} lead={work.lead} agents={agents.data} resetKey={work.id} />
+    <>
+      <TeamQuestions items={asks} agents={agents.data} questionId={questionId} error={questionError} />
+      <TeamPanel workId={work.id} team={work.team} repo={work.repo} lead={work.lead} agents={agents.data} resetKey={work.id} />
+    </>
   );
 
   const page = (
@@ -168,12 +197,12 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
         state: word,
         pin: pinKey.work(work.id),
         below,
-        sub: currentRun ? <ProgressStrip run={currentRun} taskActivity={taskActivity} tasks={tasks} agents={agents.data} inline waiting={asks.length > 0} /> : undefined,
+        sub: currentRun ? <ProgressStrip run={currentRun} taskActivity={taskActivity} tasks={tasks} agents={agents.data} inline waiting={asks.some((item) => item.status === "open" && item.kind !== "notice") || (currentRun.status === "awaiting_approval" && planWaitsForPerson(currentRun)) || word?.tone === "you"} /> : undefined,
       }}
-      top={top}
-      bottom={bottom}
       side={side}
-      sideLabel="执行进度"
+      sideLabel="上下文"
+      sideRequested={Boolean(selectedTask || questionId)}
+      onDismissSideRequest={dismissSideRequest}
       rounds={isLead ? marks : undefined}
     />
   );

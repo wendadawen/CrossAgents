@@ -2,12 +2,11 @@ import { useMemo } from "react";
 import type { WorkRound } from "@bindings/WorkRound";
 import { api, errorText } from "../api";
 import { WORK_RENAMED_TOAST } from "../lib/WorkTitleEditor";
-import { waitingInRun } from "../state/notices";
 import type { WorkContext } from "../lib/useWorkContext";
 export type { WorkContext } from "../lib/useWorkContext";
 
 export function useWorkPageData(context: WorkContext) {
-  const { detail, agents, questions, selected, runDetail } = context;
+  const { detail, agents, selected, runDetail } = context;
 
   const { places, rounds } = useMemo(() => {
     const places: WorkRound[] = detail.data?.rounds ?? [];
@@ -25,8 +24,6 @@ export function useWorkPageData(context: WorkContext) {
   const tasks = currentDetail?.tasks ?? [];
   const activity = currentDetail?.activity ?? places.find((place) => place.run_id === selectedId)?.activity;
   const taskActivity = currentDetail?.task_activity;
-  // Only what needs a hand counts as 等你; a notice (a run_finish summary) does not.
-  const asks = currentRun ? waitingInRun(questions.data?.items ?? [], currentRun) : [];
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
   const history = detail.data?.history ?? [];
   const deleted = places
@@ -63,7 +60,6 @@ export function useWorkPageData(context: WorkContext) {
     activity,
     taskActivity,
     tasks,
-    asks,
     allEnded,
     places,
     deleted,

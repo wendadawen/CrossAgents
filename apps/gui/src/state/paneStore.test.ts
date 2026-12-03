@@ -45,10 +45,7 @@ beforeEach(() => {
   notifyHostScopeChange("host-a", ["host-a", "host-b"]);
 });
 
-test("paneStore isolates focus, sessionTargets, target, viewer, and web tabs per host and purges removed hosts", () => {
-  paneStore.setFocus("agent-a1");
-  paneStore.setTarget({ agent: "agent-a1", turn: "t1", file: "a.ts" });
-  paneStore.sessionTargets.set("agent-a1", { agent: "agent-a1", turn: "t1" });
+test("paneStore isolates viewer, floating tab, and web tabs per host and purges removed hosts", () => {
   paneStore.setFloatTab("web:tab-a");
   paneStore.setPeek(true);
   setViewer("agent-a1");
@@ -60,12 +57,9 @@ test("paneStore isolates focus, sessionTargets, target, viewer, and web tabs per
 
   // Switch to host-b: host-a transient state and web tabs must not leak into host-b
   notifyHostScopeChange("host-b", ["host-a", "host-b"]);
-  assert.equal(paneStore.getFocus(), null);
-  assert.equal(paneStore.getTarget(), null);
   assert.equal(paneStore.getFloatTab(), null);
   assert.equal(paneStore.getView().peek, false);
   assert.equal(viewerNow(), null);
-  assert.equal(paneStore.sessionTargets.size, 0);
   assert.equal(webUrl("web:tab-a"), undefined);
   assert.equal(webOwner("web:tab-a"), undefined);
 
@@ -82,4 +76,18 @@ test("paneStore isolates focus, sessionTargets, target, viewer, and web tabs per
   notifyHostScopeChange("host-a", ["host-a"]);
   assert.equal(storage.has("crossagents.panes@host-b"), false);
   assert.equal(storage.has("crossagents.panes@host-a"), true);
+});
+
+test("restoring a dock drops removed task and changes panes but keeps current tools and owned browser tabs", () => {
+  storage.setItem("crossagents.panes@host-b", JSON.stringify({
+    right: { tabs: ["task", "changes", "files", "graph", "web:tab-b", "toString"], active: "task", open: true },
+    bottom: { tabs: ["changes", "term:term-b", "background"], active: "changes", open: true },
+    web: { "web:tab-b": { url: "https://b.example", owner: "agent-b" } },
+  }));
+  notifyHostScopeChange("host-b", ["host-a", "host-b"]);
+  assert.deepEqual(paneStore.getState().docks, {
+    right: { tabs: ["files", "graph", "web:tab-b"], active: null, open: true },
+    bottom: { tabs: ["term:term-b", "background"], active: null, open: true },
+  });
+  assert.equal(webOwner("web:tab-b"), "agent-b");
 });

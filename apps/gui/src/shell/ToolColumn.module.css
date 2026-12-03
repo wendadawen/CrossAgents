@@ -49,7 +49,6 @@
 :global(.tool-blank) { padding: var(--space-5) var(--space-1-5); text-align: center; line-height: 1.6; }
 :global(.divider.horizontal) { cursor: row-resize; height: 6px; background: var(--border); }
 :global(.divider.horizontal::after) { inset: -3px 0; }
-:global(.task-detail h2) { margin-top: var(--space-4); }
 :global(.diff-file.focus) { border-color: var(--text-2); }
 
 :global(.window) { display: flex; flex-direction: column; height: 100%; background: var(--page); }

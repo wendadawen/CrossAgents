@@ -1,3 +1,4 @@
+import { runHash } from "../../lib/routes.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -76,6 +77,7 @@ function makeTask(partial: Partial<Task> = {}): Task {
     worker_template: null,
     reviewer: null,
     progress: null,
+    depends_on: [],
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
     handoffs: [],
@@ -193,7 +195,7 @@ test("a failed request and the round's activity are independent", () => {
   assert.equal(linesOf(run, [task], [], { task: "working" })[0].word.word, "在做");
 });
 
-test("linesOf matches assignees strictly by agent.id and builds task segment links", () => {
+test("linesOf matches assignees strictly by agent.id and builds task detail links", () => {
   const worker = makeAgent({ id: "w-1", name: "alice" });
   const run = makeRun({
     status: "awaiting_approval",
@@ -211,7 +213,8 @@ test("linesOf matches assignees strictly by agent.id and builds task segment lin
 
   const task = makeTask({ id: "t-9", runs: [{ agent: "w-1" } as unknown as NonNullable<Task["runs"]>[number]] });
   const taskLines = linesOf(run, [task], [worker]);
-  assert.equal(taskLines[0].href, `#/s/w-1/segment/t-9/${run.id}`);
+  assert.equal(taskLines[0].href, runHash(run, task.id));
+  assert.equal(linesOf(run, [task], [worker], undefined, worker.id)[0].href, `#/s/w-1/round/${run.id}/t-9`);
 });
 
 test("actionCardModel and needsToolDetail detect slim calls and refusals", () => {

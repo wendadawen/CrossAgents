@@ -1,17 +1,20 @@
-import { useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { LandPolicy } from "@bindings/LandPolicy";
 import type { PlanApproval } from "@bindings/PlanApproval";
+import type { RunDetail } from "@bindings/RunDetail";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
+import { TaskDetail } from "./RunSideTaskDetail";
+import { planWaitsForPerson } from "../../lib/policy";
+import { PlanDock } from "./PlanDock";
 import { ApplyButton } from "./ApplyButton";
 import { Avatar } from "../../ui/Avatar";
-import { Icon } from "../../ui";
+import { ErrorBox, Icon } from "../../ui";
 import { displayName, firstSentence } from "../../lib/text";
-import { InlineNeeds } from "./InlineNeeds";
+import { HumanItemCard } from "../../ui/HumanItemCard";
 import { canReset, isExhausted, isWaitingForUser } from "../../lib/continuation";
 import { stClass, type Word } from "../../lib/taskWord";
 import { RailSection } from "./RailSection";
@@ -20,7 +23,6 @@ import { linesOf, roundProgress, runWord, terminalRunNote } from "./runModel";
 import { useSideSlot } from "./sessionContext";
 import type { Line } from "./types";
 import workTasks from "../../ui/WorkTasks.module.css";
-import styles from "./Session.module.css";
 import workStyles from "./WorkSide.module.css";
 
 const SEGMENT_TONE: Record<Word["tone"], string> = {
@@ -177,11 +179,44 @@ function LeaderStopped({ run, onContinue }: { run: Run; onContinue: () => Promis
   );
 }
 
-export function RunNeedsView({
+export function ContextQuestions({ items, agents, questionId, error, onAnswer, onDismiss }: {
+  items: HumanItem[];
+  agents?: Agent[];
+  questionId?: string;
+  error?: string;
+  onAnswer: (itemId: string, value: string) => Promise<void>;
+  onDismiss: (itemId: string) => Promise<void>;
+}) {
+  const area = useRef<HTMLDivElement>(null);
+  const found = items.some((item) => item.id === questionId);
+  useEffect(() => {
+    if (!questionId || !found) return;
+    const card = area.current?.querySelector<HTMLElement>(`[data-context-question="${CSS.escape(questionId)}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: "nearest" });
+    card.focus({ preventScroll: true });
+  }, [questionId, found]);
+  if (!items.length && !error) return null;
+  return (
+    <div className={workStyles.contextQuestions} ref={area}>
+      {items.map((item) => (
+        <div key={item.id} data-context-question={item.id} tabIndex={-1}>
+          <HumanItemCard item={item} agent={agents?.find((agent) => agent.id === item.from)} variant={item.status === "defaulted" ? "question" : "inline"} onAnswer={onAnswer} onDismiss={onDismiss} />
+        </div>
+      ))}
+      {error && <ErrorBox error={error} />}
+    </div>
+  );
+}
+
+function RunNeedsView({
   run,
   asks,
   agents,
-  place,
+  questionId,
+  questionError,
+  onPlanDone,
+  ending,
   onContinue,
   onAnswer,
   onDismiss,
@@ -189,36 +224,22 @@ export function RunNeedsView({
   run: Run;
   asks: HumanItem[];
   agents?: Agent[];
-  place: "side" | "top";
+  questionId?: string;
+  questionError?: string;
+  onPlanDone: () => void;
+  ending?: ReactNode;
   onContinue: () => Promise<void>;
   onAnswer: (itemId: string, value: string) => Promise<void>;
   onDismiss: (itemId: string) => Promise<void>;
 }) {
-  const { narrow } = useSideSlot();
-  const [open, setOpen] = useState(true);
-  if ((place === "top") !== narrow) return null;
+  const { reply } = useSideSlot();
   const paused = run.status === "paused";
   const allowApply = !["cancelled", "failed"].includes(run.status);
   return (
-    <section className={`${workStyles.workNeeds} ${place === "side" ? workStyles.workNeedsSide : workStyles.workNeedsTop}`} aria-label="等你">
-      {place === "side" && (
-        <button
-          type="button"
-          className={styles.railSectionToggle}
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-        >
-          <ChevronRight
-            size={13}
-            strokeWidth={1.75}
-            absoluteStrokeWidth
-            aria-hidden="true"
-            className={styles.railSectionChev}
-          />
-          <h3>等你</h3>
-        </button>
-      )}
-      <div className={`${workStyles.workNeedsBody} ${place === "side" && !open ? styles.needsCollapsed : ""}`.trim()}>
+    <section className={`${workStyles.workNeeds} ${workStyles.workNeedsSide}`} aria-label="等你">
+      <h3>等你</h3>
+      <div className={workStyles.workNeedsBody}>
+        {run.status === "awaiting_approval" && planWaitsForPerson(run) && <PlanDock run={run} onDone={onPlanDone} onReply={reply} placement="context" />}
         {paused && (
           <div className="v3-ask">
             <div className="q">
@@ -236,7 +257,8 @@ export function RunNeedsView({
           </div>
         )}
         <LeaderStopped run={run} onContinue={onContinue} />
-        {asks.length > 0 && <InlineNeeds items={asks} agents={agents ?? []} onAnswer={onAnswer} onDismiss={onDismiss} />}
+        <ContextQuestions items={asks} agents={agents} questionId={questionId} error={questionError} onAnswer={onAnswer} onDismiss={onDismiss} />
+        {ending}
         {allowApply && <ApplyButton run={run} />}
       </div>
     </section>
@@ -253,7 +275,13 @@ export function RunSideView({
   agents,
   asks,
   picker,
+  ending,
   selectedTask,
+  detail,
+  agentId,
+  questionId,
+  questionError,
+  onPlanDone,
   teamPanel,
   onContinue,
   onSavePolicy,
@@ -268,7 +296,13 @@ export function RunSideView({
   agents?: Agent[];
   asks: HumanItem[];
   picker?: ReactNode;
+  ending?: ReactNode;
   selectedTask?: string;
+  detail: { data?: RunDetail; error?: string };
+  agentId?: string;
+  questionId?: string;
+  questionError?: string;
+  onPlanDone: () => void;
   teamPanel: ReactNode;
   onContinue: () => Promise<void>;
   onSavePolicy: (body: { plan_approval?: PlanApproval; land?: LandPolicy }) => Promise<Run["config"]["policy"]>;
@@ -276,8 +310,9 @@ export function RunSideView({
   onDismiss: (itemId: string) => Promise<void>;
 }) {
   const { narrow } = useSideSlot();
-  const lines = linesOf(run, tasks, agents, taskActivity);
+  const lines = linesOf(run, tasks, agents, taskActivity, agentId);
   const word = runWord(run, activity);
+  const approvingPlan = !tasks.length && run.status === "awaiting_approval" && planWaitsForPerson(run);
   const selected = tasks.find((t) => t.id === selectedTask || t.key === selectedTask)?.id;
 
   return (
@@ -289,24 +324,27 @@ export function RunSideView({
         lines={lines}
         picker={picker}
       />
-      {!narrow && (
-        <RunNeedsView
-          run={run}
-          asks={asks}
-          agents={agents}
-          place="side"
-          onContinue={onContinue}
-          onAnswer={onAnswer}
-          onDismiss={onDismiss}
-        />
-      )}
-      <RailSection id="run-tasks" title="任务" aside={lines.length > 0 ? `${lines.length} 个` : undefined} defaultOpen>
+      {detail.error && !selectedTask && <ErrorBox error={detail.error} />}
+      <RunNeedsView
+        ending={ending}
+        run={run}
+        asks={asks}
+        agents={agents}
+        questionId={questionId}
+        questionError={questionError}
+        onPlanDone={onPlanDone}
+        onContinue={onContinue}
+        onAnswer={onAnswer}
+        onDismiss={onDismiss}
+      />
+      {selectedTask && <TaskDetail key={selectedTask} taskId={selectedTask} detail={detail} agents={agents} />}
+      {!approvingPlan && <RailSection id="run-tasks" title="任务" aside={lines.length > 0 ? `${lines.length} 个` : undefined} defaultOpen>
         {lines.length > 0 ? (
           <TaskLines lines={lines} selected={selected} narrow={narrow} />
         ) : (
           <p className={workStyles.workEmpty}>{tasksLoading ? "加载中…" : run.status === "planning" && activity === "working" ? "Leader 正在拆解计划，暂未生成任务" : "暂无任务"}</p>
         )}
-      </RailSection>
+      </RailSection>}
       <RoundSettings run={run} onSavePolicy={onSavePolicy} />
       {teamPanel}
     </div>
@@ -341,7 +379,7 @@ export function ProgressStrip({
       className={`${workStyles.workStrip} ${inline ? workStyles.workStripInline : ""}`.trim()}
       onClick={toggle}
       aria-expanded={open}
-      aria-label={label}
+      aria-label={`${open ? "收起上下文" : "上下文"} · ${label}`}
       title={label}
     >
       <ProgressSegments lines={lines} />

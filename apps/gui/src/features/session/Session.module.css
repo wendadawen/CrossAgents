@@ -57,41 +57,6 @@
   padding: 0;
 }
 
-.railShell {
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.railHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex: none;
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--glass-border);
-}
-
-.railHeaderTitle {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-strong);
-  color: var(--color-text-tertiary);
-}
-
-.railScroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
 .railSection {
   display: flex;
   flex-direction: column;
@@ -182,10 +147,6 @@
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
-}
-
-.needsCollapsed {
-  display: none;
 }
 
 .teamBody {
@@ -472,11 +433,6 @@
 .qaLate {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-}
-
-.chatChanges {
-  align-self: flex-start;
-  font-size: var(--text-sm);
 }
 
 .dock :global(.dock-asks .ask) {
