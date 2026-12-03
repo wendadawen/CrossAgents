@@ -12,6 +12,7 @@ import { useActivity } from "../../state/activity";
 import { Avatar } from "../../ui/Avatar";
 import { StateWord } from "../../ui/StateWord";
 import { TaskCardBody } from "./TaskCardBody";
+import rw from "../../ui/RunWidgets.module.css";
 
 /** Running time while it moves, else when it last changed. */
 function taskTime(task: Task, live: boolean, now: number): string {
@@ -31,15 +32,15 @@ export function TaskCard({ task, run, agents, siblings, open: initial = false }:
   const line = (state.live && doing) || task.progress || task.title;
 
   return (
-    <div className={`task-card ${open ? "open" : ""}`}>
-      <button className="tc-line" onClick={() => setOpen(!open)} aria-expanded={open} title={task.title}>
-        {owner ? <Avatar agent={owner} size={18} /> : <span className="tc-noone" />}
-        <span className="tc-who">{owner ? displayName(owner) : "—"}</span>
-        <code className="tc-key">#{task.key}</code>
+    <div className={`${rw.taskCard} ${open ? rw.open : ""}`}>
+      <button className={rw.tcLine} onClick={() => setOpen(!open)} aria-expanded={open} title={task.title}>
+        {owner ? <Avatar agent={owner} size={18} /> : <span className={rw.tcNoone} />}
+        <span className={rw.tcWho}>{owner ? displayName(owner) : "—"}</span>
+        <code className={rw.tcKey}>#{task.key}</code>
         {task.parent && siblings && <span className="muted small">↳ #{siblings.find((t) => t.id === task.parent)?.key ?? "?"}</span>}
-        <span className={`tc-title ${line !== task.title ? "doing" : ""}`}>{line}</span>
+        <span className={`${rw.tcTitle} ${line !== task.title ? rw.doing : ""}`}>{line}</span>
         <StateWord state={state} />
-        <span className="tc-time">{taskTime(task, state.live, now)}</span>
+        <span className={rw.tcTime}>{taskTime(task, state.live, now)}</span>
         <span className="disclosure" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>

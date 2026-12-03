@@ -1,0 +1,78 @@
+.tasks {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1-5);
+  list-style: none;
+}
+
+.task {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a.task:hover {
+  background: var(--hover-soft);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a.task:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: -2px;
+}
+
+.taskOn {
+  background: var(--hover);
+}
+
+.taskName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-row);
+}
+
+.task :global(.v3-st) {
+  flex: none;
+  font-size: var(--fs-sm);
+}
+
+.taskWho {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+.taskWhoName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tasksInRail {
+  flex: 0 0 auto;
+  overflow-y: visible;
+}
+
+.tasksNarrow {
+  flex: 0 1 auto;
+}
+
+.taskNarrow {
+  min-height: var(--hit);
+}

@@ -4,6 +4,7 @@ import { stClass } from "../../lib/taskWord";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
 import { navigate } from "../../state/router";
 import { runWord } from "./runModel";
+import workStyles from "./WorkSide.module.css";
 
 /**
  * 第 N 轮 ⌄ at the top of the side: every round one item (its state word and its title), the
@@ -30,7 +31,7 @@ export function RoundPicker({
           kind: "item",
           key: run.id,
           label: (
-            <span className="ca-round-item">
+            <span className={workStyles.roundItem}>
               <span>第 {i + 1} 轮</span>
               <span className={`v3-st ${stClass(word.tone)}`}>{word.word}</span>
             </span>
@@ -58,12 +59,12 @@ export function RoundPicker({
   ];
   return (
     <ChipMenu
-      className="ca-round-pick"
+      className={workStyles.roundPick}
       menuClassName="ca-round-menu"
       label={
         <>
           第 {n} 轮
-          {rounds.length > 1 && <span className="ca-round-of"> / {rounds.length}</span>}
+          {rounds.length > 1 && <span className={workStyles.roundOf}> / {rounds.length}</span>}
         </>
       }
       title="这个团队的每一轮"

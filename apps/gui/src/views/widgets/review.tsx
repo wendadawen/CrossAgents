@@ -6,13 +6,14 @@ import { ErrorBox } from "../../ui";
 import { ChangeStat, DiffView } from "../../ui/DiffView";
 import { useRunChangesDiff } from "../useRunEnding";
 import { parseDiff, type DiffFile } from "../../lib/diff";
+import rw from "../../ui/RunWidgets.module.css";
 
 /** The files of a diff as a list; a click scrolls to one. */
 function FileList({ files, onPick }: { files: DiffFile[]; onPick: (path: string) => void }) {
   return (
-    <div className="review-files">
+    <div className={rw.reviewFiles}>
       {files.map((f) => (
-        <button key={f.path} className="review-file" onClick={() => onPick(f.path)} title={f.path}>
+        <button key={f.path} className={rw.reviewFile} onClick={() => onPick(f.path)} title={f.path}>
           <span className="mono">{f.path}</span>
           <ChangeStat files={[f]} />
         </button>
@@ -25,7 +26,7 @@ function FileList({ files, onPick }: { files: DiffFile[]; onPick: (path: string)
 export function RunChanges({ run }: { run: Run }) {
   const [open, setOpen] = useState(false);
   return (
-    <details className="run-changes" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+    <details className={rw.runChanges} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
       <summary className="small">
         查看全部改动（<code>{run.branch}</code> 对 <code>{run.base_branch}</code>）
       </summary>
@@ -41,10 +42,10 @@ function RunDiff({ run }: { run: Run }) {
   if (changes.error) return <ErrorBox error={changes.error} />;
   if (!changes.data) return <p className="muted small">加载改动…</p>;
   return (
-    <div className="review">
+    <div className={rw.review}>
       <div className="small muted">
         {files.length} 个文件 <ChangeStat files={files} />
-        {changes.data.truncated && <span className="chip warn rw-truncated">diff 太长，已截断</span>}
+        {changes.data.truncated && <span className={`chip warn ${rw.truncated}`}>diff 太长，已截断</span>}
       </div>
       {files.length === 0 ? (
         <p className="muted small">当前分支暂无已合并改动。</p>

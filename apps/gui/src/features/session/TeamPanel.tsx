@@ -12,6 +12,7 @@ import { memberOf } from "../../state/teamAgents";
 import { createEpochTracker } from "./model";
 import { RailSection } from "./RailSection";
 import styles from "./Session.module.css";
+import workStyles from "./WorkSide.module.css";
 
 /**
  * 团队, under 设置: who a work group's tasks go to. Preserves optimistic add/remove/swap state
@@ -267,7 +268,7 @@ export function TeamPanelView({
       >
         <div className={styles.teamBody}>
           {members.length > 0 && (
-            <div className="ca-work-set-row" title={permTitle}>
+            <div className={workStyles.workSetRow} title={permTitle}>
               <span>
                 权限{mixed && <span className="dim"> · 不一致</span>}
               </span>
@@ -313,13 +314,13 @@ export function TeamPanelView({
           ))}
           <TeamFoot size={members.length + pendingAdds.length} onAdd={add} />
           {spend != null && (
-            <div className="ca-work-set-row" title="这个对话和团队一共花了多少（各自报告的费用之和）">
+            <div className={workStyles.workSetRow} title="这个对话和团队一共花了多少（各自报告的费用之和）">
               <span>对话花费</span>
               <span>${spend.toFixed(2)}</span>
             </div>
           )}
           {error && (
-            <p className="ca-work-foot-err" role="alert" title={error}>
+            <p className={workStyles.workFootErr} role="alert" title={error}>
               {error}
             </p>
           )}

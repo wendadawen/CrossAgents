@@ -12,7 +12,8 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 export const DEFAULT_SRC = join(here, "../src");
 export const NEW_DIRS = ["app", "features", "ui", "styles", "platform"];
 /** Resolved src-relative module paths (no extension) that are the data layer. */
-const DATA_LAYER_RE = /^(?:api|state\/(?:hub|session|workspace|outbox))$/;
+const DATA_LAYER_RE =
+  /^(?:api|state\/(?:hub|session|workspace|outbox|hubCacheStore|agents|runTree|terminals|servicesActions|hubInstallJobs|humanItems|notices))$/;
 /** Root-level files that may mention platform primitives (everything under platform/, remote/, dev/ may too). */
 const PLATFORM_OK_FILES = new Set(["api.ts", "tauriBridge.ts", "bridge.d.ts", "env.d.ts", "main.tsx"]);
 const PLATFORM_OK_AREAS = new Set(["platform", "remote", "dev"]);
@@ -63,7 +64,7 @@ const FONT_SIZE_RE = /font-size\s*:\s*[\d.]+px/g;
 const SPACING_DECL_RE = /(?<![\w-])(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)*\s*:\s*([^;}]*)/g;
 const PLATFORM_RE =
   /\bmatchMedia\(|\b__TARGET__\b|\b__TAURI(?:_INTERNALS)?__\b|\bwindow\.crossagents\b|\bgetBridge\(\)|\bremoteClient\b|\bnavigator\.userAgent\b|\bnavigator\.maxTouchPoints\b|\buseIsNarrow\(|\buseIsTouch\(|\bisCoarsePointer\(/g;
-const API_CALL_RE = /\bapi\.[A-Za-z_$][\w$]*\(/g;
+const API_CALL_RE = /\bapi(?:\?)?\.[A-Za-z_$][\w$]*\(/g;
 const INLINE_STYLE_RE = /style=\{\{/g;
 // A px number that is not a hairline: anything but 0 and 1.
 const NON_HAIRLINE_PX_RE = /(?<![\d.])(?:[2-9]|\d{2,}|\d+\.\d+)(?:\.\d+)?px/;

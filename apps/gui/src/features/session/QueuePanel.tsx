@@ -8,6 +8,7 @@ import { queueHeading } from "../../lib/delivery";
 import { isKickoff } from "../../lib/messageText";
 import { queueSourceLabel } from "../../lib/queueSource";
 import { displayName } from "../../lib/text";
+import styles from "./QueuePanel.module.css";
 
 const QUEUE_OPEN = "crossagents.queueOpen";
 
@@ -52,14 +53,14 @@ function Queue({ agent, agents, queued, delivery, compact }: { agent: Agent; age
   const firstText = queued[0]?.input ? (isKickoff(queued[0].input) ? "开始新一轮" : queued[0].input.split("\n")[0]) : "";
 
   return (
-    <div className={`queue ${compact ? "queue-compact" : ""}`.trim()}>
-      <button className="queue-head" onClick={toggle} aria-expanded={open}>
+    <div className={`${styles.queue} ${compact ? styles.queueCompact : ""}`.trim()}>
+      <button className={styles.queueHead} onClick={toggle} aria-expanded={open}>
         <span className="disclosure" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
         接下来 · {queued.length}
         {compact && !open ? (
-          <span className="queue-peek">{firstText}</span>
+          <span className={styles.queuePeek}>{firstText}</span>
         ) : (
           <span className="muted small">{queueHeading(delivery.state, displayName(agent))}</span>
         )}
@@ -68,14 +69,14 @@ function Queue({ agent, agents, queued, delivery, compact }: { agent: Agent; age
         queued.map((turn) => {
           const label = queueSourceLabel(turn.from, agents);
           return (
-            <div key={turn.message_id} className="queue-row">
+            <div key={turn.message_id} className={styles.queueRow}>
               {label && (
-                <span className="queue-kind" title={`来自${label}`}>
+                <span className={styles.queueKind} title={`来自${label}`}>
                   {label}
                 </span>
               )}
               {!!turn.attachments?.length && <MiniFiles agent={agent.id} files={turn.attachments} />}
-              {turn.input && <span className="queue-text">{isKickoff(turn.input) ? "开始新一轮" : turn.input.split("\n")[0]}</span>}
+              {turn.input && <span className={styles.queueText}>{isKickoff(turn.input) ? "开始新一轮" : turn.input.split("\n")[0]}</span>}
             </div>
           );
         })}

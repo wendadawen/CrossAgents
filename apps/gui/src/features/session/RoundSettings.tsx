@@ -6,6 +6,7 @@ import { PRESETS, presetOf, presetPolicy, type Preset } from "../../lib/policy";
 import { InfoTip } from "../../ui";
 import { RailSection } from "./RailSection";
 import styles from "./Session.module.css";
+import workStyles from "./WorkSide.module.css";
 
 export function Seg<T extends string>({
   value,
@@ -97,7 +98,7 @@ export function RoundSettings({
         />
       </div>
       {error && (
-        <p className="ca-work-foot-err" role="alert" title={error}>
+        <p className={workStyles.workFootErr} role="alert" title={error}>
           {error}
         </p>
       )}

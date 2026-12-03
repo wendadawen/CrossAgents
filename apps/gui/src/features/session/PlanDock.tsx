@@ -9,6 +9,8 @@ import { usePlatform } from "../../platform";
 import { PlanTasks } from "../../ui/PlanTasks";
 import { StateWord } from "../../ui/StateWord";
 import { renderTaskApprovalRow } from "../../ui/TaskRowPicks";
+import styles from "./PlanDock.module.css";
+import sessionStyles from "./Session.module.css";
 
 /**
  * A plan waiting for approval, docked where the composer is (the draft is kept). Keys: 1
@@ -56,8 +58,8 @@ export function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => voi
   }
 
   return (
-    <div className="composer-wrap">
-      <div className="plan-dock" tabIndex={-1} ref={ref} onKeyDown={onKey} role="dialog" aria-label="计划待批准">
+    <div className={sessionStyles.composerWrap}>
+      <div className={styles.planDock} tabIndex={-1} ref={ref} onKeyDown={onKey} role="dialog" aria-label="计划待批准">
         <header>
           <StateWord state={{ glyph: "○", word: "计划待批准", tone: "warn", bucket: "needs_you", live: false }} />
           <span className="muted small">{run.plan.length} 个任务</span>
@@ -66,9 +68,9 @@ export function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => voi
             {run.title}
           </a>
         </header>
-        <div className="plan-dock-body">
+        <div className={styles.planDockBody}>
           <PlanTasks run={run} agents={choices.agents} pick={(task) => renderTaskApprovalRow(choices.rowProps(task))} />
-          {run.note && <div className="small muted plan-dock-note">上次驳回：{run.note}</div>}
+          {run.note && <div className={`small muted ${styles.planDockNote}`}>上次驳回：{run.note}</div>}
         </div>
         <footer>
           {rejecting ? (

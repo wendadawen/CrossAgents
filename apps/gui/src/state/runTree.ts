@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { RunStatus } from "@bindings/RunStatus";
-import { ApiError, api } from "../api";
+import { ApiError, api } from "../api.ts";
 import {
   HUB_KEYS,
   onHubReset,
@@ -9,8 +8,12 @@ import {
   peekHubResource,
   refreshHubResource,
   useSharedHubResource,
-} from "./hubCacheStore";
-import { onHubEvent, type HubEvent } from "../hubEvents";
+} from "./hubCacheStore.ts";
+import { hubEventBus, onHubEvent, type HubEvent } from "../hubEvents.ts";
+import { getActiveHostScopeId } from "../lib/hostScope.ts";
+import { isRunActive } from "../lib/taskState.ts";
+
+export { isRunActive };
 
 /** Runs shown in the sidebar, newest first. */
 export const SIDEBAR_RUNS = 12;
@@ -19,9 +22,6 @@ export const ACTIVE_RUN = ["planning", "awaiting_approval", "running", "paused"]
 const RUN_TREE_KEY = "runTree";
 const DEBOUNCE_MS = 250;
 const MAX_WAIT_MS = 400;
-
-export const isRunActive = (status: RunStatus): boolean =>
-  status === "planning" || status === "awaiting_approval" || status === "running" || status === "paused";
 
 export function isRunTreeEvent(e: HubEvent): boolean {
   return e.type.startsWith("run.") || e.type === "task.status_changed" || e.type === "task.handed_off";
@@ -92,6 +92,7 @@ const pendingRunIds = new Set<string>();
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshDeadline: number | undefined;
 let started = false;
+let resetGeneration = 0;
 
 function clearScheduled() {
   if (refreshTimer !== undefined) {
@@ -101,21 +102,41 @@ function clearScheduled() {
   refreshDeadline = undefined;
 }
 
+onHubReset(() => {
+  resetGeneration += 1;
+  clearScheduled();
+  pendingRunIds.clear();
+  if (stoppingRuns.size > 0) {
+    stoppingRuns.clear();
+    emitStopping();
+  }
+});
+
 async function flushPendingRuns() {
   clearScheduled();
   const ids = [...pendingRunIds];
   pendingRunIds.clear();
   if (ids.length === 0) return;
+  const scopeHost = getActiveHostScopeId();
+  const scopeEpoch = hubEventBus.getEpoch();
+  const scopeGen = resetGeneration;
+  const isSameScope = () =>
+    getActiveHostScopeId() === scopeHost &&
+    hubEventBus.getEpoch() === scopeEpoch &&
+    resetGeneration === scopeGen;
+
   if (ids.length >= SIDEBAR_RUNS) {
-    await refreshHubResource(RUN_TREE_KEY);
+    if (isSameScope()) await refreshHubResource(RUN_TREE_KEY);
     return;
   }
   await Promise.allSettled(
     ids.map(async (id) => {
       try {
         const detail = await api.getRun(id);
+        if (!isSameScope()) return;
         patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) => (list ? mergeRunDetail(list, detail) : undefined));
       } catch (err) {
+        if (!isSameScope()) return;
         if (err instanceof ApiError && err.status === 404) {
           patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) =>
             list ? list.filter((d) => d.run.id !== id) : undefined,
@@ -142,17 +163,9 @@ function scheduleRunRefresh(runId: string) {
   refreshTimer = setTimeout(() => void flushPendingRuns(), Math.min(DEBOUNCE_MS, remaining));
 }
 
-function startRunTreeEvents() {
+export function startRunTreeEvents() {
   if (started) return;
   started = true;
-  onHubReset(() => {
-    clearScheduled();
-    pendingRunIds.clear();
-    if (stoppingRuns.size > 0) {
-      stoppingRuns.clear();
-      emitStopping();
-    }
-  });
   onHubEvent((e) => {
     if (!isRunTreeEvent(e)) return;
     const current = peekHubResource<RunDetail[]>(RUN_TREE_KEY);
@@ -198,16 +211,24 @@ export function useStoppingRun(runId: string | undefined): boolean {
 
 /** Cancels an active project run immediately with shared optimistic stopping state. */
 export async function stopProjectRun(runId: string): Promise<RunDetail> {
+  const scopeHost = getActiveHostScopeId();
+  const scopeEpoch = hubEventBus.getEpoch();
+  const scopeGen = resetGeneration;
   stoppingRuns.add(runId);
   emitStopping();
   try {
     const detail = await api.cancelRun(runId);
-    patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) => (list ? mergeRunDetail(list, detail) : undefined));
-    void refreshHubResource(HUB_KEYS.works);
+    if (
+      getActiveHostScopeId() === scopeHost &&
+      hubEventBus.getEpoch() === scopeEpoch &&
+      resetGeneration === scopeGen
+    ) {
+      patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) => (list ? mergeRunDetail(list, detail) : undefined));
+      void refreshHubResource(HUB_KEYS.works);
+    }
     return detail;
   } finally {
-    stoppingRuns.delete(runId);
-    emitStopping();
+    if (stoppingRuns.delete(runId)) emitStopping();
   }
 }
 

@@ -4,6 +4,7 @@ import { vendorName } from "../../lib/brands";
 import { useQuota } from "../../lib/quotaStore";
 import { AddAccount } from "./AccountForms";
 import { ServiceAccountCard } from "./ServiceAccountCard";
+import styles from "./Services.module.css";
 
 /**
  * Per-vendor account management (add, edit identity/id, per-account self-check, login, remove),
@@ -38,9 +39,9 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
         )}
       </div>
       {visibleError && (
-        <div className="error error-banner-row" role="alert">
-          <span className="error-banner-text">{visibleError}</span>
-          <div className="error-banner-actions">
+        <div className={`error ${styles.errorBannerRow}`} role="alert">
+          <span className={styles.errorBannerText}>{visibleError}</span>
+          <div className={styles.errorBannerActions}>
             <button type="button" className="ghost small" onClick={() => quota.reload()}>
               重试
             </button>
@@ -58,7 +59,7 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
         />
       )}
       {accounts.length > 0 && (
-        <div className="service-account-list">
+        <div className={styles.serviceAccountList}>
           {accounts.map((a) => (
             <ServiceAccountCard
               key={a.account.id}

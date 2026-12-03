@@ -7,6 +7,7 @@ import { Icon, OneLine } from "../../ui";
 import { actionCardModel } from "./model";
 import { useLazyToolDetail } from "./sessionContext";
 import type { ToolCall } from "./types";
+import rw from "../../ui/RunWidgets.module.css";
 
 const ACTION_LABEL: Record<ActionTool, string> = {
   agent_spawn: "加进团队",
@@ -40,10 +41,10 @@ function ActionCardDetail({ call }: { call: ToolCall }) {
   const reason = raw?.replace(/^(conflict|not found|invalid|unsupported)\s*:\s*/i, "");
   return (
     <>
-      {refused && reason && <div className="action-reason">{reason}</div>}
+      {refused && reason && <div className={rw.actionReason}>{reason}</div>}
       {resolved.detail?.arguments && (
         <>
-          <div className="muted tiny">参数</div>
+          <div className={`muted ${rw.tiny}`}>参数</div>
           <pre className="out">{resolved.detail.arguments}</pre>
         </>
       )}

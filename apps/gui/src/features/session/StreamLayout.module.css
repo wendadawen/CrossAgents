@@ -1,0 +1,178 @@
+.convoWrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.convo {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: none;
+}
+
+.convoInner {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-5) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+@keyframes turn-flash-bg {
+  0% { background: var(--tint-accent-md); border-radius: 10px; }
+  70% { background: var(--tint-accent-sm); border-radius: 10px; }
+  100% { background: transparent; }
+}
+
+.turnFlash {
+  animation: turn-flash-bg 1.8s ease-out;
+}
+
+/* TurnMap */
+.turnMap {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+}
+
+:global(.pane.with-rail) .turnMap {
+  right: calc(var(--rail-width, 300px) + 12px);
+}
+
+.turnTicks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-1);
+  max-height: 60dvh;
+  overflow: hidden;
+}
+
+.tick {
+  display: block;
+  width: 10px;
+  height: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 1px;
+  background: var(--color-scroll-thumb-hover);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.tickOn {
+  width: 16px;
+  background: var(--text);
+}
+
+.turnTicks .tick::after {
+  content: "";
+  position: absolute;
+  inset: -4px -6px;
+}
+
+.turnTicks .tick:hover:not(:disabled) {
+  background: var(--text-2);
+}
+
+.turnList {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  padding-right: var(--space-0-5);
+}
+
+.turnListInner {
+  width: min(320px, 60vw);
+  max-height: 60dvh;
+  overflow: auto;
+  padding: var(--space-1);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay), var(--glass-specular);
+}
+
+.turnEntry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+  width: 100%;
+  padding: var(--space-1) var(--space-1-5) var(--space-1) var(--space-2-5);
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  text-align: right;
+}
+
+.turnEntry:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.turnEntryOn {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.turnText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* SwitchNote / WorkNote */
+.switchNote {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.switchNote::before,
+.switchNote::after {
+  content: "";
+  flex: 1;
+  max-width: 120px;
+  height: 1px;
+  background: var(--border);
+}
+
+.switchNote :global(.icon) {
+  color: var(--accent);
+}
+
+.switchAt {
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+@media (pointer: coarse) {
+  .turnMap { display: none; }
+  .convo { scrollbar-width: auto; }
+}
+
+@container app (max-width: 719px) {
+  .turnMap { display: none; }
+  .convo { scrollbar-width: auto; overflow-x: hidden; }
+}

@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { errorText } from "../../lib/apiClient";
-import { createServiceAccount, loginServiceAccount } from "../../state/servicesActions";
+import { createServiceAccount, loginServiceAccount } from "./useServiceActions";
 import { parseModelList, RELAY_VENDORS } from "../../lib/accounts";
 import { vendorName } from "../../lib/brands";
 import { ErrorBox, Field } from "../../ui";
+import styles from "./Services.module.css";
 
 function suggestAccountId(provider: string, label: string, existingIds: readonly string[]): string {
   const existing = new Set(existingIds);
@@ -75,7 +76,7 @@ export function RelayFields({
           placeholder={keyPlaceholder}
         />
       </Field>
-      <div className="account-form-wide">
+      <div className={styles.accountFormWide}>
         <Field label="可用模型" hint="选填，一行一个；留空用该服务自带的模型列表">
           <textarea value={models} onChange={(e) => onModels(e.target.value)} rows={3} spellCheck={false} placeholder="claude-sonnet-4-5" />
         </Field>
@@ -131,7 +132,7 @@ export function AddAccount({
   const ready = relay ? Boolean(label.trim() && base.trim() && key.trim()) : true;
 
   return (
-    <form className="card form account-form" onSubmit={submit}>
+    <form className={`card form ${styles.accountForm}`} onSubmit={submit}>
       {relayable && (
         <div className="segmented small" role="radiogroup" aria-label="账号类型">
           {(
@@ -154,7 +155,7 @@ export function AddAccount({
           ))}
         </div>
       )}
-      <div className="account-form-fields">
+      <div className={styles.accountFormFields}>
         <Field label="名称" hint="账号保存在当前主机上">
           <input
             value={label}

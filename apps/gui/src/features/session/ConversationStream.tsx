@@ -3,26 +3,19 @@ import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
-import { HandoffLine } from "../../ui/Handoff";
 import { inConversation } from "../../lib/conversation";
 import type { SegmentMark } from "../../lib/segments";
 import { entryAt, entryKey } from "../../lib/transcriptFold";
 import type { WorkDecision } from "../../lib/workNotes";
 import { AgentImageContext, FileScopeProvider, useFileScope } from "../../ui/Prose";
 import { ScrollThumb } from "../../shell/scrollthumb";
+import { ConversationItem, conversationItemKey, mergeStreamNotes } from "./ConversationItem";
+import { ConversationEmpty, type RoundMark } from "./ConversationNotes";
 import { TurnMap, type MapEntry } from "./TurnMap";
-import {
-  ConversationEmpty,
-  RoundDivider,
-  SegmentDivider,
-  SwitchNote,
-  TimelineNoticeRow,
-  WorkNote,
-  type RoundMark,
-} from "./ConversationNotes";
-import { TurnRow } from "./TurnRow";
 import { HISTORY_PAGE, byTime, sessionScroll } from "./model";
 import { CwdContext } from "./sessionContext";
+import msgStyles from "./SessionMessage.module.css";
+import sl from "./StreamLayout.module.css";
 
 type SavedScroll = NonNullable<ReturnType<typeof sessionScroll.load>>;
 
@@ -56,6 +49,7 @@ export function ConversationStream({
   handoffs,
   works = [],
   agents,
+  members,
   tree,
   top,
   rounds,
@@ -77,6 +71,7 @@ export function ConversationStream({
   handoffs: Handoff[];
   works?: WorkDecision[];
   agents: Agent[];
+  members?: Set<string>;
   tree: RunDetail[];
   top?: ReactNode;
   rounds?: RoundMark[];
@@ -94,6 +89,7 @@ export function ConversationStream({
   const pendingRestore = useRef<SavedScroll | null>(initialSaved && !initialSaved.stick ? initialSaved : null);
   const activeAgentRef = useRef(agent.id);
   const scrollRaf = useRef<number | null>(null);
+  const saveScrollRaf = useRef<number | null>(null);
   const entries = useMemo(
     () => rawEntries.filter((entry) => entry.kind !== "turn" || inConversation(entry)),
     [rawEntries],
@@ -109,33 +105,10 @@ export function ConversationStream({
   const asked = turns.filter((turn) => !turn.from);
   const mapKey = asked.map((t) => t.message_id).join(",");
   const mapEntries = useMemo<MapEntry[]>(() => asked.map((t) => ({ id: t.message_id, text: t.input })), [mapKey]);
-  const backendHandoffIds = useMemo(
-    () => new Set(entries.filter((e) => e.kind === "handoff").map((e) => e.handoff.id)),
-    [entries],
+  const notes = useMemo(
+    () => mergeStreamNotes(entries, handoffs, works, rounds, segments),
+    [entries, handoffs, works, rounds, segments],
   );
-  const backendRoundRunIds = useMemo(
-    () => new Set(entries.filter((e) => e.kind === "round_started" || e.kind === "round_ended").map((e) => e.run_id)),
-    [entries],
-  );
-  const backendSegmentKeys = useMemo(
-    () =>
-      new Set(
-        entries
-          .filter((e) => e.kind === "segment_started" || e.kind === "segment_ended")
-          .map((e) => `${e.task_id}:${e.role}`),
-      ),
-    [entries],
-  );
-  const notes = [
-    ...handoffs.filter((h) => !backendHandoffIds.has(h.id)),
-    ...works,
-    ...(rounds ?? [])
-      .filter((round) => !backendRoundRunIds.has(round.id))
-      .map((round) => ({ ...round, round_id: round.id })),
-    ...(segments ?? [])
-      .filter((segment) => !backendSegmentKeys.has(`${segment.id}:${segment.role}`))
-      .map((segment) => ({ ...segment, segment_id: `${segment.id}:${segment.role}` })),
-  ];
 
   const [fetching, setFetching] = useState<"idle" | "loading" | "failed">("idle");
   const fetchingRef = useRef(false);
@@ -158,12 +131,14 @@ export function ConversationStream({
   function fetchOlder() {
     const firstVisible = entries[0];
     if (!firstVisible || !fetchEarlier) return;
+    const reqAgentId = agent.id;
     const id = entryKey(firstVisible);
     fetchingRef.current = true;
     setFetching("loading");
     stick.current = false;
     fetchEarlier().then(
       (older) => {
+        if (activeAgentRef.current !== reqAgentId) return;
         fetchingRef.current = false;
         setFetching("idle");
         const shown = older.find((e) => e.kind !== "turn" || inConversation(e));
@@ -174,6 +149,7 @@ export function ConversationStream({
         setFirstId(entryKey(shown));
       },
       () => {
+        if (activeAgentRef.current !== reqAgentId) return;
         fetchingRef.current = false;
         setFetching("failed");
       },
@@ -187,9 +163,9 @@ export function ConversationStream({
     const target = findEntry(el, id);
     if (target) {
       target.scrollIntoView({ block: "start", behavior: "smooth" });
-      target.classList.remove("turn-flash");
+      target.classList.remove(sl.turnFlash);
       void target.offsetWidth;
-      target.classList.add("turn-flash");
+      target.classList.add(sl.turnFlash);
       return;
     }
     const index = entries.findIndex((entry) => entryKey(entry) === id);
@@ -222,9 +198,9 @@ export function ConversationStream({
       segmentDone.current = focusSegment;
       stick.current = false;
       el.scrollIntoView({ block: "start" });
-      el.classList.remove("turn-flash");
+      el.classList.remove(sl.turnFlash);
       void el.offsetWidth;
-      el.classList.add("turn-flash");
+      el.classList.add(sl.turnFlash);
       return;
     }
     if (hasMore && fetchEarlier && (!entries.length || entryAt(entries[0]) > mark.at)) {
@@ -238,19 +214,34 @@ export function ConversationStream({
     if (index >= 0 && index < first) setFirstId(entryKey(entries[Math.max(0, index - 1)]));
   }, [focusSegment, segments, entries, first]);
 
-  // Persist scroll position per conversation when switching A -> B -> A.
+  // Persist scroll position per conversation when switching A -> B -> A, and reset transient refs on agent switch.
   useLayoutEffect(() => {
     const el = ref.current;
     if (activeAgentRef.current !== agent.id) {
+      if (saveScrollRaf.current !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(saveScrollRaf.current);
+        saveScrollRaf.current = null;
+      }
       if (el && !pendingRestore.current && el.scrollHeight > el.clientHeight) {
         sessionScroll.save(activeAgentRef.current, captureScroll(el, stick.current));
       }
       activeAgentRef.current = agent.id;
+      pendingScroll.current = null;
+      fetchingRef.current = false;
+      setFetching("idle");
+      setFirstId(undefined);
+      jumpedRef.current = undefined;
+      askedAllFor.current = undefined;
+      segmentDone.current = undefined;
       const saved = !focusMessageId && !focusSegment ? sessionScroll.load(agent.id) : undefined;
       stick.current = saved ? saved.stick : true;
       pendingRestore.current = saved && !saved.stick ? saved : null;
     }
     return () => {
+      if (saveScrollRaf.current !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(saveScrollRaf.current);
+        saveScrollRaf.current = null;
+      }
       const node = ref.current;
       if (node && !pendingRestore.current && node.scrollHeight > node.clientHeight) {
         sessionScroll.save(agent.id, captureScroll(node, stick.current));
@@ -303,9 +294,9 @@ export function ConversationStream({
       if (!target) return;
       if (pending.offset === undefined) {
         target.scrollIntoView({ block: "start" });
-        target.classList.remove("turn-flash");
+        target.classList.remove(sl.turnFlash);
         void target.offsetWidth;
-        target.classList.add("turn-flash");
+        target.classList.add(sl.turnFlash);
       } else {
         el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - pending.offset;
       }
@@ -335,24 +326,37 @@ export function ConversationStream({
   const shownNotes = floorAt ? notes.filter((note) => note.at >= floorAt) : notes;
 
   return (
-    <div className="convo-wrap">
+    <div className={sl.convoWrap} data-convo-wrap="">
       <div
-        className="convo"
+        className={`convo ${sl.convo}`}
+        role="log"
+        aria-busy={fetching === "loading"}
         ref={ref}
         onScroll={(e) => {
           if (pendingRestore.current) return;
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-          sessionScroll.save(agent.id, captureScroll(el, stick.current));
           if (!stick.current && el.scrollTop < 24) loadEarlier();
+          const targetAgentId = agent.id;
+          if (typeof requestAnimationFrame !== "function") {
+            sessionScroll.save(targetAgentId, captureScroll(el, stick.current));
+            return;
+          }
+          if (saveScrollRaf.current !== null) return;
+          saveScrollRaf.current = requestAnimationFrame(() => {
+            saveScrollRaf.current = null;
+            const node = ref.current;
+            if (!node || pendingRestore.current || activeAgentRef.current !== targetAgentId) return;
+            sessionScroll.save(targetAgentId, captureScroll(node, stick.current));
+          });
         }}
       >
-        <div className="convo-inner" ref={innerRef}>
+        <div className={sl.convoInner} ref={innerRef}>
           {top}
           {(first > 0 || hasMore) && (
             <button
               type="button"
-              className="ghost small conversation-earlier"
+              className={`ghost small ${msgStyles.conversationEarlier}`}
               onClick={() => loadEarlier(true)}
               disabled={fetching === "loading"}
             >
@@ -363,112 +367,21 @@ export function ConversationStream({
                   : `加载更早的消息（还有 ${first + olderCount} 条）`}
             </button>
           )}
-          {turns.length === 0 && !top && <ConversationEmpty agent={agent} />}
+          {turns.length === 0 && !top && <ConversationEmpty agent={agent} members={members} />}
           <FileScopeProvider value={fileScope}>
             <AgentImageContext.Provider value={agent.id}>
               <CwdContext.Provider value={agent.cwd}>
-                {byTime(visible, shownNotes).map((x) => {
-                  if ("round_id" in x) return <RoundDivider key={x.round_id} round={x} />;
-                  if ("segment_id" in x) return <SegmentDivider key={x.segment_id} segment={x} />;
-                  if ("task_key" in x) return <HandoffLine key={x.id} handoff={x} agents={agents} />;
-                  if (!("kind" in x)) return <WorkNote key={x.id} work={x} runs={tree} />;
-                  if (x.kind === "turn") {
-                    return (
-                      <TurnRow
-                        key={x.message_id}
-                        turn={x}
-                        agent={agent}
-                        agents={agents}
-                        tree={tree}
-                        onSendNow={onSendNow}
-                        onWithdraw={onWithdraw}
-                      />
-                    );
-                  }
-                  if (x.kind === "notice") {
-                    return (
-                      <div key={x.id} data-entry={x.id}>
-                        <TimelineNoticeRow notice={x} />
-                      </div>
-                    );
-                  }
-                  if (x.kind === "model_switch") {
-                    return (
-                      <div key={x.id} data-entry={x.id}>
-                        <SwitchNote change={x} />
-                      </div>
-                    );
-                  }
-                  if (x.kind === "handoff") {
-                    return (
-                      <div key={x.id} data-entry={x.id}>
-                        <HandoffLine handoff={x.handoff} agents={agents} />
-                      </div>
-                    );
-                  }
-                  if (x.kind === "round_started") {
-                    return (
-                      <div key={x.id} data-entry={x.id}>
-                        <RoundDivider round={{ id: x.run_id, n: x.round, title: x.title, status: "running", at: x.at, edge: "start" }} />
-                      </div>
-                    );
-                  }
-                  if (x.kind === "round_ended") {
-                    return (
-                      <div key={x.id} data-entry={x.id}>
-                        <RoundDivider round={{ id: x.run_id, n: x.round, title: x.title, status: x.status, at: x.at, edge: "end" }} />
-                      </div>
-                    );
-                  }
-                  if (x.kind === "segment_started") {
-                    const role = x.role === "reviewer" ? "reviewer" : "worker";
-                    return (
-                      <div key={x.id} data-entry={x.id}>
-                        <SegmentDivider
-                          segment={{
-                            id: x.task_id,
-                            run_id: x.run_id,
-                            key: x.key,
-                            title: x.title,
-                            role,
-                            at: x.at,
-                            edge: "start",
-                            word: { tone: "act", word: role === "reviewer" ? "检查中" : "进行中", detail: "" },
-                          }}
-                        />
-                      </div>
-                    );
-                  }
-                  const role = x.role === "reviewer" ? "reviewer" : "worker";
-                  const ok = x.status === "merged" || x.status === "passed";
-                  return (
-                    <div key={x.id} data-entry={x.id}>
-                      <SegmentDivider
-                        segment={{
-                          id: x.task_id,
-                          run_id: x.run_id,
-                          key: x.key,
-                          title: x.title,
-                          role,
-                          at: x.at,
-                          edge: "end",
-                          word: {
-                            tone: ok ? "ok" : "back",
-                            word:
-                              x.status === "merged"
-                                ? "完成"
-                                : x.status === "passed"
-                                  ? "已通过"
-                                  : x.status === "failed"
-                                    ? "失败"
-                                    : "已结束",
-                            detail: "",
-                          },
-                        }}
-                      />
-                    </div>
-                  );
-                })}
+                {byTime(visible, shownNotes).map((x) => (
+                  <ConversationItem
+                    key={conversationItemKey(x)}
+                    item={x}
+                    agent={agent}
+                    agents={agents}
+                    tree={tree}
+                    onSendNow={onSendNow}
+                    onWithdraw={onWithdraw}
+                  />
+                ))}
               </CwdContext.Provider>
             </AgentImageContext.Provider>
           </FileScopeProvider>

@@ -11,6 +11,7 @@ import { SpecView } from "../../ui/PlanTasks";
 import { FileScopeProvider, Prose } from "../../ui/Prose";
 import { TaskChanges } from "../../ui/TaskChanges";
 import { TaskRuns } from "../../ui/TaskRuns";
+import rw from "../../ui/RunWidgets.module.css";
 
 /** A task's details: who, attempts, failure, question, review, summary, changes, checks, spec. */
 export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail: { data?: RunDetail | null; error?: string }; agents?: Agent[] }) {
@@ -24,13 +25,13 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
       {task && (
         // Paths in the task's words are its worktree's; once that is gone, the run's branch has them.
         <FileScopeProvider value={task.worktree ? { kind: "task", run: detail.data!.run.id, task: task.id } : { kind: "run", run: detail.data!.run.id }}>
-          <div className="row rw-gap">
+          <div className={`row ${rw.gap}`}>
             <code>#{task.key}</code>
             <StatusChip status={task.status} tone={taskTone(task.status)} />
             {task.status === "passed" && task.report.checks.some((c) => !c.passed) && <span className="chip danger">验收未过</span>}
           </div>
-          <h3 className="rw-title">{task.title}</h3>
-          <dl className="kv small">
+          <h3 className={rw.title}>{task.title}</h3>
+          <dl className={`${rw.kv} small`}>
             <dt>执行</dt>
             <dd>
               {task.assignee ? <a href={sessionHref(task.assignee)}>{agentName(agents, task.assignee)}</a> : "—"}
@@ -65,21 +66,21 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
           {task.report.failure && <Section title="失败原因">{<div className="item-error">{task.report.failure}</div>}</Section>}
           {task.report.question && (
             <Section title="Worker 的问题">
-              <div className="msg-card">
+              <div className={rw.msgCard}>
                 <Prose text={task.report.question} />
               </div>
             </Section>
           )}
           {task.report.review && (
             <Section title="审查意见">
-              <div className="msg-card">
+              <div className={rw.msgCard}>
                 <Prose text={task.report.review} />
               </div>
             </Section>
           )}
           <Section title="Worker 总结">
             {task.report.summary ? (
-              <div className="msg-card">
+              <div className={rw.msgCard}>
                 <Prose text={task.report.summary} />
               </div>
             ) : (
@@ -93,9 +94,9 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
           <Section title="验收">
             {task.report.checks.length ? (
               task.report.checks.map((check, i) => (
-                <details className="check-result" key={i} open={!check.passed}>
+                <details className={rw.checkResult} key={i} open={!check.passed}>
                   <summary>
-                    <span className={check.passed ? "pass" : "fail"}>{check.passed ? "✓" : "✗"}</span>
+                    <span className={check.passed ? rw.pass : rw.fail}>{check.passed ? "✓" : "✗"}</span>
                     <code>{check.command}</code>
                     <span className="muted small">exit {check.exit_code ?? "—"}</span>
                   </summary>

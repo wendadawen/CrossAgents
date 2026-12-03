@@ -14,6 +14,7 @@ import { useSessionData } from "./useSessionData";
 import { useSessionShell } from "./useSessionShell";
 import "../../views/Session.module.css";
 import "../../views/SessionTools.module.css";
+import workStyles from "./WorkSide.module.css";
 
 /**
  * A conversation with one agent. A work group page builds on this view by passing `head`,
@@ -53,7 +54,7 @@ export function SessionPage({
   const teamIds = transcript?.team ?? [];
   const teamSide =
     transcript?.work_id && teamIds.length > 0 ? (
-      <div className="ca-work-side">
+      <div className={`${workStyles.workSide} ${workStyles.workSideInRail}`}>
         <TeamPanel
           workId={transcript.work_id}
           team={teamIds}
@@ -114,7 +115,7 @@ export function SessionPage({
           }}
         >
           <section
-            className={`pane ca-chat ${shell.rail ? "with-rail" : ""} ${side ? "run-side ca-work-pane" : ""}`}
+            className={`pane ca-chat ${shell.rail ? "with-rail" : ""} ${side ? `run-side ${workStyles.workPane}` : ""}`}
             ref={shell.measure}
             onPointerDownCapture={shell.focusPane}
             onFocusCapture={shell.focusPane}
@@ -126,6 +127,7 @@ export function SessionPage({
               driver={transcript.driver}
               execution={data.execution.data?.execution}
               runs={runs}
+              members={data.members}
               cancelTeamRun={data.cancelTeamRun}
               resumeOpen={data.resumeOpen}
               resumeData={data.resumeData}
@@ -150,6 +152,7 @@ export function SessionPage({
               fetchEarlier={data.fetchEarlier}
               questionItems={data.questions.data?.items ?? []}
               everyone={everyone}
+              members={data.members}
               runs={runs}
               top={top}
               bottom={bottom}
@@ -181,6 +184,7 @@ export function SessionPage({
               transcriptError={latestErr?.message}
               transcriptExit={latestErr?.exit}
               everyone={everyone}
+              questions={data.questions}
               queued={view.queued}
               pendingPlans={view.pendingPlans}
               mates={view.mates}
@@ -193,6 +197,8 @@ export function SessionPage({
               onUnarchive={data.actions.unarchiveAgent}
               onFocusComposer={shell.focusComposer}
               onNewChat={data.actions.selectWorkspace}
+              onAnswerQuestion={data.actions.answerHumanItem}
+              onDismissQuestion={data.actions.dismissHumanItem}
             />
           </section>
         </SideSlot.Provider>

@@ -25,7 +25,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
         <p className="setting-hint">
           将删除本次执行的记录、任务与工作目录，保留成员对话与事件日志。
         </p>
-        <dl className="kv small">
+        <dl className={`${styles.kv} small`}>
           <dt>Leader</dt>
           <dd>
             {lead}
@@ -77,7 +77,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
           </label>
         )}
         {files.length > 0 && (
-          <div className="item-warn">
+          <div className={styles.itemWarn}>
             <div>工作区里还有没提交的改动，删掉就没了：</div>
             <ul className={`small ${styles.deleteFilesList}`}>
               {files.map((file) => (

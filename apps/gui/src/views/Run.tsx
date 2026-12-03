@@ -8,6 +8,7 @@ import { Prose } from "../ui/Prose";
 import { RunChanges } from "./widgets/review";
 import { ErrorBox } from "../ui";
 import "../ui/RunWidgets.module.css";
+import workStyles from "./Work.module.css";
 import { worksInCheckout } from "../lib/runMode.ts";
 
 
@@ -69,9 +70,9 @@ export function Ending({
     </button>
   );
   return (
-    <div className="ca-end-wrap">
-      <div className={`ca-end ${waits ? "v3-ask" : "quiet"}`} role="status">
-        <div className="q">
+    <div className={workStyles.endWrap}>
+      <div className={`${workStyles.end} ${waits ? "v3-ask" : workStyles.endQuiet}`} role="status">
+        <div className={`q ${workStyles.endQ}`}>
           <b>{heading}</b>
           <span title={run.summary ?? undefined}>{gist}</span>
         </div>
@@ -86,7 +87,7 @@ export function Ending({
         )}
       </div>
       {open && (
-        <div className="ca-end-detail">
+        <div className={workStyles.endDetail}>
           {!worksInCheckout(run) ? (
             <p>
               改动已直接写在 <code>{run.repo}</code>
@@ -103,7 +104,7 @@ export function Ending({
               ) : (
                 <code>{landed.reference}</code>
               )}
-              <span className="ca-end-by" title={time(landed.at)}>
+              <span className={workStyles.endBy} title={time(landed.at)}>
                 {landed.by === "person" ? "你" : landed.by}，{ago(landed.at)}
               </span>
             </p>

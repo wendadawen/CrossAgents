@@ -5,8 +5,9 @@ import { hueOf } from "../../lib/text";
 import { Icon } from "../../ui";
 import type { MenuItem } from "../../ui/Menu";
 import type { Mode, WorkspaceOption } from "./model";
+import styles from "./Home.module.css";
 
-export const wsDotClass = (path: string) => `ws-dot av-${hueOf(wsKey(path))}`;
+export const wsDotClass = (path: string) => `${styles.wsDot} av-${hueOf(wsKey(path))}`;
 
 export function buildWorkspaceMenuItems(input: {
   mode: Mode;
@@ -52,7 +53,7 @@ export function buildWorkspaceMenuItems(input: {
         key: w.key,
         label: w.name,
         sub: w.path,
-        icon: <span className={`ws-dot av-${hueOf(w.key)}`} />,
+        icon: <span className={`${styles.wsDot} av-${hueOf(w.key)}`} />,
         on: !folder && currentKey === w.key,
         onPick: () => onSelectWorkspaceKey(w.key),
       }),

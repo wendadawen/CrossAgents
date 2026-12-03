@@ -4,14 +4,18 @@
 // end. Drag the thumb, or click the track to jump there.
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import styles from "./scrollthumb.module.css";
 
 const MIN_THUMB = 28;
 
 export function ScrollThumb({ scroller }: { scroller: RefObject<HTMLDivElement | null> }) {
   const track = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLDivElement>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [geo, setGeo] = useState({ top: 0, size: 0, show: false });
   const [dragging, setDragging] = useState(false);
+
+  useEffect(() => () => dragCleanupRef.current?.(), []);
 
   useLayoutEffect(() => {
     const el = thumb.current;
@@ -55,6 +59,7 @@ export function ScrollThumb({ scroller }: { scroller: RefObject<HTMLDivElement |
     e.stopPropagation();
     const el = scroller.current;
     if (!el) return;
+    dragCleanupRef.current?.();
     const startY = e.clientY;
     const startTop = el.scrollTop;
     const k = ratio();
@@ -62,13 +67,20 @@ export function ScrollThumb({ scroller }: { scroller: RefObject<HTMLDivElement |
     const move = (ev: PointerEvent) => {
       el.scrollTop = startTop + (ev.clientY - startY) * k;
     };
-    const up = () => {
-      setDragging(false);
+    const cleanup = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
     };
+    const up = () => {
+      cleanup();
+      setDragging(false);
+    };
+    dragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
 
   // A click on the track centres the thumb there.
@@ -81,8 +93,13 @@ export function ScrollThumb({ scroller }: { scroller: RefObject<HTMLDivElement |
 
   return (
     // Always laid out (its height is the scale), shown only when there is something to scroll.
-    <div className={`scroll-track ${geo.show ? "" : "off"} ${dragging ? "dragging" : ""}`} ref={track} onPointerDown={jump} aria-hidden="true">
-      <div className="scroll-thumb" ref={thumb} onPointerDown={drag} />
+    <div
+      className={`${styles.track} ${geo.show ? "" : styles.trackOff} ${dragging ? styles.trackDragging : ""}`.trim()}
+      ref={track}
+      onPointerDown={jump}
+      aria-hidden="true"
+    >
+      <div className={styles.thumb} ref={thumb} onPointerDown={drag} />
     </div>
   );
 }

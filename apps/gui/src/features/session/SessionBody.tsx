@@ -25,6 +25,7 @@ export function SessionBody({
   fetchEarlier,
   questionItems,
   everyone,
+  members,
   runs,
   top,
   bottom,
@@ -48,6 +49,7 @@ export function SessionBody({
   fetchEarlier: (all?: boolean) => Promise<TimelineEntry[]>;
   questionItems: HumanItem[];
   everyone: Agent[];
+  members: Set<string>;
   runs: RunDetail[];
   top?: ReactNode;
   bottom?: ReactNode;
@@ -75,6 +77,7 @@ export function SessionBody({
           handoffs={handoffsOf(led)}
           works={workDecisions(questionItems, agent.id)}
           agents={everyone}
+          members={members}
           tree={runs}
           top={top}
           rounds={rounds}
@@ -85,7 +88,7 @@ export function SessionBody({
           onWithdraw={onWithdraw}
         >
           {outgoing.map((m) => (
-            <Sending key={m.key} message={m} agent={agent} onRetry={onRetryOutbox} onDismiss={onDismissOutbox} />
+            <Sending key={m.key} message={m} agent={agent} members={members} onRetry={onRetryOutbox} onDismiss={onDismissOutbox} />
           ))}
           {bottom}
         </ConversationStream>

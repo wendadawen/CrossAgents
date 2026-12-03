@@ -29,6 +29,7 @@ export function SessionHeader({
   driver,
   execution: x,
   runs,
+  members,
   cancelTeamRun,
   resumeOpen,
   resumeData,
@@ -47,6 +48,7 @@ export function SessionHeader({
   driver: string | null;
   execution?: Execution;
   runs: RunDetail[];
+  members: Set<string>;
   cancelTeamRun?: { stopping: boolean; onPick: () => Promise<unknown> };
   resumeOpen: boolean;
   resumeData?: ResumeCommandResponse | null;
@@ -99,6 +101,7 @@ export function SessionHeader({
           agent={agent}
           driver={driver}
           narrow={narrow}
+          members={members}
           extras={extras}
           task={task}
           reviewing={reviewing}

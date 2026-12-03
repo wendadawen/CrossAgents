@@ -1,0 +1,96 @@
+.queue {
+  width: calc(100% - 48px);
+  max-width: 780px;
+  margin: 0 auto var(--space-1-5);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  padding: var(--space-0-5) 0 var(--space-1);
+  box-shadow: var(--shadow-raised);
+}
+
+.queueHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  border: none;
+  padding: var(--space-1-5) var(--space-3) var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-align: left;
+}
+
+.queueHead:hover:not(:disabled) {
+  background: none;
+}
+
+.queueHead :global(.muted) {
+  font-weight: 400;
+}
+
+.queueRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-5);
+  font-size: var(--text-sm);
+  min-width: 0;
+}
+
+.queueRow:hover {
+  background: var(--hover);
+}
+
+.queueKind {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 var(--space-1);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.queueText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queueRow :global(.mini-files) {
+  flex: 0 0 auto;
+}
+
+.queuePeek {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+  font-size: var(--fs-ui);
+  font-weight: var(--weight-regular);
+  text-align: left;
+}
+
+@container app (max-width: 719px) {
+  .queueCompact .queueHead {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    width: 100%;
+    min-height: 36px;
+    white-space: nowrap;
+  }
+  .queueCompact .queueRow {
+    min-width: 0;
+  }
+  .queueCompact .queueText {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

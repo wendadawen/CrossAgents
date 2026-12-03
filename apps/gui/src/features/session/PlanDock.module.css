@@ -1,0 +1,52 @@
+.planDock {
+  max-width: 780px;
+  margin: 0 auto;
+  border: 1px solid var(--edge-warn);
+  border-radius: var(--radius-xl);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-composer), var(--glass-specular);
+  outline: none;
+}
+
+.planDock:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.planDock > header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.planDock > header :global(.state) {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.planDockBody {
+  max-height: 42dvh;
+  overflow: auto;
+}
+
+.planDockNote {
+  padding: 0 var(--space-4) var(--space-2-5);
+}
+
+.planDock > footer {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-4);
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.planDock > footer textarea {
+  flex: 1 1 200px;
+  min-width: 0;
+}

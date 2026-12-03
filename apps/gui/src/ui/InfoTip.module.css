@@ -1,7 +1,6 @@
 :global(.title-with-tip) { position: relative; display: inline-flex; align-items: center; gap: calc(var(--space-1) * 1.5); flex-wrap: wrap; }
 :global(.field-label) { position: relative; display: inline-flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
-:global(.guide-step-title),
-:global(.guide-goal-title) { position: relative; }
+:global(.guide-step-title) { position: relative; }
 :global(.info-tip),
 :global(button.info-tip-btn) {
   position: relative;
@@ -67,6 +66,7 @@
 }
 :global(.info-tip-arrow) {
   position: absolute;
+  left: var(--tip-arrow-left);
   width: 8px;
   height: 8px;
   margin-left: calc(-1 * var(--space-1));

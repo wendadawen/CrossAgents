@@ -200,12 +200,12 @@
   flex-direction: column;
   gap: var(--sp-5);
 }
-:global(.ca-svc) {
+.table {
   display: flex;
   flex-direction: column;
   font-size: var(--fs-ui);
 }
-:global(.ca-svc-row) {
+.row {
   display: grid;
   grid-template-columns: minmax(140px, 1.3fr) minmax(0, 1.6fr) minmax(72px, 0.6fr);
   align-items: center;
@@ -215,17 +215,17 @@
   min-height: 48px;
   color: var(--ink);
 }
-:global(.ca-svc-row:hover),
-:global(.ca-svc-row.on) {
+.row:hover,
+.rowOn {
   background: var(--hover-soft);
 }
-:global(.ca-svc-detail) {
+.detail {
   display: flex;
   flex-direction: column;
   gap: var(--sp-5);
   padding-top: var(--sp-2);
 }
-:global(.ca-svc-detail-title) {
+.detailTitle {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -235,7 +235,7 @@
 }
 
 @container app (max-width: 719px) {
-  :global(.ca-svc-row) {
+  .row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     row-gap: var(--sp-2);
     padding: var(--sp-3) var(--sp-1);
@@ -245,67 +245,56 @@
 /* ---- Unified Settings -> AI 服务 & folded external MCP ---------------------------- */
 :global(.services-page) { display: flex; flex-direction: column; gap: var(--space-4-5); }
 :global(.service-tabs) { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-:global(.service-tab) {
-  display: inline-flex; align-items: center; gap: var(--space-2);
-  padding: var(--space-1) var(--space-3); border: 1px solid var(--glass-border); border-radius: var(--radius-full);
-  background: var(--surface); color: var(--text-2);
-  font-size: var(--text-sm); font-weight: var(--weight-medium); cursor: pointer;
-}
-:global(.service-tab:hover) { background: var(--hover); color: var(--text); }
-:global(.service-tab.active) {
-  background: var(--color-accent-soft); color: var(--color-accent); font-weight: var(--weight-strong);
-  border-color: var(--accent);
-}
 
-:global(.error-banner-row) {
+.errorBannerRow {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-2-5); flex-wrap: wrap;
 }
-:global(.error-banner-text) { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
-:global(.error-banner-actions) { display: flex; align-items: center; gap: var(--space-1-5); flex-shrink: 0; }
+.errorBannerText { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.errorBannerActions { display: flex; align-items: center; gap: var(--space-1-5); flex-shrink: 0; }
 
-:global(.service-account-list) { display: flex; flex-direction: column; gap: var(--space-2-5); }
-:global(.service-account-card) {
+.serviceAccountList { display: flex; flex-direction: column; gap: var(--space-2-5); }
+.serviceAccountCard {
   display: flex; flex-direction: column; gap: var(--space-2);
   padding: var(--space-3) var(--space-2) var(--space-3) var(--sp-4);
   border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-raised);
 }
-:global(.service-account-card.is-risk) { border-color: var(--edge-danger); }
-:global(.service-account-card.is-blocked) { border-color: var(--edge-warn); }
+.serviceAccountRisk { border-color: var(--edge-danger); }
+.serviceAccountBlocked { border-color: var(--edge-warn); }
 /* Line one: dot · name · (登录) ⋯. Line two: account · plan. Both end in an ellipsis. */
-:global(.service-account-head) { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 28px; }
-:global(.service-account-dot) { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--wait); }
-:global(.service-account-dot.ok) { background: var(--ok); }
-:global(.service-account-dot.warn) { background: var(--you); }
-:global(.service-account-dot.danger) { background: var(--back); }
-:global(.service-account-name) { flex: 1 1 auto; min-width: 0; font-size: var(--fs-row); font-weight: var(--fw-strong); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-:global(.service-account-acts) { flex: none; display: inline-flex; align-items: center; gap: var(--space-0-5); }
-:global(.service-account-meta), :global(.service-account-check) {
+.serviceAccountHead { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 28px; }
+.serviceAccountDot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--wait); }
+.serviceAccountDotOk { background: var(--ok); }
+.serviceAccountDotWarn { background: var(--you); }
+.serviceAccountDotDanger { background: var(--back); }
+.serviceAccountName { flex: 1 1 auto; min-width: 0; font-size: var(--fs-row); font-weight: var(--fw-strong); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.serviceAccountActs { flex: none; display: inline-flex; align-items: center; gap: var(--space-0-5); }
+.serviceAccountMeta, .serviceAccountCheck {
   min-width: 0; padding-inline: var(--space-4) var(--space-2); font-size: var(--fs-sm); line-height: 1.5; color: var(--ink-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-:global(.service-account-check.warn) { color: var(--you); }
-:global(.service-account-check.danger) { color: var(--back); }
-:global(.service-account-card .account-alert), :global(.service-account-card .notice), :global(.service-account-edit) { margin-inline-end: var(--space-2); }
-:global(.service-account-edit) {
+.serviceAccountCheckWarn { color: var(--you); }
+.serviceAccountCheckDanger { color: var(--back); }
+.serviceAccountCard :global(.account-alert), .serviceAccountCard :global(.notice), .serviceAccountEdit { margin-inline-end: var(--space-2); }
+.serviceAccountEdit {
   display: flex; flex-direction: column; gap: var(--space-2-5);
   padding: var(--space-3); border-radius: var(--radius); background: var(--surface-sunk); border: 1px solid var(--border);
 }
-:global(.service-account-edit-fields), :global(.account-form-fields) { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--space-2-5); }
+.serviceAccountEditFields, .accountFormFields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--space-2-5); }
 /* 可用模型 takes the whole row, whatever the width. */
-:global(.account-form-wide) { grid-column: 1 / -1; display: flex; }
-:global(.account-form-wide textarea) { font-family: var(--font-mono); font-size: var(--fs-sm); }
-:global(.account-form .segmented) { align-self: flex-start; }
-:global(.service-account-edit-actions) { display: flex; align-items: center; gap: var(--space-2); }
-:global(.service-account-details) { margin: 0; }
+.accountFormWide { grid-column: 1 / -1; display: flex; }
+.accountFormWide textarea { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.accountForm :global(.segmented) { align-self: flex-start; }
+.serviceAccountEditActions { display: flex; align-items: center; gap: var(--space-2); }
+.serviceAccountDetails { margin: 0; }
 
-:global(.model-account-pills) { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
-:global(.model-account-pill) {
+.modelAccountPills { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
+.modelAccountPill {
   display: inline-flex; align-items: center; gap: var(--space-2);
   padding: var(--space-1) var(--space-3); border: 1px solid var(--glass-border); border-radius: var(--radius-full);
   background: var(--surface); color: var(--text-2); font-size: var(--text-xs); cursor: pointer;
 }
-:global(.model-account-pill:hover) { background: var(--hover); color: var(--text); }
-:global(.model-account-pill.active) {
+.modelAccountPill:hover { background: var(--hover); color: var(--text); }
+.modelAccountPillActive {
   background: var(--accent-bg); color: var(--accent-text); border-color: var(--accent); font-weight: 600;
 }
 

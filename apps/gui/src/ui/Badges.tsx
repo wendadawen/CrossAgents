@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { InfoTip } from "./InfoTip";
 import { statusLabel, type Tone } from "../lib/status";
+import rw from "./RunWidgets.module.css";
 
 export function Dot({ tone, title }: { tone: Tone; title?: string }) {
   return <span className={`dot ${tone.color} ${tone.live ? "pulse" : ""}`} title={title} />;
@@ -53,7 +54,7 @@ export function SettingLabel({ label, hint, children }: { label: string; hint?: 
 export function List({ items, empty = "—" }: { items: string[]; empty?: string }) {
   if (!items.length) return <span className="muted">{empty}</span>;
   return (
-    <ul className="plain">
+    <ul className={rw.plain}>
       {items.map((item, i) => (
         <li key={i}>
           <code>{item}</code>
@@ -98,35 +99,35 @@ export function OneLine({
   const label = open ? "收起详情" : "展开详情";
   const words = (
     <>
-      <span className="oneline-title" title={title}>
+      <span className={rw.onelineTitle} title={title}>
         {title}
       </span>
-      {summary && <span className="oneline-summary">{summary}</span>}
+      {summary && <span className={rw.onelineSummary}>{summary}</span>}
     </>
   );
   return (
-    <div ref={root} className={`oneline ${tone} ${open ? "open" : ""} ${className ?? ""}`}>
-      <div className="oneline-head">
+    <div ref={root} className={`${rw.oneline} ${rw[tone]} ${open ? rw.open : ""} ${className ?? ""}`}>
+      <div className={rw.onelineHead}>
         {more ? (
-          <button className="oneline-icon" onClick={toggle} aria-expanded={open} aria-label={label} title={label}>
+          <button className={rw.onelineIcon} onClick={toggle} aria-expanded={open} aria-label={label} title={label}>
             {icon}
           </button>
         ) : (
-          <span className="oneline-icon" aria-hidden="true">
+          <span className={rw.onelineIcon} aria-hidden="true">
             {icon}
           </span>
         )}
         {more ? (
-          <button className="oneline-main" onClick={toggle} aria-expanded={open} title={summary}>
+          <button className={rw.onelineMain} onClick={toggle} aria-expanded={open} title={summary}>
             {words}
           </button>
         ) : (
-          <span className="oneline-main" title={summary}>
+          <span className={rw.onelineMain} title={summary}>
             {words}
           </span>
         )}
       </div>
-      {open && <div className="oneline-body">{children}</div>}
+      {open && <div className={rw.onelineBody}>{children}</div>}
     </div>
   );
 }

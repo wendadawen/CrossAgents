@@ -1,3 +1,16 @@
 /* One labelled row in the footer of a model menu: "Effort  [Default] [Low] …", "Speed  [Standard] [Fast]".
    The label has a column of its own, so a row of pills that wraps stays under its own pills. */
 .row { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); align-items: first baseline; gap: var(--space-2); }
+.footerLabel { font-size: var(--text-2xs); color: var(--muted); white-space: nowrap; }
+.effortPills { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.effortPill {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 5px;
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+.effortPill:hover { color: var(--text); background: var(--hover); }
+.effortPillOn { border-color: var(--accent); color: var(--accent-text); background: var(--tint-accent-sm); }

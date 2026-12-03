@@ -5,7 +5,7 @@
 
 import { useState, type FormEvent } from "react";
 import { ErrorBox, SettingLabel } from "../ui";
-import "./Settings.module.css";
+import settingsStyles from "./Settings.module.css";
 import { isThisWindow } from "../lib/devices";
 import { OsIcon } from "../ui/OsIcon";
 import { useOperation } from "../lib/features";
@@ -24,7 +24,7 @@ export function DevicesPage() {
   return (
     <>
       <div className="setting-card">
-        <div className="setting-line device-row hub-row" data-role="hub">
+        <div className={`setting-line device-row ${settingsStyles.hubRow}`} data-role="hub">
           <div className="device-name">
             {editingHub ? (
               <InlineNameForm
@@ -44,7 +44,7 @@ export function DevicesPage() {
             {!hub?.machine && <div className="setting-hint">{hub ? "未上报所在机器" : "读取中…"}</div>}
           </div>
           {!editingHub && (
-            <div className="row device-actions">
+            <div className={`row ${settingsStyles.deviceActions}`}>
               <button
                 type="button"
                 className="ghost small"
@@ -120,7 +120,7 @@ function InlineNameForm({
   }
 
   return (
-    <form className="inline-rename" onSubmit={(e) => void submit(e)}>
+    <form className={settingsStyles.inlineRename} onSubmit={(e) => void submit(e)}>
       <input
         value={draft}
         onChange={(e) => setDraft(e.target.value)}

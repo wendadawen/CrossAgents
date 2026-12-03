@@ -3,8 +3,7 @@ import type { AccountQuota } from "@bindings/AccountQuota";
 import type { ModelSelection } from "@bindings/ModelSelection";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { errorText } from "../../lib/apiClient";
-import { setVendorPluginModels } from "../../state/servicesActions";
-import { refreshPluginCatalog } from "../../state/hubInstallJobs";
+import { refreshPluginCatalog, setVendorPluginModels } from "./useVendorActions";
 import { ErrorBox, Icon, InfoTip } from "../../ui";
 import { FamilyMark } from "../../ui/Marks";
 import { groupModels, prettyModel } from "../../lib/models";
@@ -17,6 +16,8 @@ import {
 } from "../../lib/modelSelection";
 import { cursorFamilies, usesVariantReasoning } from "../../lib/reasoning";
 import { SettingRow } from "../../ui/SettingRow";
+import settingsStyles from "../Settings.module.css";
+import servicesStyles from "./Services.module.css";
 
 /** Above this many models a vendor's list is grouped by family. */
 const GROUP_FROM = 12;
@@ -275,10 +276,10 @@ export function VendorModelsSection({
         ))}
       </div>
       {accounts.length > 1 && (
-        <div className="model-account-pills" role="group" aria-label="按账号筛选模型">
+        <div className={`model-account-pills ${servicesStyles.modelAccountPills}`} role="group" aria-label="按账号筛选模型">
           <button
             type="button"
-            className={`model-account-pill${!selectedAccount ? " active" : ""}`}
+            className={`${servicesStyles.modelAccountPill}${!selectedAccount ? ` ${servicesStyles.modelAccountPillActive}` : ""}`}
             onClick={() => setAccountFilter("all")}
           >
             <span>全部</span>
@@ -291,7 +292,7 @@ export function VendorModelsSection({
               <button
                 key={a.account.id}
                 type="button"
-                className={`model-account-pill${active ? " active" : ""}`}
+                className={`${servicesStyles.modelAccountPill}${active ? ` ${servicesStyles.modelAccountPillActive}` : ""}`}
                 title={[a.status.email, a.account.id].filter(Boolean).join(" · ")}
                 onClick={() => setAccountFilter(a.account.id)}
               >
@@ -303,7 +304,7 @@ export function VendorModelsSection({
         </div>
       )}
       {allRows.length > 8 && (
-        <label className="settings-search">
+        <label className={settingsStyles.settingsSearch}>
           <Icon name="search" size={14} />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
         </label>
@@ -320,7 +321,7 @@ export function VendorModelsSection({
           </div>
         </div>
       ) : grouped ? (
-        <div className="setting-card model-families">
+        <div className="setting-card">
           {families.map((f) => {
             const visible = f.rows.filter(matchesRow);
             if (!visible.length) return null;
@@ -334,9 +335,9 @@ export function VendorModelsSection({
             const folded = needle ? false : (folds[foldKey] ?? initialFoldsRef.current[foldKey]);
             const flip = () => setFolds((s) => ({ ...s, [foldKey]: !folded }));
             return (
-              <div key={f.key} className="model-family">
-                <div className="model-family-head">
-                  <button type="button" className="model-family-name" aria-expanded={!folded} onClick={flip} disabled={!!needle}>
+              <div key={f.key} className={settingsStyles.modelFamily}>
+                <div className={settingsStyles.modelFamilyHead}>
+                  <button type="button" className={settingsStyles.modelFamilyName} aria-expanded={!folded} onClick={flip} disabled={!!needle}>
                     <Icon name={folded ? "chevronRight" : "chevron"} size={14} />
                     <FamilyMark familyKey={f.key} size={14} />
                     <span className="setting-label">{f.label}</span>
@@ -357,13 +358,13 @@ export function VendorModelsSection({
                     <span />
                   </button>
                 </div>
-                {!folded && <div className="model-grid">{visible.map(row)}</div>}
+                {!folded && <div className={settingsStyles.modelGrid}>{visible.map(row)}</div>}
               </div>
             );
           })}
         </div>
       ) : (
-        <div className="setting-card model-grid">{shown.map(row)}</div>
+        <div className={`setting-card ${settingsStyles.modelGrid}`}>{shown.map(row)}</div>
       )}
     </section>
   );

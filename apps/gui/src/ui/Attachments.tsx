@@ -8,6 +8,7 @@ import { MediaCard } from "./MediaCard";
 import { bytes, isImage, kindOf, mimeOf } from "../lib/attachments";
 import { loadAttachmentImage } from "../lib/mediaLoader";
 import type { Held } from "../lib/useHeld";
+import rw from "./RunWidgets.module.css";
 
 export { ImageThumb };
 export type { Held };
@@ -16,11 +17,11 @@ export type { Held };
 export function HeldFiles({ files, onRemove }: { files: Held[]; onRemove: (key: number) => void }) {
   if (!files.length) return null;
   return (
-    <div className="held-files">
+    <div className={rw.heldFiles}>
       {files.map((f) => (
-        <span key={f.key} className="file-chip" title={`${f.name} · ${f.mime} · ${bytes(f.size)}`}>
-          {f.preview ? <img src={f.preview} alt="" /> : <span className="file-ext">{ext(f.name)}</span>}
-          <span className="file-name">{f.name}</span>
+        <span key={f.key} className={`file-chip ${rw.fileChip}`} title={`${f.name} · ${f.mime} · ${bytes(f.size)}`}>
+          {f.preview ? <img src={f.preview} alt="" /> : <span className={rw.fileExt}>{ext(f.name)}</span>}
+          <span className={rw.fileName}>{f.name}</span>
           <button className="ghost icon" onClick={() => onRemove(f.key)} aria-label={`去掉 ${f.name}`}>
             <Icon name="close" size={12} />
           </button>
@@ -34,7 +35,7 @@ export function HeldFiles({ files, onRemove }: { files: Held[]; onRemove: (key: 
 export function TurnFiles({ agent, files }: { agent: string; files: Attachment[] }) {
   if (!files.length) return null;
   return (
-    <div className="turn-files-list">
+    <div className={rw.turnFilesList}>
       {files.map((f) => {
         if (isImage(f.mime)) return <Thumb key={f.id + f.name} agent={agent} file={f} />;
         const k = kindOf(f.mime) ?? kindOf(mimeOf(f.name, f.mime)) ?? "file";
@@ -57,7 +58,7 @@ export function TurnFiles({ agent, files }: { agent: string; files: Attachment[]
 export function MiniFiles({ agent, files }: { agent: string; files: Attachment[] }) {
   if (!files.length) return null;
   return (
-    <span className="mini-files">
+    <span className={rw.miniFiles}>
       {files.map((f) => (isImage(f.mime) ? <Thumb key={f.id + f.name} agent={agent} file={f} /> : <FileCard key={f.id + f.name} file={f} />))}
     </span>
   );
@@ -65,10 +66,10 @@ export function MiniFiles({ agent, files }: { agent: string; files: Attachment[]
 
 function FileCard({ file }: { file: Attachment }) {
   return (
-    <span className="file-chip" title={`${file.path}`}>
-      <span className="file-ext">{ext(file.name)}</span>
-      <span className="file-name">{file.name}</span>
-      <span className="muted tiny">{bytes(file.size)}</span>
+    <span className={`file-chip ${rw.fileChip}`} title={`${file.path}`}>
+      <span className={rw.fileExt}>{ext(file.name)}</span>
+      <span className={rw.fileName}>{file.name}</span>
+      <span className={`muted ${rw.tiny}`}>{bytes(file.size)}</span>
     </span>
   );
 }

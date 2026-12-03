@@ -262,7 +262,20 @@ export function MediaCard({
           {error && <div className={styles.mediaError}>{error}</div>}
         </div>
         {pdfOpen && loaded && (
-          <div className={styles.mediaModal} role="dialog" aria-label={displayName} onClick={() => setPdfOpen(false)}>
+          <div
+            className={styles.mediaModal}
+            role="dialog"
+            aria-modal="true"
+            aria-label={displayName}
+            tabIndex={-1}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setPdfOpen(false);
+              }
+            }}
+            onClick={() => setPdfOpen(false)}
+          >
             <div className={styles.mediaModalSheet} onClick={(e) => e.stopPropagation()}>
               <div className={styles.mediaModalBar}>
                 <span className={styles.mediaModalTitle}>{displayName}</span>

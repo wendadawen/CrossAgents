@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+import type { RunDetail } from "@bindings/RunDetail";
+import type { CrossAgentsBridge } from "../bridge";
+import { notifyHostScopeChange, resetHostScopeForTests } from "../lib/hostScope.ts";
+import { hubEventBus } from "../hubEvents.ts";
+import { hubStore, peekHubResource } from "./hubCacheStore.ts";
+import { startRunTreeEvents, stopProjectRun } from "./runTree.ts";
+
+const g = globalThis as Record<string, unknown>;
+g.__BUILD__ ??= { dev: false, target: "desktop" };
+g.__MOCK__ ??= false;
+
+function makeDetail(id: string, status: RunDetail["run"]["status"] = "running"): RunDetail {
+  return {
+    run: {
+      id,
+      work_id: "w-1",
+      goal: id,
+      status,
+      planner: "a-1",
+      origin_chat_id: null,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      landed: null,
+      note: null,
+      lead_note: null,
+      continuation: null,
+      config: { team: [], worker: "", repo: "/tmp", policy: { plan_approval: "auto", land: "manual" } },
+    },
+    tasks: [],
+  } as unknown as RunDetail;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  resetHostScopeForTests(false);
+  notifyHostScopeChange("host-a", ["host-a", "host-b"]);
+  hubStore.cache.resetAll();
+});
+
+test("flushPendingRuns drops stale in-flight api.getRun responses after host switch", async () => {
+  const inflight = deferred<RunDetail>();
+  const bridge = {
+    request: async (method: string, path: string) => {
+      if (method === "GET" && path === "/v1/runs/run-a") {
+        const d = await inflight.promise;
+        return { status: 200, body: JSON.stringify(d) };
+      }
+      return { status: 200, body: "{}" };
+    },
+    startEvents() {},
+    onEvent: () => () => {},
+    onStatus: () => () => {},
+  } as unknown as CrossAgentsBridge;
+
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { crossagents: bridge } });
+  try {
+    startRunTreeEvents();
+    hubStore.cache.seed("runTree", [makeDetail("run-a")], async () => [], { pinned: true });
+
+    // Trigger scheduleRunRefresh("run-a") -> flushPendingRuns starts api.getRun("run-a")
+    hubEventBus.dispatch(JSON.stringify({
+      seq: 1,
+      id: "ev-1",
+      ts: "2026-12-01T00:00:01Z",
+      schema: 1,
+      type: "run.status_changed",
+      data: { id: "run-a", to: "completed", note: null },
+    }));
+    await new Promise((r) => setTimeout(r, 270));
+
+    // Host switches to host-b and seeds host-b's runTree while run-a GET is still in flight
+    notifyHostScopeChange("host-b", ["host-a", "host-b"]);
+    hubStore.cache.resetAll();
+    hubStore.cache.seed("runTree", [makeDetail("run-b")], async () => [], { pinned: true });
+
+    // Stale host-a response resolves now
+    inflight.resolve(makeDetail("run-a", "completed"));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const runsB = peekHubResource<RunDetail[]>("runTree") ?? [];
+    assert.deepEqual(runsB.map((d) => d.run.id), ["run-b"]);
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("stopProjectRun does not merge stale api.cancelRun response after host switch", async () => {
+  const inflight = deferred<RunDetail>();
+  const bridge = {
+    request: async (method: string, path: string) => {
+      if (method === "POST" && path === "/v1/runs/run-a/cancel") {
+        const d = await inflight.promise;
+        return { status: 200, body: JSON.stringify(d) };
+      }
+      return { status: 200, body: "{}" };
+    },
+    startEvents() {},
+    onEvent: () => () => {},
+    onStatus: () => () => {},
+  } as unknown as CrossAgentsBridge;
+
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { crossagents: bridge } });
+  try {
+    hubStore.cache.seed("runTree", [makeDetail("run-a")], async () => [], { pinned: true });
+    const pendingStop = stopProjectRun("run-a");
+
+    // Host switches to host-b before cancelRun resolves
+    notifyHostScopeChange("host-b", ["host-a", "host-b"]);
+    hubStore.cache.resetAll();
+    hubStore.cache.seed("runTree", [makeDetail("run-b")], async () => [], { pinned: true });
+
+    inflight.resolve(makeDetail("run-a", "cancelled"));
+    await pendingStop;
+
+    const runsB = peekHubResource<RunDetail[]>("runTree") ?? [];
+    assert.deepEqual(runsB.map((d) => d.run.id), ["run-b"]);
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

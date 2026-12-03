@@ -7,6 +7,7 @@ import { displayName, sessionHref } from "../../lib/text";
 import { openTaskTurn, useTaskTranscript } from "../../lib/useTaskTranscript";
 import { FileScopeProvider, Prose } from "../../ui/Prose";
 import { TaskChanges } from "../../ui/TaskChanges";
+import rw from "../../ui/RunWidgets.module.css";
 
 export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Run; owner?: Agent; agents: Agent[] }) {
   const report = task.report;
@@ -15,9 +16,9 @@ export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Ru
   const workerTranscript = useTaskTranscript(task.assignee ?? undefined);
   return (
     <FileScopeProvider value={task.worktree ? { kind: "task", run: run.id, task: task.id } : { kind: "run", run: run.id }}>
-      <div className="tc-body">
+      <div className={rw.tcBody}>
         <TcSection title="要做什么">
-          <div className="tc-goal">
+          <div className={rw.tcGoal}>
             <Prose text={task.spec.goal} />
           </div>
         </TcSection>
@@ -52,21 +53,21 @@ export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Ru
           <TcSection title="验收">
             {failedChecks.length ? (
               failedChecks.map((c, i) => (
-                <details key={i} className="check-result" open={i === 0}>
+                <details key={i} className={rw.checkResult} open={i === 0}>
                   <summary>
-                    <span className="fail">✕</span> <code>{c.command}</code> <span className="muted small">exit {c.exit_code ?? "—"}</span>
+                    <span className={rw.fail}>✕</span> <code>{c.command}</code> <span className="muted small">exit {c.exit_code ?? "—"}</span>
                   </summary>
                   <pre>{c.output || "（无输出）"}</pre>
                 </details>
               ))
             ) : (
               <span className="small">
-                <span className="pass">✓</span> {report.checks.length} 条验收命令都通过了
+                <span className={rw.pass}>✓</span> {report.checks.length} 条验收命令都通过了
               </span>
             )}
           </TcSection>
         )}
-        <div className="tc-actions">
+        <div className={rw.tcActions}>
           {owner && <a href={sessionHref(owner)}>打开 {displayName(owner)}</a>}
           <a href={runHash(run, task.id)}>任务详情</a>
           {task.attempts > 1 && <span className="muted">第 {task.attempts} 次尝试</span>}
@@ -78,7 +79,7 @@ export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Ru
 
 function TcSection({ title, tone, children }: { title: string; tone?: "warn" | "danger"; children: ReactNode }) {
   return (
-    <section className={`tc-section ${tone ?? ""}`}>
+    <section className={`${rw.tcSection} ${tone ? rw[tone] : ""}`}>
       <h4>{title}</h4>
       {children}
     </section>

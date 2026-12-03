@@ -13,6 +13,7 @@ import { Prose } from "./Prose";
 import { displayName } from "../lib/text";
 import { full as time } from "../lib/time";
 import { clock } from "../lib/time";
+import rw from "./RunWidgets.module.css";
 
 export const KIND_LABEL: Record<HandoffKind, string> = {
   assign: "派活",
@@ -59,7 +60,7 @@ function teammate(agents: Agent[] | undefined, id: string | null | undefined): A
 function Who({ id, name, agents }: { id: string | null | undefined; name: string | null; agents?: Agent[] }) {
   const agent = teammate(agents, id);
   return (
-    <span className="hand-who">
+    <span className={rw.handWho}>
       {agent && <Avatar agent={agent} size={16} />}
       {agent ? displayName(agent) : (name ?? "?")}
     </span>
@@ -70,8 +71,8 @@ function Who({ id, name, agents }: { id: string | null | undefined; name: string
 export function HandoffCard({ handoff: h, agents }: { handoff: Handoff; agents?: Agent[] }) {
   const first = h.kind === "assign";
   return (
-    <div className="tc-body hand-card">
-      <div className="hand-route">
+    <div className={`${rw.tcBody} ${rw.handCard}`}>
+      <div className={rw.handRoute}>
         <Who id={h.from} name={h.from_name} agents={agents} />
         <span className="muted">→</span>
         <Who id={h.to} name={h.to_name} agents={agents} />
@@ -86,25 +87,25 @@ export function HandoffCard({ handoff: h, agents }: { handoff: Handoff; agents?:
         </span>
       </div>
       {h.reason && (
-        <section className={`tc-section ${h.kind === "reroute" ? "warn" : ""}`}>
+        <section className={`${rw.tcSection} ${h.kind === "reroute" ? rw.warn : ""}`}>
           <h4>为什么换手</h4>
           <div className="small">{h.reason}</div>
         </section>
       )}
-      <section className="tc-section">
+      <section className={rw.tcSection}>
         <h4>{first ? "允许修改的文件" : "已经改了的文件"}</h4>
         <List items={h.files} empty={first ? "不限" : "没有看到改动"} />
       </section>
       {h.summary && (
-        <section className="tc-section">
+        <section className={rw.tcSection}>
           <h4>上一位最后说的</h4>
           <Prose text={h.summary} />
         </section>
       )}
       {h.decisions.length > 0 && (
-        <section className="tc-section">
+        <section className={rw.tcSection}>
           <h4>做过的决定</h4>
-          <ul className="plain hand-list">
+          <ul className={`${rw.plain} ${rw.handList}`}>
             {h.decisions.map((d, i) => (
               <li key={i}>{d}</li>
             ))}
@@ -112,9 +113,9 @@ export function HandoffCard({ handoff: h, agents }: { handoff: Handoff; agents?:
         </section>
       )}
       {h.open_questions.length > 0 && (
-        <section className="tc-section warn">
+        <section className={`${rw.tcSection} ${rw.warn}`}>
           <h4>没回答的问题</h4>
-          <ul className="plain hand-list">
+          <ul className={`${rw.plain} ${rw.handList}`}>
             {h.open_questions.map((q, i) => (
               <li key={i}>{q}</li>
             ))}
@@ -139,11 +140,11 @@ export function HandoffChain({ handoffs, agents, open: initial }: { handoffs: Ha
   if (!handoffs.length) return null;
   const shown = handoffs.find((h) => h.id === open);
   return (
-    <div className="hand-chain">
-      <div className="hand-steps">
+    <div className={rw.handChain}>
+      <div className={rw.handSteps}>
         <Who id={handoffs[0].from} name={handoffs[0].from_name} agents={agents} />
         {handoffs.map((h) => (
-          <span key={h.id} className="hand-step">
+          <span key={h.id} className={rw.handStep}>
             <span className="muted" aria-hidden="true">
               →
             </span>
@@ -154,13 +155,13 @@ export function HandoffChain({ handoffs, agents, open: initial }: { handoffs: Ha
               title={h.reason ?? KIND_LABEL[h.kind]}
             >
               {teammate(agents, h.to) ? displayName(teammate(agents, h.to)!) : h.to_name}
-              <span className="hand-kind">{KIND_LABEL[h.kind]}</span>
+              <span className={rw.handKind}>{KIND_LABEL[h.kind]}</span>
             </button>
           </span>
         ))}
       </div>
       {shown && (
-        <div className="task-card open">
+        <div className={`${rw.taskCard} ${rw.open}`}>
           <HandoffCard handoff={shown} agents={agents} />
         </div>
       )}
@@ -177,28 +178,28 @@ export function HandoffLine({ handoff: h, agents }: { handoff: Handoff; agents?:
     if (open) ref.current?.scrollIntoView({ block: "nearest" });
   }, [open]);
   return (
-    <div ref={ref} className={`peer ${open ? "open" : ""}`} data-handoff={h.id}>
-      <button className="peer-line" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="peer-arrow" aria-hidden="true">
+    <div ref={ref} className={`${rw.peer} ${open ? rw.open : ""}`} data-handoff={h.id}>
+      <button className={rw.peerLine} onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className={rw.peerArrow} aria-hidden="true">
           ↙
         </span>
-        <span className="peer-from">编排</span>
-        <span className="peer-task">
+        <span className={rw.peerFrom}>编排</span>
+        <span className={rw.peerTask}>
           <code>#{h.task_key}</code>
           <span>交接</span>
         </span>
-        <span className="peer-from">
+        <span className={rw.peerFrom}>
           <Who id={h.from} name={h.from_name} agents={agents} /> → <Who id={h.to} name={h.to_name} agents={agents} />
         </span>
         <span className={`chip ${KIND_TONE[h.kind]}`}>{KIND_LABEL[h.kind]}</span>
-        <span className="peer-preview">{h.reason ?? (h.files.length ? h.files.join(" · ") : "")}</span>
+        <span className={rw.peerPreview}>{h.reason ?? (h.files.length ? h.files.join(" · ") : "")}</span>
         <span className="disclosure" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
       </button>
       {open && (
-        <div className="peer-body">
-          <div className="task-card open">
+        <div className={`peer-body ${rw.peerBody}`}>
+          <div className={`${rw.taskCard} ${rw.open}`}>
             <HandoffCard handoff={h} agents={agents} />
           </div>
         </div>

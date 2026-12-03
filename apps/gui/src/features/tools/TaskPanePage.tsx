@@ -10,6 +10,7 @@ import { displayName } from "../../lib/text";
 import type { Target } from "../../state/paneTypes";
 import { ErrorBox } from "../../ui";
 import { Avatar } from "../../ui/Avatar";
+import workTasks from "../../ui/WorkTasks.module.css";
 import { TaskDetail } from "./TaskDetail";
 
 function Blank({ text }: { text: string }) {
@@ -38,18 +39,18 @@ function PaneTasks({ run, tasks }: { run: Run; tasks: Task[] }) {
   const rows = paneRows(run, tasks, agents.data);
   const fallback = agents.data?.find((a) => a.id === run.config.worker);
   return (
-    <ul className="ca-work-tasks" aria-label="任务">
+    <ul className={workTasks.tasks} aria-label="任务">
       {rows.map((r) => {
         const who = (r.doer ? agents.data?.find((a) => a.id === r.doer) : undefined) ?? fallback;
         const body = (
           <>
             <code>{r.key}</code>
-            <span className="ca-work-task-n">{r.title}</span>
+            <span className={workTasks.taskName}>{r.title}</span>
             {r.after.length > 0 && <span className="chip">等 {r.after.join(", ")}</span>}
             {who && (
-              <span className="ca-work-task-who" title={r.doerNote}>
+              <span className={workTasks.taskWho} title={r.doerNote}>
                 <Avatar agent={who} size={16} />
-                <span className="ca-work-task-who-n">{displayName(who)}</span>
+                <span className={workTasks.taskWhoName}>{displayName(who)}</span>
               </span>
             )}
             <span className={`v3-st ${stClass(r.word.tone)}`} title={r.word.detail}>{r.word.word}</span>
@@ -57,7 +58,7 @@ function PaneTasks({ run, tasks }: { run: Run; tasks: Task[] }) {
         );
         return (
           <li key={r.id ?? r.key}>
-            {r.id ? <a className="ca-work-task" href={runHash(run, r.id)} title={r.title}>{body}</a> : <span className="ca-work-task" title={r.title}>{body}</span>}
+            {r.id ? <a className={workTasks.task} href={runHash(run, r.id)} title={r.title}>{body}</a> : <span className={workTasks.task} title={r.title}>{body}</span>}
           </li>
         );
       })}

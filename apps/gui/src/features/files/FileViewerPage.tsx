@@ -150,6 +150,9 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
   const narrow = layout === "narrow";
   const winRef = useRef<HTMLDivElement>(null);
   const rectRef = useRef<FloatingRect>(initialRect());
+  const pointerCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => pointerCleanupRef.current?.(), []);
 
   useLayoutEffect(() => {
     if (narrow) return;
@@ -168,6 +171,24 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
     return () => window.removeEventListener("resize", onResize);
   }, [narrow]);
 
+  const trackPointer = (onMove: (ev: PointerEvent) => void, onEnd?: () => void) => {
+    pointerCleanupRef.current?.();
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      if (pointerCleanupRef.current === cleanup) pointerCleanupRef.current = null;
+    };
+    const finish = () => {
+      cleanup();
+      onEnd?.();
+    };
+    pointerCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+
   const startDrag = (e: ReactPointerEvent<HTMLElement>) => {
     if (narrow || e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, a, input, [data-no-drag]")) return;
@@ -182,15 +203,7 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
       rememberedRect = next;
       applyRectVars(winRef.current, next);
     };
-    const onUp = () => {
-      setDragging(false);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    trackPointer(onMove, () => setDragging(false));
   };
 
   const startResize = (edge: ResizeEdge) => (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -207,7 +220,10 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
       if (edge === "e" || edge === "se") w = origin.w + dx;
       if (edge === "s" || edge === "se" || edge === "sw") h = origin.h + dy;
       if (edge === "w" || edge === "sw") {
-        const clampedW = Math.max(420, origin.w - dx);
+        const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+        const maxW = Math.max(240, vw - 16);
+        const minW = Math.min(420, maxW);
+        const clampedW = Math.max(minW, Math.min(maxW, origin.w - dx));
         x = origin.x + (origin.w - clampedW);
         w = clampedW;
       }
@@ -216,14 +232,7 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
       rememberedRect = next;
       applyRectVars(winRef.current, next);
     };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    trackPointer(onMove);
   };
 
   useEffect(() => {
@@ -295,11 +304,11 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
             </div>
           </div>
           <div className={fs.fvActions} data-no-drag>
-            <button className="ghost small" onClick={copy} disabled={!path} title="复制相对路径">
+            <button type="button" className="ghost small" onClick={copy} disabled={!path} title="复制相对路径">
               <Copy size={14} /> {copied ? "已复制" : "复制路径"}
             </button>
             {can.openPath && <OpenWithMenu disabled={!loaded} onOpen={(appId) => path && openExternal(path, appId, notice.show)} />}
-            <button className={`icon ${fs.fvClose}`} onClick={closeFile} title="关闭（Esc）" aria-label="关闭">
+            <button type="button" className={`icon ${fs.fvClose}`} onClick={closeFile} title="关闭（Esc）" aria-label="关闭">
               <X size={16} />
             </button>
           </div>
@@ -311,7 +320,7 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
                 <span>文件</span>
                 <div className={fs.fvIgnored} title="显示被 .gitignore 忽略的文件">
                   <span>显示忽略的文件</span>
-                  <button className={`toggle ${showAll ? "on" : ""}`} role="switch" aria-checked={showAll} onClick={() => setShowAll((v) => !v)}>
+                  <button type="button" className={`toggle ${showAll ? "on" : ""}`} role="switch" aria-checked={showAll} onClick={() => setShowAll((v) => !v)}>
                     <span />
                   </button>
                 </div>

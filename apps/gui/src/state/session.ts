@@ -1,7 +1,7 @@
 // A session's conversation: `GET /v1/agents/{key}/transcript`, then the agent's live events
 // folded through the strictly monotonic reducer (`lib/transcriptFold.ts`).
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { Transcript } from "@bindings/Transcript";
@@ -15,11 +15,12 @@ import { keepEarlier } from "../lib/conversationMeta";
 import {
   applyEarlierPage,
   assertValidTranscript,
+  isSessionEventRelevant,
   reconcileTranscriptWithBuffer,
   shouldAcceptTranscriptResponse,
   transcriptContainsMessage,
 } from "../lib/sessionState";
-import { applyEvent, applyTranscriptEvent, eventBelongsToAgent } from "../lib/transcriptFold";
+import { applyEvent, applyTranscriptEvent } from "../lib/transcriptFold";
 import { toolCallNeedsDetail, useToolCallDetail } from "../lib/toolDetail";
 import { onOutboxDelivered } from "./outbox";
 
@@ -77,7 +78,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
 
   const earlier = useRef<Promise<TimelineEntry[]> | undefined>(undefined);
 
-  const reload = () => {
+  const reload = useCallback(() => {
     const mine = ++generation.current;
     api
       .transcript(key, page ? { limit: page } : undefined)
@@ -121,7 +122,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
           setError(msg);
         }
       });
-  };
+  }, [key, page]);
 
   const scheduleGapCatchup = () => {
     clearTimeout(gapTimer.current);
@@ -142,15 +143,8 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     reload();
     const offEvent = onHubEvent((event) => {
       const t = current.current;
-      // Filter buffered events strictly to this session once its agent id is known, so
-      // noisy events from other agents can never crowd out this conversation's buffer.
-      const targetId = t?.agent.id ?? key;
-      const relevant = !t || eventBelongsToAgent(event, t.agent.id, t.work_id);
-      if (!relevant && eventBelongsToAgent(event, targetId)) {
-        // Still capture while `key` itself is an agent UUID before first snapshot returns.
-      } else if (!relevant) {
-        return;
-      }
+      // Filter buffered events strictly to this session (by known agent/work id, or requested `key` before first snapshot).
+      if (!isSessionEventRelevant(event, t, key)) return;
 
       if (!t || generation.current > applied.current) {
         if (!t || event.seq > t.last_seq) {
@@ -209,7 +203,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
       offReset();
       offDelivered();
     };
-  }, [key, page]);
+  }, [key, page, reload]);
 
   // Reconcile whenever transport transitions into `"connected"` (including cold-start
   // where the first `/transcript` ran while SSE was still connecting with `?live=true`).
@@ -219,7 +213,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     if (status === "connected" && prev !== "connected") {
       reload();
     }
-  }, [status]);
+  }, [status, reload]);
 
   useEffect(() => {
     if (transcript) noteDelivery(transcript.agent.id, transcript.delivery);

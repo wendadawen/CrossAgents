@@ -7,7 +7,7 @@
 // would squeeze the conversation, both docks are one row in a drawer over the page.
 
 import { useEffect } from "react";
-import { useAgents } from "../state/agents";
+import { useToolViewer } from "./useToolViewer";
 import { visibleTabs } from "../lib/browserTabs";
 import { shownTab, type Dock, type DockId } from "../lib/docks";
 import { setViewer, webOwner } from "../state/paneStore";
@@ -40,8 +40,7 @@ export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { 
   // Another project's terminals keep their place in the row, out of sight.
   const shows = useTabShows();
   // A browser tab is only in the toolbar of the conversation it belongs to (lib/browserTabs.ts).
-  const agents = useAgents();
-  const viewer = agents.data?.find((a) => follow && a.id === follow)?.id ?? null;
+  const viewer = useToolViewer(follow);
   useEffect(() => setViewer(viewer), [viewer]);
   const mine = visibleTabs(all.tabs, viewer, (t) => (isWebTab(t) ? webOwner(t) : undefined));
   const shown = { ...all, tabs: mine.filter(shows) };

@@ -12,10 +12,10 @@ type Pill = { key: string; label: string; title?: string; on: boolean; onPick: (
 function PillRow({ label, pills }: { label: string; pills: Pill[] }) {
   return (
     <div className={styles.row}>
-      <span className="menu-footer-label">{label}</span>
-      <div className="effort-pills">
+      <span className={styles.footerLabel}>{label}</span>
+      <div className={styles.effortPills}>
         {pills.map((p) => (
-          <button key={p.key} type="button" className={`effort-pill ${p.on ? "on" : ""}`} title={p.title} onClick={p.onPick}>
+          <button key={p.key} type="button" className={`${styles.effortPill} ${p.on ? styles.effortPillOn : ""}`.trim()} title={p.title} onClick={p.onPick}>
             {p.label}
           </button>
         ))}

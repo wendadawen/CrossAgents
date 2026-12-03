@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { Event as HubEvent } from "@bindings/Event";
-import { clearRefusals } from "./lib/features";
+import { clearRefusals } from "./lib/features.ts";
 
 export type { HubEvent };
 

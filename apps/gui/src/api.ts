@@ -75,7 +75,7 @@ import type { TerminalResizeRequest } from "@bindings/TerminalResizeRequest";
 import type { TerminalTakeoverRequest } from "@bindings/TerminalTakeoverRequest";
 import type { ResolvePathsRequest } from "@bindings/ResolvePathsRequest";
 import type { ResolvePathsResponse } from "@bindings/ResolvePathsResponse";
-import { noteHub } from "./lib/features";
+import { noteHub } from "./lib/features.ts";
 import {
   ApiError,
   errorText,
@@ -86,7 +86,7 @@ import {
   type ApplyReport,
   type FileScope,
   type IntegrationStatus,
-} from "./lib/apiClient";
+} from "./lib/apiClient.ts";
 
 /**
  * The Tauri desktop bridge (tauriBridge.ts), or the mock one in `preview:mock`;

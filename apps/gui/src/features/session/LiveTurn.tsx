@@ -1,10 +1,14 @@
+import type { TranscriptItem } from "@bindings/TranscriptItem";
 import { useClockTick } from "../../lib/clock";
-import { useRateSamples } from "../../state/activity";
+import { usePulse, useRateSamples } from "../../state/activity";
 import { runHash } from "../../lib/routes";
 import { checksPassed, progress, taskState } from "../../lib/taskState";
 import { formatRate, tokenRate } from "../../lib/tokenRate";
+import { QUIET_AFTER, duration, liveActivity, liveNow, quietSeconds } from "../../lib/workLive";
 import { StateWord } from "../../ui/StateWord";
-import type { LiveTurn } from "./liveTurnModel";
+import { quietBaseline, type LiveTurn } from "./liveTurnModel";
+import { useLiveLineContexts } from "./sessionContext";
+import styles from "./Session.module.css";
 
 function useTokenRate(agentId: string | undefined, now: number): string | undefined {
   const samples = useRateSamples(agentId);
@@ -26,38 +30,92 @@ export function LiveExtras({ agentId, task, run: activeRun, siblings }: Pick<Liv
   return (
     <>
       {rate && (
-        <span className="live-rate" title="最近约 10 秒的输出速度">
+        <span className={styles.liveRate} title="最近约 10 秒的输出速度">
           · {rate}
         </span>
       )}
       {task &&
         (taskHref ? (
-          <a className="chip live-task" href={taskHref} title={task.title}>
+          <a className={`chip ${styles.liveTask}`} href={taskHref} title={task.title}>
             <code className="bare">#{task.key}</code>
             <StateWord state={taskState(task, siblings)} />
           </a>
         ) : (
-          <span className="chip live-task" title={task.title}>
+          <span className={`chip ${styles.liveTask}`} title={task.title}>
             <code className="bare">#{task.key}</code>
             <StateWord state={taskState(task, siblings)} />
           </span>
         ))}
       {task?.progress && (
-        <span className="live-note" title={task.progress}>
+        <span className={styles.liveNote} title={task.progress}>
           {task.progress}
         </span>
       )}
       {run &&
         (runHref ? (
-          <a className="live-run" href={runHref} title="执行进度">
+          <a className={styles.liveRun} href={runHref} title="执行进度">
             {run}
           </a>
         ) : (
-          <span className="live-run" title="执行进度">
+          <span className={styles.liveRun} title="执行进度">
             {run}
           </span>
         ))}
-      {checks && <span className="live-checks">{checks}</span>}
+      {checks && <span className={styles.liveChecks}>{checks}</span>}
     </>
+  );
+}
+
+/**
+ * The bottom of a running turn using server-authored `last_output_at` (with `started_at` / pulse fallback)
+ * so switching conversations never resets the elapsed quiet timer.
+ */
+export function LiveLine({
+  agentId,
+  since,
+  lastOutputAt,
+  items,
+}: {
+  agentId: string;
+  since: string;
+  lastOutputAt?: string;
+  items: TranscriptItem[];
+}) {
+  const { cwd, info, shown } = useLiveLineContexts();
+  const now = useClockTick();
+  const pulse = usePulse(agentId);
+  const seenAt = quietBaseline({ lastOutputAt, since, pulseAt: pulse?.at });
+  const last = items[items.length - 1];
+  const onScreen = last?.type === "tool_call" && shown.id === last.tool_call_id;
+  const current = onScreen ? undefined : liveNow(items, cwd);
+  const quiet = seenAt !== undefined ? quietSeconds(seenAt, now) : 0;
+  return (
+    <div className={`working ${styles.liveTurn}`}>
+      <div className={`working-row ${styles.workingRow}`}>
+        <span className={`${styles.busyDots} ${quiet >= QUIET_AFTER ? styles.busyDotsStill : ""}`.trim()} aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="muted small">{duration(now - new Date(since).getTime())}</span>
+        <span>· {liveActivity(items)}</span>
+        {info && <LiveExtras agentId={info.agentId} task={info.task} siblings={info.siblings} />}
+      </div>
+      {current && (
+        <div className="working-now" title={current.title}>
+          {current.title}
+        </div>
+      )}
+      {current?.output && (
+        <pre
+          className="working-out"
+          aria-label="最新输出"
+          title={current.output.hidden ? `前面还有 ${current.output.hidden} 行` : undefined}
+        >
+          {current.output.lines.join("\n")}
+        </pre>
+      )}
+      {quiet >= QUIET_AFTER && <div className="muted small">已 {quiet} 秒没有新输出</div>}
+    </div>
   );
 }

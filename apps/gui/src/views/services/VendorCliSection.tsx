@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CliInfo } from "@bindings/CliInfo";
 import { errorText } from "../../lib/apiClient";
-import { installVendorPlugin, refreshVendorPlugins, selfCheckVendorPlugin, upgradeVendorPlugin } from "../../state/servicesActions";
-import { dismissInstallJob, recordInstallJobError, useInstallJobs, type InstallJobProgress } from "../../state/hubInstallJobs";
+import {
+  dismissInstallJob,
+  installVendorPlugin,
+  recordInstallJobError,
+  refreshVendorPlugins,
+  selfCheckVendorPlugin,
+  upgradeVendorPlugin,
+  useInstallJobs,
+  type InstallJobProgress,
+} from "./useVendorActions";
 import { useVendorPlugins } from "./useVendorPlugins";
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../../lib/installState";
 import { vendorLabel } from "../../lib/models";
