@@ -42,7 +42,6 @@ impl AcpDriver {
             model_env,
         }
     }
-
 }
 
 #[async_trait]

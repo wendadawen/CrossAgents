@@ -192,9 +192,12 @@ impl CodexAccounts {
             .access_token
             .as_deref()
             .ok_or("no ChatGPT login (API-key accounts have no quota to show)")?;
-        let is_loopback = self.usage_url.starts_with("http://127.0.0.1")
-            || self.usage_url.starts_with("http://localhost")
-            || self.usage_url.starts_with("http://[::1]");
+        let is_loopback = crossagents_core::AccountApi {
+            base_url: self.usage_url.clone(),
+            key_hint: None,
+            models: Vec::new(),
+        }
+        .is_loopback();
         let http = if is_loopback {
             crate::http_client_direct(Duration::from_secs(10), None)?
         } else {
@@ -358,7 +361,8 @@ impl AccountProvider for CodexAccounts {
                 return models;
             }
         }
-        let Ok(text) = std::fs::read_to_string(account.home.join("models_cache.json")) else {
+        let Ok(text) = tokio::fs::read_to_string(account.home.join("models_cache.json")).await
+        else {
             return Vec::new();
         };
         let Ok(cache) = serde_json::from_str::<Value>(&text) else {

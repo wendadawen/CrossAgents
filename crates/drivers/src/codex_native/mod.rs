@@ -23,16 +23,16 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use self::server::AppServer;
+use self::wire::{ThreadSettings, method};
+use crate::launch;
+use crate::locate::Cli;
 use async_trait::async_trait;
 use crossagents_core::{
     AttachmentSupport, Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession,
     SessionSpec,
 };
 use serde_json::{Value, json};
-use self::server::AppServer;
-use self::wire::{ThreadSettings, method};
-use crate::launch;
-use crate::locate::Cli;
 
 pub(super) const INIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Control requests answer quickly; turns are awaited separately.

@@ -1,6 +1,6 @@
 use super::*;
-use std::path::Path;
 use serde_json::json;
+use std::path::Path;
 
 fn account(home: &Path) -> Account {
     Account {
@@ -341,10 +341,7 @@ fn spend_limit_usage_populates_team_windows_and_display_message_fallback() {
         &json!({ "displayMessage": "Team plan managed by admin" }),
     );
     assert!(msg_only.rate_limits.is_empty());
-    assert_eq!(
-        msg_only.note.as_deref(),
-        Some("Team plan managed by admin")
-    );
+    assert_eq!(msg_only.note.as_deref(), Some("Team plan managed by admin"));
 }
 
 #[tokio::test]
@@ -402,4 +399,31 @@ async fn transient_login_unknown_errors_are_not_cached() {
     assert!(!second.login_unknown);
     assert!(!second.logged_in);
     assert_eq!(second.note.as_deref(), Some("not logged in"));
+}
+
+#[tokio::test]
+async fn cli_command_strips_inherited_account_env() {
+    let home = tempfile::tempdir().unwrap();
+    let provider = CursorAccounts::new(Some(vec!["cursor-agent".into()]));
+    let mut acct = account(home.path());
+    acct.proxy = Some("direct".into());
+    let cmd = provider
+        .build_command(&acct, &["status", "--format", "json"])
+        .await
+        .unwrap();
+    let envs: std::collections::BTreeMap<String, Option<String>> = cmd
+        .as_std()
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|v| v.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    assert_eq!(envs.get("CURSOR_API_KEY"), Some(&None));
+    assert_eq!(envs.get("CURSOR_AUTH_TOKEN"), Some(&None));
+    for key in crossagents_core::inherited_account_env_keys() {
+        assert_eq!(envs.get(&key), Some(&None), "{key} must not be inherited");
+    }
 }

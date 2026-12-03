@@ -9,10 +9,18 @@ async fn socks4_upstream_fails_closed_instead_of_reaching_the_cli_unbridged() {
         assert!(err.to_string().contains("SOCKS4"), "{err}");
     }
     let mut env = vec![
-        ("HTTPS_PROXY".to_owned(), "socks4://user:pw-secret@127.0.0.1:1080".to_owned()),
-        ("HTTP_PROXY".to_owned(), "socks4://user:pw-secret@127.0.0.1:1080".to_owned()),
+        (
+            "HTTPS_PROXY".to_owned(),
+            "socks4://user:pw-secret@127.0.0.1:1080".to_owned(),
+        ),
+        (
+            "HTTP_PROXY".to_owned(),
+            "socks4://user:pw-secret@127.0.0.1:1080".to_owned(),
+        ),
     ];
-    let err = rewrite_proxy_env(&mut env).await.expect_err("socks4 env must not pass");
+    let err = rewrite_proxy_env(&mut env)
+        .await
+        .expect_err("socks4 env must not pass");
     assert!(!err.to_string().contains("pw-secret"), "{err}");
     // The supported schemes keep their behaviour: http passes through, socks5 is bridged.
     assert_eq!(
@@ -190,7 +198,10 @@ async fn authenticated_http_upstream_is_bridged_and_hides_real_password() {
             "Proxy-Authorization: Basic {}\r\n",
             STANDARD.encode(b"alice:top-secret")
         );
-        assert!(text.starts_with("CONNECT api.openai.com:443 HTTP/1.1"), "{text}");
+        assert!(
+            text.starts_with("CONNECT api.openai.com:443 HTTP/1.1"),
+            "{text}"
+        );
         assert!(text.contains(&expected), "{text}");
         stream
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -234,8 +245,12 @@ async fn authenticated_http_upstream_is_bridged_and_hides_real_password() {
 async fn https_absolute_uri_over_socks5_returns_501_and_schemes_share_listener() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let a = resolve_cli_proxy(&format!("socks5://u:p@{addr}")).await.unwrap();
-    let b = resolve_cli_proxy(&format!("socks5h://u:p@{addr}")).await.unwrap();
+    let a = resolve_cli_proxy(&format!("socks5://u:p@{addr}"))
+        .await
+        .unwrap();
+    let b = resolve_cli_proxy(&format!("socks5h://u:p@{addr}"))
+        .await
+        .unwrap();
     assert_eq!(a, b);
 
     let parsed = ProxyUrl::parse(&a).unwrap();
@@ -267,5 +282,29 @@ fn parse_host_port_rejects_port_zero() {
     assert_eq!(
         parse_host_port("example.com:443", 80),
         Some(("example.com".to_owned(), 443))
+    );
+}
+
+#[tokio::test]
+async fn shadowed_lowercase_socks_proxy_does_not_trigger_bridge_when_uppercase_overrides() {
+    let mut env = vec![
+        (
+            "http_proxy".to_owned(),
+            "socks4://127.0.0.1:1080".to_owned(),
+        ),
+        (
+            "https_proxy".to_owned(),
+            "socks5://127.0.0.1:1080".to_owned(),
+        ),
+        ("HTTP_PROXY".to_owned(), "http://127.0.0.1:7890".to_owned()),
+        ("HTTPS_PROXY".to_owned(), "http://127.0.0.1:7890".to_owned()),
+    ];
+    rewrite_proxy_env(&mut env).await.unwrap();
+    assert_eq!(
+        env,
+        vec![
+            ("HTTP_PROXY".to_owned(), "http://127.0.0.1:7890".to_owned()),
+            ("HTTPS_PROXY".to_owned(), "http://127.0.0.1:7890".to_owned()),
+        ]
     );
 }

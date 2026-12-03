@@ -195,15 +195,16 @@ pub async fn resolve_cli_proxy(raw: &str) -> Result<String, CoreError> {
 fn compact_shadowed_proxy_keys(env: &mut Vec<(String, String)>) {
     let keep_idx = {
         let mut keep_idx = vec![true; env.len()];
-        let mut seen_keys: Vec<&str> = Vec::new();
+        let mut seen_keys: Vec<String> = Vec::new();
         for (idx, (key, _)) in env.iter().enumerate().rev() {
             if !is_proxy_env_key(key) {
                 continue;
             }
-            if seen_keys.contains(&key.as_str()) {
+            let lower = key.to_ascii_lowercase();
+            if seen_keys.contains(&lower) {
                 keep_idx[idx] = false;
             } else {
-                seen_keys.push(key.as_str());
+                seen_keys.push(lower);
             }
         }
         keep_idx
@@ -265,14 +266,16 @@ pub async fn rewrite_proxy_env(env: &mut Vec<(String, String)>) -> Result<(), Co
     }
 
     if !saw_proxy_key {
-        let inherited = effective_proxy_url(&[]).filter(|u| needs_gateway(u)).or_else(|| {
-            ["ALL_PROXY", "all_proxy"].iter().find_map(|key| {
-                std::env::var(key)
-                    .ok()
-                    .map(|v| v.trim().to_owned())
-                    .filter(|v| !v.is_empty() && needs_gateway(v))
-            })
-        });
+        let inherited = effective_proxy_url(&[])
+            .filter(|u| needs_gateway(u))
+            .or_else(|| {
+                ["ALL_PROXY", "all_proxy"].iter().find_map(|key| {
+                    std::env::var(key)
+                        .ok()
+                        .map(|v| v.trim().to_owned())
+                        .filter(|v| !v.is_empty() && needs_gateway(v))
+                })
+            });
         if let Some(sys) = inherited {
             let bridged = resolve_cli_proxy(&sys).await?;
             let has_no_proxy = env.iter().any(|(k, _)| k.eq_ignore_ascii_case("NO_PROXY"));
@@ -393,7 +396,8 @@ async fn handle_client(mut client: TcpStream, upstream: Upstream, expected_b64: 
         };
         let (mut up, up_leftover) = match &upstream {
             Upstream::Socks5 { host, port, auth } => {
-                match connect_socks_upstream(host, *port, auth.as_deref(), &dst_host, dst_port).await
+                match connect_socks_upstream(host, *port, auth.as_deref(), &dst_host, dst_port)
+                    .await
                 {
                     Ok(stream) => (stream, Vec::new()),
                     Err(_) => {

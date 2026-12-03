@@ -146,21 +146,10 @@ impl Flavor {
 /// The host of `ANTHROPIC_BASE_URL` in the agent's own environment: the hub's is not
 /// inherited by the child, so it is not read.
 fn base_url_host(env: &[(String, String)]) -> Option<String> {
-    let value = env
-        .iter()
+    env.iter()
         .rev()
         .find(|(key, _)| key.eq_ignore_ascii_case("ANTHROPIC_BASE_URL"))
-        .map(|(_, value)| value.clone())?;
-    let rest = value.trim();
-    let rest = rest.split_once("://").map_or(rest, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let authority = authority.rsplit('@').next()?;
-    // `host:port`, and `[::1]:port` for the rare IPv6 gateway.
-    let host = match authority.strip_prefix('[') {
-        Some(rest) => rest.split_once(']').map_or(rest, |(host, _)| host),
-        None => authority.split(':').next()?,
-    };
-    (!host.is_empty()).then(|| host.to_owned())
+        .and_then(|(_, value)| crate::process::url_host(value))
 }
 
 pub(crate) const DEFAULT_SETTING_SOURCES: &str = "project,local";
