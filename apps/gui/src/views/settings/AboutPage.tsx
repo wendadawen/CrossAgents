@@ -7,36 +7,34 @@ import { isImeEvent } from "../../lib/ime";
 import { useUpdateState } from "../../lib/updates";
 import { getRemoteClient, getUpdatesBridge } from "../../platform/bridge";
 import { formatApkSize } from "../../remote/androidUpdater";
-import { SettingLabel } from "../../ui";
+import { Icon, OneLine, SettingLabel } from "../../ui";
+import { SettingRow } from "../../ui/SettingRow";
 import styles from "../Settings.module.css";
 
 /** What this window and the hub were built from, and the GUI's own update. */
 export function AboutPage() {
   const status = useConnectionStatus();
-  const hub = useHubInfo().data;
+  const { data: hub, error: hubError } = useHubInfo();
   const page = __BUILD__;
   return (
     <section className="settings-section">
       <div className="setting-card">
-        <div className="setting-line">
-          <SettingLabel label="界面" hint="当前客户端版本" />
+        <SettingRow label="界面">
           <span className="mono">
             {buildTag(page)}
             {page.dev && <span className="chip small">dev</span>}
           </span>
-        </div>
-        <div className="setting-line">
-          <div>
-            <div className="setting-label">hub</div>
-            <div className="setting-hint mono">{hub ? hub.home : status === "connected" ? "…" : "未连接"}</div>
-          </div>
-          {hub && (
+        </SettingRow>
+        <SettingRow label="Hub">
+          {status === "connected" && hub ? (
             <span className="mono">
               {buildTag(hub)}
               {hub.debug && <span className="chip small">dev</span>}
             </span>
+          ) : (
+            <span className="muted">{status === "connected" ? (hubError ? "版本未知" : "读取中…") : status === "connecting" ? "连接中…" : "未连接"}</span>
           )}
-        </div>
+        </SettingRow>
       </div>
       <UpdateCard />
     </section>
@@ -54,6 +52,8 @@ function UpdateCard() {
   const [mirrorSaving, setMirrorSaving] = useState(false);
   const [mirrorError, setMirrorError] = useState<string>();
   const [autoInstall, setAutoInstall] = useState<boolean>();
+
+  useEffect(() => { setInstallError(undefined); }, [state?.state]);
 
   useEffect(() => {
     if (!bridge?.getAutoInstall) return;
@@ -73,14 +73,18 @@ function UpdateCard() {
   }, [bridge]);
 
   if (state === undefined) return null;
-  const at = (iso: string) => new Date(iso).toLocaleString("zh-CN", { hour12: false });
   const triggerInstall = () => {
     setInstallError(undefined);
     void Promise.resolve(bridge?.install()).catch((err) => setInstallError(err instanceof Error ? err.message : String(err)));
   };
   let text: string;
+  let tip: string | undefined;
+  let updateError: string | undefined;
   let action: { label: string; run: () => void; primary?: boolean } | undefined;
-  const check = { label: "检查更新", run: () => void bridge?.check().then((next) => next && setState(next), () => {}) };
+  const check = { label: "检查更新", run: () => {
+    setInstallError(undefined);
+    void bridge?.check().then((next) => next && setState(next), () => {});
+  } };
   const saveMirror = async (mode: UpdateMirrorMode, url: string) => {
     if (!bridge?.setMirrorConfig) return;
     setMirrorSaving(true);
@@ -96,46 +100,51 @@ function UpdateCard() {
     }
   };
   switch (state?.state) {
-    case "manual": text = state.reason; break;
-    case undefined: text = "开发版与网页版不支持自动更新。"; break;
-    case "idle": text = "尚未检查。"; action = check; break;
+    case "manual": text = "不支持自动更新"; tip = state.reason; break;
+    case undefined: text = "不支持自动更新"; break;
+    case "idle": text = "尚未检查"; action = check; break;
     case "checking": text = "正在检查…"; break;
-    case "latest": text = `已是最新版本（${at(state.checked_at)} 检查）。`; action = check; break;
+    case "latest": text = "已是最新版本"; action = check; break;
     case "available": {
       const sizeText = formatApkSize(state.size);
-      text = `发现新版本 v${state.version}${sizeText ? `（${sizeText}）` : ""}。`;
+      text = `v${state.version} 可更新`;
+      tip = sizeText ? `安装包 ${sizeText}` : undefined;
       action = { label: "立即更新", run: () => (bridge?.download ? bridge.download() : triggerInstall()), primary: true };
       break;
     }
     case "downloading":
-      text = isAndroid ? `正在下载 v${state.version}（${state.percent}%）…` : `发现 ${state.version}，正在后台下载（${state.percent}%）…`;
+      text = `下载 v${state.version} · ${state.percent}%`;
       break;
-    case "installing": text = `正在安装 v${state.version}，即将重启…`; break;
+    case "installing": text = `正在安装 v${state.version}…`; break;
     case "ready":
       if (isAndroid) {
-        text = state.permission_needed ? "请允许安装未知来源应用，返回后自动继续。" : `v${state.version} 已下载，点击即可安装。`;
+        text = state.permission_needed ? "需要安装权限" : `v${state.version} 待安装`;
+        if (state.permission_needed) tip = "请允许安装未知来源应用，返回后自动继续。";
         action = { label: state.permission_needed ? "去开启权限" : "立即安装", run: triggerInstall, primary: true };
       } else {
         text = typeof state.restart_in === "number"
-          ? `${state.version} 将在 ${state.restart_in} 秒后重启安装（后台会话不中断）。`
+          ? `v${state.version} · ${state.restart_in} 秒后安装`
           : autoInstall
-            ? `${state.version} 已就绪，空闲时自动重启安装（后台会话不中断）。`
-            : `${state.version} 已就绪，重启后更新（后台会话不中断）。`;
+            ? `v${state.version} 待自动安装`
+            : `v${state.version} 待安装`;
         action = { label: "重启并安装", run: triggerInstall, primary: true };
       }
       break;
-    case "error": text = `更新出错（${at(state.checked_at)}）：${state.message}`; action = { label: "重试", run: check.run }; break;
+    case "error": text = "更新失败"; updateError = state.message; action = { label: "重试", run: check.run }; break;
   }
-  const updateHint = isAndroid ? "启动时自动检查更新，点击即可下载安装。" : state && state.state !== "manual" ? "启动时与每 20 分钟自动检查，也可在托盘菜单手动检查。" : undefined;
+  const failure = installError || updateError;
   return (
     <div className="setting-card">
-      <div className="setting-line">
-        <div>
-          <SettingLabel label="更新" hint={updateHint} />
-          <div className="setting-hint">{installError || text}</div>
-        </div>
+      <SettingRow
+        label={failure ? (
+          <OneLine tone="danger" title={installError ? "安装失败" : text} icon={<Icon name="info" size={13} />}>{failure}</OneLine>
+        ) : (
+          <span role="status">{text}</span>
+        )}
+        tip={failure ? undefined : tip}
+      >
         {action && <button className={action.primary ? "primary small" : "ghost small"} onClick={action.run}>{action.label}</button>}
-      </div>
+      </SettingRow>
       {autoInstall !== undefined && bridge?.setAutoInstall && state !== null && state.state !== "manual" && (
         <div className="setting-line">
           <SettingLabel label="自动安装更新" hint="下载好后，在你几分钟没有操作时自动重启安装，退出应用时也会安装。" />
@@ -166,7 +175,9 @@ function UpdateCard() {
                 </button>
               </div>
             )}
-            {mirrorError && <div className="setting-hint danger">{mirrorError}</div>}
+            {mirrorError && (
+              <OneLine tone="danger" title="保存失败" icon={<Icon name="info" size={13} />}>{mirrorError}</OneLine>
+            )}
           </div>
           <select
             value={mirrorCfg.mode} disabled={mirrorSaving} className={styles.mirrorSelect} aria-label="更新下载加速模式"
