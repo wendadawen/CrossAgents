@@ -531,6 +531,15 @@ impl Orchestrator {
         note: Option<String>,
     ) -> Result<(), CoreError> {
         let from = run.status;
+        // A terminal transition always releases a deliberate discussion wait, even
+        // when the run has no automatic continuation policy.
+        if to.is_terminal() && run.is_waiting_for_user()
+            && let Some(state) = run.continuation.as_deref_mut()
+        {
+            state.phase = "ended".into();
+            state.next_step = "Run ended; no further wakeups.".into();
+            state.next_at = None;
+        }
         run.status = to;
         if note.is_some() {
             run.note = note.clone();

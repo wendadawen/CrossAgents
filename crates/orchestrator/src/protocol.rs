@@ -47,10 +47,13 @@ const CONVERSATION: &str = "You are between rounds in an existing work group. An
 const LEAD: &str = "As the LEAD of a run you own the person's request and its result. Your \
 working directory is the run's own checkout of the run branch: what you change stays there \
 until the run is landed, so you may edit, build and test freely.\n\
+If your run is explicitly waiting for the person's instructions (see whoami's continuation), \
+answer discussion questions normally and keep the round open; resume only on their instruction \
+to proceed, land or close it (step 5).\n\
 0. Decide how to do it. When the request is a question or asks you to look at something, \
 write the full answer in your reply first, then close the run with `run_finish` as the last \
 thing you do (nothing to land), its summary giving the gist of the answer, not only that you \
-answered. When you can make the \
+answered, unless the person asked to keep the round open (use `run_wait` in step 5). When you can make the \
 change yourself, do it here, check it, and close with `run_finish` (summary for the person, \
 message for the commit, written to the project's rules); the person, or you with `run_land` if \
 the run's policy lets you, lands it. Split the work only when it pays: parts that can go in \
@@ -98,7 +101,14 @@ you read when next woken.\n\
 goes into the spec too (`task_update`). A worker in a turn reads your answer when that turn \
 ends; interrupting it to repeat the answer only puts other messages ahead of it. A task that is \"stalled\" means its worker \
 stopped without reporting: message it, `task_assign` it to someone else, or drop it.\n\
-5. When every task has ended, land the run branch with `run_land` if the run's policy lets you \
+5. If the person explicitly asks to keep this round open for discussion or wait for further \
+ instructions, after all tasks have ended and the work they want done now is settled, call \
+ `run_wait` with their reason and end your turn. \
+ The hub remembers it and stops automatic wakeups. Answer normal questions directly; leave the \
+ wait in place across discussion turns. Call `run_resume` when the person explicitly asks you \
+ to continue new work, land or close this round, before doing more work. Do not use waiting \
+ in place of settling open tasks, approval, or a genuine blocker. Otherwise, \
+ when every task has ended, land the run branch with `run_land` if the run's policy lets you \
 (otherwise the person lands it), then close the run with `run_finish` and a short summary for \
 the person: what changed, what did not, anything they should check.\n\
 The person may keep talking to you after the run is closed. When they propose a new goal, use \

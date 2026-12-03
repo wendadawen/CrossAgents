@@ -12,7 +12,7 @@ import { Avatar } from "../../ui/Avatar";
 import { Icon } from "../../ui";
 import { displayName, firstSentence } from "../../lib/text";
 import { InlineNeeds } from "./InlineNeeds";
-import { canReset, isExhausted } from "../../lib/continuation";
+import { canReset, isExhausted, isWaitingForUser } from "../../lib/continuation";
 import { stClass, type Word } from "../../lib/taskWord";
 import { RailSection } from "./RailSection";
 import { RoundSettings } from "./RoundSettings";
@@ -228,6 +228,14 @@ export function RunNeedsView({
             <div className="q">
               <b>已暂停</b>
               <span title={run.note ?? undefined}>{firstSentence(run.note ?? "等你决定")}</span>
+            </div>
+          </div>
+        )}
+        {isWaitingForUser(run) && (
+          <div className="v3-ask">
+            <div className="q">
+              <b>等待指令</b>
+              <span title={run.continuation?.next_step}>{firstSentence(run.continuation?.next_step ?? "等待你的进一步指令")}</span>
             </div>
           </div>
         )}

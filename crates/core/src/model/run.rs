@@ -214,6 +214,12 @@ impl RunMode {
 }
 
 impl Run {
+    /// An open round kept for discussion at the person's explicit request.
+    pub fn is_waiting_for_user(&self) -> bool {
+        matches!(self.status, RunStatus::Planning | RunStatus::Running)
+            && self.continuation.as_deref().is_some_and(ContinuationState::is_waiting_for_user)
+    }
+
     /// How the run is carried out.
     pub fn mode(&self) -> RunMode {
         self.mode

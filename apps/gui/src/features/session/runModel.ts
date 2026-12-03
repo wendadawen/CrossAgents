@@ -6,6 +6,7 @@ import { runHash } from "../../lib/routes.ts";
 import { activityWord, taskWord, type Word } from "../../lib/taskWord.ts";
 import type { Line } from "./types.ts";
 import { worksInCheckout } from "../../lib/runMode.ts";
+import { isWaitingForUser } from "../../lib/continuation.ts";
 
 /** Whether a round's result still has to be merged by the person. */
 export const awaitsLanding = (run: Run): boolean =>
@@ -15,6 +16,9 @@ export const awaitsLanding = (run: Run): boolean =>
  * A round has durable lifecycle plus Hub-observed execution while it is open.
  */
 export function runWord(run: Run, activity?: ExecutionActivity): Word {
+  if (isWaitingForUser(run) && (!activity || activity === "waiting_human")) {
+    return { word: "等待指令", tone: "you", detail: run.continuation?.next_step ?? "等待你的进一步指令" };
+  }
   switch (run.status) {
     case "planning":
     case "running":

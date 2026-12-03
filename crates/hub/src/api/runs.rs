@@ -256,9 +256,18 @@ pub(super) async fn update_run_policy(
             }
             run.config.policy.continuation = Some(policy);
         } else {
-            // Off leaves nothing behind for the clock (or a client) to read as still on.
+            // Turning off wakeups does not withdraw an explicit instruction to wait.
+            // Otherwise disabling the policy clears the supervisor checkpoint as before.
             run.config.policy.continuation = None;
-            run.continuation = None;
+            if run.is_waiting_for_user() {
+                if let Some(state) = run.continuation.take() {
+                    let mut wait = crossagents_core::ContinuationState::new(run.planner);
+                    wait.wait_for_user(state.next_step);
+                    run.continuation = Some(Box::new(wait));
+                }
+            } else {
+                run.continuation = None;
+            }
         }
     }
     if req.reset_attempts

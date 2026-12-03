@@ -5,6 +5,7 @@ import type { Health } from "./Health";
 /**
  * Persisted supervisor checkpoint. Attempts are reserved before delivery, so a crash
  * cannot replay a reserved wakeup. A lost delivery consumes an attempt conservatively.
+ * The `waiting_user` phase persists the instruction to keep the round open.
  */
 export type ContinuationState = { owner: AgentId, phase: string, next_step: string, attempts: number, next_at: string | null, last_attempt_at: string | null, delivery_error: string | null, 
 /**

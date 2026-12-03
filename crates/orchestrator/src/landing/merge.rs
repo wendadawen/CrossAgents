@@ -183,8 +183,9 @@ impl Orchestrator {
     /// it: landed already, or waiting for a task that resolves conflicts with the base.
     async fn ready_to_land(&self, run: &mut Run) -> Result<Option<LandOutcome>, CoreError> {
         let id = run.id;
-        if let Some(landing) = &run.landed {
-            return Ok(Some(LandOutcome::Landed(landing.clone())));
+        if let Some(landing) = run.landed.clone() {
+            self.resume_user_wait_locked(run).await?;
+            return Ok(Some(LandOutcome::Landed(landing)));
         }
         // A lead in the person's directory has no branch of the hub's: its changes are
         // already where the person works, and there is nothing to merge anywhere
@@ -226,6 +227,7 @@ impl Orchestrator {
                 open.join(", ")
             )));
         }
+        self.resume_user_wait_locked(run).await?;
         self.commit_lead(run, &format!("crossagents: {}", run.title))
             .await?;
         let mut compared = run.clone();
