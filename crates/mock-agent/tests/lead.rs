@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 /// Starts a run led by `boss` with no worker given; returns the run.
 async fn start(t: &TestHub, planner: crossagents_core::AgentId, request: String) -> Value {
     let resp = t
-        .post("/v1/runs", json!({ "request": request, "planner": planner }))
+        .post(
+            "/v1/runs",
+            json!({ "request": request, "planner": planner }),
+        )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
     resp.json().await.unwrap()
@@ -170,11 +173,26 @@ async fn the_projects_checks_hold_back_run_finish() {
     let repo = git_repo();
     std::fs::write(
         repo.path().join("crossagents.toml"),
-        "[run]\nchecks = [\"git ls-files --error-unmatch ok.txt\"]\n",
+        r#"[run]
+checks = ["npm test", "git ls-files --error-unmatch ok.txt", "npm test"]
+timeout_secs = 15
+[run.env]
+OUTPUT_DIR = "{checkout}/out"
+[resources]
+assets = { path = "{checkout}/out" }
+"#,
     )
     .unwrap();
-    // A Rust project, as far as the presets go.
-    std::fs::write(repo.path().join("Cargo.toml"), "").unwrap();
+    std::fs::write(
+        repo.path().join("package.json"),
+        r#"{"scripts":{"test":"node nested.cjs"}}"#,
+    )
+    .unwrap();
+    let script = format!(
+        "const p = require('node:child_process').spawnSync({}, ['exec', '--resource', 'assets', '--timeout', '2s', '--', 'node', '-e', 'console.log(\"nested acceptance passed\")'], {{stdio: 'inherit'}}); process.exit(p.status ?? 1);",
+        serde_json::to_string(&common::crossagents_bin()).unwrap()
+    );
+    std::fs::write(repo.path().join("nested.cjs"), script).unwrap();
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
@@ -205,19 +223,33 @@ async fn the_projects_checks_hold_back_run_finish() {
     let output = w.output();
     // The lead was told up front, and the refusal carried the failing command.
     assert!(output.contains("checks (crossagents.toml)"), "{output}");
-    assert!(output.contains("build env: CARGO_TARGET_DIR="), "{output}");
-    assert!(output.contains("(preset rust)"), "{output}");
+    assert!(output.contains("project env: OUTPUT_DIR="), "{output}");
+    assert!(output.contains("(crossagents.toml)"), "{output}");
     assert!(
         output.contains("checks (crossagents.toml) failed"),
         "{output}"
     );
     assert!(output.contains("ok.txt"), "{output}");
     let run: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
-    assert_eq!(run["run"]["checks"][0]["passed"], true, "{run}");
+    let checks = run["run"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 3, "{run}");
+    assert!(checks.iter().all(|check| check["passed"] == true), "{run}");
+    assert!(
+        checks[0]["output"]
+            .as_str()
+            .unwrap()
+            .contains("nested acceptance passed")
+    );
+    assert!(
+        checks[2]["output"]
+            .as_str()
+            .unwrap()
+            .contains("nested acceptance passed")
+    );
     assert_eq!(run["run"]["checks_state"]["state"], "ran", "{run}");
     let human = t.get("/v1/questions").await.text().await.unwrap();
     assert!(
-        human.contains("验收（crossagents.toml）：1/1 通过"),
+        human.contains("验收（crossagents.toml）：3/3 通过"),
         "{human}"
     );
 }

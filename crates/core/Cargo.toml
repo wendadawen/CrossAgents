@@ -44,7 +44,7 @@ path = "tests/support/exec_lock_helper.rs"
 name = "exec_sleeper"
 path = "tests/support/exec_sleeper.rs"
 
-# Only for `tests/exec_tree.rs`: closes the inherited lock handles and leaves a grandchild
+# Only for `tests/exec_tree.rs`: validates the execution context and leaves a grandchild
 # behind.
 [[bin]]
 name = "exec_tree_helper"

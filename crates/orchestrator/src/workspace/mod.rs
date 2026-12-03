@@ -1,7 +1,6 @@
 //! Where tasks run and how their results are merged: git worktrees, or,
 //! for a directory outside version control, the directory itself.
 
-
 mod git;
 mod targets;
 #[cfg(test)]
@@ -13,12 +12,12 @@ use async_trait::async_trait;
 use crossagents_core::{CoreError, LandMode};
 
 pub(crate) use git::GitWorkspaces;
-pub(crate) use git::{NEVER_ADDED, author_args};
 #[cfg(test)]
 pub(crate) use git::without_ai_attribution;
+pub(crate) use git::{NEVER_ADDED, author_args};
 pub use targets::worktree_env;
 pub(crate) use targets::{
-    SHARED_TARGETS, build_cache_size, prune_all_targets, prune_run_targets,
+    SHARED_TARGETS, build_cache_size, process_env, prune_all_targets, prune_run_targets,
     remove_run_build_dirs, remove_run_targets_except, remove_target, worktree_path,
     worktree_run_env,
 };

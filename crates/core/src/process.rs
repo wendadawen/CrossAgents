@@ -132,6 +132,8 @@ impl NoWindow for tokio::process::Command {
 pub struct Tree {
     #[cfg(windows)]
     job: Option<Job>,
+    #[cfg(windows)]
+    job_name: Option<String>,
     #[cfg(unix)]
     group: Option<u32>,
     pid: Option<u32>,
@@ -173,12 +175,12 @@ impl Tree {
         Ok(self.active_processes()? == 0)
     }
 
-    /// The value written to a holder record: the job (which has no name) on Windows, the
-    /// process group number elsewhere.
+    /// The value written to a holder record: the executor job name on Windows, or the
+    /// process group number on Unix.
     pub fn record(&self) -> String {
         #[cfg(windows)]
         {
-            "job".to_owned()
+            self.job_name.clone().unwrap_or_else(|| "job".to_owned())
         }
         #[cfg(unix)]
         {
@@ -243,6 +245,7 @@ pub fn spawn_tree(cmd: &mut tokio::process::Command) -> io::Result<(tokio::proce
                 child,
                 Tree {
                     job: None,
+                    job_name: None,
                     pid: None,
                 },
             ));
@@ -262,6 +265,7 @@ pub fn spawn_tree(cmd: &mut tokio::process::Command) -> io::Result<(tokio::proce
             child,
             Tree {
                 job: job.ok(),
+                job_name: None,
                 pid: Some(pid),
             },
         ))
@@ -288,6 +292,7 @@ pub fn spawn_tree(cmd: &mut tokio::process::Command) -> io::Result<(tokio::proce
 /// returned as an error. Creation flags are replaced just as in [`spawn_tree`].
 pub fn spawn_tree_strict(
     cmd: &mut tokio::process::Command,
+    _id: &str,
 ) -> io::Result<(tokio::process::Child, Tree)> {
     #[cfg(windows)]
     {
@@ -297,7 +302,8 @@ pub fn spawn_tree_strict(
             let _ = child.start_kill();
             return Err(io::Error::other("the started process has no pid"));
         };
-        let job = match Job::new().and_then(|job| job.assign(pid).map(|()| job)) {
+        let name = format!("Local\\CrossAgents.Exec.{_id}");
+        let job = match Job::named(&name).and_then(|job| job.assign(pid).map(|()| job)) {
             Ok(job) => job,
             Err(error) => {
                 let _ = child.start_kill();
@@ -315,6 +321,7 @@ pub fn spawn_tree_strict(
             child,
             Tree {
                 job: Some(job),
+                job_name: Some(name),
                 pid: Some(pid),
             },
         ))
@@ -344,4 +351,23 @@ pub fn spawn_tree_strict(
             "this platform has no process trees",
         ))
     }
+}
+
+/// Whether this process is in the strict tree whose identity is recorded by the executor.
+#[cfg(windows)]
+pub(crate) fn in_recorded_tree(record: &str, _root: u32) -> bool {
+    job::in_named_job(record)
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+pub(crate) fn in_recorded_tree(record: &str, root: u32) -> bool {
+    // SAFETY: getpgrp only reads this process's group identity.
+    let group = unsafe { libc::getpgrp() };
+    u32::try_from(group).ok() == Some(root) && record.parse::<u32>().ok() == Some(root)
+}
+
+#[cfg(not(any(windows, unix)))]
+pub(crate) fn in_recorded_tree(_record: &str, _root: u32) -> bool {
+    false
 }

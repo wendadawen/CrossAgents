@@ -11,44 +11,33 @@
 //!     { command = "cargo test --workspace", paths = ["crates", "Cargo.toml", "Cargo.lock"] },
 //! ]
 //! timeout_secs = 1800   # per command; default 600
-//! # Toolchain defaults (`presets.rs`): left out, every preset whose marker file is at the
-//! # root; listed, only those; `[]`, none.
-//! presets = ["rust"]
-//! # Programs the run worktree's PATH sends through the executor;
-//! # left out, those the enabled presets carry (Rust: `cargo`); `[]`, none.
-//! shims = ["cargo"]
 //! # Run by the hub in a fresh worktree before an agent gets it, for dependencies.
 //! # `dir` is relative to the checkout; `paths` are what the
 //! # worktree has to have for the command to be worth running (left out: every worktree).
 //! setup = [{ command = "npm ci", dir = "apps/gui", paths = ["apps/gui/package.json"] }]
 //!
 //! [run.env]
-//! # For agents and checks in the run's worktrees, over a
-//! # preset's; `false` drops a preset's. `{build}` is the worktree's own build directory,
+//! # For agents and checks in the run's worktrees. `{build}` is the worktree's own build directory,
 //! # `{checkout}` the worktree.
-//! CARGO_TARGET_DIR = "{build}/cargo"
+//! OUTPUT_DIR = "{checkout}/dist"
 //!
 //! [resources]
 //! # What a build in a run worktree holds while it runs: the name an
 //! # executor command asks for, where it is (the same placeholders as in [run.env]), and
 //! # `access = "exclusive"` (the default) or `"shared"`. A `scope` other than `local` is not
-//! # supported yet (§1). A resource named here replaces the preset's of that name.
-//! build = { path = "{build}/cargo", access = "exclusive" }
+//! # supported yet.
+//! assets = { path = "{checkout}/dist", access = "exclusive" }
 //! ```
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+use crossagents_core::exec::Access;
+pub(crate) use crossagents_core::exec::RESOURCES_ENV;
 use serde::{Deserialize, Serialize};
 
-use crate::presets::{self, Preset};
-
 pub(crate) const FILE: &str = "crossagents.toml";
-
-/// The environment variable agents and checks in a run worktree get the resources in: a JSON
-/// array of `{"name", "path", "access"}`.
-pub(crate) const RESOURCES_ENV: &str = "CROSSAGENTS_RESOURCES";
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -179,11 +168,7 @@ struct Run {
     #[serde(default)]
     timeout_secs: Option<u64>,
     #[serde(default)]
-    presets: Option<Vec<String>>,
-    #[serde(default)]
-    shims: Option<Vec<String>>,
-    #[serde(default)]
-    env: BTreeMap<String, EnvValue>,
+    env: BTreeMap<String, String>,
     /// Worktree setup commands (`setup.rs`).
     #[serde(default)]
     setup: Vec<crate::setup::SetupDecl>,
@@ -196,19 +181,9 @@ struct Run {
 struct ResourceDecl {
     path: String,
     #[serde(default)]
-    access: ResourceAccess,
+    access: Access,
     #[serde(default)]
     scope: Option<String>,
-}
-
-/// How a command holds a resource: alone, or alongside others that only read it
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ResourceAccess {
-    Shared,
-    /// The default: a build directory, or anything else one writer owns.
-    #[default]
-    Exclusive,
 }
 
 /// A resource of a run worktree: its name, its path (placeholders not filled in yet), and how
@@ -217,15 +192,7 @@ pub(crate) enum ResourceAccess {
 pub(crate) struct ResolvedResource {
     pub(crate) name: String,
     pub(crate) path: String,
-    pub(crate) access: ResourceAccess,
-}
-
-/// A value in `[run.env]`: set, or `false` to drop a preset's.
-#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
-#[serde(untagged)]
-enum EnvValue {
-    Set(String),
-    Drop(bool),
+    pub(crate) access: Access,
 }
 
 #[derive(Deserialize)]
@@ -319,83 +286,41 @@ pub(crate) const PLACEHOLDERS: [&str; 2] = ["build", "checkout"];
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RunEnv {
     pub(crate) vars: Vec<EnvVar>,
-    /// Variables two presets set differently and the project did not settle: left unset.
-    pub(crate) conflicts: Vec<Conflict>,
-    /// The presets in use.
-    pub(crate) presets: Vec<&'static Preset>,
     /// The worktree's resources ([`run_resources`]), placeholders not filled in yet.
     pub(crate) resources: Vec<ResolvedResource>,
-    /// The programs the worktree's `PATH` sends through the executor ([`run_shims`]).
-    pub(crate) shims: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EnvVar {
     pub(crate) name: String,
     pub(crate) value: String,
-    /// `preset rust`, or the file's name.
-    pub(crate) source: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Conflict {
-    pub(crate) name: String,
-    pub(crate) presets: Vec<&'static str>,
-}
-
-/// The presets `dir`'s file turns on: what it lists, or every one whose marker is at the root.
-fn presets_for(file: &File, dir: &Path) -> Result<Vec<&'static Preset>, String> {
-    match &file.run.presets {
-        None => Ok(presets::detect(dir)),
-        Some(names) => names
-            .iter()
-            .map(|name| {
-                presets::get(name).ok_or_else(|| {
-                    let known: Vec<&str> = presets::PRESETS.iter().map(|p| p.name).collect();
-                    format!(
-                        "{FILE} is not valid: there is no preset `{name}` (there are: {})",
-                        known.join(", ")
-                    )
-                })
-            })
-            .collect(),
-    }
-}
-
-/// The environment `dir` (a checkout) declares, with the presets it turns on.
+/// The execution environment explicitly declared at the checkout's root.
 pub(crate) fn run_env(dir: &Path) -> Result<RunEnv, String> {
     let file = read(dir)?;
-    let presets = presets_for(&file, dir)?;
-    let mut env = resolve(&presets, &file.run.env, &file.resources)?;
-    env.shims = shims_from(&file, &presets);
-    Ok(env)
+    let mut vars = Vec::with_capacity(file.run.env.len());
+    for (name, value) in file.run.env {
+        check_placeholders(&format!("[run.env] {name}"), &value)?;
+        if name.eq_ignore_ascii_case(RESOURCES_ENV)
+            || name.eq_ignore_ascii_case(crossagents_core::exec::HELD_ENV)
+            || name.eq_ignore_ascii_case("CROSSAGENTS_HUB_HOME")
+        {
+            return Err(format!(
+                "{FILE}: [run.env] {name} is reserved by the executor"
+            ));
+        }
+        vars.push(EnvVar { name, value });
+    }
+    Ok(RunEnv {
+        vars,
+        resources: resolve_resources(&file.resources)?,
+    })
 }
 
-/// What `dir`'s presets alone set: for a file that does not parse, whose mistake the checks
-/// report.
-pub(crate) fn preset_env(dir: &Path) -> RunEnv {
-    let presets = presets::detect(dir);
-    let mut env = resolve(&presets, &BTreeMap::new(), &BTreeMap::new()).unwrap_or_default();
-    // No file to read: the presets' own shims, as if `[run] shims` were left out.
-    env.shims = shims_from(&File::default(), &presets);
-    env
-}
-
-/// The resources agents and checks hold in a run worktree: the presets', then the project's
-/// over them by name, sorted by name.
 #[cfg(test)]
 pub(crate) fn run_resources(dir: &Path) -> Result<Vec<ResolvedResource>, String> {
-    let file = read(dir)?;
-    let presets = presets_for(&file, dir)?;
-    resolve_resources(&presets, &file.resources)
-}
-
-/// `dir`'s `[run] shims`: what it lists; left out, those the presets it turns on carry
-#[cfg(test)]
-pub(crate) fn run_shims(dir: &Path) -> Result<Vec<String>, String> {
-    let file = read(dir)?;
-    let presets = presets_for(&file, dir)?;
-    Ok(shims_from(&file, &presets))
+    Ok(run_env(dir)?.resources)
 }
 
 /// `dir`'s `[run] setup`, as written: the commands the hub runs in a fresh worktree before an
@@ -404,54 +329,20 @@ pub(crate) fn run_setup(dir: &Path) -> Result<Vec<crate::setup::SetupDecl>, Stri
     Ok(read(dir)?.run.setup)
 }
 
-/// [`run_shims`] for a file already read: `[run] shims` if the project says, else the presets'.
-fn shims_from(file: &File, presets: &[&'static Preset]) -> Vec<String> {
-    let listed: Vec<&str> = match &file.run.shims {
-        Some(shims) => shims.iter().map(String::as_str).collect(),
-        None => presets
-            .iter()
-            .flat_map(|preset| preset.shims.iter().copied())
-            .collect(),
-    };
-    let mut shims: Vec<String> = Vec::new();
-    for shim in listed {
-        let shim = shim.trim();
-        if !shim.is_empty() && !shims.iter().any(|s| s == shim) {
-            shims.push(shim.to_owned());
-        }
-    }
-    shims
-}
-
 fn resolve_resources(
-    presets: &[&'static Preset],
     project: &BTreeMap<String, ResourceDecl>,
 ) -> Result<Vec<ResolvedResource>, String> {
-    let mut resources: BTreeMap<String, ResolvedResource> = BTreeMap::new();
-    for preset in presets {
-        for &(name, path, access) in preset.resources {
-            resources.insert(
-                name.to_owned(),
-                ResolvedResource {
-                    name: name.to_owned(),
-                    path: path.to_owned(),
-                    access,
-                },
-            );
-        }
-    }
-    for (name, decl) in project {
-        check_resource(name, decl)?;
-        resources.insert(
-            name.clone(),
-            ResolvedResource {
+    project
+        .iter()
+        .map(|(name, decl)| {
+            check_resource(name, decl)?;
+            Ok(ResolvedResource {
                 name: name.clone(),
                 path: decl.path.clone(),
                 access: decl.access,
-            },
-        );
-    }
-    Ok(resources.into_values().collect())
+            })
+        })
+        .collect()
 }
 
 /// A resource that is not this machine's, or cannot be a path, is a mistake: say so rather
@@ -476,10 +367,11 @@ fn check_resource(name: &str, decl: &ResourceDecl) -> Result<(), String> {
 }
 
 /// `resources` with their placeholders filled in, for a worktree whose build directory is
-/// `build` and whose checkout is `checkout`.
+/// `build` and whose checkout is `checkout`. Relative paths are rooted at the checkout.
 pub(crate) fn fill_resources(resources: &mut [ResolvedResource], build: &Path, checkout: &Path) {
     for resource in resources {
-        resource.path = fill(&resource.path, build, checkout);
+        let path = fill(&resource.path, build, checkout);
+        resource.path = checkout.join(path).to_string_lossy().into_owned();
     }
 }
 
@@ -488,82 +380,8 @@ pub(crate) fn resources_json(resources: &[ResolvedResource]) -> String {
     serde_json::to_string(resources).unwrap_or_else(|_| "[]".to_owned())
 }
 
-/// The presets' variables, then the project's over them. Two presets that set one variable
-/// differently set neither: picking one by order would be harder to find than none.
-fn resolve(
-    presets: &[&'static Preset],
-    project: &BTreeMap<String, EnvValue>,
-    resources: &BTreeMap<String, ResourceDecl>,
-) -> Result<RunEnv, String> {
-    let mut set: BTreeMap<&str, (&str, Vec<&'static str>)> = BTreeMap::new();
-    let mut conflicts: BTreeMap<&str, Vec<&'static str>> = BTreeMap::new();
-    for preset in presets {
-        for &(name, value) in preset.env {
-            if let Some(names) = conflicts.get_mut(name) {
-                names.push(preset.name);
-            } else if let Some((other, mut names)) = set.remove(name) {
-                names.push(preset.name);
-                if other == value {
-                    set.insert(name, (other, names));
-                } else {
-                    conflicts.insert(name, names);
-                }
-            } else {
-                set.insert(name, (value, vec![preset.name]));
-            }
-        }
-    }
-    let mut vars: BTreeMap<String, EnvVar> = set
-        .into_iter()
-        .map(|(name, (value, names))| {
-            let var = EnvVar {
-                name: name.to_owned(),
-                value: value.to_owned(),
-                source: format!("preset {}", names.join(", ")),
-            };
-            (name.to_owned(), var)
-        })
-        .collect();
-    for (name, value) in project {
-        conflicts.remove(name.as_str());
-        match value {
-            EnvValue::Set(value) => {
-                check_placeholders(&format!("[run.env] {name}"), value)?;
-                let var = EnvVar {
-                    name: name.clone(),
-                    value: value.clone(),
-                    source: FILE.to_owned(),
-                };
-                vars.insert(name.clone(), var);
-            }
-            EnvValue::Drop(false) => {
-                vars.remove(name);
-            }
-            EnvValue::Drop(true) => {
-                return Err(format!(
-                    "{FILE} is not valid: [run.env] {name} = true; give it a value, or false to drop it"
-                ));
-            }
-        }
-    }
-    Ok(RunEnv {
-        vars: vars.into_values().collect(),
-        conflicts: conflicts
-            .into_iter()
-            .map(|(name, presets)| Conflict {
-                name: name.to_owned(),
-                presets,
-            })
-            .collect(),
-        presets: presets.to_vec(),
-        resources: resolve_resources(presets, resources)?,
-        // Filled in by `run_env` and `preset_env`, which have the presets.
-        shims: Vec::new(),
-    })
-}
-
 /// A `{word}` that is no placeholder is a mistake, not text to pass on. `what` names the key
-/// for the message, e.g. `[run.env] CARGO_TARGET_DIR`.
+/// for the message, e.g. `[run.env] OUTPUT_DIR`.
 fn check_placeholders(what: &str, value: &str) -> Result<(), String> {
     let mut rest = value;
     while let Some(start) = rest.find('{') {

@@ -111,9 +111,16 @@ checks = [
     assert_eq!(checks.task_commands_for(&crates), ["unit"]);
     assert_eq!(checks.task_commands_for(&[]), ["unit", "lint"]);
     // Landing runs them all: the task checks hold on the merged result too.
-    assert_eq!(checks.commands_for(&crates), ["unit", "e2e", "smoke", "all"]);
+    assert_eq!(
+        checks.commands_for(&crates),
+        ["unit", "e2e", "smoke", "all"]
+    );
     // A level nobody knows is an error, not a quiet default.
-    std::fs::write(&file, "[run]\nchecks = [{ command = \"x\", level = \"ci\" }]\n").unwrap();
+    std::fs::write(
+        &file,
+        "[run]\nchecks = [{ command = \"x\", level = \"ci\" }]\n",
+    )
+    .unwrap();
     assert!(run_checks(dir.path()).is_err());
 }
 
@@ -128,7 +135,9 @@ fn a_check_is_told_what_changed() {
     // Not known, or too long for the environment: unset, so the check tests everything.
     let env = check_env(CheckLevel::Task, "", None);
     assert_eq!(env, [(CHECK_LEVEL_ENV.to_owned(), "task".to_owned())]);
-    let many: Vec<String> = (0..10_000).map(|i| format!("crates/x/src/file{i}.rs")).collect();
+    let many: Vec<String> = (0..10_000)
+        .map(|i| format!("crates/x/src/file{i}.rs"))
+        .collect();
     let env = check_env(CheckLevel::Land, "main", Some(&many));
     assert!(env.iter().all(|(n, _)| n != CHANGED_FILES_ENV));
 }
@@ -148,118 +157,64 @@ fn vars(env: &RunEnv) -> Vec<(&str, &str)> {
 }
 
 #[test]
-fn presets_follow_the_marker_files_and_the_project_has_the_last_word() {
+fn project_markers_never_change_execution_defaults() {
     let dir = tempfile::tempdir().unwrap();
-    // Nothing to go by: nothing set.
-    assert_eq!(run_env(dir.path()).unwrap(), RunEnv::default());
-    std::fs::write(dir.path().join("package.json"), "{}").unwrap();
-    assert!(run_env(dir.path()).unwrap().vars.is_empty());
+    for marker in ["package.json", "Cargo.toml", "pyproject.toml"] {
+        std::fs::write(dir.path().join(marker), "").unwrap();
+        assert_eq!(run_env(dir.path()).unwrap(), RunEnv::default(), "{marker}");
+    }
+}
 
-    // A Cargo.toml next to it turns rust on as well.
-    std::fs::write(dir.path().join("Cargo.toml"), "").unwrap();
-    let env = run_env(dir.path()).unwrap();
-    assert_eq!(vars(&env), [("CARGO_TARGET_DIR", "{build}/cargo")]);
-    assert_eq!(env.vars[0].source, "preset rust");
-
+#[test]
+fn explicit_environment_is_validated() {
+    let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(FILE);
+    std::fs::write(dir.path().join("package.json"), "{}").unwrap();
     std::fs::write(
         &file,
-        "[run.env]\nCARGO_TARGET_DIR = \"{checkout}/out\"\nPYTHONDONTWRITEBYTECODE = \"1\"\n",
+        "[run.env]\nOUTPUT_DIR = \"{checkout}/out\"\nPYTHONDONTWRITEBYTECODE = \"1\"\n",
     )
     .unwrap();
     let env = run_env(dir.path()).unwrap();
     assert_eq!(
         vars(&env),
         [
-            ("CARGO_TARGET_DIR", "{checkout}/out"),
+            ("OUTPUT_DIR", "{checkout}/out"),
             ("PYTHONDONTWRITEBYTECODE", "1")
         ]
     );
-    assert_eq!(env.vars[0].source, FILE);
-
-    std::fs::write(&file, "[run.env]\nCARGO_TARGET_DIR = false\n").unwrap();
-    assert!(run_env(dir.path()).unwrap().vars.is_empty());
-    std::fs::write(&file, "[run]\npresets = []\n").unwrap();
-    let env = run_env(dir.path()).unwrap();
-    assert!(env.vars.is_empty() && env.presets.is_empty());
-
-    // Mistakes are errors, never quietly nothing.
     for text in [
-        "[run]\npresets = [\"nope\"]\n",
+        "[run]\npresets = []\n",
+        "[run]\nshims = []\n",
         "[run.env]\nX = true\n",
+        "[run.env]\nX = false\n",
         "[run.env]\nX = 3\n",
         "[run.env]\nX = \"{cache}/x\"\n",
+        "[run.env]\nCROSSAGENTS_HELD = \"forged\"\n",
+        "[run.env]\nCROSSAGENTS_RESOURCES = \"[]\"\n",
+        "[run.env]\nCROSSAGENTS_HUB_HOME = \"elsewhere\"\n",
     ] {
         std::fs::write(&file, text).unwrap();
         assert!(run_env(dir.path()).unwrap_err().contains(FILE), "{text}");
     }
 }
 
-#[test]
-fn two_presets_that_disagree_set_neither_until_the_project_says() {
-    static A: Preset = Preset {
-        name: "a",
-        markers: &[],
-        env: &[("SHARED", "1"), ("OUT", "{build}/a")],
-        resources: &[],
-        shims: &[],
-        hints: &[],
-    };
-    static B: Preset = Preset {
-        name: "b",
-        markers: &[],
-        env: &[("SHARED", "1"), ("OUT", "{build}/b")],
-        resources: &[],
-        shims: &[],
-        hints: &[],
-    };
-    let env = resolve(&[&A, &B], &BTreeMap::new(), &BTreeMap::new()).unwrap();
-    assert_eq!(vars(&env), [("SHARED", "1")]);
-    assert_eq!(env.vars[0].source, "preset a, b");
-    assert_eq!(
-        env.conflicts,
-        [Conflict {
-            name: "OUT".into(),
-            presets: vec!["a", "b"]
-        }]
-    );
-
-    let project = BTreeMap::from([("OUT".to_owned(), EnvValue::Set("{build}/x".into()))]);
-    let env = resolve(&[&A, &B], &project, &BTreeMap::new()).unwrap();
-    assert!(env.conflicts.is_empty());
-    assert_eq!(vars(&env), [("OUT", "{build}/x"), ("SHARED", "1")]);
-}
-
-fn resources(list: &[ResolvedResource]) -> Vec<(&str, &str, ResourceAccess)> {
+fn resources(list: &[ResolvedResource]) -> Vec<(&str, &str, Access)> {
     list.iter()
         .map(|r| (r.name.as_str(), r.path.as_str(), r.access))
         .collect()
 }
 
 #[test]
-fn the_rust_preset_declares_its_build_directory_and_the_project_has_the_last_word() {
+fn resources_are_only_the_projects_explicit_declarations() {
     let dir = tempfile::tempdir().unwrap();
-    // Nothing to go by: nothing to hold.
-    assert!(run_resources(dir.path()).unwrap().is_empty());
-
     std::fs::write(dir.path().join("Cargo.toml"), "").unwrap();
-    // The same directory as the CARGO_TARGET_DIR the preset sets, held exclusively.
-    assert_eq!(
-        resources(&run_resources(dir.path()).unwrap()),
-        [("build", "{build}/cargo", ResourceAccess::Exclusive)]
-    );
-    assert_eq!(
-        run_env(dir.path()).unwrap().resources,
-        run_resources(dir.path()).unwrap()
-    );
-
-    // A project resource of the same name replaces the preset's, and one of its own adds to
-    // it; `access` left out is exclusive, `shared` is kept.
+    assert!(run_resources(dir.path()).unwrap().is_empty());
     let file = dir.path().join(FILE);
     std::fs::write(
         &file,
         r#"[resources]
-build = { path = "{checkout}/target" }
+assets = { path = "{checkout}/assets" }
 ui = { path = "{build}/ui", access = "shared" }
 "#,
     )
@@ -267,14 +222,14 @@ ui = { path = "{build}/ui", access = "shared" }
     assert_eq!(
         resources(&run_resources(dir.path()).unwrap()),
         [
-            ("build", "{checkout}/target", ResourceAccess::Exclusive),
-            ("ui", "{build}/ui", ResourceAccess::Shared),
+            ("assets", "{checkout}/assets", Access::Exclusive),
+            ("ui", "{build}/ui", Access::Shared),
         ]
     );
-
-    // `presets = []` takes the preset's resource with it.
-    std::fs::write(&file, "[run]\npresets = []\n").unwrap();
-    assert!(run_resources(dir.path()).unwrap().is_empty());
+    assert_eq!(
+        run_env(dir.path()).unwrap().resources,
+        run_resources(dir.path()).unwrap()
+    );
 }
 
 #[test]
@@ -312,47 +267,23 @@ fn a_resource_that_makes_no_sense_is_an_error() {
 }
 
 #[test]
-fn shims_come_from_the_presets_unless_the_project_says() {
-    let dir = tempfile::tempdir().unwrap();
-    // Not Rust: nothing to shim.
-    assert!(run_shims(dir.path()).unwrap().is_empty());
-
-    std::fs::write(dir.path().join("Cargo.toml"), "").unwrap();
-    assert_eq!(run_shims(dir.path()).unwrap(), ["cargo"]);
-
-    let file = dir.path().join(FILE);
-    // Listed explicitly: the same result, and a project's own list replaces the presets'.
-    std::fs::write(&file, "[run]\nshims = [\"cargo\"]\n").unwrap();
-    assert_eq!(run_shims(dir.path()).unwrap(), ["cargo"]);
-    std::fs::write(
-        &file,
-        "[run]\nshims = [\"cargo\", \" cc \", \"cargo\", \"\"]\n",
-    )
-    .unwrap();
-    assert_eq!(run_shims(dir.path()).unwrap(), ["cargo", "cc"]);
-    // `[]` turns them all off.
-    std::fs::write(&file, "[run]\nshims = []\n").unwrap();
-    assert!(run_shims(dir.path()).unwrap().is_empty());
-}
-
-#[test]
 fn resources_are_filled_in_and_serialized_for_the_environment() {
     let mut list = vec![
         ResolvedResource {
             name: "build".into(),
             path: "{build}/cargo".into(),
-            access: ResourceAccess::Exclusive,
+            access: Access::Exclusive,
         },
         ResolvedResource {
             name: "ui".into(),
-            path: "{checkout}/node_modules".into(),
-            access: ResourceAccess::Shared,
+            path: "node_modules".into(),
+            access: Access::Shared,
         },
     ];
-    let (build, checkout) = (
-        Path::new("/wt/ab12cd34/targets/integration"),
-        Path::new("/wt/ab12cd34/integration"),
-    );
+    let dir = tempfile::tempdir().unwrap();
+    let build_dir = dir.path().join("targets/integration");
+    let checkout_dir = dir.path().join("integration");
+    let (build, checkout) = (build_dir.as_path(), checkout_dir.as_path());
     fill_resources(&mut list, build, checkout);
     assert_eq!(list[0].path, fill("{build}/cargo", build, checkout));
     assert_eq!(

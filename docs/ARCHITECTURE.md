@@ -14,7 +14,7 @@ CrossAgents is a multi-vendor coding agent orchestrator built as a 10-crate Rust
 | `crossagents-orchestrator` (`crates/orchestrator`) | Multi-agent run pipeline, task worktrees, claims, verification gates, handoffs, landing/apply | `crossagents-core` |
 | `crossagents-link` (`crates/link`) | Hole-punched QUIC transport over `iroh` (`serve` on hub, `forward` on client) with invite redemption and token gating | `iroh` (zero internal workspace dependencies) |
 | `crossagents-hub` (`crates/hub`) | Stateful daemon organized into 7 domains (`accounts/`, `api/`, `network/`, `plugins/`, `runtime/`, `transport/`, `workspace/`) | All domain/infra crates above |
-| `crossagents-cli` (`crates/cli`) | `crossagents` binary: CLI client, `hub run` / `hub start`, `mcp` server, `runtime-host`, tool shims | Workspace crates |
+| `crossagents-cli` (`crates/cli`) | `crossagents` binary: CLI client, `hub run` / `hub start`, `mcp` server, `runtime-host` | Workspace crates |
 | `crossagents-mock-agent` (`crates/mock-agent`) | Scriptable mock agent (`stream-json`, `app-server`, `acp`) and hub integration test suite | `crossagents-hub`, `crossagents-api-types` |
 | `@crossagents/protocol` (`packages/protocol`) | Shared TypeScript protocol type exports (`AccountQuota`, `ModelSelection`, `PluginInfo`) from generated `packages/protocol/bindings/` | Generated `bindings/` only (zero React, DOM, Tauri, `apps/*`, `core`) |
 | `@crossagents/core` (`packages/core`) | Pure TypeScript domain & `PlatformHost` port contract (`host.ts`: `createBrowserHost()`, `createMemoryHost()`, `defaultCapabilitiesFor()`, 4-layer `modelPicker.ts`) | `@crossagents/protocol` only (zero React, DOM globals, Tauri, `apps/*`) |
@@ -33,7 +33,7 @@ CrossAgents is a multi-vendor coding agent orchestrator built as a 10-crate Rust
 2. **`runtime/`**: Session lifecycle, inbox/delivery queuing, streaming, rules, resume, collab/rounds, and notifications.
 3. **`accounts/`**: Multi-account CRUD, login, model catalogs, status/quota polling, risk/judge rules, and per-account egress policies.
 4. **`network/`**: Hub-wide proxy configuration (`mod.rs`) and candidate discovery (`egress.rs`).
-5. **`plugins/`**: CLI probing, model refresh, install/upgrade, version gates, self-check, and tool shims.
+5. **`plugins/`**: CLI probing, model refresh, install/upgrade, version gates, and self-check.
 6. **`transport/`**: `iroh` link server (`link.rs`), device tokens (`devices.rs`, `identity.rs`), Web Push (`web_push.rs`), and route access control (`access.rs`, `guard.rs`).
 7. **`workspace/`**: Terminal PTYs, built-in browser relay, attachments/media/images, snapshot/trace, and cost/usage metering.
 
@@ -99,3 +99,23 @@ Every PR and `main` push enforces architectural invariants via `node scripts/arc
 6. **Axis 6 (Cross-Platform UI, CSP & Copy)**: No legacy `phone.css`/`mobile.css`, strict CSP in `apps/gui/index.html`, no persistent `will-change: transform` in `AppShell.module.css`, and banned legacy subordinate-node copy guard.
 7. **Axis 7 (Test Pyramid & Hygiene)**: `crates/mock-agent/tests` file/LOC ceiling, tracked binary size limit, and top-level root allowlist guard (`scripts/arch-ratchet.json`).
 8. **Axis 8 (Baseline Test Pyramid & CI Wiring)**: Presence of required contract and real-Hub E2E test suites (`hub_purify.rs`, `remote/tests.rs`, `apps/mobile/src-tauri/src/pool.rs`, `hostScope.test.ts`, `slotMachine.test.ts`, `remoteBridge.test.ts`, `e2e-multihost.mjs`, `e2e-real-hub.mjs`, `arch-guard.test.mjs`, `scripts/arch-guard/arch-guard.test.mjs`), `apps/gui/package.json` test/E2E script wiring, and `.github/workflows/ci.yml` full-crate & multi-platform CI coverage (including each platform npm build entry). The layout guard requires the canonical host projects and rejects the retired directory structure.
+
+### Project execution
+
+`crossagents.toml` declares the run's environment and resource paths. A checkout with no
+execution configuration gets an empty resource set. File names such as `Cargo.toml` and
+`package.json` carry no special meaning to the executor.
+
+```toml
+[run.env]
+OUTPUT_DIR = "{checkout}/dist"
+
+[resources]
+assets = { path = "{checkout}/dist", access = "exclusive" }
+```
+
+The hub acquires declared resources before acceptance checks. Agents can acquire the same
+resource explicitly with `crossagents exec --resource assets -- npm run build`. A nested
+executor is covered by the outer executor only while it belongs to its supervised process
+tree and requests resources at the same or weaker access. Independent processes always
+contend for OS file locks. Runtime and build commands are selected by the project.

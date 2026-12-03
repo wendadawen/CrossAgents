@@ -573,6 +573,9 @@ fn record(exec_id: &str, build: &Path, root_pid: Option<u32>) -> Holder {
         root_pid,
         root_created: root_pid.map(|_| 1),
         tree: None,
+        executor_pid: None,
+        executor_created: None,
+        lock_file: None,
         started_at: chrono::Utc::now(),
     }
 }

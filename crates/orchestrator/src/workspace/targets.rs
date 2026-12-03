@@ -18,88 +18,85 @@ pub(crate) fn target_dir(root: &Path, run: &str, tree: &str) -> PathBuf {
     worktree_path(root, run, SHARED_TARGETS).join(tree)
 }
 
-/// The environment agents and the hub's checks get when `cwd` is in one of a run's worktrees
-/// under `root`: what the checkout's presets and `crossagents.toml` declare, placeholders filled in, its resources in [`project::RESOURCES_ENV`]
-///, and `PATH` (§4.6): `shims` at its front when the project keeps any
-/// shims, then this process's `PATH`, then `tool_dirs` (the common user-tool directories the hub
-/// was given: a desktop-launched hub's `PATH` lacks them). The same for both, or they would build
-/// into different directories. Empty outside a run worktree.
+/// The explicitly declared execution environment of the worktree containing `cwd`.
 pub fn worktree_env(
     root: &Path,
     cwd: &Path,
-    shims: Option<&Path>,
+    tool_dirs: &[PathBuf],
+) -> Result<Vec<(String, String)>, String> {
+    Ok(worktree_run_env(root, cwd)?
+        .as_ref()
+        .map(|env| process_env(env, tool_dirs))
+        .unwrap_or_default())
+}
+
+/// Shared by the agent and verifier. The resource paths and environment are resolved from
+/// the same project declaration.
+pub(crate) fn process_env(
+    env: &crate::project::RunEnv,
     tool_dirs: &[PathBuf],
 ) -> Vec<(String, String)> {
-    let Some(env) = worktree_run_env(root, cwd) else {
-        return Vec::new();
-    };
-    let mut vars: Vec<(String, String)> = env.vars.into_iter().map(|v| (v.name, v.value)).collect();
-    // The executor's commands in an agent's shell and the hub's checks hold the same
-    // resources, at the same paths.
-    if !env.resources.is_empty() {
+    let mut vars: Vec<(String, String)> = env
+        .vars
+        .iter()
+        .map(|v| (v.name.clone(), v.value.clone()))
+        .collect();
+    vars.push((
+        crate::project::RESOURCES_ENV.to_owned(),
+        crate::project::resources_json(&env.resources),
+    ));
+    if !tool_dirs.is_empty()
+        && !vars
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+    {
+        let current = std::env::var_os("PATH");
         vars.push((
-            crate::project::RESOURCES_ENV.to_owned(),
-            crate::project::resources_json(&env.resources),
+            "PATH".to_owned(),
+            path_with_in(current.as_deref(), tool_dirs),
         ));
-    }
-    // `cargo` typed in the worktree is the executor's (§4.6). A project that shims nothing
-    // gets no shim directory at all, which is what `[run] shims = []` asks for.
-    let shim_dir = shims.filter(|_| !env.shims.is_empty());
-    if shim_dir.is_some() || !tool_dirs.is_empty() {
-        vars.push(("PATH".to_owned(), path_with(shim_dir, tool_dirs)));
     }
     vars
 }
 
-/// `PATH` for a check or an agent's command: `shim_dir` first, then this process's `PATH`,
-/// then the `tool_dirs` that exist, each directory once.
-fn path_with(shim_dir: Option<&Path>, tool_dirs: &[PathBuf]) -> String {
-    let current = std::env::var_os("PATH");
-    path_with_in(shim_dir, current.as_deref(), tool_dirs)
-}
-
-/// [`path_with`] from its inputs, for tests.
-pub(super) fn path_with_in(shim_dir: Option<&Path>, current: Option<&OsStr>, tool_dirs: &[PathBuf]) -> String {
+/// The inherited PATH followed by the user-tool directories that exist, each once.
+pub(super) fn path_with_in(current: Option<&OsStr>, tool_dirs: &[PathBuf]) -> String {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let inherited = current.map(std::env::split_paths).into_iter().flatten();
     let extra = tool_dirs.iter().filter(|dir| dir.is_dir()).cloned();
-    for candidate in shim_dir
-        .map(Path::to_path_buf)
-        .into_iter()
-        .chain(inherited)
-        .chain(extra)
-    {
+    for candidate in inherited.chain(extra) {
         if !candidate.as_os_str().is_empty() && !dirs.contains(&candidate) {
             dirs.push(candidate);
         }
     }
-    match std::env::join_paths(&dirs) {
-        Ok(path) => path.to_string_lossy().into_owned(),
-        // A `PATH` entry with a separator in it cannot be joined; the shim alone still works.
-        Err(_) => shim_dir
-            .map(|dir| dir.display().to_string())
-            .unwrap_or_default(),
-    }
+    std::env::join_paths(&dirs)
+        .unwrap_or_else(|_| current.unwrap_or_default().to_owned())
+        .to_string_lossy()
+        .into_owned()
 }
 
-/// [`worktree_env`] with where each variable comes from, and what was left unset.
-pub(crate) fn worktree_run_env(root: &Path, cwd: &Path) -> Option<crate::project::RunEnv> {
-    let (checkout, build) = worktree_dirs(root, cwd)?;
-    let mut env = crate::project::run_env(&checkout).unwrap_or_else(|err| {
-        tracing::warn!(checkout = %checkout.display(), error = %err, "using the presets alone");
-        crate::project::preset_env(&checkout)
-    });
+/// The configured worktree environment with placeholders resolved.
+pub(crate) fn worktree_run_env(
+    root: &Path,
+    cwd: &Path,
+) -> Result<Option<crate::project::RunEnv>, String> {
+    let Some((checkout, build)) = worktree_dirs(root, cwd) else {
+        return Ok(None);
+    };
+    let mut env = crate::project::run_env(&checkout)?;
     for var in &mut env.vars {
         if var.value.contains("{build}") {
-            let _ = std::fs::create_dir_all(&build);
+            std::fs::create_dir_all(&build)
+                .map_err(|e| format!("cannot prepare {}: {e}", build.display()))?;
         }
         var.value = crate::project::fill(&var.value, &build, &checkout);
     }
     if env.resources.iter().any(|r| r.path.contains("{build}")) {
-        let _ = std::fs::create_dir_all(&build);
+        std::fs::create_dir_all(&build)
+            .map_err(|e| format!("cannot prepare {}: {e}", build.display()))?;
     }
     crate::project::fill_resources(&mut env.resources, &build, &checkout);
-    Some(env)
+    Ok(Some(env))
 }
 
 /// The run worktree `cwd` is in under `root`, and its build directory ([`target_dir`]). The

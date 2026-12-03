@@ -311,7 +311,6 @@ impl Fixture {
             OrchestratorConfig {
                 worktrees: worktrees.clone(),
                 locks: home.path().join("locks"),
-                shims: None,
                 tool_dirs: Vec::new(),
                 build_cache_limit: u64::MAX,
             },

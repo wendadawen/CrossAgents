@@ -72,22 +72,16 @@
 //!
 //! * [`Access`], [`Resource`], [`Request`] — what to lock, in which mode, and how long to wait
 //!   (`Request::new` has the defaults: 10 minutes, a report every 10 seconds).
-//! * [`acquire`] — take them all. The [`Held`] it returns releases them on drop;
-//!   [`Held::set_process`] records the command's root process once `exec-run` started it, and
-//!   [`Held::locks`] hands `exec-run` the file names, the access and the raw handle or
-//!   descriptor to pass on to the process tree.
+//! * [`acquire`] — take every lock. [`Held`] releases them on drop and records the root
+//!   process when a command starts.
 //! * [`holders`] — who holds a resource now, for a notice or the run page.
-//! * [`cleanup`] — delete lock files nobody touched for a while and records of gone processes.
-//! * [`spawn`], [`wait_tree_empty`], [`run`] — start the command in a strict process tree,
-//!   wait for the whole tree (not just the root) before letting go, and pass the locks on to
-//!   nested `exec`s through [`HELD_ENV`].
-//! * [`inherited_holds`] — whether a `CROSSAGENTS_HELD` value still covers a request: the
-//!   outer exec's process is alive and its handles are the lock files.
-//! * [`identity`], [`lock_name`], [`lock_path`], [`holders_dir`] — the names, for display and
-//!   for tests.
-//! * [`LockFile`], [`file_id`], [`path_id`], [`LockFile::still_at`] — the open handle and what
-//!   file it really is; `exec-run` needs the same comparison to check that a lock handle
-//!   inherited through `CROSSAGENTS_HELD` still points at the lock file.
+//! * [`cleanup`] — delete old unused lock files and records of gone processes.
+//! * [`spawn`], [`wait_tree_empty`], [`run`] — start a supervised process tree and wait for it
+//!   to end before releasing the locks.
+//! * [`inherited_holds`] — validate a nested request's [`HELD_ENV`] against the current
+//!   locked files, owning executor, and supervised process tree.
+//! * [`identity`], [`lock_name`], [`lock_path`], [`holders_dir`] — names for display and tests.
+//! * [`LockFile`], [`file_id`], [`path_id`], [`LockFile::still_at`] — verify file identity.
 //! * [`ExecError`] and [`EXIT_TEMPFAIL`] — how to report that the lock did not come.
 
 use std::path::{Path, PathBuf};
@@ -104,11 +98,14 @@ mod run;
 mod tests;
 
 pub use holders::{Cleanup, Holder, cleanup, holders, predecessor_alive};
-pub use lock::{FileId, LockFile, RawLock, file_id, file_id_raw, path_id};
+pub use lock::{FileId, LockFile, file_id, path_id};
 pub use path::{holders_dir, identity, lock_name, lock_path};
 pub use run::{
     HELD_ENV, Inherited, LEFTOVER_GRACE, end_tree, inherited_holds, run, spawn, wait_tree_empty,
 };
+
+/// The explicitly declared resources of a project, as a JSON array in child environments.
+pub const RESOURCES_ENV: &str = "CROSSAGENTS_RESOURCES";
 
 /// Exit code for "could not get the lock in time" (BSD `EX_TEMPFAIL`).
 pub const EXIT_TEMPFAIL: i32 = 75;
@@ -133,12 +130,13 @@ const MIN_POLL: Duration = Duration::from_millis(5);
 const UNAVAILABLE_ROUNDS: u32 = 200;
 
 /// How a request wants to use a resource.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Access {
     /// Others may hold it at the same time; nothing may hold it exclusively.
     Shared,
     /// Nobody else, in any way.
+    #[default]
     Exclusive,
 }
 
@@ -308,14 +306,12 @@ struct HeldLock {
     holder: Holder,
 }
 
-/// A held lock as `exec-run` needs it: the lock file's name, the access it was taken with and
-/// the raw handle or descriptor to pass on.
+/// A held lock: its file name and access.
 #[derive(Clone, Debug)]
 pub struct LockRef {
     /// The lock file's name, `<hash>.lock`.
     pub name: String,
     pub access: Access,
-    pub raw: RawLock,
 }
 
 impl Held {
@@ -331,19 +327,14 @@ impl Held {
             .map(|held| LockRef {
                 name: format!("{}.lock", held.want.hash),
                 access: held.want.access,
-                raw: held.file.raw(),
             })
             .collect()
     }
 
-    /// Makes every lock handle or descriptor inheritable by the next child, so a nested
-    /// `exec` can verify that it still points at the lock file.
-    ///
-    /// [`spawn`] calls this; the inheritance is for the check only and does not extend the
-    /// lock (`§5`, conclusion 2).
-    pub fn inherit_locks(&self) -> std::io::Result<()> {
+    /// Clears the previous command's tree before launching a new one under these locks.
+    fn prepare_process(&self) -> std::io::Result<()> {
         for held in &self.locks {
-            held.file.make_inheritable()?;
+            held.holder.write(&held.record)?;
         }
         Ok(())
     }
@@ -382,7 +373,7 @@ impl Held {
             let holder = Holder {
                 exec_id: held.exec_id.clone(),
                 resource: want.name.clone(),
-                path: want.path.clone(),
+                path: identity(&want.path),
                 access: want.access,
                 command: req.command.clone(),
                 agent: req.agent.clone(),
@@ -390,6 +381,9 @@ impl Held {
                 root_pid: None,
                 root_created: None,
                 tree: None,
+                executor_pid: Some(std::process::id()),
+                executor_created: holders::created(std::process::id()),
+                lock_file: Some(file.id()?),
                 started_at: chrono::Utc::now(),
             };
             file.touch();

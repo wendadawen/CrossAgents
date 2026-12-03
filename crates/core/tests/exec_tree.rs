@@ -37,113 +37,122 @@ fn millis(ms: u64) -> Duration {
     Duration::from_millis(ms)
 }
 
-// --- §4.5 and §7 item 8: nesting needs a real handle, a real file, a live outer exec -------
+// --- A live context is valid only inside the supervised command tree ----------------------
 
 #[tokio::test]
 async fn exec_nested_claims_are_checked_before_the_locks_are_skipped() {
     let dir = temp();
     let locks = dir.path().join("locks");
     let build = resource(dir.path(), "build");
-    let held = acquire(
-        &locks,
-        &request("cargo test", &build, Access::Shared, millis(5_000)),
-        |_| {},
-    )
-    .await
-    .expect("take a shared lock");
-    let lock = held.locks().into_iter().next().expect("one lock");
-    let value = format!("{};{}:shared:{}", held.exec_id(), lock.name, lock.raw);
-
-    let shared = vec![Resource::new("build", build.clone(), Access::Shared)];
-    assert!(
-        inherited_holds(&locks, &value, &shared)
-            .expect("a valid claim is not an error")
-            .is_some(),
-        "a valid inherited handle covers the same resource at the same access"
-    );
-
-    // §7 item 3: shared -> exclusive is an upgrade, and it must fail at once, not wait.
-    let exclusive = vec![Resource::new("build", build.clone(), Access::Exclusive)];
-    let error = inherited_holds(&locks, &value, &exclusive)
-        .expect_err("an upgrade inside an exec is an error");
-    assert!(matches!(error, ExecError::Nesting(_)), "{error}");
-    assert!(error.to_string().contains("upgraded"), "{error}");
-    assert!(
-        error.to_string().contains("declare it exclusive"),
-        "the message has to say how to fix it: {error}"
-    );
-
-    // A resource the outer exec never held: also an error, not a new lock.
     let other = resource(dir.path(), "other");
-    let missing = vec![Resource::new("other", other.clone(), Access::Shared)];
-    let error = inherited_holds(&locks, &value, &missing).expect_err("not held by the outer");
-    assert!(matches!(error, ExecError::Nesting(_)), "{error}");
-
-    // §7 item 8: a handle that does not exist is not a hold.
-    let bogus = format!("{};{}:shared:999999999", held.exec_id(), lock.name);
-    assert!(
-        inherited_holds(&locks, &bogus, &shared)
-            .expect("a bad handle is not an error")
-            .is_none(),
-        "an invalid handle must fall back to taking the locks"
-    );
-
-    // §7 item 8: a real handle to *another* lock file is not this resource.
-    let other_held = acquire(
+    let mut held = acquire(
         &locks,
-        &request("cargo check", &other, Access::Shared, millis(5_000)),
+        &request("helper", &build, Access::Shared, millis(5_000)),
         |_| {},
     )
     .await
-    .expect("take the other lock");
-    let other_lock = other_held.locks().into_iter().next().expect("one lock");
-    let mismatched = format!("{};{}:shared:{}", held.exec_id(), lock.name, other_lock.raw);
+    .unwrap();
+    let value = format!("{};{}", held.exec_id(), lock_name(&build));
+    for (path, access, expected) in [
+        (&build, "shared", "covered"),
+        (&build, "exclusive", "cannot be upgraded"),
+        (&other, "shared", "not held by the outer exec"),
+    ] {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_exec_tree_helper"));
+        cmd.arg("--check-context")
+            .arg(&locks)
+            .arg(path)
+            .arg(access)
+            .arg(expected);
+        let (mut child, tree) = spawn(&mut held, &mut cmd).unwrap();
+        // A genuine context copied to an independent process does not grant access.
+        assert!(
+            inherited_holds(
+                &locks,
+                &value,
+                &[Resource::new("build", &build, Access::Shared)]
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(child.wait().await.unwrap().success());
+        wait_tree_empty(&tree).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn exec_nested_claim_needs_a_real_locked_file_and_live_tree() {
+    let dir = temp();
+    let locks = dir.path().join("locks");
+    let build = resource(dir.path(), "build");
+    let mut held = acquire(
+        &locks,
+        &request("helper", &build, Access::Exclusive, millis(5_000)),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_exec_sleeper"));
+    cmd.arg("500");
+    let (mut child, tree) = spawn(&mut held, &mut cmd).unwrap();
+    let record = holders_dir(&locks, &build).join(format!("{}.json", held.exec_id()));
+    let holder = Holder::read(&record).unwrap();
+    let value = format!("{};{}", held.exec_id(), lock_name(&build));
+    let resources = vec![Resource::new("build", &build, Access::Exclusive)];
     assert!(
-        inherited_holds(&locks, &mismatched, &shared)
-            .expect("a mismatched file is not an error")
-            .is_none(),
-        "a handle to another file must not count as this lock"
+        inherited_holds(&locks, &value, &resources)
+            .unwrap()
+            .is_none()
+    );
+    child.wait().await.unwrap();
+    wait_tree_empty(&tree).await.unwrap();
+    drop(held);
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    holder.write(&record).unwrap();
+    assert!(
+        inherited_holds(&locks, &value, &resources)
+            .unwrap()
+            .is_none()
     );
 }
 
 #[tokio::test]
-async fn exec_nested_claim_needs_the_outer_process_to_be_alive() {
+async fn exec_nested_context_rejects_a_mismatched_lock_file_identity() {
     let dir = temp();
     let locks = dir.path().join("locks");
     let build = resource(dir.path(), "build");
-    let held = acquire(
+    let mut held = acquire(
         &locks,
-        &request("cargo test", &build, Access::Exclusive, millis(5_000)),
+        &request("helper", &build, Access::Exclusive, millis(5_000)),
         |_| {},
     )
     .await
-    .expect("take the lock");
-    let lock = held.locks().into_iter().next().expect("one lock");
-    let value = format!("{};{}:exclusive:{}", held.exec_id(), lock.name, lock.raw);
-    let resources = vec![Resource::new("build", build.clone(), Access::Exclusive)];
-
-    // Replace the record with one that names a process that is gone: PID 4 with a creation
-    // time of 1 is nobody, whatever PID 4 is on this machine now.
+    .unwrap();
+    let marker = dir.path().join("record-ready");
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_exec_tree_helper"));
+    cmd.arg("--check-context")
+        .arg(&locks)
+        .arg(&build)
+        .arg("exclusive")
+        .arg("absent")
+        .arg(&marker);
+    let (mut child, tree) = spawn(&mut held, &mut cmd).unwrap();
     let record = holders_dir(&locks, &build).join(format!("{}.json", held.exec_id()));
-    let mut holder = Holder::read(&record).expect("read the record");
-    holder.root_pid = Some(4);
-    holder.root_created = Some(1);
-    holder.write(&record).expect("write the record back");
-
-    assert!(
-        inherited_holds(&locks, &value, &resources)
-            .expect("a dead outer process is not an error")
-            .is_none(),
-        "a record whose root process is gone must fall back to taking the locks"
-    );
+    let mut holder = Holder::read(&record).unwrap();
+    let other_file = dir.path().join("other.lock");
+    let _other = LockFile::open(&other_file).unwrap();
+    holder.lock_file = Some(crossagents_core::exec::path_id(&other_file).unwrap());
+    holder.write(&record).unwrap();
+    std::fs::write(marker, "ready").unwrap();
+    assert!(child.wait().await.unwrap().success());
+    wait_tree_empty(&tree).await.unwrap();
 }
 
 // --- §4.5: a stale CROSSAGENTS_HELD value is not an outer hold -----------------------------
 
 /// A `CROSSAGENTS_HELD` value for `path` whose holder record names a root process that is
-/// gone (PID 4 with creation time 1) — what an outer exec leaves in a long-lived shell after
-/// it exits. The open handle is returned so it stays valid while the value is checked: the
-/// handle is real, the outer process is not.
+/// gone (PID 4 with creation time 1), leaving a stale context in a long-lived shell. The
+/// lock file still exists, but the original executor is gone.
 fn stale_held(locks: &Path, path: &Path, exec_id: &str, access: Access) -> (LockFile, String) {
     std::fs::create_dir_all(locks).expect("create the locks directory");
     let file = LockFile::open(&lock_path(locks, path)).expect("open the lock file");
@@ -161,16 +170,14 @@ fn stale_held(locks: &Path, path: &Path, exec_id: &str, access: Access) -> (Lock
         root_pid: Some(4),
         root_created: Some(1),
         tree: None,
+        executor_pid: Some(4),
+        executor_created: Some(1),
+        lock_file: Some(crossagents_core::exec::path_id(&lock_path(locks, path)).unwrap()),
         started_at: chrono::Utc::now(),
     }
     .write(&record)
     .expect("write the record");
-    let value = format!(
-        "{exec_id};{}.lock:{}:{}",
-        lock_name(path),
-        access.as_str(),
-        file.raw()
-    );
+    let value = format!("{exec_id};{}", lock_name(path));
     (file, value)
 }
 
@@ -180,7 +187,12 @@ async fn exec_stale_held_value_does_not_report_a_missing_resource() {
     let locks = dir.path().join("locks");
     let declared = resource(dir.path(), "declared");
     let other = resource(dir.path(), "other");
-    let (_file, value) = stale_held(&locks, &declared, "gone", Access::Shared);
+    let (_file, value) = stale_held(
+        &locks,
+        &declared,
+        "11111111111111111111111111111111",
+        Access::Shared,
+    );
 
     // An outer exec that is gone never declared `other` — but that is not a request mistake,
     // it means the environment value is worthless, so the locks are taken normally.
@@ -205,7 +217,12 @@ async fn exec_stale_shared_value_does_not_block_an_exclusive_request() {
     let dir = temp();
     let locks = dir.path().join("locks");
     let build = resource(dir.path(), "build");
-    let (_file, value) = stale_held(&locks, &build, "gone", Access::Shared);
+    let (_file, value) = stale_held(
+        &locks,
+        &build,
+        "11111111111111111111111111111111",
+        Access::Shared,
+    );
 
     let resources = vec![Resource::new("build", build.clone(), Access::Exclusive)];
     assert!(
@@ -250,6 +267,9 @@ async fn exec_waits_for_a_live_predecessor_root_process() {
         root_pid: Some(pid),
         root_created: process_created(pid),
         tree: None,
+        executor_pid: None,
+        executor_created: None,
+        lock_file: None,
         started_at: chrono::Utc::now(),
     }
     .write(&record)
@@ -297,8 +317,8 @@ async fn exec_holds_the_lock_until_the_tree_ends() {
     .await
     .expect("take the lock");
 
-    // The helper closes the inherited lock handle, leaves a grandchild behind and exits. If
-    // the executor ever tied the lock to the inherited handle, or released it when the root
+    // The helper leaves a grandchild behind and exits. If
+    // the executor released the lock when the root
     // process exited, the next acquire would get in here.
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_exec_tree_helper"));
     cmd.arg("1200");
@@ -307,7 +327,7 @@ async fn exec_holds_the_lock_until_the_tree_ends() {
     assert_eq!(
         status.code(),
         Some(0),
-        "the helper must find CROSSAGENTS_HELD and close its handles"
+        "the helper must receive CROSSAGENTS_HELD"
     );
 
     // Root gone, grandchild still running: the lock must still be held.

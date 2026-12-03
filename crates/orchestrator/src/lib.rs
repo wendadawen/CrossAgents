@@ -26,7 +26,6 @@ mod machine;
 mod messaging;
 mod notes;
 mod plan;
-mod presets;
 mod project;
 mod protocol;
 mod quota;

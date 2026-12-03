@@ -246,7 +246,6 @@ impl Orchestrator {
                     &self.integration_path(&run),
                     &self.config.worktrees,
                     &self.config.locks,
-                    self.config.shims.as_deref(),
                     &self.config.tool_dirs,
                 )
                 .await,
@@ -319,7 +318,9 @@ impl Orchestrator {
             .collect();
         sessions.push_str(&brief::previous_rounds(&rounds));
         let checkout = self.integration_path(&run);
-        let env = crate::workspace::worktree_run_env(&self.config.worktrees, &checkout);
+        let env = crate::workspace::worktree_run_env(&self.config.worktrees, &checkout)
+            .ok()
+            .flatten();
         // A round the lead started itself is not a message from the person: what they said is
         // already in the conversation.
         let kickoff_from = if source.is_some() {
