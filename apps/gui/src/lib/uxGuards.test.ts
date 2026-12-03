@@ -327,6 +327,25 @@ test("Hub product copy replaces 主机 on connection surfaces and keeps admin ga
   assert.equal(row.includes("离线"), true);
 });
 
+test("Hub settings show concise statuses and open explanatory details on demand", () => {
+  const devices = readGui("views/Devices.tsx");
+  const row = readGui("views/DeviceRow.tsx");
+  const guide = readGui("features/connection/HostGuide.tsx");
+  const settingRow = readGui("ui/SettingRow.tsx");
+  assert.match(devices, /role="status">需要管理员权限<\/span>/);
+  assert.match(devices, /<InfoTip[^>]*text=\{`需要管理员权限才能修改 Hub 名称或吊销客户端（\$\{refused\}）/);
+  assert.match(devices, /<InfoTip text="留空恢复默认机器名。"/);
+  assert.match(row, /<InfoTip[^>]*label=\{`\$\{device.name\} 时间信息`\}/);
+  assert.doesNotMatch(row, /className="setting-hint" title=.*(?:创建于|最后在线)/);
+  assert.match(guide, /<Field label="中继地址" hint="留空使用公共中继。">/);
+  assert.match(guide, /className="chip small warn">仅限局域网<\/span>/);
+  assert.match(guide, /className="setting-hint danger">\{words.detail\}<\/div>/);
+  assert.doesNotMatch(guide, /中继连接中，仅限局域网。|配对码已过期，请重新生成。/);
+  assert.doesNotMatch(settingRow, /typeof hint/);
+  assert.match(settingRow, /hint: string; monoHint: true/);
+  assert.match(settingRow, /tip && <InfoTip text=\{tip\}/);
+});
+
 test("Settings uses 连接与Hub naming, flush-left natural drag nav (no collapse button), font-size controls, and hidden mobile back button on desktop", () => {
   const settingsTsx = readGui("views/Settings.tsx");
   const settingsCss = readGui("views/Settings.module.css");

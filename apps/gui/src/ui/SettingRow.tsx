@@ -4,42 +4,35 @@ import styles from "./SettingRow.module.css";
 
 export type SettingRowProps = {
   label: ReactNode;
-  hint?: ReactNode;
   tip?: string;
-  monoHint?: boolean;
   className?: string;
   children?: ReactNode;
-};
+} & (
+  | { hint?: never; monoHint?: never }
+  | { hint: string; monoHint: true }
+);
 
 /**
- * Scoped setting row primitive compatible with `.setting-card` and `.model-grid`
- * containers while isolating internal label/hint/control layout in a CSS Module.
- */
-/**
- * A plain-text hint is an explanation: it goes into the label's info tip, not under it. A hint
- * that is data (monoHint: a model id, a path) or a node (a status) stays on the line.
+ * `tip` is explanatory copy shown on demand. The explicit mono hint is visible data
+ * such as a model ID.
  */
 export function SettingRow({
   label,
   hint,
   tip,
-  monoHint = false,
   className,
   children,
 }: SettingRowProps) {
-  const explain = typeof hint === "string" && !monoHint;
-  const tipText = [tip, explain ? hint : undefined].filter(Boolean).join("\n");
-  const shown = explain ? undefined : hint;
   return (
     <div className={className ? `setting-line ${styles.row} ${className}` : `setting-line ${styles.row}`}>
       <div className={styles.rowBody}>
         <div className={`setting-label ${styles.rowLabel}`}>
           {label}
-          {tipText && <InfoTip text={tipText} />}
+          {tip && <InfoTip text={tip} />}
         </div>
-        {shown !== undefined && shown !== null && shown !== false && (
-          <div className={monoHint ? `setting-hint mono ${styles.rowHintMono}` : `setting-hint ${styles.rowHint}`}>
-            {shown}
+        {hint !== undefined && (
+          <div className={`setting-hint mono ${styles.rowHintMono}`}>
+            {hint}
           </div>
         )}
       </div>
