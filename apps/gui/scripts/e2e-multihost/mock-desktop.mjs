@@ -202,8 +202,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
           repo: "/Users/dev/pro-repo",
           base_branch: "main",
           branch: "ca/r-pro-1",
-          in_place: false,
-          mode: { kind: "worktree", keep: false },
+          mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
           error: null,
           plan: [],
           plan_attempts: 0,
@@ -344,7 +343,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       const parsed = rawBody ? JSON.parse(rawBody) : {};
       const nextName = String(parsed.name || "").trim() || (host.id === "host-pro" ? "MacBook-Pro" : "MacBook-Air");
       host.hostname = nextName;
-      pushHubEvent({ type: "node.changed", data: { id: host.hubId } });
+      pushHubEvent({ type: "hub.changed", data: { id: host.hubId } });
       return jsonReply(200, infoPayload(host));
     }
     if (method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: host.agents });

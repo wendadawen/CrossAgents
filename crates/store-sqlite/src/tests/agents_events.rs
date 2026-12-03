@@ -740,7 +740,7 @@ fn turn_completed(id: AgentId, message_id: MessageId) -> EventKind {
     }
 }
 
-async fn search_one(store: &super::SqliteStore, query: &str) -> Vec<crossagents_core::SessionSearchHit> {
+async fn search_one(store: &crate::SqliteStore, query: &str) -> Vec<crossagents_core::SessionSearchHit> {
     store
         .search_sessions(&SessionSearchQuery {
             query: query.into(),

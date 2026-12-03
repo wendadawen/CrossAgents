@@ -225,7 +225,7 @@ export async function runTest2LiveSseRevocation(hub) {
     );
     const revokedDevice = revokeRes.json();
     assert.equal(revokedDevice.id, created.device.id);
-    assert.ok(revokedDevice.revoked_at, "Revoked device response must include revoked_at");
+    assert.equal("revoked_at" in revokedDevice, false, "Deleted Device::revoked_at must not appear on wire");
 
     // Assert real SSE stream delivers `device.revoked` AND reaches EOF within 3 seconds.
     const eofAt = await Promise.race([
