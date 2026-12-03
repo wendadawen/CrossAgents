@@ -98,12 +98,17 @@ jobs:
           shared-key: android-arm64
           cache-on-failure: true
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
       - name: 生成 Android 工程与图标并配置权限
         working-directory: apps/mobile
         run: |
+          python -m pip install Pillow==11.3.0
           npm run tauri -- android init --ci --skip-targets-install
-          npm run tauri -- icon ../gui/public-pwa/icon-512.png
           node scripts/patch-android-manifest.mjs
+          python scripts/android-launcher.py
 
       - name: 编译 Android ARM64 APK
         working-directory: apps/mobile
