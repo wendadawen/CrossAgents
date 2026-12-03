@@ -141,7 +141,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/gui/src-tauri
+          workspaces: |
+            . -> target
+            apps/gui/src-tauri -> apps/gui/src-tauri/target
 
       - name: Prepare frontendDist directory for Tauri compile context
         shell: bash
@@ -149,9 +151,10 @@ jobs:
           mkdir -p apps/gui/dist-tauri
           touch apps/gui/dist-tauri/index.html
 
-      - name: Desktop Tauri native clippy, check & tests
+      - name: Workspace native check & Desktop Tauri clippy/tests
         shell: bash
         run: |
+          cargo check --workspace --tests --locked
           cargo clippy --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
           cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
 

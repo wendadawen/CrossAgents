@@ -225,8 +225,7 @@ impl ProcessHandle {
     }
 
     /// Waits for the process to end.
-    #[cfg(any(windows, test))]
-    pub(crate) async fn wait(&self) -> Option<ExitInfo> {
+    pub async fn wait(&self) -> Option<ExitInfo> {
         let mut exit = self.exit.clone();
         exit.wait_for(Option::is_some).await.ok().and_then(|e| *e)
     }

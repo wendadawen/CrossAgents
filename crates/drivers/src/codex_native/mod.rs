@@ -12,7 +12,9 @@ mod server;
 mod session;
 pub(crate) mod wire;
 
-pub use models::{cached_model_efforts, parse_model_efforts, parse_model_speeds};
+#[cfg(test)]
+use models::cached_model_efforts;
+pub use models::{parse_model_efforts, parse_model_speeds};
 pub use server::relay_overrides;
 use session::CodexSession;
 
