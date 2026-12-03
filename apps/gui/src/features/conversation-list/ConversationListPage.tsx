@@ -72,7 +72,7 @@ export function ConversationListPage() {
           onMenu={actions.openMenu}
           onCloseMenu={actions.closeMenu}
           onRename={actions.rename}
-          onEndRename={() => actions.setEditingKey(null)}
+          onEndRename={actions.endRename}
           onReorder={(groupKey, key, to) => actions.reorder(search.view.groups, groupKey, key, to)}
           onReorderGroup={(key, to) => actions.reorderGroup(search.view.groups, key, to)}
           onMoveToProject={(key, group) => actions.dropOnProject(search.view.groups, key, group)}

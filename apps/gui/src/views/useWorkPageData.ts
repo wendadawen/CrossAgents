@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import type { WorkRound } from "@bindings/WorkRound";
-import { api, errorText } from "../api";
-import { WORK_RENAMED_TOAST } from "../lib/WorkTitleEditor";
+import { api } from "../api";
 import type { WorkContext } from "../lib/useWorkContext";
+import { WORK_RENAMED_TOAST } from "../lib/workTitle";
 export type { WorkContext } from "../lib/useWorkContext";
 
 export function useWorkPageData(context: WorkContext) {
@@ -40,14 +40,10 @@ export function useWorkPageData(context: WorkContext) {
     runDetail.reload();
   };
 
-  const renameWork = (id: string, next: string, onToast: (msg: string) => void) => {
-    api.renameWork(id, next).then(
-      () => {
-        detail.reload();
-        onToast(WORK_RENAMED_TOAST);
-      },
-      (err) => onToast(errorText(err)),
-    );
+  const renameWork = async (id: string, next: string, onToast: (msg: string) => void): Promise<void> => {
+    await api.renameWork(id, next);
+    detail.reload();
+    onToast(WORK_RENAMED_TOAST);
   };
 
   return {

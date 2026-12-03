@@ -95,11 +95,8 @@ export function AgentName({
         placement={small ? "secondary" : "primary"}
         maxLength={32}
         label="新名字"
-        onCancel={() => setEditing(false)}
-        onSave={async (name) => {
-          await onRename(name);
-          setEditing(false);
-        }}
+        onClose={() => setEditing(false)}
+        onSave={onRename}
       />
     );
   }
