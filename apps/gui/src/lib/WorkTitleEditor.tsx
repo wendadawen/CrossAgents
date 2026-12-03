@@ -1,23 +1,23 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAutoFocus } from "../platform/input.ts";
+import { errorText } from "./apiClient.ts";
 import { isImeEvent } from "./ime.ts";
 import { workTitleChange } from "./workTitle.ts";
-
-export { WORK_RENAMED_TOAST } from "./workTitle.ts";
 
 export function WorkTitleEditor({
   value,
   onSave,
-  onCancel,
+  onClose,
   label,
   placement = "primary",
   maxLength,
 }: {
   value: string;
   /** Called once with the trimmed changed title; a rejected save leaves the editor open for retry. */
-  onSave: (title: string) => void | Promise<unknown>;
-  onCancel: () => void;
+  onSave: (title: string) => Promise<unknown>;
+  /** Closes the editor after a successful save, no-op or cancellation. */
+  onClose: () => void;
   label: string;
   placement?: "primary" | "secondary" | "list";
   maxLength?: number;
@@ -34,19 +34,21 @@ export function WorkTitleEditor({
     done.current = true;
     const next = save ? workTitleChange(text, value) : undefined;
     if (!next) {
-      onCancel();
+      onClose();
       return;
     }
     setPending(true);
     setError(undefined);
     try {
-      await Promise.resolve().then(() => onSave(next));
+      await onSave(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       setPending(false);
       rejected.current = true;
       done.current = false;
+      return;
     }
+    onClose();
   };
   return (
     <>

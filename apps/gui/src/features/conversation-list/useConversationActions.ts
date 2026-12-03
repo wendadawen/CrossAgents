@@ -41,14 +41,17 @@ export function useConversationActions(opts: {
   }, []);
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
-  const workId = (row: RowModel) => row.key.replace(/^team:/, "");
-  const rename = (row: RowModel, title: string) => {
-    setEditingKey(null);
-    const done = row.kind === "team" ? api.renameWork(row.workId ?? workId(row), title) : api.setTopic(row.agentId!, title);
-    done.then(
-      () => (row.kind === "team" ? reloadWorks() : reloadAgents()),
-      (err) => say({ text: `没能重命名：${errorText(err)}` }),
-    );
+  const rename = async (row: RowModel, title: string): Promise<void> => {
+    if (row.kind === "team") {
+      await api.renameWork(row.workId!, title);
+      reloadWorks();
+    } else {
+      await api.setTopic(row.agentId!, title);
+      reloadAgents();
+    }
+  };
+  const endRename = (key: string) => {
+    setEditingKey((editing) => editing === key ? null : editing);
   };
 
   const moveRow = (row: RowModel, path: string | null, name: string) => {
@@ -159,7 +162,7 @@ export function useConversationActions(opts: {
     order,
     gOrder,
     editingKey,
-    setEditingKey,
+    endRename,
     menu,
     anchorRef,
     toast,

@@ -112,11 +112,8 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
     <WorkTitleEditor
       label="团队名称"
       value={work.title}
-      onCancel={() => setRenaming(false)}
-      onSave={(next) => {
-        setRenaming(false);
-        renameWork(work.id, next, setToast);
-      }}
+      onClose={() => setRenaming(false)}
+      onSave={(next) => renameWork(work.id, next, setToast)}
     />
   ) : (
     <button type="button" className="title ca-chat-title name-button" title="点击改名" onClick={() => setRenaming(true)}>
