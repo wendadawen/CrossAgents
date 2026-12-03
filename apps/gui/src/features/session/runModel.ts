@@ -60,6 +60,13 @@ function doerOf(task: Task, agents?: Agent[]): Agent | undefined {
   return find(task.worker_template) ?? find(task.assignee);
 }
 
+/** The round's accepted work, independent of live activity or task colour. */
+export function roundProgress(tasks: readonly Pick<Task, "status">[], plannedCount: number) {
+  const done = tasks.filter((task) => task.status === "merged").length;
+  const total = tasks.length || plannedCount;
+  return { done, total, label: total > 0 ? `${done}/${total} 完成` : undefined };
+}
+
 /** Builds the rows shown in RunSide: tasks once created, else planned tasks waiting to start. */
 export function linesOf(run: Run, tasks: Task[], agents?: Agent[], taskActivity?: Record<string, ExecutionActivity | undefined>): Line[] {
   if (tasks.length) {

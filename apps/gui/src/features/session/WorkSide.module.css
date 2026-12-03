@@ -81,10 +81,9 @@
 }
 
 .workProg { padding: var(--sp-2) var(--sp-3) var(--sp-3) var(--space-3-5); border-bottom: 1px solid var(--line); flex: none; }
-.workProgTop { display: flex; align-items: center; gap: var(--sp-2); min-height: 28px; }
-.workProgPick { flex: 1; min-width: 0; font-size: var(--fs-ui); }
-.workProgTitle { color: var(--ink-2); }
-.workProgN { margin-top: var(--space-0-5); font-size: var(--fs-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.workProgTop { display: flex; align-items: center; gap: var(--sp-2); min-height: 28px; font-size: var(--fs-ui); }
+.progressCount { white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
+.progressReason { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 
 /* 第 N 轮 ⌄: the chip menu's trigger, quiet. */
 .roundPick { display: inline-block; }
@@ -101,17 +100,40 @@
 .roundOf { color: var(--ink-3); }
 .roundItem { display: inline-flex; align-items: baseline; gap: var(--sp-2); }
 
-.workTicks { display: grid; gap: var(--space-0-5); margin-top: var(--space-1-5); }
-.workTick { display: block; height: 4px; border-radius: 2px; background: var(--wait); }
-a.workTick:hover { outline: 2px solid var(--line-strong); outline-offset: 1px; }
-a.workTick:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; }
+.progressSegments {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+.progressSegment {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 5px;
+  --segment-color: var(--wait);
+}
+/* Each segment owns its share of the track. Its inset scales down with that share. */
+.progressSegment::before {
+  content: "";
+  display: block;
+  width: calc(100% - min(var(--space-0-5), 25%));
+  height: 100%;
+  margin-inline: auto;
+  border-radius: var(--radius-full);
+  background: var(--segment-color);
+}
+a.progressSegment:hover::before { outline: 1px solid var(--line-strong); outline-offset: -1px; }
+a.progressSegment:focus-visible::before { outline: 2px solid var(--act); outline-offset: -1px; }
 
-.toneAct { background: var(--act); }
-.toneCheck { background: var(--edge-accent); }
-.toneBack { background: var(--back); }
-.toneOk { background: var(--ok); }
-.toneYou { background: var(--wait); }
-.toneOff { background: var(--line); }
+.toneAct { --segment-color: var(--act); }
+.toneCheck { --segment-color: var(--edge-accent); }
+.toneBack { --segment-color: var(--back); }
+.toneOk { --segment-color: var(--ok); }
+.toneYou { --segment-color: var(--you); }
+.toneOff { --segment-color: var(--line); }
 
 /* 等你: only while something waits on the person. */
 .workNeedsSide { padding: var(--sp-3) var(--space-3-5); border-bottom: 1px solid var(--line); flex: none; max-height: 45%; overflow: auto; }
@@ -144,21 +166,14 @@ a.workTick:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; }
   text-align: left;
 }
 .workStrip:hover:not(:disabled) { background: var(--surface); color: var(--ink); }
-.workMini { display: grid; grid-auto-flow: column; grid-auto-columns: 6px; gap: var(--space-0-5); max-width: 60%; overflow: hidden; }
-.workMini i { display: block; height: 14px; border-radius: 1px; background: var(--wait); }
-.workMini i.toneAct { background: var(--act); }
-.workMini i.toneCheck { background: var(--edge-accent); }
-.workMini i.toneBack { background: var(--back); }
-.workMini i.toneOk { background: var(--ok); }
-.workMini i.toneYou { background: var(--wait); }
-.workMini i.toneOff { background: var(--line); }
-.workStripX { flex: 1; font-size: var(--fs-ui); font-variant-numeric: tabular-nums; }
-.workStripYou { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--you); font-size: var(--fs-ui); font-weight: var(--fw-strong); }
-.workStripYou::before { content: ""; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--you); }
+.workStrip .progressSegments { flex: 0 1 96px; width: 96px; }
+.workStrip:not(.workStripInline) .progressCount { margin-right: auto; }
+.workStripYou { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--you); }
 
 .workStripInline {
   width: auto;
   max-width: 100%;
+  min-width: 0;
   padding: 0;
   gap: var(--sp-2);
   border: 0;
@@ -167,9 +182,6 @@ a.workTick:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; }
   font-size: var(--fs-ui);
   line-height: 1.3;
 }
-.workStripInline .workMini { grid-auto-columns: 5px; max-width: 96px; }
-.workStripInline .workMini i { height: 10px; }
-.workStripInline .workStripX { flex: none; font-size: var(--fs-ui); }
 
 /* The side as a drawer over the conversation (a window too narrow for it beside). */
 .workPane:global(.pane.run-side) > :global(.rail-scrim) { background: var(--scrim); }
@@ -188,15 +200,13 @@ a.workTick:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; }
 }
 .workPane:global(.pane.run-side) > :global(.rail.rail-drawer .rail-drawer-head) { padding: var(--sp-2) var(--sp-2) 0 var(--space-4); flex: none; }
 .workPane:global(.pane.run-side) > :global(.rail.rail-drawer) .workProg { padding-top: var(--sp-1); }
-.workSideNarrow .workNowSay { display: flex; align-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-2) var(--space-3-5) 0; font-size: var(--fs-sm); color: var(--ink-2); }
-.workSideNarrow .workNowText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .workSetRow { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--ink-2); }
 .workFootErr { margin: 0; font-size: var(--fs-sm); color: var(--back); overflow-wrap: anywhere; }
 
 @container app (max-width: 719px) {
   .workStripInline { gap: var(--space-1); max-width: 100%; overflow: hidden; }
-  .workStripInline .workMini { display: none; }
+  .workStripInline .progressSegments { flex-basis: 48px; width: 48px; }
   .roundPick .roundOf { display: none; }
 
   .workPane:global(.pane.run-side) > :global(.rail.rail-drawer) {

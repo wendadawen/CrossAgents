@@ -27,7 +27,8 @@ export function activityWord(activity: ExecutionActivity | undefined): Word {
 
 /** A task in one word: 排队 / 在做 / 检查 / 退回 / 完成, and 失败 / 取消 / 卡住 when it ended or stopped. */
 export function taskWord(task: Task, tasks: Task[], activity?: ExecutionActivity): Word {
-  if (activity && activity !== "working") return activityWord(activity);
+  const terminal = task.status === "merged" || task.status === "failed" || task.status === "cancelled";
+  if (!terminal && activity && activity !== "working") return activityWord(activity);
   if (activity === "working" && ["stalled", "retrying", "escalated"].includes(task.status)) return activityWord(activity);
   const detail = taskState(task, tasks).word;
   const w = (word: string, tone: Tone): Word => ({ word, tone, detail });
