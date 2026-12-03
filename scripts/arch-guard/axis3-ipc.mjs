@@ -150,20 +150,20 @@ function parseTsIpcCalls(src, fnNames) {
 /**
  * Axis 3d: Statically verifies TS->Rust Tauri IPC command names and parameter contracts
  * across both Desktop (`tauriBridge.ts` <-> `apps/desktop/src-tauri/src`) and Android
- * (`nativeBridge.ts` <-> `apps/mobile/src-tauri/src`).
+ * (`nativeBridge.ts` and `platform/media.ts` <-> `apps/mobile/src-tauri/src`).
  */
 export function checkTauriIpcContracts(root = DEFAULT_ROOT) {
   const pairs = [
     {
       label: "desktop",
       rustDir: "apps/desktop/src-tauri/src",
-      tsFile: "apps/gui/src/tauriBridge.ts",
+      tsFiles: ["apps/gui/src/tauriBridge.ts"],
       fnNames: ["invoke", "switchConnection", "changeConnection"],
     },
     {
       label: "android",
       rustDir: "apps/mobile/src-tauri/src",
-      tsFile: "apps/gui/src/remote/nativeBridge.ts",
+      tsFiles: ["apps/gui/src/remote/nativeBridge.ts", "apps/gui/src/platform/media.ts"],
       fnNames: ["invoke"],
     },
   ];
@@ -174,23 +174,29 @@ export function checkTauriIpcContracts(root = DEFAULT_ROOT) {
 
   for (const pair of pairs) {
     const absRust = resolve(root, pair.rustDir);
-    const absTs = resolve(root, pair.tsFile);
-    if (!existsSync(absRust) || !existsSync(absTs)) {
-      failures.push(`IPC contract (${pair.label}): missing '${!existsSync(absRust) ? pair.rustDir : pair.tsFile}'`);
+    if (!existsSync(absRust)) {
+      failures.push(`IPC contract (${pair.label}): missing '${pair.rustDir}'`);
       continue;
     }
     const { registered, commands } = parseRustTauriCommands(root, pair.rustDir);
-    const tsSrc = readFileSync(absTs, "utf8");
-    const calls = parseTsIpcCalls(tsSrc, pair.fnNames);
+    const calls = [];
+    for (const tsFile of pair.tsFiles) {
+      const absTs = resolve(root, tsFile);
+      if (!existsSync(absTs)) {
+        failures.push(`IPC contract (${pair.label}): missing '${tsFile}'`);
+        continue;
+      }
+      const fileCalls = parseTsIpcCalls(readFileSync(absTs, "utf8"), pair.fnNames);
+      if (fileCalls.length === 0) {
+        failures.push(`IPC contract (${pair.label}): no static IPC calls found in ${tsFile}`);
+      }
+      calls.push(...fileCalls.map(call => ({ ...call, tsFile })));
+    }
     counts[pair.label] = { registered: registered.size, calls: calls.length };
 
     if (registered.size === 0) {
       failures.push(`IPC contract (${pair.label}): no commands found in tauri::generate_handler! under ${pair.rustDir}`);
     }
-    if (calls.length === 0) {
-      failures.push(`IPC contract (${pair.label}): no static IPC calls found in ${pair.tsFile}`);
-    }
-
     for (const cmd of registered) {
       if (!commands.has(cmd)) {
         failures.push(`IPC contract (${pair.label}): handler '${cmd}' in generate_handler! has no matching #[tauri::command] fn`);
@@ -200,7 +206,7 @@ export function checkTauriIpcContracts(root = DEFAULT_ROOT) {
     for (const call of calls) {
       checkedCalls++;
       if (!registered.has(call.command)) {
-        failures.push(`IPC contract (${pair.label}): ${pair.tsFile} invokes '${call.command}', which is not registered in tauri::generate_handler!`);
+        failures.push(`IPC contract (${pair.label}): ${call.tsFile} invokes '${call.command}', which is not registered in tauri::generate_handler!`);
         continue;
       }
       const def = commands.get(call.command);
@@ -209,14 +215,14 @@ export function checkTauriIpcContracts(root = DEFAULT_ROOT) {
       for (const [jsName, param] of def.params) {
         if (!param.optional && !call.keys.has(jsName)) {
           failures.push(
-            `IPC contract (${pair.label}): ${pair.tsFile} invokes '${call.command}' missing required param '${jsName}' (Rust: ${param.rustName}: ${param.type})`,
+            `IPC contract (${pair.label}): ${call.tsFile} invokes '${call.command}' missing required param '${jsName}' (Rust: ${param.rustName}: ${param.type})`,
           );
         }
       }
       for (const key of call.keys) {
         if (!def.params.has(key)) {
           failures.push(
-            `IPC contract (${pair.label}): ${pair.tsFile} invokes '${call.command}' with unknown param '${key}' (expected: [${[...def.params.keys()].join(", ")}])`,
+            `IPC contract (${pair.label}): ${call.tsFile} invokes '${call.command}' with unknown param '${key}' (expected: [${[...def.params.keys()].join(", ")}])`,
           );
         }
       }

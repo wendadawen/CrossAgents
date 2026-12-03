@@ -74,8 +74,8 @@ test("checkTauriIpcContracts passes on the real repository", () => {
   const android = readFileSync(join(DEFAULT_ROOT, "apps/mobile/src-tauri/src/lib.rs"), "utf8");
   const handler = android.match(/tauri::generate_handler!\s*\[([\s\S]*?)\]/);
   assert.ok(handler, "expected Android IPC handler registration");
-  const linkCommands = handler[1].split(",").map(entry => entry.trim()).filter(entry => entry.startsWith("link_"));
-  assert.deepEqual(linkCommands.sort(), [
+  const commands = handler[1].split(",").map(entry => entry.trim()).filter(Boolean);
+  assert.deepEqual(commands.sort(), [
     "link_connect",
     "link_decode_invite",
     "link_disconnect",
@@ -83,7 +83,8 @@ test("checkTauriIpcContracts passes on the real repository", () => {
     "link_request",
     "link_subscribe_events",
     "link_unsubscribe_events",
-  ], "Android link IPC must expose precisely the active transport commands");
+    "media_save::media_save",
+  ], "Android IPC must expose precisely the active transport and media commands");
 });
 
 test("checkTauriIpcContracts catches missing required param, unknown command, and unknown param", () => {
@@ -130,6 +131,11 @@ test("checkTauriIpcContracts catches missing required param, unknown command, an
         return tauri.invoke("link_request", { method: "GET", path: "/v1/info" });
       }
     `,
+    "apps/gui/src/platform/media.ts": `
+      export async function save(core) {
+        await core.invoke("media_save", { request: {} });
+      }
+    `,
   });
 
   try {
@@ -147,7 +153,27 @@ test("checkTauriIpcContracts catches missing required param, unknown command, an
       res.failures.some((f) => f.includes("connection_switch_host") && f.includes("unknown param 'extraBogus'")),
       `expected unknown param failure, got:\n${res.failures.join("\n")}`,
     );
-    assert.equal(res.failures.length, 3, `expected exactly 3 failures, got:\n${res.failures.join("\n")}`);
+    assert.ok(
+      res.failures.some((f) => f.includes("platform/media.ts") && f.includes("media_save") && f.includes("not registered")),
+      `expected missing media registration failure, got:\n${res.failures.join("\n")}`,
+    );
+    assert.equal(res.failures.length, 4, `expected exactly 4 failures, got:\n${res.failures.join("\n")}`);
+
+    writeFileSync(join(root, "apps/mobile/src-tauri/src/lib.rs"), `
+      #[tauri::command]
+      async fn link_request(session_id: u64, method: String, path: String) -> Result<(), String> { Ok(()) }
+      #[tauri::command]
+      async fn media_save(request: SaveRequest) -> Result<(), String> { Ok(()) }
+      fn run() { tauri::generate_handler![link_request, media_save]; }
+    `);
+    writeFileSync(join(root, "apps/gui/src/platform/media.ts"), `
+      export async function save(core) {
+        await core.invoke("media_save", { payload: {} });
+      }
+    `);
+    const invalidMedia = checkTauriIpcContracts(root);
+    assert.ok(invalidMedia.failures.some((f) => f.includes("media_save") && f.includes("missing required param 'request'")));
+    assert.ok(invalidMedia.failures.some((f) => f.includes("media_save") && f.includes("unknown param 'payload'")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
