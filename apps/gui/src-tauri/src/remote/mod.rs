@@ -93,14 +93,14 @@ impl Remote {
         let state = crate::lock_unpoisoned(&self.state);
         let active_id = resolved_active_host_id(&state.saved);
         if active_id.is_empty() {
-            return Err("尚未连接任何主机".into());
+            return Err("尚未连接任何 Hub".into());
         }
         let host = state
             .saved
             .hosts
             .iter()
             .find(|h| h.id == active_id)
-            .ok_or_else(|| "尚未连接任何主机".to_owned())?;
+            .ok_or_else(|| "尚未连接任何 Hub".to_owned())?;
         let rt = state.hosts.get(active_id);
         if let Some(rt) = rt
             && let (Some(token), Some(base)) = (&rt.token, &rt.tunnel.base_url)
@@ -115,7 +115,7 @@ impl Remote {
         }
         Err(rt
             .and_then(|r| r.tunnel.reason.clone())
-            .unwrap_or_else(|| "正在连接主机".into()))
+            .unwrap_or_else(|| "正在连接 Hub".into()))
     }
 
     pub async fn hub(&self) -> Result<Hub, String> {
@@ -277,7 +277,7 @@ impl Remote {
             .unwrap_or(&host.pairing.target.host);
         let label = format_host_name(raw_host);
         let label = if label.is_empty() {
-            "未命名主机".into()
+            "未命名 Hub".into()
         } else {
             label
         };

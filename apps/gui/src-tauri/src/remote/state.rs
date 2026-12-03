@@ -87,7 +87,7 @@ pub(super) fn build_connection(state: &Runtime) -> Connection {
             id: saved_host.id.clone(),
             hub_id,
             name: if cleaned.is_empty() {
-                "未命名主机".into()
+                "未命名 Hub".into()
             } else {
                 cleaned
             },
@@ -166,7 +166,7 @@ impl Remote {
     pub(super) fn connected_hub(&self, host_id: &str) -> Result<Option<Hub>, String> {
         let state = crate::lock_unpoisoned(&self.state);
         let Some(host) = state.saved.hosts.iter().find(|h| h.id == host_id) else {
-            return Err("找不到指定主机".into());
+            return Err("找不到指定 Hub".into());
         };
         Ok(state.hosts.get(host_id).and_then(|rt| {
             let (token, base) = (rt.token.as_ref()?, rt.tunnel.base_url.as_ref()?);
@@ -258,7 +258,7 @@ impl Remote {
         let (next_saved, bytes, changed) = {
             let state = crate::lock_unpoisoned(&self.state);
             if !state.saved.hosts.iter().any(|h| h.id == host_id) {
-                return Err("找不到指定主机".into());
+                return Err("找不到指定 Hub".into());
             }
             let prev_active = resolved_active_host_id(&state.saved).to_owned();
             let mut next_saved = state.saved.clone();
@@ -285,7 +285,7 @@ impl Remote {
             let state = crate::lock_unpoisoned(&self.state);
             let mut next_saved = state.saved.clone();
             let Some(pos) = next_saved.hosts.iter().position(|h| h.id == host_id) else {
-                return Err("找不到指定主机".into());
+                return Err("找不到指定 Hub".into());
             };
             let removed = next_saved.hosts.remove(pos);
             let was_active = resolved_active_host_id(&state.saved) == host_id;
@@ -326,7 +326,7 @@ impl Remote {
             .iter()
             .find(|h| h.id == host_id)
             .cloned()
-            .ok_or_else(|| "找不到指定主机".into())
+            .ok_or_else(|| "找不到指定 Hub".into())
     }
 
     pub(crate) async fn sync_device_meta(&self, host_id: &str, name: &str) -> bool {
@@ -418,7 +418,7 @@ impl Remote {
             let prev_active = resolved_active_host_id(&state.saved).to_owned();
             let mut next_saved = state.saved.clone();
             let Some(saved_host) = next_saved.hosts.iter_mut().find(|h| h.id == host_id) else {
-                return Err("找不到指定主机".into());
+                return Err("找不到指定 Hub".into());
             };
             let mut dirty = false;
             let route_changed = match &saved_host.pairing.route {

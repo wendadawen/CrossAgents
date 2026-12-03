@@ -63,7 +63,7 @@ export function HostGuideView({
         <div className="settings-head">
           <h2>{heading}</h2>
         </div>
-        <div className="notice">主机版本过旧，请升级后再试。</div>
+        <div className="notice">Hub 版本过旧，请升级后再试。</div>
       </section>
     );
   }
@@ -80,7 +80,7 @@ export function HostGuideView({
       <div className="settings-head">
         <h2 className="title-with-tip">
           {heading}
-          <InfoTip text="开启后可为当前主机生成一次性配对码，其他设备无需配置端口即可连接；需要管理员权限。" />
+          <InfoTip text="为该 Hub 生成配对码，供其他客户端连接。需要管理员权限。" />
         </h2>
       </div>
       <ErrorBox error={error} />
@@ -153,14 +153,14 @@ export function HostGuideView({
               <div>
                 <div className="guide-step-title">
                   生成配对码
-                  <InfoTip text="一码一台，30 分钟内有效；主机重启后作废。" />
+                  <InfoTip text="一个码只配一个客户端，30 分钟内有效；Hub 重启后作废。" />
                 </div>
                 {status?.state === "starting" && (
                   <div className="setting-hint">中继连接中，仅限局域网。</div>
                 )}
               </div>
               <div className={`row ${s.guideActions}`}>
-                <div className="segmented small" role="group" aria-label="配对设备权限">
+                <div className="segmented small" role="group" aria-label="配对客户端权限">
                   <button
                     type="button"
                     className={inviteLevel === "write" ? "active" : ""}

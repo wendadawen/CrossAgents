@@ -231,12 +231,15 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         `(() => {
           const row = document.querySelector('[data-role="hub"]');
           const txt = row?.innerText || "";
-          return txt.includes(${JSON.stringify(initialInfo.machine.hostname)}) && txt.includes("当前主机");
+          return txt.includes(${JSON.stringify(initialInfo.machine.hostname)}) && txt.includes("当前 Hub");
         })()`,
         "Real Hub row loaded on #/settings/device",
         15_000,
         consoleErrors,
       );
+      const devicePage = await page.evaluate(`document.body.innerText`);
+      assert.ok(devicePage.includes("连接的客户端"), "我的Hub should title the client list 连接的客户端");
+      assert.ok(devicePage.includes("共享 Hub"), "我的Hub should offer 共享 Hub");
 
       // Assert Settings nav renders exact 4 canonical pages under 连接与Hub, sits flush-left beside the sidebar,
       // and removes deleted Git / Notes / Hub pages & 收起分类 button.

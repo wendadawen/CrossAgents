@@ -383,7 +383,7 @@ pub(crate) async fn dial_hub(
         Err(DialFailure {
             code: "hub_offline",
             message: format!(
-                "已连上中继但未收到主机响应（请确认主机在线、内置打洞为「在线」，或主机刚切换了中继）：{details}"
+                "已连上中继但未收到 Hub 响应（请确认 Hub 在线、内置打洞为「在线」，或该 Hub 刚切换了中继）：{details}"
             ),
         })
     }

@@ -524,7 +524,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       const name = target ? target.hostname : hostId;
       hostOrder = hostOrder.filter((id) => id !== hostId);
       if (activeHostId === hostId) activeHostId = hostOrder[0] || "";
-      revokedNotice = "主机「" + name + "」的设备授权已被吊销，已自动移除";
+      revokedNotice = "Hub「" + name + "」的客户端授权已被吊销，已自动移除";
       // Trigger immediate refresh on desktop bridge so UI updates immediately without waiting for poll
       void window.crossagents?.connection?.get();
     },

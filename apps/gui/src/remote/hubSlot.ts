@@ -50,7 +50,7 @@ export interface HubSlot {
   statusRefreshPending: boolean;
 }
 
-const UNAUTHORIZED_MSG = "设备授权已失效或已被主机吊销";
+const UNAUTHORIZED_MSG = "客户端授权已失效或已被 Hub 吊销";
 
 function toHostOs(raw?: string): HostOs | undefined {
   if (raw === "macos" || raw === "windows" || raw === "linux") return raw;
@@ -105,7 +105,7 @@ export function createSlot(record: PairingRecord): HubSlot {
     id,
     record: { ...record, id },
     phase: "connecting",
-    detail: "正在连接主机…",
+    detail: "正在连接 Hub…",
     transport: null,
     sseHandle: null,
     sseRetryTimer: null,

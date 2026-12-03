@@ -82,7 +82,7 @@ export function HostGuide({ hostName }: HostGuideProps = {}) {
   }
 
   const targetName = hostName?.trim() || activeHost?.name;
-  const heading = targetName ? `共享主机（${targetName}）` : "共享当前主机";
+  const heading = targetName ? `共享 Hub（${targetName}）` : "共享 Hub";
 
   return (
     <HostGuideView

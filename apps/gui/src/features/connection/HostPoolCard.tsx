@@ -43,7 +43,7 @@ export function HostPoolCard({
   return (
     <section className="settings-section" data-section="hosts">
       <div className="settings-head">
-        <h2>已连接主机</h2>
+        <h2>已连接 Hub 服务</h2>
         <div className="spacer" />
         {canTogglePairing && (
           <button
@@ -52,7 +52,7 @@ export function HostPoolCard({
             data-action="toggle-pairing"
             onClick={onTogglePairing}
           >
-            {pairingOpen ? "收起配对" : "+ 配对新主机"}
+            {pairingOpen ? "收起配对" : "+ 连接新 Hub"}
           </button>
         )}
       </div>
@@ -60,7 +60,7 @@ export function HostPoolCard({
       <div className="setting-card">
         {hosts.length === 0 ? (
           <div className="setting-line">
-            <span className="setting-hint">尚未连接任何主机</span>
+            <span className="setting-hint">尚未连接任何 Hub</span>
           </div>
         ) : (
           hosts.map((h) => {

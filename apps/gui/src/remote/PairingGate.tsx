@@ -85,11 +85,11 @@ export function PairingGate({
     const url = directUrl.trim().replace(/\/+$/, "");
     const token = directToken.trim();
     if (!url.startsWith("https://") && !url.startsWith("http://")) {
-      setError("请输入完整的 https:// 主机地址");
+      setError("请输入以 https:// 开头的 Hub 地址");
       return;
     }
     if (!token) {
-      setError("请输入设备 Token（cad_...）");
+      setError("请输入客户端 Token（cad_...）");
       return;
     }
     let host = url;
@@ -123,7 +123,7 @@ export function PairingGate({
       <div className={styles.pairingGateInner}>
         {adding ? (
           <div className={styles.pairingCardHead}>
-            <span>添加新主机</span>
+            <span>连接新 Hub</span>
             {onCancel && (
               <button type="button" className="ghost small" disabled={busy} onClick={onCancel}>
                 <X size={15} />
@@ -183,7 +183,7 @@ export function PairingGate({
               <div className={styles.pairingCardHead}>
                 <span className="title-with-tip">
                   扫码配对
-                  <InfoTip text="在主机打开「设置 → 设备 → 共享当前主机」生成配对二维码；无界面主机运行 crossagents link invite。" />
+                  <InfoTip text="在目标 Hub 打开「设置 → 我的Hub」里的「共享 Hub」生成配对码。没有界面时，在那台机器上运行 crossagents link invite。" />
                 </span>
               </div>
               <button type="button" className={`primary ${styles.pairingMainBtn}`} disabled={busy} onClick={() => setScanning(true)}>
@@ -234,8 +234,8 @@ export function PairingGate({
                   <span>
                     {preview.ok
                       ? expired
-                        ? `主机 ${preview.host} 的配对码已过期，请重新生成`
-                        : `目标主机：${preview.host} · ${
+                        ? `Hub ${preview.host} 的配对码已过期，请重新生成`
+                        : `目标 Hub：${preview.host} · ${
                             preview.relay
                               ? `中继 ${relayHostLabel(preview.relay)}`
                               : preview.has_relay
@@ -294,7 +294,7 @@ export function PairingGate({
               </span>
             </div>
             <label className="field">
-              <span>主机 HTTPS 地址</span>
+              <span>Hub 地址</span>
               <input
                 className="mono"
                 placeholder="https://hub.example.com"
@@ -304,7 +304,7 @@ export function PairingGate({
               />
             </label>
             <label className="field">
-              <span>设备 Token</span>
+              <span>客户端 Token</span>
               <input
                 className="mono"
                 type="password"
@@ -317,7 +317,7 @@ export function PairingGate({
             {error && <div className="error">{error}</div>}
             <button type="button" className={`primary ${styles.pairingMainBtn}`} disabled={busy} onClick={() => void pairDirect()}>
               <Globe size={16} />
-              {busy ? "正在连接…" : "连接主机"}
+              {busy ? "正在连接…" : "连接 Hub"}
             </button>
           </div>
         )}

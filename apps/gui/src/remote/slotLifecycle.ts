@@ -88,7 +88,7 @@ export async function attachSlotEvents(
   const handleStreamFailure = (err: unknown, fallbackMsg: string) => {
     if (epoch !== slot.epoch || !host.slots.has(slot.id) || slot.pausedByBackground) return;
     if (isUnauthorizedError(err)) {
-      host.onRevoked(slot, errorMessage(err, "设备授权已被主机吊销"));
+      host.onRevoked(slot, errorMessage(err, "客户端授权已被 Hub 吊销"));
       return;
     }
     if (!t.isClosed() && slot.transport === t && slot.sseRetryAttempt < SSE_RETRY_DELAYS_MS.length) {
@@ -136,7 +136,7 @@ export async function connectSlot(host: SlotLifecycleHost, slot: HubSlot): Promi
     slot,
     {
       type: "dial_start",
-      detail: slot.record.mode === "iroh" ? "正在经中继连接主机…" : `正在连接 ${slot.record.host}…`,
+      detail: slot.record.mode === "iroh" ? "正在经中继连接 Hub…" : `正在连接 ${slot.record.host}…`,
     },
     true,
   );
@@ -194,9 +194,9 @@ export async function connectSlot(host: SlotLifecycleHost, slot: HubSlot): Promi
   } catch (err) {
     if (epoch !== slot.epoch || !host.slots.has(slot.id) || isSlotRevoked(slot)) return;
     if (isUnauthorizedError(err)) {
-      host.onRevoked(slot, errorMessage(err, "设备授权已被主机吊销"));
+      host.onRevoked(slot, errorMessage(err, "客户端授权已被 Hub 吊销"));
     } else if (!isCancelledError(err)) {
-      host.applyEvent(slot, { type: "offline", detail: errorMessage(err, "连接主机失败，正在重连…") }, true);
+      host.applyEvent(slot, { type: "offline", detail: errorMessage(err, "连接 Hub失败，正在重连…") }, true);
       scheduleSlotReconnect(host, slot, epoch);
     }
   }
@@ -341,7 +341,7 @@ export async function pushClientNameToSlot(
   try {
     const res = await cur.request("POST", "/v1/devices/self/name", { name: cleanName });
     if (res.status === 401) {
-      host.onRevoked(slot, "设备授权已失效或已被主机吊销");
+      host.onRevoked(slot, "客户端授权已失效或已被 Hub 吊销");
       return;
     }
     if (res.status >= 200 && res.status < 300) {
@@ -350,7 +350,7 @@ export async function pushClientNameToSlot(
     }
   } catch (err) {
     if (isUnauthorizedError(err)) {
-      host.onRevoked(slot, errorMessage(err, "设备授权已被主机吊销"));
+      host.onRevoked(slot, errorMessage(err, "客户端授权已被 Hub 吊销"));
     }
   }
 }
@@ -362,25 +362,25 @@ export async function renameSlotOnHub(
 ): Promise<void> {
   const cur = slot.transport;
   if (!cur || cur.isClosed() || slot.phase !== "connected") {
-    throw new Error("主机当前离线，无法重命名");
+    throw new Error("Hub 当前离线，无法重命名");
   }
   try {
     const res = await cur.request("POST", "/v1/hub/name", { name: name.trim() });
     if (res.status === 401) {
-      host.onRevoked(slot, "设备授权已失效或已被主机吊销");
-      throw new Error("设备授权已失效或已被主机吊销");
+      host.onRevoked(slot, "客户端授权已失效或已被 Hub 吊销");
+      throw new Error("客户端授权已失效或已被 Hub 吊销");
     }
     if (res.status === 403) {
-      throw new Error(parseHubError(res.body, "需要该主机的管理员权限才能修改主机名称"));
+      throw new Error(parseHubError(res.body, "需要该 Hub 的管理员权限才能修改 Hub 名称"));
     }
     if (res.status < 200 || res.status >= 300) {
-      throw new Error(parseHubError(res.body, `修改主机名称失败（HTTP ${res.status}）`));
+      throw new Error(parseHubError(res.body, `修改 Hub 名称失败（HTTP ${res.status}）`));
     }
     applySlotInfoBody(slot, res.body, (patch) => host.persistRecord(slot, patch));
     host.onVisualChange();
   } catch (err) {
     if (isUnauthorizedError(err)) {
-      const msg = errorMessage(err, "设备授权已被主机吊销");
+      const msg = errorMessage(err, "客户端授权已被 Hub 吊销");
       host.onRevoked(slot, msg);
       throw new Error(msg);
     }

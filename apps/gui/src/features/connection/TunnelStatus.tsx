@@ -97,7 +97,7 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
       const res = await client.sendTestPush(pushEndpoint);
       if (mountedRef.current) {
         setPushNote(
-          res.sent > 0 ? "测试推送已发出，请留意锁屏/顶部横幅通知。" : "推送未能送达，请确认主机网络可访问推送服务。",
+          res.sent > 0 ? "测试推送已发出，请留意锁屏/顶部横幅通知。" : "推送未能送达，请确认该 Hub 所在机器能访问推送服务。",
         );
       }
     } catch (err) {

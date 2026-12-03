@@ -13,7 +13,7 @@ import {
 } from "./slotMachine.ts";
 
 test("transitionSlot enforces that revoked is strictly absorbing against every event", () => {
-  const revoked: SlotState = { phase: "revoked", detail: "设备授权已被主机吊销" };
+  const revoked: SlotState = { phase: "revoked", detail: "客户端授权已被 Hub 吊销" };
   const allEvents: SlotEvent[] = [
     { type: "connected" },
     { type: "dial_start", detail: "正在重连…" },
@@ -58,17 +58,17 @@ test("transitionSlot handles valid connecting/connected/offline/bg_pause/revoked
 });
 
 test("appendRevokedNotice formats, deduplicates, and chains multiple revoked hosts cleanly", () => {
-  assert.equal(formatRevokedNotice("Mac-A"), "主机「Mac-A」的设备授权已被吊销，已自动移除");
-  assert.equal(formatRevokedNotice("   "), "主机「未命名主机」的设备授权已被吊销，已自动移除");
+  assert.equal(formatRevokedNotice("Mac-A"), "Hub「Mac-A」的客户端授权已被吊销，已自动移除");
+  assert.equal(formatRevokedNotice("   "), "Hub「未命名 Hub」的客户端授权已被吊销，已自动移除");
 
   const first = appendRevokedNotice(undefined, "Mac-A");
-  assert.equal(first, "主机「Mac-A」的设备授权已被吊销，已自动移除");
+  assert.equal(first, "Hub「Mac-A」的客户端授权已被吊销，已自动移除");
   assert.equal(appendRevokedNotice(first, "Mac-A"), first);
 
   const both = appendRevokedNotice(first, "Mac-B");
   assert.equal(
     both,
-    "主机「Mac-A」的设备授权已被吊销，已自动移除；主机「Mac-B」的设备授权已被吊销，已自动移除",
+    "Hub「Mac-A」的客户端授权已被吊销，已自动移除；Hub「Mac-B」的客户端授权已被吊销，已自动移除",
   );
 });
 
@@ -79,7 +79,7 @@ test("error classifiers and status strings match transport contract without lega
   assert.equal(isCancelledError({ code: "cancelled" }), true);
   assert.equal(isCancelledError({ code: "transport" }), false);
 
-  assert.equal(slotStatusString(null), "offline: 尚未配对主机");
+  assert.equal(slotStatusString(null), "offline: 尚未连接 Hub");
   assert.equal(slotStatusString({ phase: "connected", detail: "" }), "connected");
   assert.equal(slotStatusString({ phase: "connecting", detail: "dial" }), "connecting");
   assert.equal(slotStatusString({ phase: "offline", detail: "timeout" }), "offline: timeout");

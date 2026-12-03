@@ -302,6 +302,29 @@ test("Settings proxy label/status, decoupled model selection, and install lifecy
   assert.equal(cliSectionTsx.includes("dismissInstallJob"), true);
 });
 
+test("Hub product copy replaces 主机 on connection surfaces and keeps admin gates", () => {
+  const devices = readGui("views/Devices.tsx");
+  const guidePage = readGui("features/connection/HostGuidePage.tsx");
+  const guide = readGui("features/connection/HostGuide.tsx");
+  const pool = readGui("features/connection/HostPoolCard.tsx");
+  const switcher = readGui("features/hosts/HostSwitcher.tsx");
+  const row = readGui("views/DeviceRow.tsx");
+
+  assert.equal(devices.includes("当前 Hub"), true);
+  assert.equal(devices.includes("连接的客户端"), true);
+  assert.equal(devices.includes("通过下方「共享 Hub」邀请客户端连接当前 Hub。"), true);
+  assert.equal(devices.includes("disabled={!!refused}"), true);
+  assert.equal(devices.includes("管理员权限"), true);
+  assert.equal(guidePage.includes("共享 Hub（"), true);
+  assert.equal(guide.includes("为该 Hub 生成配对码，供其他客户端连接。需要管理员权限。"), true);
+  assert.equal(guide.includes('inviteLevel === "admin"'), true);
+  assert.equal(pool.includes("已连接 Hub 服务"), true);
+  assert.equal(pool.includes("连接新 Hub"), true);
+  assert.equal(switcher.includes("切换 Hub"), true);
+  assert.equal(row.includes("当前客户端"), true);
+  assert.equal(row.includes("离线"), true);
+});
+
 test("Settings uses 连接与Hub naming, flush-left natural drag nav (no collapse button), font-size controls, and hidden mobile back button on desktop", () => {
   const settingsTsx = readGui("views/Settings.tsx");
   const settingsCss = readGui("views/Settings.module.css");

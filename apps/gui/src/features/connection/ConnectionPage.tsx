@@ -27,7 +27,7 @@ export function ConnectionPage({ client }: ConnectionPageProps) {
     return (
       <section className="settings-section">
         <p className="settings-lead">
-          浏览器仅支持连接当前主机；配对多台主机请使用桌面端或手机 App。
+          浏览器只连接当前 Hub。要连接更多 Hub，请用桌面端或手机 App。
         </p>
       </section>
     );
@@ -80,7 +80,7 @@ function ClientIdentityCard({
         <div className="setting-line">
           <SettingLabel
             label="当前客户端名称"
-            hint="所有已连接主机的设备列表都会显示此名称，修改后自动同步。"
+            hint="已连接的各个 Hub 都会在客户端列表里显示这个名称，修改后自动同步。"
           />
           <form className={styles.clientNameForm} onSubmit={(e) => void submit(e)}>
             <input

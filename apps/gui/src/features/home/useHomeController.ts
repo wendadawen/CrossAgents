@@ -56,7 +56,7 @@ export function useHomeController(opts: {
   const quota = useQuota();
   const [chatWorktree, setChatWorktree] = useState(false);
 
-  const browseTargetLabel = hubInfo.data?.machine?.hostname || "主机";
+  const browseTargetLabel = hubInfo.data?.machine?.hostname || "这台机器";
   const browseTargetOs = hubInfo.data?.machine?.os;
   const browseInitialPath = folder ?? current?.path ?? "";
   const manualLabels = resolveManualPathLabels(browseTargetLabel);

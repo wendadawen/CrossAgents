@@ -117,7 +117,7 @@ impl Previews {
             return Err("工作区文件预览已过期，请从文件面板重新打开".into());
         };
         if root.workspace != workspace {
-            return Err("文件预览不属于当前主机工作区".into());
+            return Err("文件预览不属于当前 Hub 的工作区".into());
         }
         entries.attached.insert(view.to_owned(), id);
         Ok(())

@@ -39,7 +39,7 @@ export async function decodeInviteLocal(code: string): Promise<InvitePreview> {
       if (!json.e || !json.x) return { ok: false, error: "配对码结构不完整" };
       return {
         ok: true,
-        host: json.h || "CrossAgents 主机",
+        host: json.h || "CrossAgents Hub",
         expires: json.x,
         has_relay: Boolean(json.r),
         relay: json.r ? sanitizeRelayUrlJs(json.r) : null,
@@ -82,7 +82,7 @@ export async function redeemInviteWasm(code: string, deviceName: string): Promis
     relay: p.relay ?? null,
     customRelay: Boolean(p.custom_relay),
     addrs: p.addrs ?? [],
-    host: p.host || "CrossAgents 主机",
+    host: p.host || "CrossAgents Hub",
     deviceId: p.device.id,
     deviceName: p.device.name,
     token: p.token,
@@ -106,10 +106,10 @@ export class IrohWasmTransport implements HubTransport {
     onStage?: (detail: string) => void,
   ): Promise<IrohWasmTransport> {
     if (!record.endpoint) {
-      throw new TransportError("bad_config", "缺少主机公钥配置");
+      throw new TransportError("bad_config", "缺少 Hub 公钥配置");
     }
     const mod = await loadWasm(onStage);
-    onStage?.("正在经中继连接主机…");
+    onStage?.("正在经中继连接 Hub…");
     const cfg = JSON.stringify({
       endpoint: record.endpoint,
       relay: record.relay ?? null,

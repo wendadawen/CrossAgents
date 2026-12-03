@@ -96,8 +96,8 @@ export function PairingCodeForm({
       <ol className="guide-steps">
         <li>
           <div className="guide-step-title">
-            在目标主机生成配对码
-            <InfoTip text="在目标主机打开「设置 → 设备 → 共享当前主机」生成；无界面主机运行 crossagents link on && crossagents link invite。" />
+            在目标 Hub 生成配对码
+            <InfoTip text="在目标 Hub 打开「设置 → 我的Hub」里的「共享 Hub」生成。没有界面时，在那台机器上运行 crossagents link on && crossagents link invite。" />
           </div>
         </li>
         <li>
@@ -118,7 +118,7 @@ export function PairingCodeForm({
           {preview && (
             <div className={`setting-hint code-preview ${preview.ok ? "ok" : "bad"}`} role="status" data-role="code-preview">
               {preview.ok
-                ? `主机：${preview.host} · 还剩 ${countdown(preview.expires, now)} 过期 · ${preview.relay ? "经中继可外网连接" : "无中继：仅限局域网"}${preview.lan ? ` · ${preview.lan} 个局域网地址` : ""}`
+                ? `Hub：${preview.host} · 还剩 ${countdown(preview.expires, now)} 过期 · ${preview.relay ? "经中继可外网连接" : "无中继：仅限局域网"}${preview.lan ? ` · ${preview.lan} 个局域网地址` : ""}`
                 : preview.error}
             </div>
           )}

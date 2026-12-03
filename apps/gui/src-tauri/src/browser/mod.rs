@@ -34,9 +34,9 @@ enum TabAuthError {
 impl TabAuthError {
     fn message(&self) -> &'static str {
         match self {
-            Self::NoActiveHost => "尚未连接任何主机",
+            Self::NoActiveHost => "尚未连接任何 Hub",
             Self::NotFound => "浏览器标签已关闭",
-            Self::HostMismatch => "跨主机浏览器操作已拒绝：标签属于其他主机",
+            Self::HostMismatch => "跨 Hub 的浏览器操作已拒绝：标签属于其他 Hub",
         }
     }
 }
@@ -63,7 +63,7 @@ impl TabRegistry {
     fn bind_tab(&mut self, id: u32, active_host: Option<&str>) -> Result<String, &'static str> {
         let host_id = active_host
             .filter(|host| !host.is_empty())
-            .ok_or("尚未连接任何主机")?;
+            .ok_or("尚未连接任何 Hub")?;
         self.tabs.insert(
             id,
             TabOwner {
@@ -219,7 +219,7 @@ fn ensure_active_host(remote: &Remote, expected_host: &str) -> Result<(), String
     if remote.active_host_id().as_deref() == Some(expected_host) {
         Ok(())
     } else {
-        Err("主机已切换，浏览器操作已取消".into())
+        Err("Hub 已切换，浏览器操作已取消".into())
     }
 }
 
@@ -275,7 +275,7 @@ pub async fn browser_create(
     if window.label() != "main" {
         return Err("浏览器只能从 CrossAgents 主窗口打开".into());
     }
-    let host_id = remote.active_host_id().ok_or("尚未连接任何主机")?;
+    let host_id = remote.active_host_id().ok_or("尚未连接任何 Hub")?;
     reconcile_active_host(&app, Some(&host_id));
     {
         state
@@ -458,7 +458,7 @@ pub fn browser_open_external(
     remote: State<'_, Remote>,
     url: String,
 ) -> Result<OkReply, String> {
-    remote.active_host_id().ok_or("尚未连接任何主机")?;
+    remote.active_host_id().ok_or("尚未连接任何 Hub")?;
     let hub_ports = internal_ports(&app);
     let parsed = Url::parse(url.trim())
         .ok()

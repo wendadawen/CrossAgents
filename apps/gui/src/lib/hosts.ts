@@ -114,7 +114,7 @@ function normalizeHostEntry(host: HostSummary, input: MultiHostInput, activeHost
   return {
     ...host,
     rawHost,
-    name: cleanHostName(rawHost) || "未命名主机",
+    name: cleanHostName(rawHost) || "未命名 Hub",
     os: liveActiveOs ?? host.os,
   };
 }

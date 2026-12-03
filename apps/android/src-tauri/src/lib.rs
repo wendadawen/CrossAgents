@@ -180,7 +180,7 @@ async fn link_redeem_invite(
     if invite.expires <= now_secs {
         return Ok(RedeemInviteReply::Err {
             ok: false,
-            error: "这个配对码已经过期，请在主机重新生成一个".into(),
+            error: "这个配对码已经过期，请在 Hub 上重新生成一个".into(),
             code: "bad_config",
         });
     }
@@ -230,11 +230,11 @@ async fn link_redeem_invite(
         let reply = read_reply_line(&mut recv).await?;
         conn.close(0u32.into(), b"redeem-done");
         if !reply.ok {
-            return Err(reply.error.unwrap_or_else(|| "主机拒绝了该配对码".into()));
+            return Err(reply.error.unwrap_or_else(|| "Hub 拒绝了该配对码".into()));
         }
         let credentials = reply
             .paired
-            .ok_or_else(|| "主机配对回复中缺少设备凭据".to_owned())?;
+            .ok_or_else(|| "Hub 配对回复中缺少客户端凭据".to_owned())?;
         Ok::<PairedRecord, String>(PairedRecord::new(
             credentials,
             &invite,
@@ -416,7 +416,7 @@ async fn link_request(
     if response.status == 401 {
         return Err(json_err(
             "unauthorized",
-            "设备授权已失效或被主机吊销，请重新扫码配对",
+            "客户端授权已失效或被 Hub 吊销，请重新扫码配对",
         ));
     }
     Ok(HttpReply {

@@ -135,7 +135,7 @@ test("connectSlot revocation during subscribeEvents auto-removes host and NEVER 
   assert.equal(snap.phase, "unpaired");
   assert.equal(snap.pairing, null);
   assert.deepEqual(snap.hosts, []);
-  assert.equal(snap.revokedNotice, "主机「Mac-A」的设备授权已被吊销，已自动移除");
+  assert.equal(snap.revokedNotice, "Hub「Mac-A」的客户端授权已被吊销，已自动移除");
   assert.equal(transportA.closed, true);
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 });
@@ -172,7 +172,7 @@ test("revoking 1 of 2 connected hosts via device.revoked SSE removes only that h
   assert.equal(afterOne.phase, "connected");
   assert.equal(afterOne.activeHostId, "mac-b");
   assert.deepEqual(afterOne.hosts?.map((h) => h.id), ["mac-b"]);
-  assert.equal(afterOne.revokedNotice, "主机「Mac-A」的设备授权已被吊销，已自动移除");
+  assert.equal(afterOne.revokedNotice, "Hub「Mac-A」的客户端授权已被吊销，已自动移除");
   assert.equal(tA.closed, true);
   assert.equal(tB.closed, false);
   assert.deepEqual(loadHubStore().hubs.map((h) => h.id), ["mac-b"]);
@@ -186,7 +186,7 @@ test("revoking 1 of 2 connected hosts via device.revoked SSE removes only that h
   assert.deepEqual(afterAll.hosts, []);
   assert.equal(
     afterAll.revokedNotice,
-    "主机「Mac-A」的设备授权已被吊销，已自动移除；主机「Mac-B」的设备授权已被吊销，已自动移除",
+    "Hub「Mac-A」的客户端授权已被吊销，已自动移除；Hub「Mac-B」的客户端授权已被吊销，已自动移除",
   );
   assert.deepEqual(loadHubStore(), { activeId: "", hubs: [] });
 
@@ -298,7 +298,7 @@ test("401 during background status poll auto-removes host and cancelled dial doe
 
   const snap = bridge.remoteClient!.getSnapshot();
   assert.equal(snap.phase, "unpaired");
-  assert.equal(snap.revokedNotice, "主机「Mac-A」的设备授权已被吊销，已自动移除");
+  assert.equal(snap.revokedNotice, "Hub「Mac-A」的客户端授权已被吊销，已自动移除");
 
   saveHubStore({ activeId: "mac-b", hubs: [makeRecord("mac-b", "Mac-B.local")] });
   const bridge2 = createRemoteBridge("android", {

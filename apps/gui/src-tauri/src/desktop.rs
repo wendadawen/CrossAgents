@@ -166,9 +166,9 @@ pub fn window_command(
 /// Tray status line for the active host in the pure-client pool.
 fn tray_status_label(active: Option<(String, bool)>) -> String {
     match active {
-        Some((target, true)) => format!("当前主机：{target}（已连接）"),
-        Some((target, false)) => format!("当前主机：{target}（未连接）"),
-        None => "未连接主机".into(),
+        Some((target, true)) => format!("当前 Hub：{target}（已连接）"),
+        Some((target, false)) => format!("当前 Hub：{target}（未连接）"),
+        None => "未连接 Hub".into(),
     }
 }
 
@@ -526,14 +526,14 @@ mod tests {
 
     #[test]
     fn tray_status_label_reflects_active_host_state() {
-        assert_eq!(tray_status_label(None), "未连接主机");
+        assert_eq!(tray_status_label(None), "未连接 Hub");
         assert_eq!(
             tray_status_label(Some(("MacBook".into(), true))),
-            "当前主机：MacBook（已连接）"
+            "当前 Hub：MacBook（已连接）"
         );
         assert_eq!(
             tray_status_label(Some(("GPU".into(), false))),
-            "当前主机：GPU（未连接）"
+            "当前 Hub：GPU（未连接）"
         );
     }
 

@@ -41,7 +41,7 @@ export function DeviceRow({
             <OsIcon os={device.os} size={15} />
           </span>
           {device.name}
-          {thisWindow && <span className="chip small accent">这个窗口</span>}
+          {thisWindow && <span className="chip small accent">当前客户端</span>}
           <span className={`chip small ${device.level === "admin" ? "accent" : ""}`}>{LEVEL_LABELS[device.level]}</span>
         </div>
         <div className={settingsStyles.deviceTimes}>
@@ -75,7 +75,7 @@ export function DeviceRow({
           data-action="revoke"
           className={`ghost small danger ${remove.armed ? "armed" : ""}`}
           disabled={!!refused || thisWindow}
-          title={thisWindow ? "当前正在使用的设备" : refused ?? "立即失效该设备凭据"}
+          title={thisWindow ? "当前正在使用的客户端" : refused ?? "立即失效该客户端凭据"}
           onClick={() => remove.click(() => onRevoke(device))}
         >
           {remove.armed ? "再点一次吊销" : "吊销"}

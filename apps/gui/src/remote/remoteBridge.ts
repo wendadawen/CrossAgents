@@ -175,7 +175,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
       slot.sseRetryAttempt = 0;
       const eventDevice = parsed.data?.device;
       if (parsed.type === "device.revoked" && slot.record.deviceId && eventDevice?.id === slot.record.deviceId) {
-        handleSlotRevoked(slot, "该设备授权已被主机吊销，请重新扫码配对");
+        handleSlotRevoked(slot, "该客户端授权已被 Hub 吊销，请重新扫码配对");
         return;
       }
       if (parsed.type === "device.updated" && slot.record.deviceId && eventDevice?.id === slot.record.deviceId) {
@@ -262,7 +262,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
 
   async function switchHost(hostId: string): Promise<void> {
     const target = slots.get(hostId);
-    if (!target) throw new Error(`未知主机: ${hostId}`);
+    if (!target) throw new Error(`未知 Hub: ${hostId}`);
     activeId = hostId;
     store = setActiveHubId(store, hostId);
     saveHubStore(store);
@@ -305,13 +305,13 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
 
   async function renameHost(hostId: string, name: string): Promise<void> {
     const target = slots.get(hostId);
-    if (!target) throw new Error(`未知主机: ${hostId}`);
+    if (!target) throw new Error(`未知 Hub: ${hostId}`);
     await renameSlotOnHub(lifecycleHost, target, name);
   }
 
   async function reconnectHost(hostId: string): Promise<void> {
     const target = slots.get(hostId);
-    if (!target) throw new Error(`未知主机: ${hostId}`);
+    if (!target) throw new Error(`未知 Hub: ${hostId}`);
     target.backoffIdx = 0;
     await connectSlot(lifecycleHost, target);
   }
@@ -360,9 +360,9 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     runRelayDiagnostics: (preferredRelay) => diagImpl(preferredRelay ?? getActiveSlot()?.record.relay),
     getPushSupport,
     getCurrentPushEndpoint,
-    async enableWebPush() { const t = getActiveSlot()?.transport; if (!t) throw new Error("尚未连接主机"); return enableWebPush(t); },
+    async enableWebPush() { const t = getActiveSlot()?.transport; if (!t) throw new Error("尚未连接 Hub"); return enableWebPush(t); },
     async disableWebPush() { await disableWebPush(getActiveSlot()?.transport ?? null); },
-    async sendTestPush(endpoint) { const t = getActiveSlot()?.transport; if (!t) throw new Error("尚未连接主机"); return sendTestPush(t, endpoint); },
+    async sendTestPush(endpoint) { const t = getActiveSlot()?.transport; if (!t) throw new Error("尚未连接 Hub"); return sendTestPush(t, endpoint); },
     forceRefreshPwa,
     ...(platform === "android"
       ? {
@@ -403,7 +403,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
       const cur = slot?.transport;
       if (!slot || !cur || cur.isClosed()) {
         if (slot && slot.phase !== "revoked" && slot.phase !== "connecting") void connectSlot(lifecycleHost, slot);
-        throw new Error(slot?.detail || "尚未连接到主机");
+        throw new Error(slot?.detail || "尚未连接到 Hub");
       }
       const reqEpoch = slot.epoch;
       let parsed: unknown = undefined;
@@ -413,8 +413,8 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
       try {
         const res = await cur.request(method as HttpMethod, path, parsed);
         if (res.status === 401) {
-          handleSlotRevoked(slot, "设备授权已失效或已被主机吊销");
-          throw new Error("设备授权已失效或已被主机吊销");
+          handleSlotRevoked(slot, "客户端授权已失效或已被 Hub 吊销");
+          throw new Error("客户端授权已失效或已被 Hub 吊销");
         }
         const cleanPath = path.split("?")[0];
         if (res.status >= 200 && res.status < 300 && (cleanPath === "/v1/info" || cleanPath === "/v1/hub/name")) {
@@ -434,7 +434,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
         }
         const status = err && typeof err === "object" && "status" in err ? Number((err as { status?: unknown }).status) : 0;
         if (method === "POST" && !isUnauthorizedError(err) && !status) {
-          return { status: 0, body: JSON.stringify({ error: { code: "outcome_unknown", message: msg || "请求未收到主机回复，消息可能已经送达" } }) };
+          return { status: 0, body: JSON.stringify({ error: { code: "outcome_unknown", message: msg || "请求未收到 Hub 回复，消息可能已经送达" } }) };
         }
         throw new Error(msg);
       }

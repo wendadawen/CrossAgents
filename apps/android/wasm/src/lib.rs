@@ -323,7 +323,7 @@ mod wasm_api {
             Err(DialFailure {
                 code: "hub_offline",
                 message: format!(
-                    "已连上中继但未收到主机响应（请确认主机在线、内置打洞为「在线」，或主机刚切换了中继）：{details}"
+                    "已连上中继但未收到 Hub 响应（请确认 Hub 在线、内置打洞为「在线」，或该 Hub 刚切换了中继）：{details}"
                 ),
             })
         }
@@ -342,7 +342,7 @@ mod wasm_api {
         if invite.expires <= now_secs {
             return Err(DialFailure {
                 code: "bad_config",
-                message: "这个配对码已经过期，请在主机重新生成一个".into(),
+                message: "这个配对码已经过期，请在 Hub 上重新生成一个".into(),
             });
         }
         let (endpoint_id, preferred_relay, custom_relay) =
@@ -378,11 +378,11 @@ mod wasm_api {
             if !reply.ok {
                 return Err(reply
                     .error
-                    .unwrap_or_else(|| "主机拒绝了该配对码".into()));
+                    .unwrap_or_else(|| "Hub 拒绝了该配对码".into()));
             }
             let credentials = reply
                 .paired
-                .ok_or_else(|| "主机配对回复中缺少设备凭据".to_owned())?;
+                .ok_or_else(|| "Hub 配对回复中缺少客户端凭据".to_owned())?;
             Ok(PairedRecord::new(
                 credentials,
                 &invite,
@@ -510,7 +510,7 @@ mod wasm_api {
             if response.status == 401 {
                 return Err(js_err(
                     "unauthorized",
-                    "设备授权已失效或被主机吊销，请重新扫码配对",
+                    "客户端授权已失效或被 Hub 吊销，请重新扫码配对",
                 ));
             }
             Ok(json!({
