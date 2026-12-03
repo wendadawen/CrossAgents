@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossagents_core::{
-    Agent, AgentId, AgentStatus, Driver, PermissionPolicy, Prompt, SessionEvent,
-    SessionEventKind, SessionSpec, StopReason,
+    Agent, AgentId, AgentStatus, Driver, PermissionPolicy, Prompt, SessionEvent, SessionEventKind,
+    SessionSpec, StopReason,
 };
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -128,7 +128,8 @@ async fn an_image_turn_resumes_via_acp_and_text_returns_to_headless() {
     let log = dir.path().join("log.txt");
     let (mut spec, _) = spec(dir.path());
     spec.agent.model = None;
-    spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
+    spec.env
+        .push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
     let init = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true},"sessionCapabilities":{"resume":{},"close":{}}}}}"#;
     let resume = r#"{"jsonrpc":"2.0","id":2,"result":{}}"#;
     let prompt_result = r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#;
@@ -163,6 +164,7 @@ fi
     let command = mock_cli(dir.path(), &windows, &unix);
     let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
     assert!(driver.capabilities().attachments.unwrap().image);
+    assert!(driver.capabilities().mcp);
     let session = driver.open(spec).await.unwrap();
     session.prompt("before").await.unwrap();
 
@@ -217,7 +219,8 @@ async fn a_turn_streams_the_answer_the_tool_and_the_totals() {
     let log = dir.path().join("log.txt");
     let (mut spec, mut events) = spec(dir.path());
     spec.instructions = Some("be brief".into());
-    spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
+    spec.env
+        .push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
     let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
     let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
     let session = driver.open(spec).await.unwrap();
@@ -275,7 +278,8 @@ async fn a_denying_session_keeps_the_default_mode() {
     let log = dir.path().join("log.txt");
     let (mut spec, _events) = spec(dir.path());
     spec.permission = PermissionPolicy::Deny;
-    spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
+    spec.env
+        .push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
     let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
     let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
     let session = driver.open(spec).await.unwrap();
@@ -292,7 +296,8 @@ async fn a_guarding_session_accepts_edits_only() {
     let log = dir.path().join("log.txt");
     let (mut spec, _events) = spec(dir.path());
     spec.permission = PermissionPolicy::Guard;
-    spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
+    spec.env
+        .push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
     let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
     let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
     let session = driver.open(spec).await.unwrap();
@@ -309,7 +314,8 @@ async fn resuming_names_the_conversation_before_the_first_turn() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("log.txt");
     let (mut spec, mut events) = spec(dir.path());
-    spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
+    spec.env
+        .push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
     let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
     let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
     let session = driver.resume("conv-9", spec).await.unwrap();
@@ -454,7 +460,11 @@ fn resolve_model_effort_never_emits_conflicting_or_unsupported_effort() {
         (Some("auto".into()), None)
     );
     assert_eq!(
-        resolve_model_effort(Some("gemini-pro-orchestrator-neon"), Some("medium"), &listed),
+        resolve_model_effort(
+            Some("gemini-pro-orchestrator-neon"),
+            Some("medium"),
+            &listed
+        ),
         (Some("gemini-pro-orchestrator-neon".into()), None)
     );
     // Bare base model + supported effort passes both; unsupported effort (`max`/`xhigh`) drops `--effort`.
@@ -489,7 +499,8 @@ async fn suffixed_model_drops_conflicting_effort_and_clearing_effort_works_on_ba
     let (mut spec, _events) = spec(dir.path());
     spec.agent.model = Some("gemini-4-neon-xhigh".into());
     spec.agent.config = json!({ "effort": "medium" });
-    spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
+    spec.env
+        .push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
     let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
     let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
     let session = driver.open(spec).await.unwrap();
@@ -498,7 +509,9 @@ async fn suffixed_model_drops_conflicting_effort_and_clearing_effort_works_on_ba
     session.prompt("turn 1").await.unwrap();
     let args1 = logged_args(&read_log(&log));
     assert!(
-        args1.windows(2).any(|w| w == ["--model", "gemini-4-neon-xhigh"]),
+        args1
+            .windows(2)
+            .any(|w| w == ["--model", "gemini-4-neon-xhigh"]),
         "{args1:?}"
     );
     assert!(!args1.contains(&"--effort".to_owned()), "{args1:?}");
@@ -512,7 +525,9 @@ async fn suffixed_model_drops_conflicting_effort_and_clearing_effort_works_on_ba
     session.prompt("turn 2").await.unwrap();
     let args2 = logged_args(&read_log(&log));
     assert!(
-        args2.windows(2).any(|w| w == ["--model", "gemini-3.8-flash"]),
+        args2
+            .windows(2)
+            .any(|w| w == ["--model", "gemini-3.8-flash"]),
         "{args2:?}"
     );
     assert!(
@@ -529,7 +544,9 @@ async fn suffixed_model_drops_conflicting_effort_and_clearing_effort_works_on_ba
     session.prompt("turn 3").await.unwrap();
     let args3 = logged_args(&read_log(&log));
     assert!(
-        args3.windows(2).any(|w| w == ["--model", "gemini-3.8-flash"]),
+        args3
+            .windows(2)
+            .any(|w| w == ["--model", "gemini-3.8-flash"]),
         "{args3:?}"
     );
     assert!(!args3.contains(&"--effort".to_owned()), "{args3:?}");
@@ -550,7 +567,10 @@ fn run_command_extracts_title_command_output_exit_code_and_duration() {
                 "CommandLine": "cargo test -p crossagents-core",
                 "toolSummary": "Run core tests"
             })),
-            output: Some("Created At: 2026-11-22\nCommand exited with code 1.\n\nCommand output:\nfailed\n".into()),
+            output: Some(
+                "Created At: 2026-11-22\nCommand exited with code 1.\n\nCommand output:\nfailed\n"
+                    .into(),
+            ),
             error: None,
         }),
         ..wire::Step::default()
@@ -560,7 +580,10 @@ fn run_command_extracts_title_command_output_exit_code_and_duration() {
         "cargo test -p crossagents-core"
     );
     let detail = tool_detail("run_command", &step);
-    assert_eq!(detail.command.as_deref(), Some("cargo test -p crossagents-core"));
+    assert_eq!(
+        detail.command.as_deref(),
+        Some("cargo test -p crossagents-core")
+    );
     assert_eq!(detail.exit_code, Some(1));
     assert_eq!(detail.duration_ms, Some(1250));
     assert!(detail.output.as_deref().unwrap().contains("failed"));
@@ -652,7 +675,7 @@ fn usage_tracker_includes_cache_read_in_context_and_rebases_on_resume() {
 }
 
 #[tokio::test]
-async fn solo_session_emits_no_mcp_warning_while_non_empty_mcp_emits_chinese_warning() {
+async fn solo_and_crossagents_emit_no_mcp_warning_while_other_servers_do() {
     let dir = tempfile::tempdir().unwrap();
 
     // Solo session with no per-session MCP servers: zero MCP warnings.
@@ -674,7 +697,7 @@ async fn solo_session_emits_no_mcp_warning_while_non_empty_mcp_emits_chinese_war
     }
     assert!(solo_warnings.is_empty(), "{solo_warnings:?}");
 
-    // Team / extra-MCP session: emits the friendly Chinese warning.
+    // The collaboration server is registered globally at launch, not warned about.
     let (mut team_spec, mut team_events) = spec(dir.path());
     team_spec.mcp_servers.push(crossagents_core::McpServerSpec {
         name: "crossagents".into(),
@@ -696,10 +719,175 @@ async fn solo_session_emits_no_mcp_warning_while_non_empty_mcp_emits_chinese_war
             team_warnings.push(message);
         }
     }
-    assert_eq!(
-        team_warnings,
-        ["Antigravity CLI（agy）不支持按单次会话临时挂载 MCP（仅读取全局 ~/.gemini/config/mcp_config.json），因此本次会话未挂载团队协作工具；普通单聊及你全局配置的 MCP 不受影响。"]
+    assert!(team_warnings.is_empty(), "{team_warnings:?}");
+
+    // A hub server other than crossagents still cannot be mounted per session.
+    let (mut extra_spec, mut extra_events) = spec(dir.path());
+    extra_spec
+        .mcp_servers
+        .push(crossagents_core::McpServerSpec {
+            name: "custom".into(),
+            command: PathBuf::from("custom-mcp"),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+        });
+    let extra_session = AntigravitySession::new(
+        "extra".into(),
+        vec!["agy".into()],
+        extra_spec,
+        None,
+        Arc::default(),
     );
+    extra_session.shutdown().await;
+    let mut extra_warnings = Vec::new();
+    while let Ok(ev) = extra_events.try_recv() {
+        if let SessionEventKind::Warning { message } = ev.kind {
+            extra_warnings.push(message);
+        }
+    }
+    assert_eq!(
+        extra_warnings,
+        [
+            "Antigravity CLI（agy）不能按会话挂载 MCP「custom」（只读取全局 ~/.gemini/config/mcp_config.json）。本次未挂载这些服务器；你全局配置里的其他 MCP 会保留。"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn session_credentials_reach_headless_and_acp_and_stay_out_of_the_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log.txt");
+    let config = dir.path().join(".gemini/config/mcp_config.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config,
+        r#"{
+  // kept
+  "mcpServers": {
+    "agent-hud": {
+      "command": "/bin/echo",
+      "args": ["--mcp"],
+      "env": {"GITHUB_TOKEN": "ghp_user"}
+    }
+  }
+}
+"#,
+    )
+    .unwrap();
+    let token = "ca-session-secret-not-on-disk";
+    let url = "http://127.0.0.1:47211";
+    let (mut spec, _) = spec(dir.path());
+    spec.env
+        .push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
+    spec.env
+        .push(("HOME".into(), dir.path().display().to_string()));
+    spec.env
+        .push(("USERPROFILE".into(), dir.path().display().to_string()));
+    spec.mcp_servers.push(crossagents_core::McpServerSpec {
+        name: "crossagents".into(),
+        command: PathBuf::from("/bin/crossagents"),
+        args: vec!["mcp".into()],
+        env: std::collections::BTreeMap::from([
+            ("CROSSAGENTS_URL".into(), url.into()),
+            ("CROSSAGENTS_AGENT_TOKEN".into(), token.into()),
+        ]),
+    });
+    let init = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true},"sessionCapabilities":{"resume":{},"close":{}}}}}"#;
+    let resume = r#"{"jsonrpc":"2.0","id":2,"result":{}}"#;
+    let prompt_result = r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#;
+    let close = r#"{"jsonrpc":"2.0","id":4,"result":{}}"#;
+    let result = r#"{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"ok","num_turns":1}}"#;
+    let windows = format!(
+        r#"
+$ErrorActionPreference = 'Stop'
+$log = $env:CROSSAGENTS_AGY_TEST_LOG
+Add-Content -Path $log -Value ("ENV`t" + $env:CROSSAGENTS_URL + "`t" + $env:CROSSAGENTS_AGENT_TOKEN)
+if ($args[0] -eq 'acp') {{
+  foreach ($response in @('{init}', '{resume}', '{prompt_result}', '{close}')) {{
+    $null = [Console]::In.ReadLine()
+    [Console]::Out.WriteLine($response)
+    [Console]::Out.Flush()
+  }}
+  exit
+}}
+while ($true) {{
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) {{ break }}
+  [Console]::Out.WriteLine('{result}')
+  [Console]::Out.Flush()
+}}
+"#
+    );
+    let unix = format!(
+        r#"
+log="$CROSSAGENTS_AGY_TEST_LOG"
+printf 'ENV\t%s\t%s\n' "$CROSSAGENTS_URL" "$CROSSAGENTS_AGENT_TOKEN" >> "$log"
+if [ "$1" = acp ]; then
+  for response in '{init}' '{resume}' '{prompt_result}' '{close}'; do
+    IFS= read -r line || exit 1
+    printf '%s\n' "$response"
+  done
+  exit
+fi
+while IFS= read -r line; do
+  printf '%s\n' '{result}'
+done
+"#
+    );
+    let command = mock_cli(dir.path(), &windows, &unix);
+    let session = AntigravityDriver::new("antigravity", Cli::at(command), vec![])
+        .open(spec)
+        .await
+        .unwrap();
+    assert_eq!(
+        session.prompt("hello").await.unwrap().stop_reason,
+        StopReason::EndTurn
+    );
+    let shot = dir.path().join("shot.png");
+    std::fs::write(&shot, b"\x89PNG\r\n\x1a\n").unwrap();
+    let outcome = session
+        .prompt_with(&Prompt {
+            text: "look".into(),
+            attachments: vec![crossagents_core::Attachment {
+                id: "shot".into(),
+                name: "shot.png".into(),
+                mime: "image/png".into(),
+                size: 8,
+                path: shot,
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+    session.shutdown().await;
+
+    let log = read_log(&log);
+    let envs: Vec<_> = log
+        .lines()
+        .filter(|line| line.starts_with("ENV\t"))
+        .collect();
+    assert_eq!(
+        envs,
+        [
+            format!("ENV\t{url}\t{token}"),
+            format!("ENV\t{url}\t{token}")
+        ],
+        "{log}"
+    );
+    let text = std::fs::read_to_string(&config).unwrap();
+    assert!(!text.contains(token), "{text}");
+    assert!(!text.contains(url), "{text}");
+    assert!(!text.contains("CROSSAGENTS_AGENT_TOKEN"), "{text}");
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        value["mcpServers"]["agent-hud"]["env"]["GITHUB_TOKEN"],
+        "ghp_user"
+    );
+    assert_eq!(
+        value["mcpServers"]["crossagents"]["command"],
+        "/bin/crossagents"
+    );
+    assert!(value["mcpServers"]["crossagents"].get("env").is_none());
 }
 
 #[tokio::test]
