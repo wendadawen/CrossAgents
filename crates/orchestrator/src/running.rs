@@ -261,16 +261,6 @@ pub(crate) fn in_use_failure(output: &str) -> bool {
     SIGNS.iter().any(|sign| output.contains(sign))
 }
 
-/// The hints of `presets` that a failed check's output has: signs it may come from another
-/// build at the same time, which never decide it.
-pub(crate) fn hints<'a>(output: &str, presets: &[&'a crate::presets::Preset]) -> Vec<&'a str> {
-    presets
-        .iter()
-        .flat_map(|p| p.hints.iter().copied())
-        .filter(|hint| output.contains(hint))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use crossagents_core::{EVENT_SCHEMA_VERSION, EventKind, ToolDetail};
@@ -429,8 +419,5 @@ mod tests {
         // The linker could not open a file: maybe one in use, maybe not. A hint only.
         let lnk = "LINK : fatal error LNK1104: 无法打开文件“…\\adopt-4ea7e29f8329f9ed.exe”";
         assert!(!in_use_failure(lnk));
-        let rust = crate::presets::get("rust").unwrap();
-        assert_eq!(hints(lnk, &[rust]), ["LNK1104"]);
-        assert!(hints(lnk, &[]).is_empty());
     }
 }

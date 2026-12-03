@@ -238,6 +238,47 @@ fn exec_timeout_exits_with_75() {
     assert!(reported.contains("waiting for build"), "{reported}");
 }
 
+#[test]
+fn exec_nested_through_npm_and_node_does_not_wait_for_itself() {
+    let home = Home::new();
+    let assets = home.path().join("assets");
+    let resource = format!("assets={}", assets.display());
+    std::fs::write(
+        home.path().join("package.json"),
+        r#"{"scripts":{"test":"node nested.cjs"}}"#,
+    )
+    .unwrap();
+    let inner = exec_args(
+        std::slice::from_ref(&resource),
+        "500ms",
+        &[
+            "node".into(),
+            "-e".into(),
+            "console.log('nested success')".into(),
+        ],
+    );
+    let script = format!(
+        "const p = require('node:child_process').spawnSync({}, {}, {{stdio: 'inherit'}}); process.exit(p.status ?? 1);",
+        serde_json::to_string(BIN).unwrap(),
+        serde_json::to_string(&inner).unwrap()
+    );
+    std::fs::write(home.path().join("nested.cjs"), script).unwrap();
+    let command = if cfg!(windows) {
+        vec!["cmd".into(), "/c".into(), "npm test".into()]
+    } else {
+        vec!["npm".into(), "test".into()]
+    };
+    let output = home
+        .exec()
+        .current_dir(home.path())
+        .args(exec_args(&[resource], "5s", &command))
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("nested success"));
+}
+
 // --- §7 item 3: shared outside, exclusive inside: an error, not a wait ----------------------
 
 #[test]
@@ -286,21 +327,34 @@ fn exec_forged_held_environment_does_not_skip_locking() {
     );
     wait_until_held(home.path());
 
-    // The right lock name, an outer exec that does not exist, and a handle that is not one.
-    let forged = format!("forged;{}:exclusive:999999999", lock_file_name(home.path()));
-    let output = home
-        .exec()
-        .env("CROSSAGENTS_HELD", forged)
-        .args(exec_args(&[resource], "400ms", &exiting(0)))
-        .assert()
-        .code(75)
-        .get_output()
-        .clone();
-    let reported = stderr(&output);
-    assert!(
-        reported.contains("timed out"),
-        "a forged claim must still wait for the real lock: {reported}"
-    );
+    let name = lock_file_name(home.path());
+    let hash = name.strip_suffix(".lock").unwrap();
+    let records = home.path().join("locks").join(format!("{hash}.holders"));
+    let record = std::fs::read_dir(records)
+        .unwrap()
+        .flatten()
+        .find(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let holder: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(record.path()).unwrap()).unwrap();
+    let live = format!("{};{hash}", holder["exec_id"].as_str().unwrap());
+    let forged = format!("11111111111111111111111111111111;{hash}");
+    for value in [forged, live] {
+        // Even copying a genuine context cannot admit an unrelated process to the lock.
+        let output = home
+            .exec()
+            .env("CROSSAGENTS_HELD", value)
+            .args(exec_args(
+                std::slice::from_ref(&resource),
+                "400ms",
+                &exiting(0),
+            ))
+            .assert()
+            .code(75)
+            .get_output()
+            .clone();
+        assert!(stderr(&output).contains("timed out"));
+    }
 }
 
 // --- resources: CROSSAGENTS_RESOURCES and --resource NAME=PATH -------------------------------

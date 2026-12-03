@@ -138,7 +138,6 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
         OrchestratorConfig {
             worktrees: home.path().join("worktrees"),
             locks: home.path().join("locks"),
-            shims: None,
             tool_dirs: Vec::new(),
             build_cache_limit: u64::MAX,
         },

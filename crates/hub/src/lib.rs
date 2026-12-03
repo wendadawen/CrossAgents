@@ -31,33 +31,6 @@ pub mod event_log {
         crate::runtime::event_log::file(dir, date)
     }
 }
-pub mod shims {
-    use std::ffi::OsStr;
-    use std::path::{Path, PathBuf};
-
-    use crate::Paths;
-
-    /// `<home>/shims/<version>`: where this executable's shims are.
-    pub fn dir(paths: &Paths) -> PathBuf {
-        crate::plugins::shims::dir(paths)
-    }
-
-    /// One shim file in `dir`: `cargo.exe` on Windows, `cargo` elsewhere.
-    pub fn file(dir: &Path, name: &str) -> PathBuf {
-        crate::plugins::shims::file(dir, name)
-    }
-
-    /// The shim name `argv[0]` asks for, if any.
-    pub fn invoked_as(argv0: &OsStr) -> Option<&'static str> {
-        crate::plugins::shims::invoked_as(argv0)
-    }
-
-    /// The real `name` on this process's `PATH`, skipping `skip`.
-    pub fn real(name: &str, skip: &Path) -> Option<PathBuf> {
-        crate::plugins::shims::real(name, skip)
-    }
-}
-
 /// Acquires a `std::sync::Mutex`, recovering the inner value if poisoned.
 pub(crate) fn lock_unpoisoned<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -150,16 +123,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     })
     .await?
     .map(|moved| moved.notice());
-    // `cargo` in a run worktree is this executable. Failing to
-    // place the shims is not fatal: the worktrees then run the real programs directly, which
-    // is what happened before them.
-    let shims = match plugins::shims::ensure(&paths) {
-        Ok(dir) => Some(dir),
-        Err(err) => {
-            tracing::warn!(error = %err, "cannot install the shims; run worktrees will not hold their resources for plain commands");
-            None
-        }
-    };
     // The common user-tool directories a desktop-launched hub's `PATH` lacks: the checks and
     // setup of a run get them appended, as the agents' sessions already do.
     let tool_dirs = crossagents_drivers::process::common_tool_dirs();
@@ -256,7 +219,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         extra_mcp: config.mcp_servers.clone(),
         url: OnceLock::new(),
         worktrees: paths.home.join("worktrees"),
-        shims: shims.clone(),
         tool_dirs: tool_dirs.clone(),
         orchestrator: Arc::new(OnceLock::new()),
     });
@@ -326,7 +288,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         OrchestratorConfig {
             worktrees: paths.home.join("worktrees"),
             locks: paths.home.join("locks"),
-            shims,
             tool_dirs,
             build_cache_limit: config.build_cache_limit,
         },

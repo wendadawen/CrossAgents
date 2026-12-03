@@ -12,7 +12,7 @@ use crossagents_core::process;
 use crossagents_core::process::NoWindow;
 use tokio::process::Command;
 
-use crate::workspace::worktree_env;
+use crate::workspace::{process_env, worktree_run_env};
 
 /// Decides whether a task's result is acceptable.
 #[async_trait]
@@ -50,23 +50,19 @@ pub(crate) trait Verifier: Send + Sync {
 /// Runs each acceptance command in the system shell; all must exit 0. Stops at the first
 /// failure, since later checks usually depend on earlier ones.
 ///
-/// In a run's worktree the whole group holds the checkout's resources first: a `cargo test` an agent started there and the hub's checks take
-/// turns, by waiting for the lock rather than by failing.
+/// In a run worktree the entire check group holds the project's declared resources. Checks
+/// and independent executors requesting these resources wait for one another.
 #[derive(Debug, Clone)]
 pub(crate) struct ShellVerifier {
     pub timeout: Duration,
     pub max_output: usize,
     /// Where runs' worktrees live: checks in one get the environment the run's agents there
-    /// do (`workspace::worktree_env`), so they build in the same directory.
+    /// do (`workspace::worktree_env`).
     pub worktrees: Option<PathBuf>,
     /// Where the executor's lock files live (`<home>/locks`).
     /// `None` runs the checks without holding anything: for a directory outside the
     /// worktrees, or a check that declares no resources, that is what happens anyway.
     pub locks: Option<PathBuf>,
-    /// `<home>/shims/<version>`: the directory a check's `PATH` starts with in a run worktree,
-    /// so `cargo` there is the executor's shim. `None` leaves
-    /// `PATH` alone.
-    pub shims: Option<PathBuf>,
     /// The common user-tool directories appended to a check's `PATH` when they exist
     /// (`workspace::worktree_env`); empty leaves them out.
     pub tool_dirs: Vec<PathBuf>,
@@ -79,7 +75,6 @@ impl Default for ShellVerifier {
             max_output: 8_000,
             worktrees: None,
             locks: None,
-            shims: None,
             tool_dirs: Vec::new(),
         }
     }
@@ -275,14 +270,27 @@ impl Verifier for ShellVerifier {
         // each other.
         let worktrees = self.worktrees.clone();
         let dir_buf = dir.to_path_buf();
-        let resources = tokio::task::spawn_blocking(move || {
-            worktrees
-                .as_deref()
-                .map(|root| resources_in(root, &dir_buf))
-                .unwrap_or_default()
+        let config = tokio::task::spawn_blocking(move || match worktrees.as_deref() {
+            Some(root) => worktree_run_env(root, &dir_buf),
+            None => Ok(None),
         })
-        .await
-        .unwrap_or_default();
+        .await;
+        let config = match config {
+            Ok(Ok(config)) => config,
+            bad => {
+                return vec![CheckResult {
+                    command: commands[0].clone(),
+                    exit_code: None,
+                    passed: false,
+                    output: format!("cannot resolve project execution environment: {bad:?}"),
+                }];
+            }
+        };
+        let project_env = config
+            .as_ref()
+            .map(|config| process_env(config, &self.tool_dirs))
+            .unwrap_or_default();
+        let resources = config.as_ref().map(resources_in).unwrap_or_default();
         let request = exec::Request {
             resources,
             command: commands
@@ -310,15 +318,13 @@ impl Verifier for ShellVerifier {
         let mut results = Vec::new();
         for command in commands {
             let mut cmd = shell(command);
-            if let Some(root) = self.worktrees.as_deref() {
-                cmd.envs(worktree_env(
-                    root,
-                    dir,
-                    self.shims.as_deref(),
-                    &self.tool_dirs,
-                ));
-            }
+            cmd.envs(project_env.iter().map(|(k, v)| (k, v)));
             cmd.envs(env.iter().map(|(k, v)| (k, v)));
+            cmd.env_remove(exec::HELD_ENV);
+            // A nested executor must use the same lock namespace as this verifier.
+            if let Some(home) = self.locks.as_deref().and_then(Path::parent) {
+                cmd.env("CROSSAGENTS_HUB_HOME", home);
+            }
             cmd.current_dir(dir)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -391,22 +397,17 @@ impl Verifier for ShellVerifier {
     }
 }
 
-/// The resources a check in `dir` holds: those its worktree
-/// declares, at the same paths its commands get from [`worktree_env`], so a check and an
-/// agent's `exec` ask for the same lock. Empty outside the worktrees, or for a checkout
-/// that declares none: such a check runs as it did before.
-fn resources_in(root: &Path, dir: &Path) -> Vec<exec::Resource> {
-    let Some(env) = crate::workspace::worktree_run_env(root, dir) else {
-        return Vec::new();
-    };
+/// The same declared resources and resolved paths are used in the child environment and
+/// the verifier request.
+fn resources_in(env: &crate::project::RunEnv) -> Vec<exec::Resource> {
     env.resources
         .iter()
         .map(|resource| {
-            let access = match resource.access {
-                crate::project::ResourceAccess::Shared => exec::Access::Shared,
-                crate::project::ResourceAccess::Exclusive => exec::Access::Exclusive,
-            };
-            exec::Resource::new(resource.name.clone(), resource.path.clone(), access)
+            exec::Resource::new(
+                resource.name.clone(),
+                resource.path.clone(),
+                resource.access,
+            )
         })
         .collect()
 }
@@ -435,8 +436,7 @@ fn without_lock(request: &exec::Request, error: exec::ExecError) -> CheckResult 
     }
 }
 
-/// One command in `dir` with its own time limit (`workspace_run`), building in the run's
-/// shared target when `dir` is under `worktrees` and holding its resources.
+/// One command in `dir` with its own time limit, holding the resources declared by a run worktree.
 /// Never fails: problems are in the result.
 pub(crate) async fn run_command(
     dir: &Path,
@@ -485,16 +485,18 @@ mod tests {
         let root = home.path().join("worktrees");
         let dir = root.join("ab12cd34").join("integration");
         std::fs::create_dir_all(&dir).unwrap();
-        // A Rust project: the preset sets the build directory.
-        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        // A non-Rust project declares the execution environment and resources explicitly.
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+        let config = "[run.env]\nOUTPUT_DIR = \"{build}/assets\"\n[resources]\nbuild = { path = \"{build}/assets\" }\n";
+        std::fs::write(dir.join("crossagents.toml"), config).unwrap();
         let verifier = ShellVerifier {
             worktrees: Some(root.clone()),
             ..ShellVerifier::default()
         };
         let echo = if cfg!(windows) {
-            "echo %CARGO_TARGET_DIR%"
+            "echo %OUTPUT_DIR%"
         } else {
-            "echo $CARGO_TARGET_DIR"
+            "echo $OUTPUT_DIR"
         };
         let out = verifier.check(&dir, &[echo.into()]).await;
         let want = dunce::canonicalize(&root)
@@ -502,7 +504,7 @@ mod tests {
             .join("ab12cd34")
             .join("targets")
             .join("integration")
-            .join("cargo");
+            .join("assets");
         assert_eq!(out[0].output, want.display().to_string());
         // A check holds the same build directory the agent builds into.
         let echo_resources = if cfg!(windows) {
@@ -518,14 +520,36 @@ mod tests {
         // A task's checkout builds in its own, not in the run's.
         let task = root.join("ab12cd34").join("auth");
         std::fs::create_dir_all(&task).unwrap();
-        std::fs::write(task.join("Cargo.toml"), "").unwrap();
+        std::fs::write(task.join("crossagents.toml"), config).unwrap();
         let out = verifier.check(&task, &[echo.into()]).await;
         assert!(
-            Path::new(&out[0].output).ends_with(Path::new("auth").join("cargo")),
+            Path::new(&out[0].output).ends_with(Path::new("auth").join("assets")),
             "{}",
             out[0].output
         );
         assert_ne!(out[0].output, want.display().to_string());
+    }
+
+    #[tokio::test]
+    async fn invalid_execution_configuration_cannot_silently_drop_resources() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("worktrees");
+        let dir = root.join("run").join("task");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("crossagents.toml"),
+            "[resources]\nassets = { path = \"{bad}/assets\" }\n",
+        )
+        .unwrap();
+        let verifier = ShellVerifier {
+            worktrees: Some(root),
+            locks: Some(home.path().join("locks")),
+            ..ShellVerifier::default()
+        };
+        let output = verifier.check(&dir, &["echo ran > ran.txt".into()]).await;
+        assert!(!output[0].passed, "{output:?}");
+        assert!(output[0].output.contains("crossagents.toml"));
+        assert!(!dir.join("ran.txt").exists());
     }
 
     #[tokio::test]
@@ -660,13 +684,17 @@ mod tests {
         assert!(!all_passed(&[]));
     }
 
-    /// A run's worktree with a `Cargo.toml` (so the Rust preset declares `build`), the build
+    /// A run's worktree with explicit resources, the build
     /// directory a check there holds, and a verifier that holds it
     fn worktree(home: &tempfile::TempDir, tree: &str) -> (PathBuf, PathBuf, ShellVerifier) {
         let root = home.path().join("worktrees");
         let dir = root.join("ab12cd34").join(tree);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        std::fs::write(
+            dir.join("crossagents.toml"),
+            "[resources]\nbuild = { path = \"{build}/assets\" }\n",
+        )
+        .unwrap();
         let verifier = ShellVerifier {
             timeout: Duration::from_secs(30),
             worktrees: Some(root.clone()),
@@ -674,7 +702,9 @@ mod tests {
             ..ShellVerifier::default()
         };
         // The same path the check's commands get from their environment.
-        let env = crate::workspace::worktree_run_env(&root, &dir).unwrap();
+        let env = crate::workspace::worktree_run_env(&root, &dir)
+            .unwrap()
+            .unwrap();
         let build = PathBuf::from(&env.resources[0].path);
         assert_eq!(env.resources[0].name, "build");
         (dir, build, verifier)

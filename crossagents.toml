@@ -4,4 +4,9 @@
 setup = [
     { command = "npm ci", dir = "apps/gui", paths = ["apps/gui/package.json"] },
 ]
-# Checks are run manually per change or in CI; see `crates/orchestrator/src/project.rs` for `checks` and `level` options.
+# Checks are run manually per change or in CI; see `crates/orchestrator/src/project/mod.rs` for `checks` and `level` options.
+
+# Commands that use this checkout's build output may opt into the same local lock with
+# `crossagents exec --resource build -- <command>`. Acceptance checks use it automatically.
+[resources]
+build = { path = "{checkout}/target", access = "exclusive" }

@@ -318,7 +318,7 @@ async fn stop(ctx: &Context, agents: bool) -> Result<()> {
 pub enum SandboxCommand {
     /// Start a dev hub from this executable (a copy of it, so rebuilding stays possible).
     Start {
-        /// Its home; defaults to `$CARGO_TARGET_DIR/dev-hub`, else `./target/dev-hub`.
+        /// Its home; defaults to a checkout-specific directory under the system temporary directory.
         #[arg(long)]
         dir: Option<std::path::PathBuf>,
         /// Register this machine's vendor logins as accounts (off: mock and API checks only).
@@ -363,14 +363,13 @@ pub(crate) fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
     canon(a) == canon(b)
 }
 
-/// Where a dev hub lives unless told: next to the build that runs it.
+/// Where a dev hub lives unless told: an isolated directory for this checkout.
 pub fn sandbox_dir(dir: Option<std::path::PathBuf>) -> Result<std::path::PathBuf> {
     let dir = match dir {
         Some(dir) => dir,
-        None => match std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()) {
-            Some(target) => std::path::PathBuf::from(target).join("dev-hub"),
-            None => std::path::PathBuf::from("target").join("dev-hub"),
-        },
+        None => std::env::temp_dir()
+            .join("crossagents-dev-hub")
+            .join(crossagents_core::exec::lock_name(&std::env::current_dir()?)),
     };
     Ok(if dir.is_absolute() {
         dir

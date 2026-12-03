@@ -140,27 +140,8 @@ impl Orchestrator {
                 brief::checks(&results)
             )));
         }
-        // What the toolchain's own messages suggest is only noted: they do not prove it.
-        let hint_dir = dir.clone();
-        let presets = tokio::task::spawn_blocking(move || {
-            project::run_env(&hint_dir)
-                .map(|env| env.presets)
-                .unwrap_or_else(|_| crate::presets::detect(&hint_dir))
-        })
-        .await
-        .unwrap_or_default();
-        let hints = crate::running::hints(&bad.output, &presets);
-        let maybe = if hints.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "\npossibly related: {} in the output, which another build running at the same \
-                 time can cause.",
-                hints.join(", ")
-            )
-        };
         Err(CoreError::Conflict(format!(
-            "the project's checks ({}) failed: {}{maybe}\nFix it in your checkout and call {tool} \
+            "the project's checks ({}) failed: {}\nFix it in your checkout and call {tool} \
              again. If a check itself is wrong, tell the person: they can still land or end the \
              run from the run page.",
             project::FILE,

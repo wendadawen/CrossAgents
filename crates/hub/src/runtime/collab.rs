@@ -37,9 +37,6 @@ pub(crate) struct CollabSetup {
     /// Root of run and task worktrees: agents working there build into their own target
     /// directory.
     pub worktrees: PathBuf,
-    /// `<home>/shims/<version>`, the shims a run worktree's `PATH` starts with
-    ///; `None` leaves `PATH` alone.
-    pub shims: Option<PathBuf>,
     /// The common user-tool directories appended to an agent's `PATH` when they exist
     /// (`workspace::worktree_env`).
     pub tool_dirs: Vec<PathBuf>,
@@ -52,15 +49,19 @@ impl CollabSetup {
     /// worktree; the account's wins.
     async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
         let account = self.accounts.agent_env(agent).await?;
-        let env = with_project_env(
+        let mut env = with_project_env(
             account,
-            worktree_env(
-                &self.worktrees,
-                &agent.cwd,
-                self.shims.as_deref(),
-                &self.tool_dirs,
-            ),
+            worktree_env(&self.worktrees, &agent.cwd, &self.tool_dirs)
+                .map_err(CoreError::Conflict)?,
         );
+        // Agent executors must compete in the same hub lock namespace as acceptance checks.
+        if let Some(home) = self.worktrees.parent() {
+            env.retain(|(name, _)| !name.eq_ignore_ascii_case(crate::HUB_HOME_ENV));
+            env.push((
+                crate::HUB_HOME_ENV.into(),
+                home.to_string_lossy().into_owned(),
+            ));
+        }
         Ok(env)
     }
 
@@ -134,6 +135,10 @@ fn with_project_env(
         // a differently cased name must not slip past the hub's own value anywhere.
         if name.eq_ignore_ascii_case(EGRESS_ENV) {
             tracing::warn!(%name, "the hub sets it; the project's value is not used");
+        } else if name.eq_ignore_ascii_case(crossagents_core::exec::RESOURCES_ENV) {
+            // A configured checkout's resource identities belong to the executor.
+            account.retain(|(key, _)| !key.eq_ignore_ascii_case(&name));
+            account.push((name, value));
         } else if is_proxy_override(&name) && account_sets_proxy {
             tracing::warn!(%name, "the account/hub sets proxy; the project's value is not used");
         } else if account.iter().any(|(n, _)| same(n, &name)) {
@@ -538,113 +543,69 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_worktree_of_a_run_builds_apart_and_checks_build_with_its_worker() {
+    fn each_worktree_resolves_its_explicit_configuration_independently() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("worktrees");
         let task = root.join("ab12cd34").join("auth");
         let integration = root.join("ab12cd34").join("integration");
         let other = root.join("ff00ee11").join("integration");
-        for d in [&task, &integration, &other] {
-            std::fs::create_dir_all(d).unwrap();
-            // Rust projects: the preset sets the build directory.
-            std::fs::write(d.join("Cargo.toml"), "").unwrap();
+        for checkout in [&task, &integration, &other] {
+            std::fs::create_dir_all(checkout).unwrap();
+            std::fs::write(checkout.join("package.json"), "{}").unwrap();
+            std::fs::write(checkout.join("crossagents.toml"), "[run.env]\nOUTPUT_DIR = \"{build}/assets\"\n[resources]\nassets = { path = \"{build}/assets\" }\n").unwrap();
         }
-        let env = worktree_env(&root, &task, None, &[]);
-        let target_var = |env: Vec<(String, String)>| {
-            env.iter()
-                .find(|(name, _)| name == "CARGO_TARGET_DIR")
-                .map(|(_, value)| value.clone())
-                .unwrap_or_else(|| panic!("{env:?}"))
+        let env = |checkout: &Path| worktree_env(&root, checkout, &[]).unwrap();
+        let value = |env: &[(String, String)], name: &str| {
+            env.iter().find(|(k, _)| k == name).unwrap().1.clone()
         };
-        let value = target_var(env.clone());
-        let target = PathBuf::from(&value);
-        assert!(target.is_absolute());
-        // Its own directory, under its run and its tree, never the run's or a sibling's.
-        assert!(
-            target.ends_with(
-                Path::new("ab12cd34")
-                    .join("targets")
-                    .join("auth")
-                    .join("cargo")
-            ),
-            "{value}"
-        );
-        // The agent holds the same build directory the preset injects into it.
-        let (name, json) = env
-            .iter()
-            .find(|(name, _)| name == "CROSSAGENTS_RESOURCES")
-            .unwrap_or_else(|| panic!("{env:?}"));
-        assert_eq!(name, "CROSSAGENTS_RESOURCES");
-        let resources: serde_json::Value = serde_json::from_str(json).unwrap();
-        assert_eq!(resources[0]["name"], "build");
-        assert_eq!(resources[0]["path"], value.as_str());
-
-        assert_ne!(
-            target_var(worktree_env(&root, &integration, None, &[])),
-            value
-        );
-        assert_ne!(target_var(worktree_env(&root, &other, None, &[])), value);
-        // Chats in a person's checkout, the root itself, the run's directory and the build
-        // directories keep the inherited setting.
-        std::fs::write(dir.path().join("Cargo.toml"), "").unwrap();
-        assert!(worktree_env(&root, dir.path(), None, &[]).is_empty());
-        assert!(worktree_env(&root, &root, None, &[]).is_empty());
-        assert!(worktree_env(&root, &root.join("ab12cd34"), None, &[]).is_empty());
-        assert!(worktree_env(&root, &target, None, &[]).is_empty());
-        // A project that is not Rust gets no cargo setting.
-        std::fs::remove_file(other.join("Cargo.toml")).unwrap();
-        std::fs::write(other.join("package.json"), "{}").unwrap();
-        assert!(worktree_env(&root, &other, None, &[]).is_empty());
+        let task_env = env(&task);
+        let target = value(&task_env, "OUTPUT_DIR");
+        assert!(Path::new(&target).ends_with(Path::new("ab12cd34").join("targets/auth/assets")));
+        let resources: serde_json::Value =
+            serde_json::from_str(&value(&task_env, "CROSSAGENTS_RESOURCES")).unwrap();
+        assert_eq!(resources[0]["name"], "assets");
+        assert_eq!(resources[0]["path"], target);
+        assert_ne!(value(&env(&integration), "OUTPUT_DIR"), target);
+        assert_ne!(value(&env(&other), "OUTPUT_DIR"), target);
+        assert!(env(dir.path()).is_empty());
+        assert!(env(&root).is_empty());
+        assert!(env(&root.join("ab12cd34")).is_empty());
+        assert!(env(Path::new(&target)).is_empty());
+        std::fs::remove_file(other.join("crossagents.toml")).unwrap();
+        std::fs::write(other.join("Cargo.toml"), "").unwrap();
+        assert_eq!(env(&other), [("CROSSAGENTS_RESOURCES".into(), "[]".into())]);
     }
 
     #[test]
-    fn a_run_worktree_puts_the_shims_in_front_of_path_unless_it_shims_nothing() {
+    fn worktree_path_honors_the_projects_explicit_value() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("worktrees");
         let task = root.join("ab12cd34").join("auth");
-        std::fs::create_dir_all(&task).unwrap();
-        std::fs::write(task.join("Cargo.toml"), "").unwrap();
-        let shims = dir.path().join("shims").join("1.0.0");
-        std::fs::create_dir_all(&shims).unwrap();
-        let path_of = |env: Vec<(String, String)>| {
-            env.into_iter()
-                .find(|(name, _)| name == "PATH")
-                .map(|(_, value)| value)
-        };
-        // Each directory of the original PATH once: the worktree's PATH drops repeats.
-        let mut original: Vec<PathBuf> = Vec::new();
-        for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
-            if !original.contains(&dir) {
-                original.push(dir);
-            }
-        }
-
-        // Rust: `cargo` in the worktree comes from the shim directory, and the rest of PATH
-        // is the original value.
-        let path = path_of(worktree_env(&root, &task, Some(&shims), &[])).expect("a PATH");
-        let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        assert_eq!(entries, [vec![shims.clone()], original].concat());
-
-        // `[run] shims = []`: the shim directory is not added at all.
-        std::fs::write(task.join("crossagents.toml"), "[run]\nshims = []\n").unwrap();
-        assert!(path_of(worktree_env(&root, &task, Some(&shims), &[])).is_none());
-
-        // A hub that could not install the shims leaves PATH alone as well.
-        std::fs::remove_file(task.join("crossagents.toml")).unwrap();
-        assert!(path_of(worktree_env(&root, &task, None, &[])).is_none());
-
-        // The hub's common tool directories go to the end of the PATH, when they exist.
         let tools = dir.path().join("tools");
+        std::fs::create_dir_all(&task).unwrap();
         std::fs::create_dir_all(&tools).unwrap();
-        let path = path_of(worktree_env(
-            &root,
-            &task,
-            None,
-            std::slice::from_ref(&tools),
-        ))
-        .expect("a PATH");
-        let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        assert_eq!(entries.last(), Some(&tools));
+        let path = |extra: &[PathBuf]| {
+            worktree_env(&root, &task, extra)
+                .unwrap()
+                .into_iter()
+                .find(|(key, _)| key == "PATH")
+                .map(|(_, path)| path)
+        };
+        assert!(path(&[]).is_none());
+        let inherited = path(std::slice::from_ref(&tools)).unwrap();
+        assert_eq!(
+            std::env::split_paths(&inherited).last(),
+            Some(tools.clone())
+        );
+        std::fs::write(
+            task.join("crossagents.toml"),
+            "[run.env]\nPATH = \"{checkout}/bin\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            Path::new(&path(&[tools]).unwrap()),
+            dunce::canonicalize(&task).unwrap().join("bin")
+        );
     }
 
     #[test]
@@ -654,14 +615,14 @@ mod tests {
             vec![pair("HTTPS_PROXY", "http://127.0.0.1:7890")],
             vec![
                 pair("HTTPS_PROXY", "http://elsewhere"),
-                pair("CARGO_TARGET_DIR", "/b"),
+                pair("OUTPUT_DIR", "/b"),
             ],
         );
         assert_eq!(
             env,
             [
                 pair("HTTPS_PROXY", "http://127.0.0.1:7890"),
-                pair("CARGO_TARGET_DIR", "/b")
+                pair("OUTPUT_DIR", "/b")
             ]
         );
     }
@@ -671,12 +632,9 @@ mod tests {
         let pair = |n: &str, v: &str| (n.to_owned(), v.to_owned());
         let env = with_project_env(
             Vec::new(),
-            vec![
-                pair(EGRESS_ENV, "allow_direct"),
-                pair("CARGO_TARGET_DIR", "/b"),
-            ],
+            vec![pair(EGRESS_ENV, "allow_direct"), pair("OUTPUT_DIR", "/b")],
         );
-        assert_eq!(env, [pair("CARGO_TARGET_DIR", "/b")]);
+        assert_eq!(env, [pair("OUTPUT_DIR", "/b")]);
         // Case does not let it in either, on any platform.
         let env = with_project_env(
             Vec::new(),
@@ -769,7 +727,6 @@ mod tests {
             extra_mcp: Vec::new(),
             url: OnceLock::from("http://127.0.0.1:1".to_owned()),
             worktrees: dir.path().join("worktrees"),
-            shims: None,
             tool_dirs: Vec::new(),
             orchestrator: Arc::new(OnceLock::new()),
         };

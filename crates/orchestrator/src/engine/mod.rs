@@ -36,12 +36,9 @@ pub struct OrchestratorConfig {
     /// Where the executor's lock files live, `<home>/locks`: the
     /// checks the hub runs in a worktree hold its resources before they start (§6).
     pub locks: PathBuf,
-    /// `<home>/shims/<version>`, where the hub put its shims: a run worktree's `PATH` starts
-    /// with it, so `cargo` there goes through the executor (§4.6). `None` leaves `PATH` alone.
-    pub shims: Option<PathBuf>,
     /// Common user-tool directories (`~/.cargo/bin`, nvm, Homebrew, …) that a desktop-launched
     /// hub's `PATH` lacks. Appended, when they exist, to the `PATH` the checks and setup run
-    /// with, after the shims and the hub's own `PATH` (`workspace::worktree_env`).
+    /// with, after the hub's own `PATH` (`workspace::worktree_env`).
     pub tool_dirs: Vec<PathBuf>,
     /// Soft budget for all build output under `worktrees` (`workspace::build_cache_size`):
     /// what nothing uses is reclaimed; what is in use is kept and only warned about.
@@ -245,7 +242,6 @@ impl Orchestrator {
         let verifier = ShellVerifier {
             worktrees: Some(config.worktrees.clone()),
             locks: Some(config.locks.clone()),
-            shims: config.shims.clone(),
             tool_dirs: config.tool_dirs.clone(),
             ..ShellVerifier::default()
         };

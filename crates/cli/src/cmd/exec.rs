@@ -23,16 +23,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use crossagents_core::exec::{
-    Access, EXIT_TEMPFAIL, ExecError, Request, Resource, run as run_under_locks,
+    Access, EXIT_TEMPFAIL, ExecError, RESOURCES_ENV, Request, Resource, run as run_under_locks,
 };
 use serde::Deserialize;
-
-/// The variable the hub uses to tell agents which resources their run declares. Parsed here
-/// rather than imported, so the CLI does not depend on the orchestrator.
-const RESOURCES_ENV: &str = "CROSSAGENTS_RESOURCES";
-
-/// The resource a build in a run worktree holds, and the one a shim holds for its program
-const BUILD: &str = "build";
 
 #[derive(Debug, Clone, Args)]
 pub struct ExecArgs {
@@ -106,23 +99,6 @@ fn home() -> Result<PathBuf> {
 /// `<home>/locks`, where the executor keeps its lock files.
 pub(crate) fn locks_dir() -> Result<PathBuf> {
     Ok(home()?.join("locks"))
-}
-
-/// The `build` resource [`RESOURCES_ENV`] declares, if it declares one: what the shim holds
-/// for the real program it runs.
-///
-/// A value that does not parse is treated as none rather than as an error: the shim must still
-/// run the program, and `exec` reports the mistake when someone asks it for a resource.
-pub(crate) fn declared_build() -> Option<Resource> {
-    let declared = declared().ok()?;
-    let build = declared
-        .into_iter()
-        .find(|declared| declared.name == BUILD)?;
-    Some(Resource::new(
-        BUILD,
-        build.path,
-        build.access.unwrap_or(Access::Exclusive),
-    ))
 }
 
 fn env_non_empty(name: &str) -> Option<String> {

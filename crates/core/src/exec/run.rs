@@ -14,27 +14,18 @@
 //!
 //! # Nesting
 //!
-//! The child environment carries `CROSSAGENTS_HELD` (`<exec-id>;<lock file>:<access>:<handle
-//! or fd>,…`) and the lock handles are made inheritable. An inner `exec` that sees its whole
-//! request covered does not take the locks again — it already runs inside the tree that holds
-//! them. A request the outer exec does not cover, or a shared → exclusive upgrade, fails at
-//! once instead of waiting for a lock its own ancestor holds.
+//! Child processes get a context naming the outer executor and its lock files. Every claim
+//! is verified against the same live executor, the locked file identity, and membership in
+//! its supervised tree (process group on Unix, job on Windows). The context works across
+//! programs that close inherited descriptors, such as Node's child process API.
 //!
-//! An inherited name is not proof. Before skipping the locks, [`inherited_holds`] checks that
-//! the handle still points at the lock file and that the outer
-//! exec's record names a live root process. Anything that does not check out is treated as
-//! "not held" — the request takes the locks like any other.
-
 use std::io;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use super::{
-    Access, ExecError, Held, Holder, RawLock, Request, Resource, acquire, file_id_raw, lock_name,
-    path_id,
-};
-use crate::process::{Tree, spawn_tree_strict};
+use super::{Access, ExecError, Held, Holder, LockFile, Request, Resource, acquire, lock_name};
+use crate::process::{Tree, in_recorded_tree, spawn_tree_strict};
 
 /// The environment variable that carries the outer `exec`'s holds into its children
 pub const HELD_ENV: &str = "CROSSAGENTS_HELD";
@@ -52,163 +43,146 @@ pub const LEFTOVER_GRACE: Duration = Duration::from_secs(10);
 /// How long [`end_tree`] waits for the tree to empty once it has ended it.
 const END_WAIT: Duration = Duration::from_secs(5);
 
-/// One lock an outer `exec` says it holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Claim {
-    /// The lock file's name, `<hash>.lock`.
-    pub name: String,
-    pub access: Access,
-    /// The inherited handle or descriptor.
-    pub raw: RawLock,
-}
-
-/// The value of [`HELD_ENV`], parsed.
+/// A context naming the lock records of an outer executor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Inherited {
-    pub exec_id: String,
-    pub claims: Vec<Claim>,
+    exec_id: String,
+    names: Vec<String>,
 }
 
 impl Inherited {
-    /// Parses `<exec-id>;<name>:<access>:<raw>,…`; `None` for anything malformed.
-    ///
-    /// A malformed value means the request simply takes the locks: a claim that cannot be
-    /// read is not evidence of anything.
+    /// Parses `<exec-id>;<hash>,…`. Path components and malformed IDs are rejected.
     pub fn parse(value: &str) -> Option<Self> {
         let (exec_id, rest) = value.split_once(';')?;
-        if exec_id.is_empty() {
+        if !is_hash(exec_id) {
             return None;
         }
-        let claims = rest
-            .split(',')
-            .map(Claim::parse)
-            .collect::<Option<Vec<_>>>()?;
-        if claims.is_empty() {
+        let names: Vec<_> = rest.split(',').map(str::to_owned).collect();
+        if !names.iter().all(|name| is_hash(name)) {
             return None;
         }
         Some(Self {
             exec_id: exec_id.to_owned(),
-            claims,
-        })
-    }
-
-    /// The claim for the lock file `name`, if the outer exec made one.
-    pub fn claim(&self, name: &str) -> Option<&Claim> {
-        self.claims.iter().find(|claim| claim.name == name)
-    }
-}
-
-impl Claim {
-    fn parse(part: &str) -> Option<Self> {
-        let mut fields = part.splitn(3, ':');
-        let name = fields.next()?;
-        let access = match fields.next()? {
-            "shared" => Access::Shared,
-            "exclusive" => Access::Exclusive,
-            _ => return None,
-        };
-        let raw: i64 = fields.next()?.parse().ok()?;
-        let raw = RawLock::try_from(raw).ok()?;
-        if name.is_empty() {
-            return None;
-        }
-        Some(Self {
-            name: name.to_owned(),
-            access,
-            raw,
+            names,
         })
     }
 }
 
-/// Whether `value` (a `CROSSAGENTS_HELD` value) still covers every resource in `resources`.
-///
-/// The value is proved real first: every claim must be a handle to the lock file at its path,
-/// and the outer exec's record must name a root process that is still running. A leftover
-/// value in a long-lived shell — the outer exec exited long ago — or a forged one is not
-/// evidence of anything, so it gives `Ok(None)` and the request takes the locks normally.
-///
-/// Only a **real** outer hold is then compared with the request (§4.5's table):
-///
-/// * `Ok(Some(_))` — it covers every resource: the caller may run without taking the locks.
-/// * `Ok(None)` — no usable inherited hold (absent, malformed, a closed handle, a handle to
-///   another file, or a record of a process that is gone): take the locks normally.
-/// * `Err(`[`ExecError::Nesting`]`)` — the outer exec really holds the resource, but at a
-///   lower access than asked, or does not hold it at all. This is a mistake in the request,
-///   and waiting could never fix it.
+fn is_hash(value: &str) -> bool {
+    value.len() == 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// Whether an inherited context covers this request. Invalid, stale or unrelated values
+/// give `None`. Genuine nested requests that need a new resource or stronger access fail.
 pub fn inherited_holds(
     locks_dir: &Path,
     value: &str,
     resources: &[Resource],
 ) -> Result<Option<Inherited>, ExecError> {
-    let Some(inherited) = Inherited::parse(value) else {
-        return Ok(None);
-    };
-
-    // A name in the environment is not a lock. Until every claim checks out, treat the value
-    // as absent: the table below must not turn a stale or forged value into an error.
-    let real = inherited
-        .claims
-        .iter()
-        .all(|claim| claim_still_holds(locks_dir, &inherited.exec_id, claim));
-    if !real {
-        return Ok(None);
+    match check_inherited(locks_dir, value, resources)? {
+        Context::Held(inherited) => Ok(Some(inherited)),
+        Context::Absent | Context::Starting => Ok(None),
     }
+}
 
-    // It is real: what the request wants versus what the outer exec declared (§4.5).
+enum Context {
+    Absent,
+    /// The outer executor has locked the files but is still publishing the command tree.
+    Starting,
+    Held(Inherited),
+}
+
+fn check_inherited(
+    locks_dir: &Path,
+    value: &str,
+    resources: &[Resource],
+) -> Result<Context, ExecError> {
+    let Some(inherited) = Inherited::parse(value) else {
+        return Ok(Context::Absent);
+    };
+    let mut records = Vec::with_capacity(inherited.names.len());
+    let mut starting = false;
+    for hash in &inherited.names {
+        let record = locks_dir
+            .join(format!("{hash}.holders"))
+            .join(format!("{}.json", inherited.exec_id));
+        let Ok(holder) = Holder::read(&record) else {
+            return Ok(Context::Absent);
+        };
+        if holder.exec_id != inherited.exec_id
+            || lock_name(&holder.path) != *hash
+            || !holder.executor_alive()
+        {
+            return Ok(Context::Absent);
+        }
+        let path = locks_dir.join(format!("{hash}.lock"));
+        let Ok(file) = LockFile::open(&path) else {
+            return Ok(Context::Absent);
+        };
+        // The record must refer to the current OS-locked file at its claimed access.
+        // Checking identity again handles file replacement.
+        let probe = match holder.access {
+            Access::Shared => Access::Exclusive,
+            Access::Exclusive => Access::Shared,
+        };
+        if file.id().ok() != holder.lock_file
+            || holder.lock_file.is_none()
+            || !matches!(file.try_lock(probe), Ok(false))
+            || !file.still_at(&path)
+        {
+            return Ok(Context::Absent);
+        }
+        match (holder.root_pid, holder.tree.as_deref()) {
+            (Some(root), Some(tree)) if in_recorded_tree(tree, root) => {
+                // A reused root PID must not make a stale record match a new process tree.
+                if let Some(created) = super::holders::created(root)
+                    && holder.root_created != Some(created)
+                {
+                    return Ok(Context::Absent);
+                }
+            }
+            (None, None) => starting = true,
+            _ => return Ok(Context::Absent),
+        }
+        records.push(holder);
+    }
+    if starting {
+        return Ok(Context::Starting);
+    }
     for resource in resources {
-        let name = format!("{}.lock", lock_name(&resource.path));
-        let Some(claim) = inherited.claim(&name) else {
+        let hash = lock_name(&resource.path);
+        let Some(holder) = records
+            .iter()
+            .find(|holder| lock_name(&holder.path) == hash)
+        else {
             return Err(ExecError::Nesting(format!(
-                "resource {} ({}) is not held by the outer exec; \
-                 declare it in the outer exec: --resource {}",
+                "resource {} ({}) is not held by the outer exec; declare it in the outer exec: --resource {}",
                 resource.name,
                 resource.path.display(),
                 resource.name
             )));
         };
-        if claim.access < resource.access {
+        if holder.access < resource.access {
             return Err(ExecError::Nesting(format!(
-                "resource {} ({}) is held {} by the outer exec and cannot be upgraded to {}; \
-                 declare it {} in the outer exec",
+                "resource {} ({}) is held {} by the outer exec and cannot be upgraded to {}; declare it {} in the outer exec",
                 resource.name,
                 resource.path.display(),
-                claim.access.as_str(),
+                holder.access.as_str(),
                 resource.access.as_str(),
                 resource.access.as_str()
             )));
         }
     }
-
-    Ok(Some(inherited))
-}
-
-/// The outer exec's claim is real: the handle is the lock file at its path, and the outer
-/// exec's record names a root process that is still running.
-fn claim_still_holds(locks_dir: &Path, exec_id: &str, claim: &Claim) -> bool {
-    let path = locks_dir.join(&claim.name);
-    let (Ok(handle), Ok(at_path)) = (file_id_raw(claim.raw), path_id(&path)) else {
-        return false;
-    };
-    if handle != at_path {
-        return false;
-    }
-    let Some(hash) = claim.name.strip_suffix(".lock") else {
-        return false;
-    };
-    let records = locks_dir.join(format!("{hash}.holders"));
-    let Ok(entries) = std::fs::read_dir(records) else {
-        return false;
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| Holder::read(&entry.path()).ok())
-        .any(|holder| holder.exec_id == exec_id && holder.alive())
+    Ok(Context::Held(inherited))
 }
 
 /// Starts `cmd` as the tree that holds `held`'s locks.
 ///
-/// Before the spawn: `CROSSAGENTS_HELD` goes into the child environment and the lock handles
-/// become inheritable. After it: the holder records get the root PID, its creation time and
+/// Before the spawn: `CROSSAGENTS_HELD` goes into the child environment.
+/// After it: the holder records get the root PID, its creation time and
 /// the tree (job or process group). The command runs in a strict tree ([`spawn_tree_strict`]):
 /// when the platform will not give it one the process is killed and nothing is run, because
 /// the locks could not then be held until the tree ends (§4.3).
@@ -220,9 +194,9 @@ pub fn spawn(
     held: &mut Held,
     cmd: &mut tokio::process::Command,
 ) -> io::Result<(tokio::process::Child, Tree)> {
+    held.prepare_process()?;
     cmd.env(HELD_ENV, held_value(held));
-    held.inherit_locks()?;
-    let (mut child, tree) = spawn_tree_strict(cmd)?;
+    let (mut child, tree) = spawn_tree_strict(cmd, held.exec_id())?;
     let Some(pid) = child.id() else {
         let _ = child.start_kill();
         return Err(io::Error::other("the started process has no pid"));
@@ -242,7 +216,7 @@ fn held_value(held: &Held) -> String {
         &held
             .locks()
             .iter()
-            .map(|lock| format!("{}:{}:{}", lock.name, lock.access.as_str(), lock.raw))
+            .map(|lock| lock.name.trim_end_matches(".lock").to_owned())
             .collect::<Vec<_>>()
             .join(","),
     );
@@ -297,24 +271,33 @@ pub async fn run(
     req: &Request,
     cmd: &mut tokio::process::Command,
 ) -> Result<ExitStatus, ExecError> {
-    if let Ok(value) = std::env::var(HELD_ENV)
-        && inherited_holds(locks_dir, &value, &req.resources)?.is_some()
-    {
-        // The outer exec's tree already holds these locks and covers this process; the
-        // child inherits the same `CROSSAGENTS_HELD` and stdio.
-        let mut child = cmd.spawn()?;
-        return Ok(child.wait().await?);
+    let start = std::time::Instant::now();
+    if let Ok(value) = std::env::var(HELD_ENV) {
+        loop {
+            match check_inherited(locks_dir, &value, &req.resources)? {
+                Context::Held(_) => {
+                    // The outer executor's tree already covers this process. The child
+                    // inherits its context and remains in that tree.
+                    let mut child = cmd.spawn()?;
+                    return Ok(child.wait().await?);
+                }
+                Context::Starting if start.elapsed() < req.timeout => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                _ => break,
+            }
+        }
     }
-
-    let mut held = acquire(locks_dir, req, |line| eprintln!("{line}")).await?;
+    let mut remaining = req.clone();
+    remaining.timeout = req.timeout.saturating_sub(start.elapsed());
+    let mut held = acquire(locks_dir, &remaining, |line| eprintln!("{line}")).await?;
     let (mut child, mut tree) = spawn(&mut held, cmd)?;
     let status = child.wait().await?;
     let ended = end_tree(&mut tree, LEFTOVER_GRACE).await?;
     if ended > 0 {
         eprintln!(
             "crossagents: the command finished, but {ended} process(es) it started were still \
-             running {}s later; ended them to let the lock go (an MSVC link leaves VCTIP.EXE \
-             behind, for one)",
+             running {}s later; ended them to let the lock go",
             LEFTOVER_GRACE.as_secs()
         );
     }
@@ -326,15 +309,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inherited_parse_rejects_unrepresentable_raw_lock() {
-        assert!(Inherited::parse("exec-1;a.lock:shared:99999999999999999999").is_none());
-        #[cfg(unix)]
-        {
-            let above_i32 = i64::from(i32::MAX) + 1;
-            let below_i32 = i64::from(i32::MIN) - 1;
-            assert!(Inherited::parse(&format!("exec-1;a.lock:shared:{above_i32}")).is_none());
-            assert!(Inherited::parse(&format!("exec-1;a.lock:shared:{below_i32}")).is_none());
-            assert!(Inherited::parse("exec-1;a.lock:shared:3").is_some());
+    fn inherited_parse_rejects_invalid_ids_and_paths() {
+        let id = "12345678901234567890123456789012";
+        assert!(Inherited::parse(&format!("{id};{id}")).is_some());
+        for value in [
+            "exec-1;a.lock:shared:3".to_owned(),
+            format!("{id};../{id}"),
+            format!("{id};"),
+            format!("../{id};{id}"),
+        ] {
+            assert!(Inherited::parse(&value).is_none());
         }
     }
 }
