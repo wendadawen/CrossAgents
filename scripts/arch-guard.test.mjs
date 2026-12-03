@@ -38,7 +38,7 @@ test("checkTauriIpcContracts passes on the real repository", () => {
 
 test("checkTauriIpcContracts catches missing required param, unknown command, and unknown param", () => {
   const root = makeTempRepo({
-    "apps/gui/src-tauri/src/main.rs": `
+    "apps/desktop/src-tauri/src/main.rs": `
       #[tauri::command]
       pub async fn connection_switch_host(
         app: AppHandle,
@@ -60,7 +60,7 @@ test("checkTauriIpcContracts catches missing required param, unknown command, an
         void invoke("does_not_exist", {});
       }
     `,
-    "apps/android/src-tauri/src/lib.rs": `
+    "apps/mobile/src-tauri/src/lib.rs": `
       #[tauri::command]
       async fn link_request(
         state: State<'_, LinkPool>,
@@ -175,14 +175,14 @@ test("checkLegacyTerminology catches legacy strings/JSX while ignoring comments 
 
 test("checkLegacyCompat catches v1 migrations, 3-endpoint fallback counting, and single-remote compat", () => {
   const root = makeTempRepo({
-    "apps/gui/src-tauri/src/remote/types.rs": `
+    "apps/desktop/src-tauri/src/remote/types.rs": `
       pub struct SavedV1 { pub remote: bool }
       pub struct Connection {
         pub mode: &'static str,
         pub active_host_id: String,
       }
     `,
-    "apps/gui/src-tauri/src/remote/pool.rs": `
+    "apps/desktop/src-tauri/src/remote/pool.rs": `
       pub async fn poll() { let _ = "/v1/questions"; }
     `,
     "apps/gui/src/remote/storage.ts": `
@@ -363,19 +363,19 @@ test("checkDuplicateRustImports passes on real repo and catches duplicate import
 test("checkRustProdUnwraps supports optional extra crates/* and apps/* paths", () => {
   const root = makeTempRepo({
     "crates/link/src/lib.rs": "pub fn f() { let _ = Some(1).unwrap(); }\n",
-    "apps/gui/src-tauri/src/lib.rs": "pub fn g() { let _ = Some(2).unwrap(); }\n",
+    "apps/desktop/src-tauri/src/lib.rs": "pub fn g() { let _ = Some(2).unwrap(); }\n",
   });
   try {
     const res = checkRustProdUnwraps(root, {
       axis4: {
         rustProdUnwraps: {
           "crates/link/src": 0,
-          "apps/gui/src-tauri/src": 0,
+          "apps/desktop/src-tauri/src": 0,
         },
       },
     });
     assert.equal(res.unwrapSummary["crates/link/src"], 1);
-    assert.equal(res.unwrapSummary["apps/gui/src-tauri/src"], 1);
+    assert.equal(res.unwrapSummary["apps/desktop/src-tauri/src"], 1);
     assert.equal(res.failures.length, 2);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -388,7 +388,7 @@ test("checkAxis8 passes on real repo and catches stale mobile-pwa cache key or m
 
   const root = makeTempRepo({
     ".github/workflows/ci.yml": "cargo test -p crossagents-api-types --lib --locked\ngit diff --exit-code packages/protocol/bindings/\n",
-    ".github/workflows/mobile-pwa.yml": "key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('apps/android/wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/proto.rs') }}\n",
+    ".github/workflows/mobile-pwa.yml": "key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('crates/link-wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/proto.rs') }}\n",
     "apps/gui/package.json": JSON.stringify({ scripts: { test: "node --test src/remote/*.test.ts", "test:e2e": "x", "test:e2e:real-hub": "y" } }),
   });
   try {

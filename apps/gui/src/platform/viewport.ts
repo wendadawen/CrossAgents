@@ -2,7 +2,7 @@
 //
 // When the soft keyboard comes up there are three ways a phone deals with the page:
 // - Chrome on Android with `interactive-widget=resizes-content` (index.html) and the Android app,
-//   whose content view is padded by the keyboard (apps/android MainActivity
+//   whose content view is padded by the keyboard (apps/mobile MainActivity
 //   fitPageToVisibleArea): the layout viewport itself gets shorter. `100%` already follows.
 // - iOS Safari and anything else that ignores `interactive-widget`: the layout viewport keeps its
 //   height and only the visual viewport shrinks, and the browser pans the page up to show the

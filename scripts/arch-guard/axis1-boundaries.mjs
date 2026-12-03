@@ -63,7 +63,9 @@ function checkMultiPlatformBoundaries(root, failures) {
 
   const shells = ["desktop", "mobile", "web"];
   for (const self of shells) {
-    for (const f of walkFiles(root, `apps/${self}`, (p) => /\.(?:ts|tsx|js|mjs)$/.test(p))) {
+    for (const f of walkFiles(root, `apps/${self}`, (p) =>
+      /\.(?:ts|tsx|js|mjs)$/.test(p) && !/(?:^|\/)(?:dist|gen|binaries)\//.test(p),
+    )) {
       const { specs } = extractImportSpecifiers(readFileSync(resolve(root, f), "utf8"));
       for (const spec of specs) {
         const resolved = resolveSpec(f, spec);
@@ -168,9 +170,8 @@ export function checkSqlxEncapsulation(root) {
   ];
   const files = [
     ...prodRustFiles(root, "crates").filter((f) => f.includes("/src/") && !f.startsWith("crates/store-sqlite/")),
-    ...prodRustFiles(root, "apps/gui/src-tauri/src"),
-    ...prodRustFiles(root, "apps/android/src-tauri/src"),
-    ...prodRustFiles(root, "apps/android/wasm/src"),
+    ...prodRustFiles(root, "apps/desktop/src-tauri/src"),
+    ...prodRustFiles(root, "apps/mobile/src-tauri/src"),
   ];
   for (const f of files) {
     const prod = prodRustSource(root, f);

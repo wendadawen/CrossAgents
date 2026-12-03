@@ -18,8 +18,8 @@ const CARGO_TOML_PATH = new URL("../Cargo.toml", import.meta.url);
 const CARGO_LOCK_PATH = new URL("../Cargo.lock", import.meta.url);
 const NESTED_CARGO_LOCKS = [
   {
-    rel: "apps/android/wasm/Cargo.lock",
-    url: new URL("../apps/android/wasm/Cargo.lock", import.meta.url),
+    rel: "crates/link-wasm/Cargo.lock",
+    url: new URL("../crates/link-wasm/Cargo.lock", import.meta.url),
     crates: ["crossagents-link"],
   },
 ];

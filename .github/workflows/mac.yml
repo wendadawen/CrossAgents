@@ -84,7 +84,7 @@ jobs:
         with:
           workspaces: |
             .
-            apps/gui/src-tauri
+            apps/desktop/src-tauri
 
       - uses: actions/setup-node@v7
         with:
@@ -95,7 +95,7 @@ jobs:
       - run: npm --prefix apps/gui ci
 
       - name: 打包（Tauri arm64）
-        working-directory: apps/gui
+        working-directory: apps/desktop
         env:
           CROSSAGENTS_BUNDLE_TARGET: aarch64-apple-darwin
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -110,18 +110,18 @@ jobs:
           fi
           # Disable Spotlight indexing on macOS runners so `mds` does not lock interstitial DMG volumes during `hdiutil detach`.
           sudo mdutil -a -i off || true
-          npm run tauri:bundle || {
+          npm run bundle || {
             echo "First macOS bundle attempt failed (likely transient hdiutil Resource busy); detaching stray volumes and retrying once..."
             hdiutil info | awk '/^\/dev\/disk[0-9]+/ {dev=$1} /CrossAgents|rw\..*\.dmg/ && dev {print dev}' | while read -r dev; do
               [ -n "$dev" ] && hdiutil detach -force "$dev" || true
             done
             sleep 3
-            npm run tauri:bundle
+            npm run bundle
           }
           ls -la src-tauri/target/aarch64-apple-darwin/release/bundle/dmg src-tauri/target/aarch64-apple-darwin/release/bundle/macos
 
       - name: 检查内置可执行文件（hub 与 crossagents-link）及签名
-        working-directory: apps/gui/src-tauri/target/aarch64-apple-darwin/release/bundle/macos
+        working-directory: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos
         run: |
           for name in crossagents crossagents-link; do
             bin="CrossAgents.app/Contents/MacOS/$name"
@@ -132,7 +132,7 @@ jobs:
 
       - name: 整理 Mac 产物名
         id: pack
-        working-directory: apps/gui/src-tauri/target/aarch64-apple-darwin/release/bundle
+        working-directory: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle
         run: |
           shopt -s nullglob
           mkdir -p upload
@@ -160,7 +160,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: CrossAgents-${{ needs.prepare.outputs.tag }}-mac-arm64
-          path: apps/gui/src-tauri/target/aarch64-apple-darwin/release/bundle/upload/*
+          path: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/upload/*
           if-no-files-found: error
 
       - name: 上传 Mac 产物到 GitHub Release
@@ -171,7 +171,7 @@ jobs:
           if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes --latest=false || true
           fi
-          gh release upload "$TAG" apps/gui/src-tauri/target/aarch64-apple-darwin/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
+          gh release upload "$TAG" apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
 
   build-win:
     needs: prepare
@@ -198,7 +198,7 @@ jobs:
         with:
           workspaces: |
             .
-            apps/gui/src-tauri
+            apps/desktop/src-tauri
 
       - uses: actions/setup-node@v7
         with:
@@ -210,7 +210,7 @@ jobs:
 
       - name: 打包（Tauri Windows x64）
         shell: bash
-        working-directory: apps/gui
+        working-directory: apps/desktop
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW: ${{ vars.CROSSAGENTS_TAURI_UPDATE_PUBKEY || secrets.CROSSAGENTS_TAURI_UPDATE_PUBKEY }}
@@ -222,12 +222,12 @@ jobs:
           else
             unset CROSSAGENTS_TAURI_UPDATE_ENDPOINT CROSSAGENTS_TAURI_UPDATE_PUBKEY TAURI_SIGNING_PRIVATE_KEY
           fi
-          npm run tauri:bundle
+          npm run bundle
 
       - name: 整理 Windows 产物名
         id: pack
         shell: bash
-        working-directory: apps/gui/src-tauri/target/release/bundle
+        working-directory: apps/desktop/src-tauri/target/release/bundle
         run: |
           shopt -s nullglob
           mkdir -p upload
@@ -249,7 +249,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: CrossAgents-${{ needs.prepare.outputs.tag }}-win-x64
-          path: apps/gui/src-tauri/target/release/bundle/upload/*
+          path: apps/desktop/src-tauri/target/release/bundle/upload/*
           if-no-files-found: error
 
       - name: 上传 Windows 产物到 GitHub Release
@@ -261,7 +261,7 @@ jobs:
           if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes --latest=false || true
           fi
-          gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
+          gh release upload "$TAG" apps/desktop/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
 
   build-linux:
     needs: prepare
@@ -366,7 +366,7 @@ jobs:
             args+=("windows-x86_64=$win_exe")
           fi
           test "${#args[@]}" -ge 1 || { echo "没有找到已签名的更新产物"; exit 1; }
-          node apps/gui/scripts/tauri-update-manifest.mjs \
+          node apps/desktop/scripts/tauri-update-manifest.mjs \
             "https://github.com/${RELEASES_REPO}/releases/download/${TAG}/" \
             "${args[@]}" > latest.json
           if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then

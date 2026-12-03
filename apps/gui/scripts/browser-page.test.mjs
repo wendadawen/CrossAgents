@@ -6,8 +6,8 @@ import http from "node:http";
 import { test } from "node:test";
 import { launchCdpBrowser } from "./cdp-browser.mjs";
 
-const pageScript = readFileSync(new URL("../src-tauri/src/browser_page.js", import.meta.url), "utf8");
-const consoleScript = readFileSync(new URL("../src-tauri/src/browser_console.js", import.meta.url), "utf8");
+const pageScript = readFileSync(new URL("../../desktop/src-tauri/src/browser_page.js", import.meta.url), "utf8");
+const consoleScript = readFileSync(new URL("../../desktop/src-tauri/src/browser_console.js", import.meta.url), "utf8");
 
 const IFRAME_HTML = `<!doctype html>
 <html><body>

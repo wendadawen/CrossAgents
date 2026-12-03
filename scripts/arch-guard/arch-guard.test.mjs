@@ -17,7 +17,7 @@ import {
   countTsAnyEscapeHatches,
 } from "./axis3-parity.mjs";
 import { checkRustProdExpects, checkRustProdUnwraps } from "./axis4-runtime.mjs";
-import { checkAxis6, checkCiWorkflows, checkLegacyTerminology } from "./axis5-8-guards.mjs";
+import { checkAxis6, checkCiWorkflows, checkHostLayout, checkLegacyTerminology } from "./axis5-8-guards.mjs";
 import { buildGuiGraph, resolveTsImport } from "./graph.mjs";
 
 function makeTempRepo(files) {
@@ -45,7 +45,7 @@ test("checkRustProdExpects catches production .expect() while ignoring comments 
         }
       }
     `,
-    "apps/gui/src-tauri/src/main.rs": `
+    "apps/desktop/src-tauri/src/main.rs": `
       fn main() {
         let _ = Some(3).expect("init");
       }
@@ -56,13 +56,13 @@ test("checkRustProdExpects catches production .expect() while ignoring comments 
     const reportOnly = checkRustProdExpects(root, {});
     assert.equal(reportOnly.ok, true);
     assert.equal(reportOnly.expectSummary["crates/drivers/src"], 1);
-    assert.equal(reportOnly.expectSummary["apps/gui/src-tauri/src"], 1);
+    assert.equal(reportOnly.expectSummary["apps/desktop/src-tauri/src"], 1);
 
     const enforced = checkRustProdExpects(root, {
       axis4: {
         rustProdExpects: {
           "crates/drivers/src": 0,
-          "apps/gui/src-tauri/src": 0,
+          "apps/desktop/src-tauri/src": 0,
         },
       },
     });
@@ -221,7 +221,7 @@ test("checkHubTransportLayering forbids transport from importing api or building
 test("checkSqlxEncapsulation bans sqlx re-export and .pool() outside store-sqlite production code", () => {
   const root = makeTempRepo({
     "crates/hub/src/runtime/leak.rs": "fn f(s: &Store) { crossagents_store_sqlite::sqlx::query(\"x\").execute(s.pool()); }\n",
-    "apps/gui/src-tauri/src/leak.rs": "fn f(s: &Store) { let _ = s.pool(); }\n",
+    "apps/desktop/src-tauri/src/leak.rs": "fn f(s: &Store) { let _ = s.pool(); }\n",
     "crates/store-sqlite/src/lib.rs": "impl Store { pub fn pool(&self) {} fn g(&self) { self.pool(); } }\n",
     "crates/hub/src/runtime/tests/mod.rs": "fn t(s: &Store) { s.pool(); }\n",
     "crates/hub/tests/devices.rs": "fn t(s: &Store) { s.pool(); }\n",
@@ -294,7 +294,7 @@ test("checkAxis6 scans .kt and .md files for legacy terminology when scanKtAndDo
   const root = makeTempRepo({
     "apps/gui/index.html": '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'">',
     "apps/gui/src/app/AppShell.module.css": ".push { opacity: 1; }",
-    "apps/android/android-src/KeepAliveService.kt": `
+    "apps/mobile/android-src/KeepAliveService.kt": `
       // 中心电脑 comment ignored
       val text = "正在连接中心电脑"
     `,
@@ -323,7 +323,7 @@ test("checkAxis6 scans .kt and .md files for legacy terminology when scanKtAndDo
 
 test("checkTauriRawJsonCommands reports all raw Value commands across desktop and android and enforces when configured", () => {
   const root = makeTempRepo({
-    "apps/gui/src-tauri/src/browser.rs": `
+    "apps/desktop/src-tauri/src/browser.rs": `
       #[tauri::command]
       pub fn typed_cmd(id: u32) -> Result<String, String> { Ok(id.to_string()) }
 
@@ -332,7 +332,7 @@ test("checkTauriRawJsonCommands reports all raw Value commands across desktop an
 
       fn internal_helper(v: serde_json::Value) -> serde_json::Value { v }
     `,
-    "apps/android/src-tauri/src/lib.rs": `
+    "apps/mobile/src-tauri/src/lib.rs": `
       #[tauri::command]
       fn untyped_android(code: String) -> Value { Value::Null }
 
@@ -398,9 +398,9 @@ test("checkGuiLayerEdges flags ui/ -> shell/ when enabled and enforces maxFeatur
 test("checkCiWorkflows bans macos-latest across all workflow files and requires cargo test -p <crate>", () => {
   const validCi = [
     "cargo clippy --workspace --all-targets --locked -- -D warnings",
-    "cargo clippy --manifest-path apps/gui/src-tauri/Cargo.toml --all-targets -- -D warnings",
-    "cargo clippy --manifest-path apps/android/src-tauri/Cargo.toml --all-targets -- -D warnings",
-    "cargo clippy --manifest-path apps/android/wasm/Cargo.toml --all-targets -- -D warnings",
+    "cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "cargo clippy --manifest-path apps/mobile/src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "cargo clippy --manifest-path crates/link-wasm/Cargo.toml --all-targets -- -D warnings",
     "node scripts/bump-version.mjs --check",
     "cargo test -p crossagents-core --locked",
     "cargo test -p crossagents-api-types --locked",
@@ -412,16 +412,19 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
     "cargo test -p crossagents-cli --locked",
     "cargo test -p crossagents-hub --locked",
     "cargo test -p crossagents-mock-agent --locked",
-    "cargo test --manifest-path apps/android/wasm/Cargo.toml --locked",
-    "cargo test --manifest-path apps/android/src-tauri/Cargo.toml",
-    "cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --locked",
+    "cargo test --manifest-path crates/link-wasm/Cargo.toml --locked",
+    "cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml",
+    "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked",
     "os: [macos-15-intel, windows-latest]",
     "npm --prefix apps/gui test",
+    "npm --prefix apps/desktop run build:frontend",
+    "npm --prefix apps/mobile run build",
+    "npm --prefix apps/web run build",
     "npm --prefix apps/gui run test:e2e",
     "npm --prefix apps/gui run test:e2e:real-hub",
     "rm -rf packages/protocol/bindings/* && cargo test -p crossagents-api-types && git diff --exit-code packages/protocol/bindings/",
   ].join("\n");
-  const validPwa = "key: ${{ hashFiles('crates/link/src/**', 'Cargo.lock') }}\n";
+  const validPwa = "key: ${{ hashFiles('crates/link-wasm/**', 'crates/link/src/**', 'Cargo.lock') }}\n";
 
   const badRoot = makeTempRepo({
     ".github/workflows/ci.yml": validCi.replace(
@@ -459,5 +462,23 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
     assert.equal(res.ok, true, res.failures.join("\n"));
   } finally {
     rmSync(okRoot, { recursive: true, force: true });
+  }
+});
+
+test("host layout rejects resurrected native shell and generated WASM paths", () => {
+  const root = makeTempRepo({
+    "apps/android/src-tauri/Cargo.toml": "",
+    "apps/gui/src-tauri/Cargo.toml": "",
+    "apps/gui/src/remote/wasm-pkg/legacy.js": "",
+  });
+  try {
+    const result = checkHostLayout(root);
+    for (const rel of ["apps/android", "apps/gui/src-tauri", "apps/gui/src/remote/wasm-pkg"]) {
+      assert.ok(result.failures.some((failure) => failure.includes(`obsolete path '${rel}'`)));
+    }
+    assert.ok(result.failures.some((failure) => failure.includes("apps/desktop/src-tauri/Cargo.toml")));
+    assert.ok(result.failures.some((failure) => failure.includes("crates/link-wasm/Cargo.toml")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

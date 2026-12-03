@@ -1,0 +1,8 @@
+{
+  "name": "crossagents-mobile",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix ../gui run build -- --mode android --outDir ../mobile/dist --emptyOutDir",
+    "tauri": "node ../gui/node_modules/@tauri-apps/cli/tauri.js"
+  }
+}

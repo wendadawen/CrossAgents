@@ -1,4 +1,4 @@
-declare module "*crossagents_link_wasm.js" {
+declare module "@crossagents/link-wasm/crossagents_link_wasm.js" {
   export default function init(moduleOrPath?: unknown): Promise<unknown>;
   export function decode_invite(code: string): string;
   export function redeem_invite(code: string, deviceName: string, os: string): Promise<string>;
@@ -16,7 +16,7 @@ declare module "*crossagents_link_wasm.js" {
   }
 }
 
-declare module "*crossagents_link_wasm_bg.wasm?url" {
+declare module "@crossagents/link-wasm/crossagents_link_wasm_bg.wasm?url" {
   const url: string;
   export default url;
 }

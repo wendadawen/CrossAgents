@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const CHUNK_BYTES = 256 * 1024; // 256 KiB raw (~110 KiB gzipped on GitHub Pages)
-const assetsDir = resolve(process.argv[2] || "dist-pwa/assets");
+const assetsDir = resolve(process.argv[2] || "dist/assets");
 const files = readdirSync(assetsDir);
 const wasmFile = files.find((f) => /^crossagents_link_wasm_bg-[A-Za-z0-9_-]+\.wasm$/.test(f));
 

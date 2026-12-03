@@ -1,6 +1,9 @@
-# CrossAgents Desktop Host Shell
+# CrossAgents Desktop
 
-Thin desktop platform adapter for Tauri (`apps/gui/src-tauri`).
+Tauri desktop application, with its native project in `src-tauri/` and platform adapter in `src/host.ts`. Uses the shared GUI and builds installers through this application's npm entry.
 
-- **Capabilities**: local hub lifecycle, direct HTTPS & `iroh` QUIC tunnel, native terminal/browser tabs, native file/path opening, desktop notifications, and window/titlebar commands.
-- **Boundary**: implements `PlatformHost` from `@crossagents/core` (`packages/core/src/host.ts`) and must never import from `apps/mobile` or `apps/web`.
+- `npm run dev` opens the Tauri development window.
+- `npm run build` builds the frontend and desktop binary.
+- `npm run bundle` packages the desktop installer.
+
+Install dependencies in `../gui` first. Desktop owns local hub controls, native browser and terminal windows, paths, notifications and window commands.

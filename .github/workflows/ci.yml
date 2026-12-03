@@ -71,8 +71,8 @@ jobs:
 
       - name: WASM Clippy & protocol tests
         run: |
-          cargo clippy --manifest-path apps/android/wasm/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path apps/android/wasm/Cargo.toml --locked
+          cargo clippy --manifest-path crates/link-wasm/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path crates/link-wasm/Cargo.toml --locked
 
   tauri-desktop:
     name: Desktop & Android Tauri Check & Pool Tests
@@ -101,26 +101,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            apps/gui/src-tauri
-            apps/android/src-tauri
+            apps/desktop/src-tauri
+            apps/mobile/src-tauri
 
       - name: Prepare frontendDist directories for Tauri compile context
         run: |
-          mkdir -p apps/gui/dist-tauri apps/gui/dist-android
-          touch apps/gui/dist-tauri/index.html apps/gui/dist-android/index.html
+          mkdir -p apps/desktop/dist apps/mobile/dist
+          touch apps/desktop/dist/index.html apps/mobile/dist/index.html
 
       - name: Desktop Tauri clippy & check
         run: |
-          cargo clippy --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
-          cargo check --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
+          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
+          cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked
 
       - name: Desktop Tauri multi-host pool tests
-        run: cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked
 
       - name: Android native clippy & multi-session pool tests
         run: |
-          cargo clippy --manifest-path apps/android/src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path apps/android/src-tauri/Cargo.toml
+          cargo clippy --manifest-path apps/mobile/src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml
 
   tauri-desktop-native:
     name: Desktop Tauri Native (${{ matrix.os }})
@@ -143,20 +143,20 @@ jobs:
         with:
           workspaces: |
             . -> target
-            apps/gui/src-tauri -> apps/gui/src-tauri/target
+            apps/desktop/src-tauri -> apps/desktop/src-tauri/target
 
       - name: Prepare frontendDist directory for Tauri compile context
         shell: bash
         run: |
-          mkdir -p apps/gui/dist-tauri
-          touch apps/gui/dist-tauri/index.html
+          mkdir -p apps/desktop/dist
+          touch apps/desktop/dist/index.html
 
       - name: Workspace native check & Desktop Tauri clippy/tests
         shell: bash
         run: |
           cargo check --workspace --tests --locked
-          cargo clippy --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
-          cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
+          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked
 
   gui:
     name: GUI Typecheck, Unit/Remote Tests, Builds & E2E
@@ -183,17 +183,18 @@ jobs:
       - run: npm --prefix apps/gui ci
       - run: npm --prefix apps/gui run typecheck
       - run: npm --prefix apps/gui test
-      - run: node --test packages/core/src/host.test.ts apps/android/scripts/patch-android-manifest.test.mjs
+      - run: node --test packages/core/src/host.test.ts apps/mobile/scripts/patch-android-manifest.test.mjs
       - run: npm --prefix apps/gui run test:browser-page
       - run: npm --prefix apps/gui run build
-      - run: npm --prefix apps/gui run build:android
+      - run: npm --prefix apps/desktop run build:frontend
+      - run: npm --prefix apps/mobile run build
 
       - name: Cache built crossagents-link-wasm package
         id: wasm-pkg-cache
         uses: actions/cache@v6
         with:
-          path: apps/gui/src/remote/wasm-pkg
-          key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('apps/android/wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/**', 'Cargo.lock') }}
+          path: packages/link-wasm/pkg
+          key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('crates/link-wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/**', 'Cargo.lock') }}
 
       - name: Install Rust toolchain (wasm32)
         if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
@@ -206,7 +207,7 @@ jobs:
         if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/android/wasm
+          workspaces: crates/link-wasm
           shared-key: wasm32
           cache-on-failure: true
 
@@ -218,7 +219,7 @@ jobs:
         id: wb-ver
         if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
         run: |
-          WB_VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,""); print $3; exit}' apps/android/wasm/Cargo.lock)
+          WB_VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,""); print $3; exit}' crates/link-wasm/Cargo.lock)
           echo "version=${WB_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Cache wasm-bindgen-cli
@@ -243,16 +244,16 @@ jobs:
 
       - name: Build crossagents-link-wasm
         if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
-        working-directory: apps/android/wasm
+        working-directory: crates/link-wasm
         run: |
           cargo build --release --target wasm32-unknown-unknown --locked
-          mkdir -p ../../gui/src/remote/wasm-pkg
+          mkdir -p ../../packages/link-wasm/pkg
           wasm-bindgen \
             target/wasm32-unknown-unknown/release/crossagents_link_wasm.wasm \
             --target web \
-            --out-dir ../../gui/src/remote/wasm-pkg \
+            --out-dir ../../packages/link-wasm/pkg \
             --no-typescript
-          WASM_OUT=../../gui/src/remote/wasm-pkg/crossagents_link_wasm_bg.wasm
+          WASM_OUT=../../packages/link-wasm/pkg/crossagents_link_wasm_bg.wasm
           if wasm-opt -Os \
             --strip-debug --strip-producers \
             --enable-bulk-memory \
@@ -267,7 +268,7 @@ jobs:
             rm -f "${WASM_OUT}.opt"
           fi
 
-      - run: npm --prefix apps/gui run build:pwa
+      - run: npm --prefix apps/web run build
       - run: npm --prefix apps/gui run test:e2e
 
   real-hub-e2e:

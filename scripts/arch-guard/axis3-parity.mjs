@@ -46,7 +46,7 @@ export function checkLegacyCompat(root = DEFAULT_ROOT) {
   ];
 
   const prodRust = [
-    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/desktop/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
     ...walkFiles(root, "crates", (p) => p.includes("/src/") && p.endsWith(".rs") && !isRustTestFile(p)),
   ];
   const prodTs = walkFiles(root, "apps/gui/src", (p) => /\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$/.test(p));
@@ -64,7 +64,7 @@ export function checkLegacyCompat(root = DEFAULT_ROOT) {
 
   // Ban 3-endpoint legacy fallback counting inside desktop & mobile remote polling modules.
   const remotePollFiles = [
-    ...walkFiles(root, "apps/gui/src-tauri/src/remote", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/desktop/src-tauri/src/remote", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
     ...walkFiles(root, "apps/gui/src/remote", (p) => /\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$/.test(p)),
   ];
   const bannedFallback = [
@@ -85,14 +85,14 @@ export function checkLegacyCompat(root = DEFAULT_ROOT) {
   }
 
   // Ban legacy single-remote fields on desktop Rust Connection struct.
-  const rustTypesPath = resolve(root, "apps/gui/src-tauri/src/remote/types.rs");
+  const rustTypesPath = resolve(root, "apps/desktop/src-tauri/src/remote/types.rs");
   if (existsSync(rustTypesPath)) {
     const clean = stripComments(rustProdCode(readFileSync(rustTypesPath, "utf8")), { rust: true });
     const m = clean.match(/pub\s+struct\s+Connection\s*\{([\s\S]*?)\}/);
     if (m) {
       for (const field of ["mode", "remote", "tunnel"]) {
         if (new RegExp(`\\b${field}\\s*:`).test(m[1])) {
-          failures.push(`Legacy compat (single-remote field '${field}') forbidden on Connection in apps/gui/src-tauri/src/remote/types.rs`);
+          failures.push(`Legacy compat (single-remote field '${field}') forbidden on Connection in apps/desktop/src-tauri/src/remote/types.rs`);
         }
       }
     }
@@ -330,9 +330,8 @@ export function checkDuplicateRustImports(root = DEFAULT_ROOT) {
   const failures = [];
   const rustFiles = [
     ...walkFiles(root, "crates", (p) => p.endsWith(".rs")),
-    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs")),
-    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs")),
-    ...walkFiles(root, "apps/android/wasm/src", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/desktop/src-tauri/src", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/mobile/src-tauri/src", (p) => p.endsWith(".rs")),
   ];
 
   for (const f of rustFiles) {
@@ -389,15 +388,15 @@ export function countTsAnyEscapeHatches(cleanSrc) {
 }
 
 /**
- * Checks all `#[tauri::command]` signatures across Desktop (`apps/gui/src-tauri/src/`) and
- * Android (`apps/android/src-tauri/src/`) for raw `serde_json::Value` / `Value` usage.
+ * Checks all `#[tauri::command]` signatures across Desktop (`apps/desktop/src-tauri/src/`) and
+ * Android (`apps/mobile/src-tauri/src/`) for raw `serde_json::Value` / `Value` usage.
  */
 export function checkTauriRawJsonCommands(root = DEFAULT_ROOT, ratchet = {}) {
   const failures = [];
   const hits = [];
   const files = [
-    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
-    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/desktop/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/mobile/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
   ];
 
   for (const f of files) {
@@ -459,8 +458,8 @@ export function checkAxis3(root, ratchet, guiGraph) {
     "apps/gui/src/remote/webrtc.ts",
     "apps/gui/src/remote/transport/hybridTransport.ts",
     "apps/gui/shared/hub-routes.json",
-    "apps/gui/src-tauri/src/startup.rs",
-    "apps/gui/src-tauri/src/routes.rs",
+    "apps/desktop/src-tauri/src/startup.rs",
+    "apps/desktop/src-tauri/src/routes.rs",
     "apps/gui/src/lib/perspective.ts",
     "apps/gui/src/lib/usePerspective.ts",
     "apps/gui/src/lib/hubControl.ts",
@@ -602,8 +601,8 @@ export function checkAxis3(root, ratchet, guiGraph) {
   const ipc = checkTauriIpcContracts(root);
   failures.push(...ipc.failures);
 
-  // 3e. No Raw serde_json::Value Hub Payload Guessing in apps/gui/src-tauri/src/remote/
-  const remoteRsFiles = walkFiles(root, "apps/gui/src-tauri/src/remote", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  // 3e. No Raw serde_json::Value Hub Payload Guessing in apps/desktop/src-tauri/src/remote/
+  const remoteRsFiles = walkFiles(root, "apps/desktop/src-tauri/src/remote", (p) => p.endsWith(".rs") && !isRustTestFile(p));
   let rawJsonValueHits = 0;
   for (const f of remoteRsFiles) {
     const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });

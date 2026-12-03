@@ -41,17 +41,27 @@ npm run preview:mock
 
 ### Production Frontend, PWA, Desktop, and Android Builds
 
-From `apps/gui`:
+Run from the repository root after installing shared GUI dependencies:
 
 ```bash
-npm run typecheck       # tsc --noEmit
-npm run build           # Standard web build
-npm run build:pwa       # PWA build (dist-pwa) + split-wasm.mjs
-npm run build:android   # Android WebView assets (dist-android)
-npm run tauri:dev       # Desktop Tauri development window
-npm run tauri:build     # Desktop frontend + locked Tauri Rust build
-npm run tauri:bundle    # Full desktop installer bundle (apps/gui/scripts/tauri-bundle.mjs)
+npm --prefix apps/gui run typecheck       # Shared tsc --noEmit
+npm --prefix apps/gui run build           # Browser development/E2E bundle
+npm --prefix apps/web run build           # PWA bundle (apps/web/dist)
+npm --prefix apps/mobile run build        # Android WebView assets (apps/mobile/dist)
+npm --prefix apps/desktop run dev         # Desktop Tauri development window
+npm --prefix apps/desktop run build       # Desktop frontend + locked Tauri Rust build
+npm --prefix apps/desktop run bundle      # Full desktop installer bundle
 ```
+
+For Web/PWA, build the shared WASM bindings first. From `crates/link-wasm`, with the matching `wasm-bindgen` CLI version in its Cargo.lock and the wasm32 target installed:
+
+```bash
+cargo build --release --target wasm32-unknown-unknown --locked
+wasm-bindgen target/wasm32-unknown-unknown/release/crossagents_link_wasm.wasm \
+  --target web --out-dir ../../packages/link-wasm/pkg --no-typescript
+```
+
+Android native tooling runs under `apps/mobile`, for example `npm --prefix apps/mobile run tauri -- android init`. The desktop and mobile Tauri projects live in their respective `src-tauri/` directories.
 
 ## Regenerating TypeScript Bindings
 
@@ -103,7 +113,7 @@ npm test
 
 ## Release & Version Tagging Flow
 
-All workspace crates and `apps/gui` share one synchronized version (`[workspace.package].version` in `Cargo.toml`, local `crossagents-*` entries in `Cargo.lock` and `apps/android/wasm/Cargo.lock`, `apps/gui/package.json`, and `apps/gui/package-lock.json`).
+All workspace crates and `apps/gui` share one synchronized version (`[workspace.package].version` in `Cargo.toml`, local `crossagents-*` entries in `Cargo.lock` and `crates/link-wasm/Cargo.lock`, `apps/gui/package.json`, and `apps/gui/package-lock.json`).
 
 1. Verify version consistency across all five files:
 

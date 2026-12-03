@@ -178,6 +178,7 @@ export default defineConfig(({ command, mode }) => {
     },
     resolve: {
       alias: [
+        { find: "@crossagents/link-wasm", replacement: fileURLToPath(new URL("../../packages/link-wasm/pkg", import.meta.url)) },
         { find: "@bindings", replacement: fileURLToPath(new URL("../../packages/protocol/bindings", import.meta.url)) },
         { find: "@crossagents/protocol", replacement: fileURLToPath(new URL("../../packages/protocol/src/index.ts", import.meta.url)) },
         { find: /^@crossagents\/core$/, replacement: fileURLToPath(new URL("../../packages/core/src/index.ts", import.meta.url)) },
@@ -185,7 +186,7 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     clearScreen: false,
-    server: { port: 1420, strictPort: !mock, watch: { ignored: ["**/src-tauri/target/**", "**/release/**"] } },
+    server: { port: 1420, strictPort: !mock, watch: { ignored: ["**/target/**", "**/release/**"] } },
     build: { target: "es2022" },
   };
 });
