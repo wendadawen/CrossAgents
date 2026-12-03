@@ -7,7 +7,7 @@ use crossagents_api_types::{
     AgentExit, TimelineEntry, TimelineNoticeLevel, TranscriptItem, TranscriptTurn, TranscriptUsage,
     TurnDiffStat,
 };
-use crossagents_core::{AgentId, Event, EventKind, MessageId};
+use crossagents_core::{AgentId, Event, EventKind, MessageId, ToolDetail};
 
 mod cache;
 mod timeline;
@@ -50,8 +50,8 @@ impl Fold {
     /// A page of `self.entries` for progressive loading: `limit` entries with `seq < before_seq`,
     /// or the latest `limit` entries when `before_seq` is `None`.
     /// Only the page is cloned, so a cached fold serves it without being mutated. When `slim`
-    /// is true, heavy tool `output`/`detail` payloads are omitted and `has_detail: Some(true)`
-    /// says a client can fetch them lazily. Returns `(entries, total_entries, has_more)`.
+    /// is true, heavy tool `output`/`detail` payloads in completed turns are omitted and
+    /// `has_detail: Some(true)` says a client can fetch them lazily. Returns `(entries, total_entries, has_more)`.
     pub(crate) fn page(
         &self,
         limit: Option<usize>,
@@ -74,7 +74,11 @@ impl Fold {
         let mut entries = self.entries[start..end].to_vec();
         if slim {
             for entry in &mut entries {
-                if let TimelineEntry::Turn(turn) = entry {
+                // The live turn is still receiving deltas. Its snapshot must contain the
+                // complete prefix so clients can continue folding subsequent events.
+                if let TimelineEntry::Turn(turn) = entry
+                    && turn.completed_at.is_some()
+                {
                     for item in &mut turn.items {
                         if let TranscriptItem::ToolCall {
                             output,
@@ -83,14 +87,7 @@ impl Fold {
                             ..
                         } = item
                         {
-                            let had = output.as_ref().is_some_and(|s| !s.is_empty())
-                                || detail.as_ref().is_some_and(|d| {
-                                    d.command.is_some()
-                                        || d.output.as_ref().is_some_and(|s| !s.is_empty())
-                                        || d.result.as_ref().is_some_and(|s| !s.is_empty())
-                                        || d.error.as_ref().is_some_and(|s| !s.is_empty())
-                                        || !d.changes.is_empty()
-                                });
+                            let had = output.is_some() || detail.is_some();
                             *output = None;
                             *detail = None;
                             *has_detail = had.then_some(true);
@@ -312,8 +309,11 @@ impl Fold {
                 ..
             } => {
                 self.update_call(tool_call_id, event.ts, |item| {
-                    if let TranscriptItem::ToolCall { detail, .. } = item {
-                        *detail = Some(Box::new(new.clone()));
+                    if let TranscriptItem::ToolCall { title, detail, .. } = item {
+                        if let Some(command) = &new.command {
+                            title.clone_from(command);
+                        }
+                        merge_tool_detail(detail.get_or_insert_with(Default::default), new);
                     }
                 });
             }
@@ -418,8 +418,10 @@ impl Fold {
                 ..
             } => {
                 self.update_call(tool_call_id, event.ts, |item| {
-                    if let TranscriptItem::ToolCall { title, status, .. } = item {
-                        if let Some(new_title) = new_title {
+                    if let TranscriptItem::ToolCall { title, status, detail, .. } = item {
+                        if let Some(new_title) = new_title
+                            && detail.as_ref().is_none_or(|d| d.command.is_none())
+                        {
                             title.clone_from(new_title);
                         }
                         if let Some(new_status) = new_status {
@@ -565,6 +567,23 @@ impl Fold {
                 .message_id,
         };
         self.turn_mut(id)
+    }
+}
+
+/// Detail events can carry different fields at different stages of a tool call.
+fn merge_tool_detail(detail: &mut ToolDetail, update: &ToolDetail) {
+    macro_rules! update_field {
+        ($($field:ident),+ $(,)?) => {$(
+            if let Some(value) = &update.$field {
+                detail.$field = Some(value.clone());
+            }
+        )+};
+    }
+    update_field!(command, cwd, output, arguments, result, error);
+    detail.exit_code = update.exit_code.or(detail.exit_code);
+    detail.duration_ms = update.duration_ms.or(detail.duration_ms);
+    if !update.changes.is_empty() {
+        detail.changes.clone_from(&update.changes);
     }
 }
 

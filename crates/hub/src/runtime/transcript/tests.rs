@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 use super::*;
 
+mod tool_details;
+
 fn ev(seq: u64, kind: EventKind) -> Event {
     Event {
         seq,
@@ -105,8 +107,7 @@ fn groups_output_and_tools_by_turn() {
         },
         EventKind::AgentTurnDiff {
             id,
-            diff: "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-x\n+y\n"
-                .into(),
+            diff: "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-x\n+y\n".into(),
             message_id: None,
             source: None,
         },
@@ -375,129 +376,6 @@ fn keeps_how_the_process_ended_on_the_matching_error_notice() {
         }
         other => panic!("expected second error notice, got {other:?}"),
     }
-}
-
-#[test]
-fn slices_timeline_entries_and_slims_tool_details() {
-    let id = AgentId::new();
-    let msgs: Vec<MessageId> = (0..5).map(|_| MessageId::new()).collect();
-    let build_fold = || {
-        let mut fold = Fold::default();
-        let mut seq = 1;
-        for (i, &m) in msgs.iter().enumerate() {
-            fold.push(&ev(
-                seq,
-                EventKind::AgentInput {
-                    id,
-                    message_id: m,
-                    text: format!("turn {i}"),
-                    from: None,
-                    reply_to: None,
-                    thread: None,
-                    reply_excerpt: None,
-                    attachments: Vec::new(),
-                    notices: Vec::new(),
-                    queued: false,
-                    queued_reason: None,
-                },
-            ));
-            seq += 1;
-            fold.push(&ev(
-                seq,
-                EventKind::AgentTurnStarted { id, message_id: m },
-            ));
-            seq += 1;
-            fold.push(&ev(
-                seq,
-                EventKind::AgentToolCall {
-                    id,
-                    tool_call_id: format!("tc-{i}"),
-                    title: format!("run step {i}"),
-                    kind: Some("bash".into()),
-                    status: ToolStatus::Completed,
-                },
-            ));
-            seq += 1;
-            fold.push(&ev(
-                seq,
-                EventKind::AgentToolOutput {
-                    id,
-                    tool_call_id: format!("tc-{i}"),
-                    text: format!("huge output {i}"),
-                },
-            ));
-            seq += 1;
-            fold.push(&ev(
-                seq,
-                EventKind::AgentTurnCompleted {
-                    id,
-                    message_id: m,
-                    stop_reason: StopReason::EndTurn,
-                },
-            ));
-            seq += 1;
-        }
-        fold
-    };
-
-    let fold = build_fold();
-    let (latest, total, has_more) = fold.page(Some(2), None, true);
-    assert_eq!(total, 5);
-    assert!(has_more);
-    assert_eq!(latest.len(), 2);
-    let latest_0 = latest[0].as_turn().expect("turn 3");
-    let latest_1 = latest[1].as_turn().expect("turn 4");
-    assert_eq!(latest_0.message_id, msgs[3]);
-    assert_eq!(latest_1.message_id, msgs[4]);
-    match &latest_0.items[0] {
-        TranscriptItem::ToolCall {
-            output,
-            detail,
-            has_detail,
-            ..
-        } => {
-            assert!(output.is_none());
-            assert!(detail.is_none());
-            assert_eq!(*has_detail, Some(true));
-        }
-        other => panic!("expected ToolCall, got {other:?}"),
-    }
-    // The fold itself is untouched: a cached fold serves every page.
-    assert_eq!(fold.entries.len(), 5);
-    assert!(matches!(
-        &fold.entries[3].as_turn().unwrap().items[0],
-        TranscriptItem::ToolCall {
-            output: Some(_),
-            ..
-        }
-    ));
-
-    let (older, total2, has_more2) = fold.page(Some(2), Some(latest_0.seq), true);
-    assert_eq!(total2, 5);
-    assert!(has_more2);
-    assert_eq!(older[0].as_turn().unwrap().message_id, msgs[1]);
-    assert_eq!(older[1].as_turn().unwrap().message_id, msgs[2]);
-
-    let (oldest, _, has_more3) = fold.page(Some(5), Some(older[0].seq()), false);
-    assert!(!has_more3);
-    assert_eq!(oldest.len(), 1);
-    assert_eq!(oldest[0].as_turn().unwrap().message_id, msgs[0]);
-
-    // Everything before a cursor (no limit), and a cursor at seq 0 is an empty page.
-    let (before, _, more) = fold.page(None, Some(latest_0.seq), false);
-    assert_eq!(before.len(), 3);
-    assert!(!more);
-    let (none, _, _) = fold.page(Some(2), Some(0), false);
-    assert!(none.is_empty());
-
-    let (out, det) = fold.tool_call("tc-3").expect("tool call found");
-    assert_eq!(out.as_deref(), Some("huge output 3"));
-    assert!(det.is_none());
-    assert!(
-        fold.tool_call("tc-3").is_some(),
-        "reading a call leaves it in the fold"
-    );
-    assert!(fold.approx_bytes() > 0);
 }
 
 #[tokio::test]
@@ -907,16 +785,100 @@ fn folds_lead_rounds_handoffs_and_segments_in_exact_seq_order() {
         at: now,
     };
     let events = vec![
-        ev(1, EventKind::RunCreated { run: Box::new(sample_run(r1, "Round 1")) }),
-        ev(2, EventKind::RunStatusChanged { id: r1, from: RunStatus::Planning, to: RunStatus::Running, note: None }),
-        ev(3, EventKind::TaskHandedOff { run_id: r1, handoff: handoff(Some(lead), worker) }),
-        ev(4, EventKind::AgentSegmentStarted { id: worker, run_id: r1, task_id: t1, key: "a".into(), title: "Task A".into(), role: ClaimRole::Worker, session_id: Some("sess-1".into()) }),
-        ev(5, EventKind::AgentInput { id: worker, message_id: MessageId::new(), text: "go".into(), queued: false, from: Some(MessageSource::task(r1, t1)), reply_to: None, thread: None, reply_excerpt: None, attachments: Vec::new(), notices: Vec::new(), queued_reason: None }),
-        ev(6, EventKind::AgentSegmentEnded { id: worker, run_id: r1, task_id: t1, key: "a".into(), title: "Task A".into(), role: ClaimRole::Worker, status: TaskStatus::Merged, session_id: Some("sess-1".into()) }),
-        ev(7, EventKind::TaskHandedOff { run_id: r1, handoff: handoff(Some(worker), reviewer) }),
-        ev(8, EventKind::RunStatusChanged { id: r1, from: RunStatus::Running, to: RunStatus::Completed, note: Some("merged".into()) }),
-        ev(9, EventKind::RunStatusChanged { id: r1, from: RunStatus::Completed, to: RunStatus::Completed, note: None }),
-        ev(10, EventKind::RunCreated { run: Box::new(sample_run(r2, "Round 2")) }),
+        ev(
+            1,
+            EventKind::RunCreated {
+                run: Box::new(sample_run(r1, "Round 1")),
+            },
+        ),
+        ev(
+            2,
+            EventKind::RunStatusChanged {
+                id: r1,
+                from: RunStatus::Planning,
+                to: RunStatus::Running,
+                note: None,
+            },
+        ),
+        ev(
+            3,
+            EventKind::TaskHandedOff {
+                run_id: r1,
+                handoff: handoff(Some(lead), worker),
+            },
+        ),
+        ev(
+            4,
+            EventKind::AgentSegmentStarted {
+                id: worker,
+                run_id: r1,
+                task_id: t1,
+                key: "a".into(),
+                title: "Task A".into(),
+                role: ClaimRole::Worker,
+                session_id: Some("sess-1".into()),
+            },
+        ),
+        ev(
+            5,
+            EventKind::AgentInput {
+                id: worker,
+                message_id: MessageId::new(),
+                text: "go".into(),
+                queued: false,
+                from: Some(MessageSource::task(r1, t1)),
+                reply_to: None,
+                thread: None,
+                reply_excerpt: None,
+                attachments: Vec::new(),
+                notices: Vec::new(),
+                queued_reason: None,
+            },
+        ),
+        ev(
+            6,
+            EventKind::AgentSegmentEnded {
+                id: worker,
+                run_id: r1,
+                task_id: t1,
+                key: "a".into(),
+                title: "Task A".into(),
+                role: ClaimRole::Worker,
+                status: TaskStatus::Merged,
+                session_id: Some("sess-1".into()),
+            },
+        ),
+        ev(
+            7,
+            EventKind::TaskHandedOff {
+                run_id: r1,
+                handoff: handoff(Some(worker), reviewer),
+            },
+        ),
+        ev(
+            8,
+            EventKind::RunStatusChanged {
+                id: r1,
+                from: RunStatus::Running,
+                to: RunStatus::Completed,
+                note: Some("merged".into()),
+            },
+        ),
+        ev(
+            9,
+            EventKind::RunStatusChanged {
+                id: r1,
+                from: RunStatus::Completed,
+                to: RunStatus::Completed,
+                note: None,
+            },
+        ),
+        ev(
+            10,
+            EventKind::RunCreated {
+                run: Box::new(sample_run(r2, "Round 2")),
+            },
+        ),
     ];
     let (mut lead_fold, mut worker_fold, mut rev_fold, mut other_fold) = (
         Fold::for_agent(lead),
@@ -930,25 +892,70 @@ fn folds_lead_rounds_handoffs_and_segments_in_exact_seq_order() {
         rev_fold.push(event);
         other_fold.push(event);
     }
-    assert_eq!(lead_fold.entries.iter().map(TimelineEntry::seq).collect::<Vec<_>>(), vec![1, 3, 7, 8, 10]);
+    assert_eq!(
+        lead_fold
+            .entries
+            .iter()
+            .map(TimelineEntry::seq)
+            .collect::<Vec<_>>(),
+        vec![1, 3, 7, 8, 10]
+    );
     let places = crossagents_core::round_places(&[
-        crossagents_core::RoundSeat { run_id: r1, work_id: w1, created_at: now },
-        crossagents_core::RoundSeat { run_id: r2, work_id: w1, created_at: now + chrono::Duration::seconds(1) },
+        crossagents_core::RoundSeat {
+            run_id: r1,
+            work_id: w1,
+            created_at: now,
+        },
+        crossagents_core::RoundSeat {
+            run_id: r2,
+            work_id: w1,
+            created_at: now + chrono::Duration::seconds(1),
+        },
     ]);
     apply_round_places(&mut lead_fold.entries, &places);
-    assert!(matches!(&lead_fold.entries[0], TimelineEntry::RoundStarted { round: 1, work_id: Some(w), .. } if *w == w1));
-    assert!(matches!(&lead_fold.entries[3], TimelineEntry::RoundEnded { round: 1, status: RunStatus::Completed, note: Some(n), .. } if n == "merged"));
-    assert!(matches!(&lead_fold.entries[4], TimelineEntry::RoundStarted { round: 2, run_id, .. } if *run_id == r2));
-    assert_eq!(worker_fold.entries.iter().map(TimelineEntry::seq).collect::<Vec<_>>(), vec![3, 4, 5, 6, 7]);
-    assert!(matches!(&worker_fold.entries[1], TimelineEntry::SegmentStarted { key, role: ClaimRole::Worker, session_id: Some(s), .. } if key == "a" && s == "sess-1"));
-    assert!(matches!(&worker_fold.entries[3], TimelineEntry::SegmentEnded { key, status: TaskStatus::Merged, .. } if key == "a"));
-    assert_eq!(rev_fold.entries.iter().map(TimelineEntry::seq).collect::<Vec<_>>(), vec![7]);
-    assert!(matches!(&rev_fold.entries[0], TimelineEntry::Handoff { seq: 7, .. }));
+    assert!(
+        matches!(&lead_fold.entries[0], TimelineEntry::RoundStarted { round: 1, work_id: Some(w), .. } if *w == w1)
+    );
+    assert!(
+        matches!(&lead_fold.entries[3], TimelineEntry::RoundEnded { round: 1, status: RunStatus::Completed, note: Some(n), .. } if n == "merged")
+    );
+    assert!(
+        matches!(&lead_fold.entries[4], TimelineEntry::RoundStarted { round: 2, run_id, .. } if *run_id == r2)
+    );
+    assert_eq!(
+        worker_fold
+            .entries
+            .iter()
+            .map(TimelineEntry::seq)
+            .collect::<Vec<_>>(),
+        vec![3, 4, 5, 6, 7]
+    );
+    assert!(
+        matches!(&worker_fold.entries[1], TimelineEntry::SegmentStarted { key, role: ClaimRole::Worker, session_id: Some(s), .. } if key == "a" && s == "sess-1")
+    );
+    assert!(
+        matches!(&worker_fold.entries[3], TimelineEntry::SegmentEnded { key, status: TaskStatus::Merged, .. } if key == "a")
+    );
+    assert_eq!(
+        rev_fold
+            .entries
+            .iter()
+            .map(TimelineEntry::seq)
+            .collect::<Vec<_>>(),
+        vec![7]
+    );
+    assert!(matches!(
+        &rev_fold.entries[0],
+        TimelineEntry::Handoff { seq: 7, .. }
+    ));
     assert!(other_fold.entries.is_empty());
     assert_eq!(other_fold.last_seq, 10);
     let (page, total, has_more) = worker_fold.page(Some(2), Some(7), false);
     assert_eq!((total, has_more), (5, true));
-    assert_eq!(page.iter().map(TimelineEntry::seq).collect::<Vec<_>>(), vec![5, 6]);
+    assert_eq!(
+        page.iter().map(TimelineEntry::seq).collect::<Vec<_>>(),
+        vec![5, 6]
+    );
     assert!(worker_fold.approx_bytes() > 0 && lead_fold.approx_bytes() > 0);
 }
 

@@ -8,7 +8,8 @@
 //! - `[sleep MS]`  keep the turn running for MS milliseconds (woken early by a steer)
 //! - `[wait-steer]` keep the turn running until steered or interrupted
 //! - `[tool]`      ask for command approval, then say `permission=<decision>`; `[tool CMD]`
-//!   asks about the command CMD
+//!   asks about CMD; `[tool-argv PROGRAM ARG ...]` uses the argv approval protocol,
+//!   `[tool-reason TEXT]` sends only the approval reason
 //! - `[write P=C]` write file P (relative to the thread's cwd), report a file change and diff
 //! - `[history]`   say `history=<earlier inputs joined by |>`
 //! - `[tier]`      say `tier=<service tier the thread runs on, or ->` and whether this
@@ -34,6 +35,8 @@ use async_trait::async_trait;
 use crossagents_drivers::jsonrpc::{RpcError, RpcHandler, RpcPeer};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, Notify};
+
+mod approval;
 
 struct Active {
     turn_id: String,
@@ -81,7 +84,9 @@ impl MockAppServer {
     }
 
     fn path(&self, thread_id: &str) -> PathBuf {
-        self.home.join("mock-threads").join(format!("{thread_id}.json"))
+        self.home
+            .join("mock-threads")
+            .join(format!("{thread_id}.json"))
     }
 
     async fn save(&self, thread: &Value) {
@@ -292,7 +297,8 @@ impl MockAppServer {
         running.steers.lock().await.push(text);
         if self.slow_steer > 0 {
             // The caller waits for this answer; what the turn writes meanwhile still comes.
-            self.say(&thread_id, &running.turn_id, "still working ").await;
+            self.say(&thread_id, &running.turn_id, "still working ")
+                .await;
             tokio::time::sleep(Duration::from_millis(self.slow_steer)).await;
         }
         running.steer_arrived.notify_waiters();
@@ -372,44 +378,8 @@ impl MockAppServer {
                 text.push_str(&steer);
             }
         }
-        let tool = text
-            .split("[tool")
-            .nth(1)
-            .and_then(|rest| rest.split(']').next())
-            .map(|c| {
-                let c = c.trim();
-                if c.is_empty() {
-                    "mock-tool --go".to_owned()
-                } else {
-                    c.to_owned()
-                }
-            });
-        if status == "completed"
-            && let Some(command) = tool
-        {
-            let item = json!({ "type": "commandExecution", "id": format!("exec-{uid}"), "command": command,
-                "cwd": thread["cwd"], "status": "inProgress" });
-            self.notify("item/started", json!({ "threadId": tid, "turnId": uid, "item": item })).await;
-            let answer: Result<Value, RpcError> = self
-                .peer()
-                .await
-                .request(
-                    "item/commandExecution/requestApproval",
-                    json!({ "kind": "command", "threadId": tid, "turnId": uid, "itemId": format!("exec-{uid}"),
-                        "command": command, "cwd": thread["cwd"], "startedAtMs": 0,
-                        "availableDecisions": ["accept", "acceptForSession", "decline", "cancel"] }),
-                )
-                .await;
-            let decision = answer
-                .ok()
-                .and_then(|a| a["decision"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| "error".into());
-            let mut item = item;
-            item["status"] = if decision.starts_with("accept") { "completed" } else { "declined" }.into();
-            self.notify("item/completed", json!({ "threadId": tid, "turnId": uid, "item": item })).await;
-            self.say(tid, uid, &format!("permission={decision} ")).await;
-        }
         if status == "completed" {
+            self.request_tool_approval(tid, uid, &text, &thread).await;
             self.directives(tid, uid, &text, &thread).await;
         }
         if status == "completed" && text.contains("[fail]") {
@@ -529,7 +499,8 @@ impl MockAppServer {
             } else {
                 "no"
             };
-            self.say(tid, uid, &format!("tier={tier},sent={sent} ")).await;
+            self.say(tid, uid, &format!("tier={tier},sent={sent} "))
+                .await;
         }
         if text.contains("[mcp]") {
             let servers: Vec<String> = thread["mcp"]
@@ -683,8 +654,11 @@ mod tests {
         let (s_read, c_write) = tokio::io::duplex(64 * 1024);
         let events = Arc::new(Mutex::new(Vec::new()));
         let done = Arc::new(Notify::new());
-        let (client, _client_reader) =
-            RpcPeer::spawn(c_read, c_write, Arc::new(Collect(events.clone(), done.clone())));
+        let (client, _client_reader) = RpcPeer::spawn(
+            c_read,
+            c_write,
+            Arc::new(Collect(events.clone(), done.clone())),
+        );
         let (server_peer, _server_reader) =
             RpcPeer::spawn(s_read, s_write, Arc::new(Handler(server.clone())));
         *server.peer.lock().await = Some(server_peer);
@@ -711,6 +685,9 @@ mod tests {
             .filter(|(m, _)| m == "item/agentMessage/delta")
             .filter_map(|(_, p)| p["delta"].as_str())
             .collect();
-        assert_eq!(deltas, format!("echo(model=mock-default,effort=medium): {prompt}"));
+        assert_eq!(
+            deltas,
+            format!("echo(model=mock-default,effort=medium): {prompt}")
+        );
     }
 }

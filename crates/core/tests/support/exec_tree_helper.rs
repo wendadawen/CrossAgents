@@ -6,21 +6,9 @@
 //! exec_tree_helper --detached-writer <milliseconds> <data>   (Unix)
 //! ```
 //!
-//! As the root: closes every lock handle or descriptor inherited through `CROSSAGENTS_HELD`
-//! (the thing §7 item 4 is about), starts a `--sleep` copy of itself that outlives it, and
-//! exits at once. The grandchild sleeps for the given time and then exits.
-//!
-//! `--ready` prints `closed <count>` before starting the grandchild, so a caller can wait for
-//! the point at which the handles are closed and the tree is still running.
-//!
-//! `--detach` is the same, except the grandchild leaves the process group with `setsid` and
-//! writes to `<data>` until it has run for the given time. §5's Unix conclusion says such a
-//! descendant is outside the tree — the lock is released when the root exits even though it
-//! is still writing — and the regression test asserts exactly that limit.
-//!
-//! Exit codes: `0` the inherited handles were found and closed; `3` `CROSSAGENTS_HELD` was
-//! missing; `4` it named no claims. The test uses them to prove the environment and the
-//! inheritance really reached the child.
+//! As the root, checks the inherited executor context, starts a grandchild, and exits.
+//! `--ready` prints a line before starting the grandchild.
+//! `--detach` starts a grandchild outside the supervised process group on Unix.
 
 use std::process::Command;
 
@@ -29,6 +17,52 @@ use crossagents_core::exec::HELD_ENV;
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
+        Some("--check-context") => {
+            use crossagents_core::exec::{Access, Resource, inherited_holds};
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let access = if arguments[3] == "shared" {
+                Access::Shared
+            } else {
+                Access::Exclusive
+            };
+            let resources = [Resource::new("nested", &arguments[2], access)];
+            let value = std::env::var(HELD_ENV).unwrap();
+            if let Some(marker) = arguments.get(5) {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while !std::path::Path::new(marker).exists() {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the test never published its marker"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            // Wait for the outer executor to publish its tree after spawning us.
+            let checked = runtime.block_on(async {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                loop {
+                    let result =
+                        inherited_holds(std::path::Path::new(&arguments[1]), &value, &resources);
+                    if arguments[4] == "absent"
+                        || !matches!(result, Ok(None))
+                        || std::time::Instant::now() >= deadline
+                    {
+                        break result;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            });
+            match checked {
+                Ok(None) if arguments[4] == "absent" => {}
+                Ok(Some(_)) => assert_eq!(arguments[4], "covered"),
+                Err(e) => assert!(e.to_string().contains(&arguments[4]), "{e}"),
+                Ok(None) => panic!("the context was not recognized"),
+            }
+            return;
+        }
         Some("--sleep") => {
             let millis = arguments
                 .get(1)
@@ -74,9 +108,9 @@ fn main() {
         .and_then(|argument| argument.parse().ok())
         .unwrap_or(0);
 
-    let closed = close_inherited();
+    assert_context();
     if arguments.iter().any(|argument| argument == "--ready") {
-        println!("closed {closed}");
+        println!("context received");
         use std::io::Write;
         let _ = std::io::stdout().flush();
     }
@@ -90,28 +124,9 @@ fn main() {
         .spawn();
 }
 
-/// Closes every handle or descriptor named by `CROSSAGENTS_HELD`; exits when there are none.
-fn close_inherited() -> usize {
-    let Some(value) = std::env::var_os(HELD_ENV) else {
-        std::process::exit(3);
-    };
-    let value = value.to_string_lossy().into_owned();
-    let mut closed = 0usize;
-    for claim in value.split(';').nth(1).unwrap_or_default().split(',') {
-        let Some(raw) = claim
-            .rsplit(':')
-            .next()
-            .and_then(|raw| raw.parse::<i64>().ok())
-        else {
-            continue;
-        };
-        close(raw);
-        closed += 1;
-    }
-    if closed == 0 {
-        std::process::exit(4);
-    }
-    closed
+fn assert_context() {
+    let value = std::env::var(HELD_ENV).expect("execution context");
+    assert!(crossagents_core::exec::Inherited::parse(&value).is_some());
 }
 
 #[cfg(unix)]
@@ -130,11 +145,10 @@ mod unix {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    /// Closes the inherited descriptors, starts a `--detached-writer` in a session of its own
-    /// and exits. That writer is outside the process group the executor watches.
+    /// Starts a `--detached-writer` in a session of its own and exits. That writer is outside the process group the executor watches.
     pub fn detach(millis: u64, data: &str) {
-        let closed = super::close_inherited();
-        println!("closed {closed}");
+        super::assert_context();
+        println!("context received");
         let _ = std::io::stdout().flush();
 
         let exe = std::env::current_exe().expect("the helper's own path");
@@ -168,27 +182,3 @@ mod unix {
         }
     }
 }
-
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn close(raw: i64) {
-    use windows_sys::Win32::Foundation::CloseHandle;
-
-    // SAFETY: the value is a handle this process inherited; closing an invalid one just fails.
-    unsafe {
-        CloseHandle(raw as isize as _);
-    }
-}
-
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn close(raw: i64) {
-    // SAFETY: the descriptor was inherited into this process; closing an invalid one just
-    // fails with EBADF.
-    unsafe {
-        libc::close(raw as i32);
-    }
-}
-
-#[cfg(not(any(windows, unix)))]
-fn close(_raw: i64) {}

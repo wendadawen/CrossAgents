@@ -777,7 +777,6 @@ mod tests {
             OrchestratorConfig {
                 worktrees: worktrees.clone(),
                 locks: dir.path().join("locks"),
-                shims: None,
                 tool_dirs: Vec::new(),
                 build_cache_limit: u64::MAX,
             },
@@ -876,7 +875,6 @@ mod tests {
             OrchestratorConfig {
                 worktrees: dir.path().join("worktrees"),
                 locks: dir.path().join("locks"),
-                shims: None,
                 tool_dirs: Vec::new(),
                 build_cache_limit: u64::MAX,
             },

@@ -61,8 +61,15 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
       </div>
     );
   }
-  const output = d?.output ?? resolvedStep.output;
-  const shown = output != null ? tailLines(output, OPEN_LINES) : undefined;
+  const streamedOutput = resolvedStep.output;
+  const reportedOutput = d?.output;
+  // A driver may report an aggregate, a tail or an additional result when the command ends.
+  // When neither contains the other, both are relevant to the durable log.
+  const separateOutputs = streamedOutput != null && reportedOutput != null &&
+    !streamedOutput.includes(reportedOutput) && !reportedOutput.includes(streamedOutput);
+  const output = streamedOutput != null && reportedOutput != null && streamedOutput.includes(reportedOutput)
+    ? streamedOutput
+    : reportedOutput ?? streamedOutput;
   const rawError = toolFailed(resolvedStep) ? toolError(resolvedStep) : undefined;
   const error = rawError ? extractToolImages(rawError).text : undefined;
   const extracted = d?.result != null ? extractToolImages(d.result) : undefined;
@@ -82,12 +89,14 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
       {d?.command && <pre className="cmd">$ {d.command}</pre>}
       {d?.cwd && <div className={`muted ${rw.tiny} mono`}>{d.cwd}</div>}
       {error && <div className="item-error">{error}</div>}
-      {shown && (
+      {separateOutputs ? (
         <>
-          {shown.hidden > 0 && <div className={`muted ${rw.tiny}`}>… 前面还有 {shown.hidden} 行</div>}
-          <pre className="out">{shown.text || "（没有输出）"}</pre>
+          <div className={`muted ${rw.tiny}`}>实时输出</div>
+          <OutputLog output={streamedOutput} />
+          <div className={`muted ${rw.tiny}`}>工具报告</div>
+          <OutputLog output={reportedOutput} />
         </>
-      )}
+      ) : output != null && <OutputLog output={output} />}
       {d?.exit_code != null && (
         <div className={`${rw.tiny} ${d.exit_code === 0 ? "muted" : rw.fail}`}>
           退出码 {d.exit_code}
@@ -126,5 +135,20 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
         </>
       )}
     </div>
+  );
+}
+
+function OutputLog({ output }: { output: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const shown = tailLines(output, OPEN_LINES);
+  return (
+    <>
+      {shown.hidden > 0 && (
+        <button type="button" className={`ghost ${rw.tiny}`} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "收起完整输出" : `展开前面 ${shown.hidden} 行`}
+        </button>
+      )}
+      <pre className="out">{(expanded || shown.hidden === 0 ? output : shown.text) || "（没有输出）"}</pre>
+    </>
   );
 }

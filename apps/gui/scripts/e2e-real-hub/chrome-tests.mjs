@@ -192,6 +192,20 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
 }
 
 /** Test 3 & 4 — Real Headless Chrome DOM (Desktop 1280x800 + Mobile 390x844) against REAL Hub */
+/** Open the persisted command on the shared session and reveal the beginning of its long output. */
+export async function verifyCommandLogChrome(page, consoleErrors = []) {
+  const processToggle = '.ca-proc-toggle';
+  await waitUntil(page, `!!document.querySelector('${processToggle}')`, "Command process row loaded", 10_000, consoleErrors);
+  await page.evaluate(`document.querySelector('${processToggle}').click()`);
+  await waitUntil(page, `document.body.innerText.includes('退出 7') && document.body.innerText.includes('COMMAND_LOG_E2E_START')`, "Historical command title and exit code shown", 10_000, consoleErrors);
+  await page.evaluate(`document.querySelector('button[aria-label="展开详情"]').click()`);
+  await waitUntil(page, `[...document.querySelectorAll('pre.out')].some(el => el.textContent.includes('COMMAND_LOG_E2E_END'))`, "Command output tail loaded", 10_000, consoleErrors);
+  assert.equal(await page.evaluate(`[...document.querySelectorAll('pre.out')].some(el => el.textContent.includes('COMMAND_LOG_E2E_START'))`), false);
+  await page.evaluate(`[...document.querySelectorAll('button')].find(el => el.textContent.includes('展开前面')).click()`);
+  await waitUntil(page, `[...document.querySelectorAll('pre.out')].some(el => el.textContent.includes('COMMAND_LOG_E2E_START') && el.textContent.includes('COMMAND_LOG_E2E_END')) && document.body.innerText.includes('退出码 7') && [...document.querySelectorAll('pre.out')].some(el => el.textContent.includes('COMMAND_LOG_E2E_FINAL_REPORT'))`, "Complete persisted command output and exit code shown", 10_000, consoleErrors);
+  console.log("[PASS] Real-Hub Chrome command log — title, failure, exit code and expandable full output");
+}
+
 export async function runTest3RealChromeDom(hub, initialInfo, agent) {
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
   try {
@@ -396,6 +410,9 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           assert.equal(redundantAuthor, 0, `[wide ${hash}] Redundant per-reply avatar/name header (.ca-chat-by) must not appear`);
 
           await verifySessionUxAndFloatingViewer(page, consoleErrors);
+          await verifyCommandLogChrome(page, consoleErrors);
+          await page.navigate(`${uiSrv.url}/?command-log-recovery=1${hash}`);
+          await verifyCommandLogChrome(page, consoleErrors);
 
           // Verify Cursor-style folder '+' quick new-chat button opens #/new scoped to agent-ws.
           const folderNewBtn = await page.evaluate(`(() => {
@@ -501,6 +518,8 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           assert.ok(check.text.includes("共享 Hub（Real-Hub-Alpha）"), "Mobile sharing title names the current Hub");
         }
         if (hash.startsWith("#/s/")) {
+          await verifyCommandLogChrome(phone, mobileErrors);
+          assert.equal(await phone.evaluate("document.documentElement.scrollWidth > innerWidth"), false);
           for (const bannedUi of ["自定义规则", "改动与文件", "名片"]) {
             assert.equal(check.text.includes(bannedUi), false, `[mobile 390px ${hash}] Deleted UI '${bannedUi}' must not appear`);
           }

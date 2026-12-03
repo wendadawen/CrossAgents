@@ -208,7 +208,6 @@ async fn setup_team_fixture(
         OrchestratorConfig {
             worktrees: home.path().join("worktrees"),
             locks: home.path().join("locks"),
-            shims: None,
             tool_dirs: Vec::new(),
             build_cache_limit: u64::MAX,
         },
@@ -495,7 +494,6 @@ async fn in_place_git_lead_is_never_misclassified_across_lifecycle() {
         OrchestratorConfig {
             worktrees: home.path().join("worktrees"),
             locks: home.path().join("locks"),
-            shims: None,
             tool_dirs: Vec::new(),
             build_cache_limit: u64::MAX,
         },

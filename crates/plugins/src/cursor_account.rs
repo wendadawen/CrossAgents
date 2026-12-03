@@ -460,11 +460,11 @@ fn decode_keychain_password(raw: &str) -> String {
     let trimmed = raw.trim();
     if !trimmed.starts_with("eyJ")
         && trimmed.len() >= 16
-        && trimmed.len() % 2 == 0
+        && trimmed.len().is_multiple_of(2)
         && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
     {
         let mut bytes = Vec::with_capacity(trimmed.len() / 2);
-        for chunk in trimmed.as_bytes().chunks_exact(2) {
+        for chunk in trimmed.as_bytes().as_chunks::<2>().0 {
             if let Ok(hex) = std::str::from_utf8(chunk)
                 && let Ok(byte) = u8::from_str_radix(hex, 16)
             {

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use crossagents_core::{AgentId, EventBus, EventKind, OutputStream};
@@ -8,11 +7,8 @@ use super::publish;
 pub(super) const FLUSH_INTERVAL: Duration = Duration::from_millis(32);
 const IMMEDIATE_FLUSH_BYTES: usize = 256;
 
-/// Live output of one tool call kept in the event log; the rest is dropped (the call's
-/// detail still carries the tail of it).
-const TOOL_OUTPUT_LIMIT: usize = 64 * 1024;
-/// Output kept in a tool call's detail.
-pub(super) const DETAIL_OUTPUT_LIMIT: usize = 32 * 1024;
+// Flush accumulated tool output without dropping bytes from the durable event log.
+const TOOL_FLUSH_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Stream {
@@ -25,26 +21,10 @@ pub(super) enum Stream {
 pub(super) struct Coalescer {
     buffer: Option<(Stream, String)>,
     last_flush: Option<tokio::time::Instant>,
-    /// Bytes of live output published per tool call.
-    tool_bytes: HashMap<String, usize>,
 }
 
 impl Coalescer {
     pub(super) async fn push(&mut self, bus: &EventBus, id: AgentId, stream: Stream, text: String) {
-        let is_output = matches!(stream, Stream::Output(_));
-        let text = match &stream {
-            Stream::Tool(call) => {
-                let used = self.tool_bytes.entry(call.clone()).or_default();
-                let room = TOOL_OUTPUT_LIMIT.saturating_sub(*used);
-                if room == 0 {
-                    return;
-                }
-                let text = head(text, room);
-                *used += text.len();
-                text
-            }
-            Stream::Output(_) => text,
-        };
         match &mut self.buffer {
             Some((current, buf)) if *current == stream => buf.push_str(&text),
             _ => {
@@ -52,10 +32,17 @@ impl Coalescer {
                 self.buffer = Some((stream, text));
             }
         }
-        let should_flush = is_output
-            && self.buffer.as_ref().is_some_and(|(_, b)| {
-                b.len() >= IMMEDIATE_FLUSH_BYTES
-                    || self.last_flush.is_none_or(|t| t.elapsed() >= FLUSH_INTERVAL)
+        let should_flush = self
+            .buffer
+            .as_ref()
+            .is_some_and(|(stream, text)| match stream {
+                Stream::Output(_) => {
+                    text.len() >= IMMEDIATE_FLUSH_BYTES
+                        || self
+                            .last_flush
+                            .is_none_or(|t| t.elapsed() >= FLUSH_INTERVAL)
+                }
+                Stream::Tool(_) => text.len() >= TOOL_FLUSH_BYTES,
             });
         if should_flush {
             self.flush(bus, id).await;
@@ -82,29 +69,50 @@ impl Coalescer {
     }
 }
 
-/// At most `limit` bytes from the start of `text`, cut at a character boundary.
-fn head(mut text: String, limit: usize) -> String {
-    if text.len() > limit {
-        let mut end = limit;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-    }
-    text
-}
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
 
-/// At most `limit` bytes from the end of `text`, marked when something was cut.
-pub(super) fn tail(text: String, limit: usize) -> String {
-    if text.len() <= limit {
-        return text;
+    use crossagents_store_sqlite::SqliteStore;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn command_output_is_preserved_in_sqlite_and_live_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.sqlite");
+        let id = AgentId::new();
+        let store = Arc::new(SqliteStore::open(&path).await.unwrap());
+        let bus = EventBus::new(store);
+        let mut receiver = bus.subscribe();
+        let mut coalescer = Coalescer::default();
+        let stream = Stream::Tool("command".into());
+        let chunks = ["头".repeat(25_000), "尾部\n".to_owned()];
+        for chunk in &chunks {
+            coalescer
+                .push(&bus, id, stream.clone(), chunk.clone())
+                .await;
+        }
+        coalescer.flush(&bus, id).await;
+        let live: Vec<_> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
+        let output = |events: &[crossagents_core::Event]| -> String {
+            events
+                .iter()
+                .filter_map(|event| match &event.kind {
+                    EventKind::AgentToolOutput {
+                        tool_call_id, text, ..
+                    } if tool_call_id == "command" => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(output(&live) == chunks.concat(), "live output lost bytes");
+        drop(bus);
+        let reopened = EventBus::new(Arc::new(SqliteStore::open(&path).await.unwrap()));
+        let saved = reopened.store().events_since(0, 100).await.unwrap();
+        assert!(
+            output(&saved) == chunks.concat(),
+            "persistent output lost bytes"
+        );
     }
-    let mut start = text.len() - limit;
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    format!(
-        "…（前面省略 {start} 字节）\n{}",
-        &text[start..]
-    )
 }

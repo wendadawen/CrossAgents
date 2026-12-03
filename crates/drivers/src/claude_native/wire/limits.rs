@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use crossagents_core::driver::CommandInvocation;
 use crossagents_core::{
     AgentCommand, AgentCommandKind, ContextPart, Credits, LimitGroup, PermissionDecision,
     PermissionRequest, RateLimits, RateWindow,
@@ -16,6 +17,14 @@ pub(crate) fn permission_request(request_id: &str, request: &Value) -> Permissio
         .unwrap_or("tool");
     let input = request.get("input").unwrap_or(&Value::Null);
     let (title, kind) = tool_call(name, input);
+    let command = if matches!(name, "Bash" | "PowerShell") {
+        input
+            .get("command")
+            .and_then(Value::as_str)
+            .filter(|command| !command.trim().is_empty())
+    } else {
+        None
+    };
     PermissionRequest {
         id: request
             .get("tool_use_id")
@@ -29,7 +38,8 @@ pub(crate) fn permission_request(request_id: &str, request: &Value) -> Permissio
             other => other,
         }
         .to_owned(),
-        title,
+        title: command.map(str::to_owned).unwrap_or(title),
+        command: command.map(|text| CommandInvocation::Shell(text.to_owned())),
     }
 }
 

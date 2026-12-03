@@ -18,10 +18,11 @@ mod imp {
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
     };
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
+        JobObjectExtendedLimitInformation, OpenJobObjectW, QueryInformationJobObject,
+        SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
@@ -33,13 +34,40 @@ mod imp {
 
     impl Job {
         pub fn new() -> io::Result<Self> {
+            Self::create(None)
+        }
+
+        pub(crate) fn named(name: &str) -> io::Result<Self> {
+            Self::create(Some(name))
+        }
+
+        fn create(name: Option<&str>) -> io::Result<Self> {
+            let wide: Vec<u16> = name
+                .into_iter()
+                .flat_map(str::encode_utf16)
+                .chain(std::iter::once(0))
+                .collect();
+            let name = if wide.len() == 1 {
+                std::ptr::null()
+            } else {
+                wide.as_ptr()
+            };
             // SAFETY: plain Win32 calls; the handle is checked and owned by the result.
             unsafe {
-                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                let handle = CreateJobObjectW(std::ptr::null(), name);
                 if handle.is_null() {
                     return Err(io::Error::last_os_error());
                 }
                 let job = Self(handle as isize);
+                if !name.is_null()
+                    && windows_sys::Win32::Foundation::GetLastError()
+                        == windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "process job already exists",
+                    ));
+                }
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
                 info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
                 let ok = SetInformationJobObject(
@@ -72,9 +100,7 @@ mod imp {
         /// How many processes are alive in the job right now
         /// (`JobObjectBasicAccountingInformation.ActiveProcesses`).
         ///
-        /// The job is unnamed on purpose: it dies with its last handle, so it cannot be used to
-        /// find a predecessor. This is only for
-        /// waiting until the job is empty before releasing the locks.
+        /// Used to wait until the job is empty before releasing resources.
         pub fn active_processes(&self) -> io::Result<u32> {
             // SAFETY: `info` is a live out-param of exactly the size the call is given.
             unsafe {
@@ -120,6 +146,23 @@ mod imp {
                 }
             }
             Ok(())
+        }
+    }
+
+    /// Whether the current process belongs to the named executor job.
+    pub(crate) fn in_named_job(name: &str) -> bool {
+        let name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: the query handle is closed before returning; the current process is a pseudo handle.
+        unsafe {
+            const JOB_OBJECT_QUERY: u32 = 4;
+            let job = OpenJobObjectW(JOB_OBJECT_QUERY, 0, name.as_ptr());
+            if job.is_null() {
+                return false;
+            }
+            let mut member = 0;
+            let ok = IsProcessInJob(GetCurrentProcess(), job, &mut member);
+            CloseHandle(job);
+            ok != 0 && member != 0
         }
     }
 
@@ -247,6 +290,8 @@ mod imp {
 }
 
 pub use imp::Job;
+#[cfg(windows)]
+pub(crate) use imp::in_named_job;
 
 #[cfg(all(test, windows))]
 mod tests {

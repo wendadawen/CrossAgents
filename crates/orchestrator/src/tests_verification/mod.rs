@@ -8,5 +8,6 @@
 
 mod tests_checks;
 mod tests_cleanup;
+mod tests_finish;
 mod tests_helpers;
 mod tests_review;

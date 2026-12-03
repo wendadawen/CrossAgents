@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::lock::LockFile;
+use super::lock::{FileId, LockFile};
 use super::{Access, ExecError};
 
 /// One `exec` holding one lock.
@@ -22,7 +22,7 @@ pub struct Holder {
     pub exec_id: String,
     /// The resource's name (`build`), as the caller named it.
     pub resource: String,
-    /// The path as the caller gave it; the lock file's name comes from [`super::identity`].
+    /// The resolved resource identity, so records remain valid regardless of child cwd.
     pub path: PathBuf,
     pub access: Access,
     pub command: String,
@@ -40,6 +40,13 @@ pub struct Holder {
     /// Job name or process group number of the tree (`exec-run` fills it in).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<String>,
+    /// The process that owns the OS lock (distinct from the command's root).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_created: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_file: Option<FileId>,
     pub started_at: DateTime<Utc>,
 }
 
@@ -52,6 +59,14 @@ impl Holder {
         match self.root_pid {
             Some(pid) => alive_since(pid, self.root_created),
             None => true,
+        }
+    }
+
+    /// The owning executor is still the process that took the locks.
+    pub(super) fn executor_alive(&self) -> bool {
+        match (self.executor_pid, self.executor_created) {
+            (Some(pid), Some(created)) => alive_since(pid, Some(created)),
+            _ => false,
         }
     }
 
@@ -125,7 +140,7 @@ pub fn predecessor_alive(locks_dir: &Path, path: &Path, access: Access) -> bool 
                 conflict = true;
                 end_orphaned_tree(&holder, pid);
             }
-        } else {
+        } else if !holder.executor_alive() {
             // PID gone, or reused by another process: the record is about a process that is
             // no longer running, and it must not make anybody wait.
             let _ = std::fs::remove_file(&record);
@@ -260,7 +275,7 @@ fn clean_records(dir: &Path, older_than: Duration, now: SystemTime) -> usize {
             None => older_than_for(entry.metadata().ok(), older_than, now),
             Some(_) => !holder.alive(),
         };
-        if stale {
+        if stale && !holder.executor_alive() {
             removed += usize::from(std::fs::remove_file(&path).is_ok());
         }
     }
@@ -405,13 +420,8 @@ mod proc {
         // an unknown pid only fails the call.
         unsafe {
             let mut info: libc::proc_bsdinfo = std::mem::zeroed();
-            let written = libc::proc_pidinfo(
-                pid,
-                libc::PROC_PIDTBSDINFO,
-                0,
-                (&raw mut info).cast(),
-                size,
-            );
+            let written =
+                libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size);
             if written != size {
                 return None;
             }
@@ -463,7 +473,8 @@ mod tests {
 
     #[test]
     fn linux_stat_parses_state_and_starttime_with_parens_in_comm() {
-        let stat = "12345 (my (weird) proc) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987654 20";
+        let stat =
+            "12345 (my (weird) proc) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987654 20";
         assert_eq!(parse_linux_stat(stat), Some(("S", 987654)));
         assert!(!is_dead_linux_state("S"));
     }

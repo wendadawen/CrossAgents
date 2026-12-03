@@ -12,7 +12,7 @@ mod path_tests {
     use super::super::targets::path_with_in;
 
     #[test]
-    fn the_shim_dir_leads_then_the_inherited_path_then_the_existing_tool_dirs_once_each() {
+    fn the_inherited_path_then_the_existing_tool_dirs_once_each() {
         let temp = tempfile::tempdir().unwrap();
         let cargo_bin = temp.path().join("cargo-bin");
         let homebrew = temp.path().join("homebrew");
@@ -22,13 +22,8 @@ mod path_tests {
         let current = std::env::join_paths([homebrew.as_path(), Path::new("/usr/bin")]).unwrap();
         let tool_dirs = [homebrew.clone(), missing, cargo_bin.clone()];
 
-        let joined = path_with_in(
-            Some(Path::new("/home/shims/0.3.60")),
-            Some(current.as_os_str()),
-            &tool_dirs,
-        );
+        let joined = path_with_in(Some(current.as_os_str()), &tool_dirs);
         let expected = std::env::join_paths([
-            Path::new("/home/shims/0.3.60"),
             homebrew.as_path(),
             Path::new("/usr/bin"),
             cargo_bin.as_path(),
@@ -38,22 +33,24 @@ mod path_tests {
     }
 
     #[test]
-    fn a_missing_path_still_gets_the_shim_dir_and_the_existing_tool_dirs() {
+    fn a_missing_path_still_gets_the_existing_tool_dirs() {
         let temp = tempfile::tempdir().unwrap();
         let nvm = temp.path().join("nvm-bin");
         std::fs::create_dir_all(&nvm).unwrap();
-        let joined = path_with_in(Some(Path::new("/home/shims/0.3.60")), None, std::slice::from_ref(&nvm));
-        let expected =
-            std::env::join_paths([Path::new("/home/shims/0.3.60"), nvm.as_path()]).unwrap();
+        let joined = path_with_in(None, std::slice::from_ref(&nvm));
+        let expected = std::env::join_paths([nvm.as_path()]).unwrap();
         assert_eq!(joined, expected.to_string_lossy());
     }
 
     #[test]
-    fn without_a_shim_dir_the_path_is_the_inherited_one_and_the_tool_dirs() {
+    fn the_path_is_the_inherited_one_and_the_tool_dirs() {
         let temp = tempfile::tempdir().unwrap();
         let tool = temp.path().join("tool-bin");
         std::fs::create_dir_all(&tool).unwrap();
-        let joined = path_with_in(None, Some(OsStr::new("/usr/bin:/bin")), std::slice::from_ref(&tool));
+        let joined = path_with_in(
+            Some(OsStr::new("/usr/bin:/bin")),
+            std::slice::from_ref(&tool),
+        );
         let expected =
             std::env::join_paths([Path::new("/usr/bin"), Path::new("/bin"), tool.as_path()])
                 .unwrap();

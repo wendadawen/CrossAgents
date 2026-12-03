@@ -482,7 +482,7 @@ mod tests {
                 ),
                 ("CROSSAGENTS_TOKEN".into(), "secret-token".into()),
                 ("ANTHROPIC_API_KEY".into(), "sk-ant-secret".into()),
-                ("CARGO_TARGET_DIR".into(), r"C:\repo\target".into()),
+                ("OUTPUT_DIR".into(), r"C:\repo\target".into()),
                 ("HTTPS_PROXY".into(), "http://127.0.0.1:7890".into()),
             ],
             ..Facts::default()
@@ -518,7 +518,7 @@ mod tests {
     fn no_secret_reaches_the_command() {
         let r = build(&claude(Path::new("/w")), Shell::Sh);
         let command = r.command.unwrap();
-        for secret in ["secret-token", "sk-ant-secret", "CARGO_TARGET_DIR"] {
+        for secret in ["secret-token", "sk-ant-secret", "OUTPUT_DIR"] {
             assert!(!command.contains(secret), "{command}");
         }
         assert!(command.starts_with("cd '/w' && env -u ANTHROPIC_API_KEY -u "), "{command}");

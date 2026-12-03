@@ -9,19 +9,9 @@ use serde_json::{Value, json};
 use super::TestHub;
 
 #[tokio::test]
-async fn a_started_hub_puts_this_executable_in_the_shims_directory() {
+async fn a_started_hub_does_not_install_tool_shims() {
     let t = TestHub::start().await;
-    // `cargo` in a run worktree is the hub's executable.
-    let dir = crossagents_hub::shims::dir(&t.paths);
-    let shim = crossagents_hub::shims::file(&dir, "cargo");
-    assert!(shim.is_file(), "{}", shim.display());
-    let exe = std::env::current_exe().unwrap();
-    assert_eq!(
-        std::fs::metadata(&shim).unwrap().len(),
-        std::fs::metadata(&exe).unwrap().len(),
-        "{} is not this executable",
-        shim.display()
-    );
+    assert!(!t.paths.home.join("shims").exists());
 }
 
 #[tokio::test]
@@ -230,7 +220,11 @@ async fn commands_are_unknown_until_a_session_reports_them() {
 async fn model_and_effort_are_set_together_and_effort_can_be_cleared() {
     let t = TestHub::start().await;
     let a: Agent = t.create("a").await.json().await.unwrap();
-    let set = |body: Value| t.post(&format!("/v1/agents/{}/model", a.id)).json(&body).send();
+    let set = |body: Value| {
+        t.post(&format!("/v1/agents/{}/model", a.id))
+            .json(&body)
+            .send()
+    };
 
     let agent: Value = set(json!({ "model": "opus", "effort": "high" }))
         .await

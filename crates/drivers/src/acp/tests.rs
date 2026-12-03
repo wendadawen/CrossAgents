@@ -139,6 +139,7 @@ async fn guard_rejects_without_handler_and_delegates_with_handler() {
             assert_eq!(request.id, "tc-1");
             assert_eq!(request.kind, "execute");
             assert_eq!(request.title, "Run echo");
+            assert!(request.command.is_none());
             self.0
         }
     }
@@ -154,7 +155,8 @@ async fn guard_rejects_without_handler_and_delegates_with_handler() {
             method::SESSION_REQUEST_PERMISSION,
             json!({
                 "sessionId": "s1",
-                "toolCall": { "toolCallId": "tc-1", "kind": "execute", "title": "Run echo" },
+                "toolCall": { "toolCallId": "tc-1", "kind": "execute", "title": "Run echo",
+                    "rawInput": {"command": "/bin/cat .github/workflows/ci.yml"} },
                 "options": options,
             }),
         )

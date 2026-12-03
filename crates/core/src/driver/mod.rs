@@ -166,6 +166,15 @@ impl PermissionPolicy {
     }
 }
 
+/// The complete command supplied by the permission protocol, with its argument
+/// boundaries intact when the protocol supplies an argv.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandInvocation {
+    Argv(Vec<String>),
+    Shell(String),
+}
+
 /// An agent asking before it acts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionRequest {
@@ -174,8 +183,10 @@ pub struct PermissionRequest {
     pub turn_id: Option<String>,
     /// `command`, `file_change`, `permissions`, `mcp_elicitation`, or the vendor's word.
     pub kind: String,
-    /// One line for humans, e.g. the command to run.
+    /// For display; may be a vendor summary.
     pub title: String,
+    /// Absent when only a summary or opaque vendor input is available.
+    pub command: Option<CommandInvocation>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

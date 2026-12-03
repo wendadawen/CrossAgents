@@ -11,7 +11,7 @@ use crate::runtime::stream_rules::StreamRules;
 
 use super::inbox::Inbox;
 use super::notices::NoticeState;
-use super::stream_coalesce::{Coalescer, DETAIL_OUTPUT_LIMIT, FLUSH_INTERVAL, Stream, tail};
+use super::stream_coalesce::{Coalescer, FLUSH_INTERVAL, Stream};
 use super::stream_inject::inject;
 use super::{Control, LiveMap, announce_inbox, publish, set_status};
 
@@ -457,15 +457,12 @@ async fn handle_session_event(
         },
         SessionEventKind::ToolDetail {
             tool_call_id,
-            mut detail,
-        } => {
-            detail.output = detail.output.map(|o| tail(o, DETAIL_OUTPUT_LIMIT));
-            EventKind::AgentToolDetail {
-                id,
-                tool_call_id,
-                detail,
-            }
-        }
+            detail,
+        } => EventKind::AgentToolDetail {
+            id,
+            tool_call_id,
+            detail,
+        },
         SessionEventKind::Usage {
             used,
             size,
@@ -562,4 +559,53 @@ async fn handle_session_event(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use crossagents_core::ToolDetail;
+    use crossagents_store_sqlite::SqliteStore;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn command_detail_forwarding_preserves_driver_output() {
+        let bus = Arc::new(EventBus::new(Arc::new(
+            SqliteStore::open_in_memory().await.unwrap(),
+        )));
+        let id = AgentId::new();
+        let output = format!("begin{}end", "输出".repeat(10_000));
+        let detail = ToolDetail {
+            command: Some("print output".into()),
+            exit_code: Some(0),
+            output: Some(output),
+            ..ToolDetail::default()
+        };
+        let mut live = bus.subscribe();
+        let mut coalescer = Coalescer::default();
+        let mut rules = StreamRules::default();
+        let call = SessionEventKind::ToolDetail {
+            tool_call_id: "command".into(),
+            detail: detail.clone(),
+        };
+        assert!(
+            !handle_session_event(
+                &bus,
+                id,
+                call.into(),
+                &mut coalescer,
+                &LiveMap::default(),
+                0,
+                &mut rules,
+            )
+            .await
+        );
+        let event = live.recv().await.unwrap();
+        let EventKind::AgentToolDetail { detail: published, .. } = &event.kind else {
+            panic!("expected tool detail");
+        };
+        assert!(published == &detail, "driver detail lost output bytes");
+        let persisted = bus.store().events_since(0, 10).await.unwrap();
+        assert_eq!(persisted, vec![event]);
+    }
 }

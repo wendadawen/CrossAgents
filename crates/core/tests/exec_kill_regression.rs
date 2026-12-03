@@ -1,5 +1,5 @@
 //! L1 regression: what happens to the lock when the executor is killed, and what the tree
-//! means for the lock when the child closes its inherited handles
+//! means for the lock after the command root exits
 //!
 //! Both tests run the **real** executor (`crossagents_core::exec::run`, the same code path as
 //! `crossagents exec`) in a separate process, started by `tests/support/lock_kill_helper.rs`
@@ -12,8 +12,8 @@
 //! the job's processes took 7–10 ms to go, so the check that waits for the recorded root
 //! process is what closes it. Without that check this test would see a live writer here.
 //!
-//! Item 4: a child that closes the inherited handle or descriptor and leaves a grandchild
-//! behind does not end the executor's hold — the lock stays taken until the whole tree ends.
+//! Item 4: a child that leaves a grandchild behind does not end the executor's hold — the lock
+//! stays taken until the whole tree ends.
 //! On Unix a descendant that leaves the process group (`setsid`) is outside the tree, and
 //! §5 says that is the limit of the guarantee; the `#[cfg(unix)]` test pins that behaviour
 //! too, so a future change cannot quietly claim more.
@@ -38,7 +38,7 @@ use tempfile::TempDir;
 /// Started as the executor (`lock_kill_helper exec …`) and, by it, as the writer.
 const HELPER: &str = env!("CARGO_BIN_EXE_lock_kill_helper");
 
-/// Closes the inherited handles and leaves a grandchild behind (`exec_tree_helper`).
+/// Receives its execution context and leaves a grandchild behind (`exec_tree_helper`).
 const TREE_HELPER: &str = env!("CARGO_BIN_EXE_exec_tree_helper");
 
 fn temp() -> TempDir {
@@ -210,22 +210,22 @@ async fn exec_killed_executor_leaves_no_window_for_the_next_holder() {
     println!("killed executor: {rounds} rounds without a window, slowest hand-over {slowest:?}");
 }
 
-// --- §7 item 4: closing the inherited handles does not end the hold ------------------------
+// --- §7 item 4: exit of the command root does not end the hold ------------------------
 
 #[tokio::test]
-async fn exec_executor_holds_the_lock_until_the_tree_ends_after_its_handles_are_closed() {
+async fn exec_executor_holds_the_lock_until_the_tree_ends_after_root_exits() {
     let (_dir, locks, build, _data) = round_dir();
     let mut executor = executor(&locks, &build, &[TREE_HELPER, "5000", "--ready"]);
 
-    // The root closes whatever `CROSSAGENTS_HELD` named and starts a grandchild that keeps
+    // The root receives its execution context and starts a grandchild that keeps
     // the tree alive for five seconds, then exits.
-    let mut closed = String::new();
+    let mut ready = String::new();
     BufReader::new(executor.0.stdout.take().expect("piped stdout"))
-        .read_line(&mut closed)
+        .read_line(&mut ready)
         .expect("the helper's ready line");
     assert!(
-        closed.trim().starts_with("closed "),
-        "the child must find and close the inherited handles, got {closed:?}"
+        ready.trim() == "context received",
+        "the child must receive its execution context, got {ready:?}"
     );
 
     // The root is gone; only the grandchild is left. The record stops being listed once its
@@ -263,13 +263,13 @@ async fn exec_executor_lets_a_detached_writer_go() {
     let data = data.to_str().expect("a UTF-8 data path").to_owned();
     let mut executor = executor(&locks, &build, &[TREE_HELPER, "--detach", "3000", &data]);
 
-    let mut closed = String::new();
+    let mut ready = String::new();
     BufReader::new(executor.0.stdout.take().expect("piped stdout"))
-        .read_line(&mut closed)
+        .read_line(&mut ready)
         .expect("the helper's ready line");
     assert!(
-        closed.trim().starts_with("closed "),
-        "the child must find and close the inherited handles, got {closed:?}"
+        ready.trim() == "context received",
+        "the child must receive its execution context, got {ready:?}"
     );
     wait_until("the detached writer's first line", || {
         length(Path::new(&data)) > 0

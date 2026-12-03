@@ -18,7 +18,7 @@ pub(crate) struct Guard {
 #[async_trait]
 impl PermissionHandler for Guard {
     async fn decide(&self, request: &PermissionRequest) -> PermissionDecision {
-        let Some(why) = danger(&request.kind, &request.title) else {
+        let Some(why) = danger(request) else {
             return PermissionDecision::Allow;
         };
         let Some(orchestrator) = self.orchestrator.get() else {

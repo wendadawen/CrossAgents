@@ -314,24 +314,19 @@ fn describe_checks(out: &mut String, checks: &Result<RunChecks, String>) {
     }
 }
 
-/// What the run's checkout sets in its agents' and checks' environment, and from where; a
-/// variable presets disagree on is named, since it is left unset.
+/// What the project declares in its agents' and checks' environment.
 fn environment(env: &RunEnv) -> String {
     let mut out = String::new();
     if !env.vars.is_empty() {
         let vars: Vec<String> = env
             .vars
             .iter()
-            .map(|v| format!("{}={} ({})", v.name, v.value, v.source))
+            .map(|v| format!("{}={}", v.name, v.value))
             .collect();
-        let _ = write!(out, "\nbuild env: {}", vars.join(", "));
-    }
-    for c in &env.conflicts {
         let _ = write!(
             out,
-            "\nbuild env: {} left unset: presets {} set it differently ({} can settle it in [run.env])",
-            c.name,
-            c.presets.join(", "),
+            "\nproject env: {} ({})",
+            vars.join(", "),
             project::FILE
         );
     }
@@ -479,7 +474,11 @@ pub(crate) fn handover(task: &Task, card: &Handoff) -> String {
 }
 
 /// [`handover`] with the machine its toolchain line describes.
-pub(crate) fn handover_with(task: &Task, card: &Handoff, machine: &crate::machine::Machine) -> String {
+pub(crate) fn handover_with(
+    task: &Task,
+    card: &Handoff,
+    machine: &crate::machine::Machine,
+) -> String {
     let mut out = assignment_with(task, machine);
     if card.kind == HandoffKind::Assign && card.reason.is_none() {
         return out;

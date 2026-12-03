@@ -601,3 +601,187 @@ for line in sys.stdin:
     restored.hub.shutdown();
     restored.hub.wait().await.unwrap();
 }
+
+/// A finished round with deliberately dropped tasks remains completed after a hub restart.
+/// This exercises the lead's landing and closing protocol on a real Git worktree.
+#[tokio::test]
+async fn landed_round_with_dropped_tasks_and_no_hub_checks_is_completed() {
+    use crossagents_core::{ChecksState, Run, RunStatus, Task, TaskId, TaskStatus};
+
+    let t = TestHub::start_with(|config| {
+        config.plugins.insert(
+            "claude".into(),
+            crossagents_plugins::PluginConfig {
+                native_command: vec!["crossagents-test-no-such-cli".into()],
+                ..Default::default()
+            },
+        );
+    })
+    .await;
+    let repo = tempfile::tempdir().unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git(repo.path(), &["init", "-q", "-b", "main"]);
+    git(repo.path(), &["config", "user.name", "Test"]);
+    git(repo.path(), &["config", "user.email", "test@example.com"]);
+    git(repo.path(), &["commit", "--allow-empty", "-m", "start"]);
+
+    let agent: crossagents_core::Agent = t
+        .post("/v1/agents")
+        .json(&json!({"name": "round-lead", "plugin": "claude", "cwd": repo.path()}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let run: Run = t
+        .post("/v1/runs")
+        .json(&json!({
+            "request": "Deliver eight tasks and drop the other two",
+            "planner": agent.id,
+            "policy": {"land": "auto"}
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let work_id = run.work_id.unwrap();
+    let store = t.hub.bus.store().clone();
+    let lead = store.get_agent(run.planner).await.unwrap();
+    assert_eq!(git(&lead.cwd, &["branch", "--show-current"]), run.branch);
+
+    // Materialize the eight accepted tasks' work and seed their terminal records. Two
+    // remaining results are discarded through the same lead tool used in actual rounds.
+    for index in 0..10 {
+        let key = format!("task-{index}");
+        let status = if index < 8 {
+            std::fs::write(lead.cwd.join(format!("{key}.txt")), &key).unwrap();
+            TaskStatus::Merged
+        } else {
+            TaskStatus::Passed
+        };
+        let now = chrono::Utc::now();
+        let task: Task = serde_json::from_value(json!({
+            "id": TaskId::new(), "run_id": run.id, "key": key, "title": key,
+            "spec": {"goal": key}, "issuer": lead.id, "status": status,
+            "attempts": 1, "created_at": now, "updated_at": now
+        }))
+        .unwrap();
+        store.insert_task(&task).await.unwrap();
+    }
+    git(&lead.cwd, &["add", "-A"]);
+    git(&lead.cwd, &["commit", "-m", "eight accepted tasks"]);
+
+    let session = t.hub.issue_agent_token(lead.id).await;
+    let live = Hub::from_parts(t.hub, t.client);
+    let paths = t.paths;
+    let _home = t._home;
+    for index in 8..10 {
+        let dropped = live
+            .send(
+                "POST",
+                "/v1/me/tools/task_drop",
+                Some(json!({"task": format!("task-{index}"), "reason": "user dropped"})),
+                &session,
+            )
+            .await;
+        assert_eq!(dropped["task"]["status"], "cancelled");
+    }
+    let landed = live
+        .send("POST", "/v1/me/tools/run_land", Some(json!({})), &session)
+        .await;
+    assert!(!landed["landed"].is_null(), "{landed}");
+    assert!(
+        landed["checks"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was verified")
+    );
+    assert!(repo.path().join("task-7.txt").exists());
+    let finished = live
+        .send(
+            "POST",
+            "/v1/me/tools/run_finish",
+            Some(json!({"summary": "Eight accepted, two dropped"})),
+            &session,
+        )
+        .await;
+    assert_eq!(finished["status"], "completed");
+    assert_eq!(finished["landed"], landed["landed"]);
+    assert!(
+        finished["checks"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was verified")
+    );
+
+    let token = live.token.clone();
+    let client = live.client.clone();
+    live.hub.shutdown();
+    live.hub.wait().await.unwrap();
+    let hub = crossagents_hub::start(HubConfig::new(paths, 0))
+        .await
+        .unwrap();
+    let live = Hub {
+        base: format!("http://{}", hub.addr),
+        token,
+        client,
+        hub,
+    };
+    let detail: crossagents_api_types::RunDetail =
+        serde_json::from_value(live.get(&format!("/v1/runs/{}", run.id)).await).unwrap();
+    assert_eq!(detail.run.status, RunStatus::Completed);
+    assert!(detail.run.landed.is_some());
+    assert!(!detail.run.nothing_to_land);
+    assert_eq!(detail.run.checks_state, Some(ChecksState::NotConfigured));
+    assert!(detail.run.checks.is_empty());
+    assert_eq!(
+        detail
+            .tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Merged)
+            .count(),
+        8
+    );
+    assert_eq!(
+        detail
+            .tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Cancelled)
+            .count(),
+        2
+    );
+    let work: crossagents_api_types::WorkDetail =
+        serde_json::from_value(live.get(&format!("/v1/works/{work_id}")).await).unwrap();
+    assert_eq!(work.runs[0].status, RunStatus::Completed);
+    assert_eq!(work.history[0].status, RunStatus::Completed);
+    assert_eq!(work.history[0].landed, detail.run.landed);
+    let transcript = live
+        .get(&format!("/v1/agents/{}/transcript", lead.id))
+        .await;
+    let ended = transcript["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "round_ended" && e["run_id"] == run.id.to_string())
+        .expect("terminal event survives hub restart");
+    assert_eq!(ended["status"], "completed");
+}

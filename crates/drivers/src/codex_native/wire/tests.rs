@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crossagents_core::driver::CommandInvocation;
 use crossagents_core::{
     FileChange, McpServerSpec, OutputStream, PermissionDecision, SessionEventKind, StopReason,
     ToolDetail, ToolStatus,
@@ -256,6 +257,12 @@ fn permission_requests_and_answers() {
     assert_eq!(request.id, "exec-8");
     assert_eq!(request.turn_id.as_deref(), Some("u"));
     assert!(request.title.contains("made.txt"));
+    assert_eq!(
+        request.command,
+        Some(CommandInvocation::Shell(
+            "powershell -Command 'echo probe > made.txt'".into()
+        ))
+    );
     for (decision, answer) in [
         (PermissionDecision::Allow, "accept"),
         (PermissionDecision::AllowForSession, "acceptForSession"),
@@ -288,6 +295,58 @@ fn permission_requests_and_answers() {
     assert_eq!(value["action"], "decline");
     assert_eq!(given, PermissionDecision::Deny);
     assert!(permission_request("item/tool/call", &json!({})).is_none());
+}
+
+#[test]
+fn permission_command_approval_preserves_invocation_without_guessing_from_reason() {
+    let argv = [
+        "/bin/zsh",
+        "-lc",
+        "cat .github/workflows/ci.yml; git push origin main",
+    ];
+    let request =
+        permission_request(method::LEGACY_EXEC_APPROVAL, &json!({"command": argv})).unwrap();
+    assert_eq!(
+        request.command,
+        Some(CommandInvocation::Argv(argv.map(str::to_owned).to_vec()))
+    );
+    let text = "cat .github/workflows/ci.yml\ngit push origin main";
+    let request = permission_request(method::COMMAND_APPROVAL, &json!({"command": text})).unwrap();
+    assert_eq!(request.command, Some(CommandInvocation::Shell(text.into())));
+    for kind in ["writeStdin", "humanCommand", "unknown"] {
+        let request = permission_request(
+            method::COMMAND_APPROVAL,
+            &json!({"kind": kind, "command": "git status"}),
+        )
+        .unwrap();
+        assert!(request.command.is_none());
+    }
+    for (method, command) in [
+        (method::COMMAND_APPROVAL, json!(null)),
+        (method::COMMAND_APPROVAL, json!(" ")),
+        (
+            method::COMMAND_APPROVAL,
+            json!(["/bin/cat", ".github/workflows/ci.yml"]),
+        ),
+        (
+            method::LEGACY_EXEC_APPROVAL,
+            json!("/bin/cat .github/workflows/ci.yml"),
+        ),
+        (method::LEGACY_EXEC_APPROVAL, json!([])),
+        (method::LEGACY_EXEC_APPROVAL, json!(["", "file"])),
+        (
+            method::LEGACY_EXEC_APPROVAL,
+            json!(["/bin/cat", 42, ".github/workflows/ci.yml"]),
+        ),
+    ] {
+        let request = permission_request(
+            method,
+            &json!({"command": command, "reason": "cat .github/workflows/ci.yml", "commandActions": [{"type": "read", "command": "cat .github/workflows/ci.yml", "name": "ci.yml", "path": ".github/workflows/ci.yml"}]}),
+        )
+        .unwrap();
+        assert_eq!(request.title, "cat .github/workflows/ci.yml");
+        assert!(request.command.is_none());
+    }
 }
 
 #[test]

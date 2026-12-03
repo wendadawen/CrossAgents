@@ -22,7 +22,8 @@ use std::time::Duration;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, Driver, DriverSession, McpServerSpec, OutputStream,
-    PermissionPolicy, SessionEvent, SessionEventKind, SessionSpec, StopReason, TurnOutcome,
+    PermissionPolicy, SessionEvent, SessionEventKind, SessionSpec, StopReason, ToolStatus,
+    TurnOutcome,
 };
 use crossagents_drivers::cursor_native::CursorNativeDriver;
 use crossagents_drivers::locate::Cli;
@@ -241,6 +242,60 @@ async fn smoke_plugin_stdio_mcp_env() {
 
 #[tokio::test]
 #[ignore = "needs an installed, signed-in Cursor CLI"]
+async fn smoke_shell_tool_call_lifecycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut spec, mut rx) = spec(dir.path(), vec![]);
+    // Exercise the existing sandboxed policy on platforms that support it.
+    if !cfg!(windows) {
+        spec.permission = PermissionPolicy::Guard;
+    }
+    let session = driver().open(spec).await.unwrap();
+    let (ok, failing, exit_code, error_output) = if cfg!(windows) {
+        ("echo cursor-event-fixture", "cmd.exe /c exit 7", 7, None)
+    } else {
+        (
+            "printf cursor-event-fixture",
+            "ls nonexistent-cursor-fixture",
+            1,
+            Some("nonexistent-cursor-fixture"),
+        )
+    };
+    let (_, _, events) = turn(
+        &*session,
+        &mut rx,
+        &format!("Run exactly these two terminal commands in separate calls: `{ok}` then `{failing}`. Do not modify files. Reply done."),
+    ).await;
+    for (command, status, code, output) in [
+        (ok, ToolStatus::Completed, 0, Some("cursor-event-fixture")),
+        (failing, ToolStatus::Failed, exit_code, error_output),
+    ] {
+        let (id, title) = events
+            .iter()
+            .find_map(|event| match event {
+                SessionEventKind::ToolCall {
+                    tool_call_id,
+                    title,
+                    kind: Some(kind),
+                    status: ToolStatus::InProgress,
+                } if kind == "execute" && title.contains(command) => Some((tool_call_id, title)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing tool start for {command}: {events:?}"));
+        assert!(events.iter().any(|event| matches!(event,
+            SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(updated), status: Some(actual) }
+            if tool_call_id == id && updated == title && *actual == status
+        )), "missing matching completion for {command}: {events:?}");
+        assert!(events.iter().any(|event| matches!(event,
+            SessionEventKind::ToolDetail { tool_call_id, detail }
+            if tool_call_id == id && detail.exit_code == Some(code)
+                && output.is_none_or(|expected| detail.output.as_deref().is_some_and(|actual| actual.contains(expected)))
+        )), "missing matching result for {command}: {events:?}");
+    }
+    session.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "needs an installed, signed-in Cursor CLI"]
 async fn smoke_interrupt_kills_process() {
     let dir = tempfile::tempdir().unwrap();
     let (spec, mut rx) = spec(dir.path(), vec![]);
@@ -256,15 +311,12 @@ async fn smoke_interrupt_kills_process() {
             session.prompt(prompt).await
         }
     });
-    // ToolDetail carries shell arguments; Cursor classifies shell tools as `other`.
+    // The shell command is emitted in ToolDetail when the tool starts.
     let started = tokio::time::timeout(TURN_TIMEOUT, async {
         while let Some(event) = rx.recv().await {
             match event.kind {
                 SessionEventKind::ToolDetail { detail, .. }
-                    if detail
-                        .arguments
-                        .as_deref()
-                        .is_some_and(|a| a.contains("120")) =>
+                    if detail.command.as_deref().is_some_and(|a| a.contains("120")) =>
                 {
                     return true;
                 }
