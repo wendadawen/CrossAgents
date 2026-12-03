@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Run } from "@bindings/Run";
+import type { RunDetail } from "@bindings/RunDetail";
 import { CiteContext } from "./SessionMessage";
 import { SessionBody } from "./SessionBody";
 import { SessionDock } from "./SessionDock";
@@ -22,6 +23,7 @@ export function SessionPage({
   startRoundWorkId,
   historyOnly = false,
   activeRun,
+  contextRun,
   onRunStopped,
   questionId,
   focusMessageId,
@@ -37,6 +39,7 @@ export function SessionPage({
   startRoundWorkId?: string;
   historyOnly?: boolean;
   activeRun?: Run;
+  contextRun?: RunDetail;
   onRunStopped?: () => void;
   questionId?: string;
   focusMessageId?: string;
@@ -71,7 +74,7 @@ export function SessionPage({
   }
 
   const { agent, capabilities, entries, usage } = transcript;
-  const runs = data.tree.data ?? [];
+  const runs = contextRun ? [contextRun, ...(data.tree.data ?? []).filter(row => row.run.id !== contextRun.run.id)] : data.tree.data ?? [];
   const everyone = data.agents.data ?? [];
   const led = data.ledRuns.data ?? [];
   const view = deriveSessionViewState({ transcript, runs, led, everyone });

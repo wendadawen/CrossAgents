@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import {
   assertNoLegacyCopy,
@@ -208,6 +209,7 @@ export async function verifyCommandLogChrome(page, consoleErrors = []) {
 
 export async function runTest3RealChromeDom(hub, initialInfo, agent) {
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
+  let workContext;
   try {
     const consoleErrors = [];
     const page = await launchCdpBrowser({
@@ -385,7 +387,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
       // Navigate across #/, #/s/<agent.id>, and all 4 canonical settings pages; verify zero legacy/deleted surfaces.
       for (const [hash, readyExpr] of [
         ["#/", '!!document.querySelector(".home-composer")'],
-        [`#/s/${encodeURIComponent(agent.id)}`, 'document.body.innerText.includes("Real-Hub 回归对话") || document.body.innerText.includes("AlphaRenamed")'],
+        [`#/s/${encodeURIComponent(agent.id)}`, '!!document.querySelector(".pane .composer") && !!document.querySelector(".ca-chat-head")'],
         ["#/settings/hosts", '!!document.querySelector(".settings-section")'],
         [
           "#/settings/device",
@@ -452,6 +454,8 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         }
       }
 
+      workContext = await createWorkContext(hub);
+      await verifyWorkContext(page, workContext, agent, false, consoleErrors);
       const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
       assert.deepEqual(pageErrors, [], `Unexpected uncaught page errors: ${pageErrors.join(" | ")}`);
       assert.equal(
@@ -494,7 +498,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
       });
       await phone.navigate(`${uiSrv.url}/#/s/${encodeURIComponent(agent.id)}`);
       for (const [hash, readyExpr] of [
-        [`#/s/${encodeURIComponent(agent.id)}`, 'document.body.innerText.includes("Real-Hub 回归对话") || document.body.innerText.includes("AlphaRenamed")'],
+        [`#/s/${encodeURIComponent(agent.id)}`, '!!document.querySelector(".pane .composer") && !!document.querySelector(".ca-chat-head")'],
         ["#/settings/hosts", '!!document.querySelector(".settings-section")'],
         ["#/settings/device", 'Boolean(document.querySelector(\'[data-role="hub"]\')?.innerText?.includes("Real-Hub-Alpha"))'],
         ["#/settings/services", '!!document.querySelector(".services-page")'],
@@ -525,6 +529,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           }
         }
       }
+      await verifyWorkContext(phone, workContext, agent, true, mobileErrors);
       const uncaught = await phone.evaluate("window.__REAL_HUB_MOBILE_ERRORS__ || []");
       assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);
       assert.deepEqual(mobileErrors, [], `Unexpected mobile console errors: ${mobileErrors.join(" | ")}`);

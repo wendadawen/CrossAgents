@@ -211,7 +211,7 @@ test("linesOf matches assignees strictly by agent.id and builds task segment lin
 
   const task = makeTask({ id: "t-9", runs: [{ agent: "w-1" } as unknown as NonNullable<Task["runs"]>[number]] });
   const taskLines = linesOf(run, [task], [worker]);
-  assert.equal(taskLines[0].href, "#/s/w-1/segment/t-9");
+  assert.equal(taskLines[0].href, `#/s/w-1/segment/t-9/${run.id}`);
 });
 
 test("actionCardModel and needsToolDetail detect slim calls and refusals", () => {

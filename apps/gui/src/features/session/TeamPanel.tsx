@@ -20,6 +20,7 @@ import workStyles from "./WorkSide.module.css";
  */
 export function TeamPanelView({
   workId,
+  roundId,
   team,
   worker,
   repo,
@@ -36,6 +37,7 @@ export function TeamPanelView({
   formatError = (err) => (err instanceof Error ? err.message : String(err)),
 }: {
   workId?: string | null;
+  roundId?: string;
   team: string[];
   worker?: string;
   repo: string;
@@ -288,7 +290,7 @@ export function TeamPanelView({
               plugins={plugins}
               value={pendingMembers[a.id] ?? memberOf(a)}
               who={
-                <a className={styles.member} href={sessionHref(a)} title={`打开 ${displayName(a)} 的对话`}>
+                <a className={styles.member} href={sessionHref(a, roundId)} title={`打开 ${displayName(a)} 的对话`}>
                   <Avatar agent={a} size={18} />
                   <span className="truncate">{displayName(a)}</span>
                 </a>

@@ -26,6 +26,7 @@ export function App() {
         b={state.b}
         c={state.c}
         redirect={state.redirect}
+        context={state.context}
         routeTask={state.routeTask}
         shellHeader={state.shellHeader}
       />

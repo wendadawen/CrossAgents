@@ -34,13 +34,13 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
           <dl className={`${rw.kv} small`}>
             <dt>执行</dt>
             <dd>
-              {task.assignee ? <a href={sessionHref(task.assignee)}>{agentName(agents, task.assignee)}</a> : "—"}
+              {task.assignee ? <a href={sessionHref(task.assignee, detail.data?.run.id)}>{agentName(agents, task.assignee)}</a> : "—"}
             </dd>
             {task.reviewer && (
               <>
                 <dt>审查</dt>
                 <dd>
-                  <a href={sessionHref(task.reviewer)}>{agentName(agents, task.reviewer)}</a>
+                  <a href={sessionHref(task.reviewer, detail.data?.run.id)}>{agentName(agents, task.reviewer)}</a>
                 </dd>
               </>
             )}

@@ -243,6 +243,7 @@ export function RunNeedsView({
 export function RunSideView({
   run,
   tasks,
+  tasksLoading,
   activity,
   taskActivity,
   agents,
@@ -257,6 +258,7 @@ export function RunSideView({
 }: {
   run: Run;
   tasks: Task[];
+  tasksLoading: boolean;
   activity?: ExecutionActivity;
   taskActivity?: Record<string, ExecutionActivity | undefined>;
   agents?: Agent[];
@@ -294,15 +296,13 @@ export function RunSideView({
           onDismiss={onDismiss}
         />
       )}
-      {(lines.length > 0 || narrow) && (
-        <RailSection id="run-tasks" title="任务" aside={lines.length > 0 ? `${lines.length} 个` : undefined} defaultOpen>
-          {lines.length > 0 ? (
-            <TaskLines lines={lines} selected={selected} narrow={narrow} />
-          ) : (
-            <p className={workStyles.workEmpty}>{run.status === "planning" && activity === "working" ? "Leader 正在拆解计划，暂未生成任务" : "暂无任务"}</p>
-          )}
-        </RailSection>
-      )}
+      <RailSection id="run-tasks" title="任务" aside={lines.length > 0 ? `${lines.length} 个` : undefined} defaultOpen>
+        {lines.length > 0 ? (
+          <TaskLines lines={lines} selected={selected} narrow={narrow} />
+        ) : (
+          <p className={workStyles.workEmpty}>{tasksLoading ? "加载中…" : run.status === "planning" && activity === "working" ? "Leader 正在拆解计划，暂未生成任务" : "暂无任务"}</p>
+        )}
+      </RailSection>
       <RoundSettings run={run} onSavePolicy={onSavePolicy} />
       {teamPanel}
     </div>

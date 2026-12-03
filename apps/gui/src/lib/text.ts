@@ -49,5 +49,5 @@ export function agentName(agents: Agent[] | undefined, id: string | null): strin
 }
 
 /** A conversation's link, keyed strictly by agent id. */
-export const sessionHref = (agent: Agent | string): string =>
-  `#/s/${encodeURIComponent(typeof agent === "string" ? agent : agent.id)}`;
+export const sessionHref = (agent: Agent | string, roundId?: string | null): string =>
+  `#/s/${encodeURIComponent(typeof agent === "string" ? agent : agent.id)}${roundId ? `/round/${encodeURIComponent(roundId)}` : ""}`;

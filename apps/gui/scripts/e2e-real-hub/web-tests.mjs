@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
 import { verifyCommandLogChrome } from "./chrome-tests.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import { hubRequest, noSandbox, startGuiProxyServer, waitUntil } from "./harness.mjs";
@@ -34,6 +35,8 @@ export async function verifyWebClient(hub, agent) {
       await waitUntil(page, `!!document.querySelector('.pane .composer') && document.querySelector('.topbar')?.innerText.includes(${JSON.stringify(agent.topic)})`, "Web shared conversation composer rendered");
       await verifyCommandLogChrome(page, consoleErrors);
       assert.equal(await page.evaluate("document.documentElement.scrollWidth > innerWidth"), false);
+      const workContext = await createWorkContext(hub);
+      await verifyWorkContext(page, workContext, agent, true, consoleErrors);
       await page.evaluate(`location.hash = '#/settings/device'`);
       await waitUntil(page, `document.body.innerText.includes('连接的客户端') && document.body.innerText.includes('共享 Hub')`, "Web connected-client list and Hub sharing rendered");
       assert.equal(await page.evaluate("document.documentElement.scrollWidth > innerWidth"), false);

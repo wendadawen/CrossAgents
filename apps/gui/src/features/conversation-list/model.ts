@@ -82,7 +82,7 @@ export type ConversationListView = {
 type SavedOrder = { rows: readonly string[]; groups: readonly string[] };
 
 export type ConversationListInput = {
-  agents: readonly (Agent & { session_domain: "solo" | "team" })[];
+  agents: readonly (Agent & { session_domain: "solo" | "team"; team_work_id: string | null })[];
   works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at" | "archived_at">[];
   /** 全部的轮和任务：用来认出执行者，和团队对话的在做 / 失败。 */
   runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[]; activity?: ExecutionActivity }[];

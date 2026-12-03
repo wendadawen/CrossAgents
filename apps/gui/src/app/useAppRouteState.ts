@@ -1,12 +1,10 @@
 import { useEffect } from "react";
-import { api } from "../api";
 import { shownTab } from "../lib/docks";
 import { useFeatureSupport } from "../lib/features";
 import { useHosts } from "../lib/useHosts";
 import { usePlatform } from "../platform";
 import { useTabShows } from "../shell/terminal";
-import { useHubData, useWorks } from "../state/hub";
-import { useAgents } from "../state/agents";
+import { useWorkContext } from "../lib/workGroupContext";
 import { closeTools, openTool, routeTool, useLayout } from "../state/panes";
 import { replaceNavigate, useRouteTransition } from "../state/router";
 import { useSidebar } from "../state/sidebarState";
@@ -30,14 +28,10 @@ export function useAppRouteState() {
   const wide = layout === "wide";
   const sidebar = useSidebar();
 
-  const workRoute = section === "work" ? a : undefined;
-  const workInfo = useHubData(
-    () => (workRoute ? api.getWork(workRoute) : Promise.resolve(null)),
-    [workRoute],
-    (e) => e.type.startsWith("run.") || e.type.startsWith("work."),
-  );
-  const workHere = workRoute && workInfo.data?.work.id === workRoute ? workInfo.data : undefined;
-  const workRun = b ?? workHere?.runs.slice().sort((x, y) => x.created_at.localeCompare(y.created_at)).pop()?.id;
+  const context = useWorkContext(route);
+  const workHere = context.detail.data;
+  const workRun = context.selected?.id;
+  const follow = context.target.agentId ?? workHere?.work.lead;
 
   const graphRoute = section === "work" && c === "graph" ? a : undefined;
   useEffect(() => {
@@ -51,12 +45,7 @@ export function useAppRouteState() {
 
   const work = useFeatureSupport("work");
   const has = (f: { known: boolean; show: boolean; disabled: boolean }) => !(f.known && (!f.show || f.disabled));
-  const listed = useAgents().data;
-  const groups = useWorks(has(work)).data;
-  const session = section === "s" && !b ? listed?.find((agent) => agent.id === a) : undefined;
-  const owner = session?.session_domain === "team" && session.team_work_id
-    ? groups?.find((group) => group.id === session.team_work_id && group.lead === session.id)
-    : undefined;
+  const owner = section === "s" && !b && a === workHere?.work.lead ? workHere?.work : undefined;
   const redirect = owner ? ["work", owner.id] : redirectOf(route, { work: has(work) });
   useEffect(() => {
     if (redirect) replaceNavigate(...redirect);
@@ -72,13 +61,13 @@ export function useAppRouteState() {
   let tools: DockTools | null = null;
   const activeSection = redirect ? "" : section;
   if (activeSection === "s" && a) {
-    tools = { follow: a, onClose: closeTools };
+    tools = { follow, run: workRun, onClose: closeTools };
   } else if (activeSection === "work" && a) {
     tools =
       routeTask && workRun
         ? {
             task: { run: workRun, task: routeTask },
-            follow: workHere?.work.lead,
+            follow,
             run: workRun,
             onClose: () => {
               closeTools();
@@ -86,7 +75,7 @@ export function useAppRouteState() {
             },
             onCloseTask: () => replaceNavigate("work", a, ...(b ? [b] : [])),
           }
-        : { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
+        : { follow, run: workRun, onClose: closeTools };
   }
 
   const { right, bottom } = docks;
@@ -97,6 +86,7 @@ export function useAppRouteState() {
 
   return {
     route,
+    context,
     section,
     a,
     b,
