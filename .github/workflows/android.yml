@@ -55,7 +55,7 @@ jobs:
       - name: 构建 Android 前端资源
         run: |
           npm --prefix apps/gui ci
-          npm --prefix apps/gui run build:android
+          npm --prefix apps/mobile run build
 
       - uses: actions/setup-java@v6
         with:
@@ -68,7 +68,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-android-gradle-tauri-2.12.6-${{ hashFiles('apps/android/src-tauri/Cargo.toml', 'apps/android/scripts/patch-android-manifest.mjs') }}
+          key: ${{ runner.os }}-android-gradle-tauri-2.12.6-${{ hashFiles('apps/mobile/src-tauri/Cargo.toml', 'apps/mobile/scripts/patch-android-manifest.mjs') }}
           restore-keys: |
             ${{ runner.os }}-android-gradle-tauri-2.12.6-
             ${{ runner.os }}-android-gradle-
@@ -94,19 +94,19 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/android/src-tauri
+          workspaces: apps/mobile/src-tauri
           shared-key: android-arm64
           cache-on-failure: true
 
       - name: 生成 Android 工程与图标并配置权限
-        working-directory: apps/android
+        working-directory: apps/mobile
         run: |
-          npx --yes @tauri-apps/cli@2.12.6 android init --ci --skip-targets-install
-          npx --yes @tauri-apps/cli@2.12.6 icon ../gui/public-pwa/icon-512.png
+          npm run tauri -- android init --ci --skip-targets-install
+          npm run tauri -- icon ../gui/public-pwa/icon-512.png
           node scripts/patch-android-manifest.mjs
 
       - name: 编译 Android ARM64 APK
-        working-directory: apps/android
+        working-directory: apps/mobile
         shell: bash
         run: |
           mkdir -p "$HOME/.gradle/init.d"
@@ -163,7 +163,7 @@ jobs:
           export CXX_aarch64_linux_android="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
           export AR_aarch64_linux_android="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
           for attempt in 1 2; do
-            if npx --yes @tauri-apps/cli@2.12.6 android build --apk --target aarch64; then
+            if npm run tauri -- android build --apk --target aarch64; then
               break
             fi
             if [ "$attempt" -eq 2 ]; then
@@ -185,9 +185,9 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           BT="${ANDROID_HOME}/build-tools/35.0.0"
-          APK_SRC=$(find apps/android/src-tauri/gen/android/app/build/outputs/apk -type f -name "*-release*.apk" | head -n 1)
+          APK_SRC=$(find apps/mobile/src-tauri/gen/android/app/build/outputs/apk -type f -name "*-release*.apk" | head -n 1)
           if [ -z "$APK_SRC" ]; then
-            APK_SRC=$(find apps/android/src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+            APK_SRC=$(find apps/mobile/src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
           fi
           test -n "$APK_SRC" || { echo "找不到构建产物 APK"; exit 1; }
           echo "Found built APK: $APK_SRC"

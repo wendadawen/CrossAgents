@@ -1,6 +1,6 @@
 # CrossAgents Architecture
 
-CrossAgents is a multi-vendor coding agent orchestrator built as a 10-crate Rust workspace paired with a multi-platform TypeScript/React monorepo (`packages/{protocol,core}` + `apps/{desktop,mobile,web,gui,android}`).
+CrossAgents is a multi-vendor coding agent orchestrator built as a 10-crate Rust workspace paired with a multi-platform TypeScript/React monorepo (`packages/{protocol,core,link-wasm}` + `apps/{desktop,mobile,web,gui}`).
 
 ## Workspace Crate & Package Boundaries
 
@@ -18,11 +18,12 @@ CrossAgents is a multi-vendor coding agent orchestrator built as a 10-crate Rust
 | `crossagents-mock-agent` (`crates/mock-agent`) | Scriptable mock agent (`stream-json`, `app-server`, `acp`) and hub integration test suite | `crossagents-hub`, `crossagents-api-types` |
 | `@crossagents/protocol` (`packages/protocol`) | Shared TypeScript protocol type exports (`AccountQuota`, `ModelSelection`, `PluginInfo`) from generated `packages/protocol/bindings/` | Generated `bindings/` only (zero React, DOM, Tauri, `apps/*`, `core`) |
 | `@crossagents/core` (`packages/core`) | Pure TypeScript domain & `PlatformHost` port contract (`host.ts`: `createBrowserHost()`, `createMemoryHost()`, `defaultCapabilitiesFor()`, 4-layer `modelPicker.ts`) | `@crossagents/protocol` only (zero React, DOM globals, Tauri, `apps/*`) |
-| `apps/desktop` (`apps/desktop/src/host.ts`) | Thin Tauri desktop `PlatformHost` wrapper over `createBrowserHost` (local hub switch, direct/iroh tunnel, native paths, desktop notices, window commands) | `@crossagents/core` (no cross-imports to `apps/mobile` or `apps/web`) |
-| `apps/mobile` (`apps/mobile/src/host.ts`) | Thin Android mobile `PlatformHost` wrapper over `createBrowserHost` (WebView/native bridge pairing, remote hub transport) | `@crossagents/core` (no cross-imports to `apps/desktop` or `apps/web`) |
-| `apps/web` (`apps/web/src/host.ts`) | Thin Web/PWA `PlatformHost` wrapper over `createBrowserHost` (`iroh-wasm` transport, Web Push notifications) | `@crossagents/core` (no cross-imports to `apps/desktop` or `apps/mobile`) |
-| `apps/gui` | Shared React + Vite + TypeScript client UI (`dist`, `dist-tauri`, `dist-android`, `dist-pwa`), selecting `activeHost` via `src/platform/host.ts` | `@crossagents/{protocol,core}`, `apps/{desktop,mobile,web}` |
-| `apps/android` | Android Tauri wrapper (`src-tauri/`: native iroh QUIC dial/pool, typed invite redeem via `crossagents_link::PairedCredentials`; `wasm/`: `crossagents-link-wasm` browser/PWA transport; `android-src/` + `scripts/patch-android-manifest.mjs`: Kotlin keep-alive/APK-updater patches applied to the generated project) bundling the `android` Vite target (`https://tauri.localhost` origin) | `apps/gui` frontend, `crossagents-link` |
+| `apps/desktop` | Tauri desktop host (`src-tauri/`), platform adapter (`src/host.ts`), frontend and installer build entry (local hub switch, direct/iroh tunnel, native paths, desktop notices, window commands) | Shared GUI, `@crossagents/core` |
+| `apps/mobile` | Android Tauri host (`src-tauri/`), platform adapter (`src/host.ts`), Kotlin keep-alive and updater (`android-src/`), Android build and manifest patching | Shared GUI, `@crossagents/core`, `crossagents-link-wasm` |
+| `apps/web` | Browser/PWA host, platform adapter (`src/host.ts`), PWA frontend build and WASM asset splitting (`iroh-wasm` transport, Web Push notifications) | Shared GUI, `@crossagents/core`, `packages/link-wasm` |
+| `apps/gui` | Shared React + Vite + TypeScript client UI and shared development tooling, selecting `activeHost` via `src/platform/host.ts` | `@crossagents/{protocol,core}`, public host adapters, generated WASM bindings |
+| `crates/link-wasm` | Standalone Rust workspace for the shared QUIC HTTP protocol and browser WASM transport | `crossagents-link` without native features |
+| `packages/link-wasm` | Browser bindings contract and generated `wasm-bindgen` package (`pkg/`) | `crates/link-wasm` |
 
 ## Hub Domain Layout (`crates/hub/src/`)
 
@@ -50,7 +51,7 @@ CLI (`crossagents`) ──────────────────(HTTP 
 ```
 
 - **Local API (`crates/hub/src/api/`)**: `axum` server bound to loopback (`127.0.0.1`). Clients authenticate with Bearer tokens (hub master/read tokens for local CLI administration, `Grant::Device` tokens for pure clients, or scoped `Grant::Agent` tokens). Live state updates stream over Server-Sent Events at `/v1/events`.
-- **Pure-Client Desktop Architecture**: Desktop (`apps/gui/src-tauri`), Mobile (`apps/android`), and Web (`apps/web`) all operate as uniform pure clients authenticated via OS-keyring / paired `Grant::Device` tokens. Optional local Hub start/stop/connect controls on Desktop live in an isolated leaf module (`apps/gui/src-tauri/src/local_hub_switch/mod.rs`) that mints a standard `Grant::Device` credential into the shared host pool rather than reading disk master tokens during normal API requests.
+- **Pure-Client Desktop Architecture**: Desktop (`apps/desktop/src-tauri`), Mobile (`apps/mobile`), and Web (`apps/web`) all operate as uniform pure clients authenticated via OS-keyring / paired `Grant::Device` tokens. Optional local Hub start/stop/connect controls on Desktop live in an isolated leaf module (`apps/desktop/src-tauri/src/local_hub_switch/mod.rs`) that mints a standard `Grant::Device` credential into the shared host pool rather than reading disk master tokens during normal API requests.
 - **Data Format Versioning (`crates/hub/src/data_format.rs`)**: `<home>/data-format` records `DATA_FORMAT` (`2`). On startup, if existing data lacks the matching marker, the hub stops background agents, moves incompatible data to `<home>-backup-<YYYYMMDD-HHMMSS>`, and initializes fresh state while preserving `bin`, `hub.lock`, `config.toml`, `network.json`, and `egress-proxies.json`.
 - **Remote Tunneling & P2P**:
   - `crossagents-link` runs an `iroh` endpoint (`<home>/link.key` + `<home>/link.json`) that punches NATs or falls back to relays. Native clients connect over `iroh` QUIC and Web/PWA clients connect via `iroh-wasm`; every stream begins with a JSON `Hello` (`tunnel` with a `Grant::Device` token or `redeem` with a one-time pairing code) verified by `Gate` before bridging bytes to the hub's loopback port.
@@ -72,11 +73,13 @@ Network routing is centralized across the hub, drivers, and remote links:
 
 ## Multi-Platform Frontend Architecture (`packages/*` + `apps/*`)
 
-Shared logic and host contracts live in framework-free packages, while target specifics stay inside thin host adapters:
+Shared logic and host contracts live in framework-free packages. Each application owns its host adapter, platform build entry and (where applicable) native Tauri project.
 
 - **`packages/protocol`**: Shared generated domain type exports (`AccountQuota`, `ModelSelection`, `PluginInfo`) from `packages/protocol/bindings/`.
 - **`packages/core`**: Pure domain modules (`modelPicker.ts`) and the `PlatformHost` port abstraction (`host.ts`: `HostKind`, `HostCapabilities`, `TransportMode`, `StoragePort`, `ClipboardPort`, `OpenExternalPort`, `NotifyPort`, `createBrowserHost()`, `createMemoryHost()`, `defaultCapabilitiesFor()`).
 - **`apps/{desktop,mobile,web}/src/host.ts`**: Thin target-specific `PlatformHost` wrappers around `createBrowserHost()` wired into `apps/gui/src/platform/host.ts` (`resolvePlatformHost(target)`, `activeHost`) and re-exported by `apps/gui/src/platform/index.ts`.
+- **`apps/{desktop,mobile,web}/package.json`**: Platform builds consume the shared GUI project through Vite and write to each application's `dist/`. Native Tauri projects are located in the owning desktop and mobile applications.
+- **`crates/link-wasm` and `packages/link-wasm`**: The Rust WASM workspace owns the transport implementation and lockfile, and the shared package receives its generated browser bindings. The Android native client also uses its protocol implementation.
 - **`apps/gui/src/`**:
   - `styles/tokens.css`: Single source of truth for typography, colors (light and dark themes via `:root` / `[data-theme]`), 5 font sizes (`12`/`13`/`14`/`16`/`20`), spacing scale (`4`/`8`/`12`/`16`/`24`/`32`/`48`), and radii (`6`/`10`/`16`/pill).
   - `platform/`: Breakpoint (`720` and `1180` `@container app` queries), touch/viewport, and `PlatformHost` selection (`tauri` vs `android` vs `web`/`pwa`).
@@ -95,4 +98,4 @@ Every PR and `main` push enforces architectural invariants via `node scripts/arc
 5. **Axis 5 (Data & Migration Safety)**: Immutable SQLite migration SHA-256 locks and `WHERE json_extract` ratchet.
 6. **Axis 6 (Cross-Platform UI, CSP & Copy)**: No legacy `phone.css`/`mobile.css`, strict CSP in `apps/gui/index.html`, no persistent `will-change: transform` in `AppShell.module.css`, and banned legacy subordinate-node copy guard.
 7. **Axis 7 (Test Pyramid & Hygiene)**: `crates/mock-agent/tests` file/LOC ceiling, tracked binary size limit, and top-level root allowlist guard (`scripts/arch-ratchet.json`).
-8. **Axis 8 (Baseline Test Pyramid & CI Wiring)**: Presence of required contract and real-Hub E2E test suites (`hub_purify.rs`, `remote/tests.rs`, `apps/android/src-tauri/src/pool.rs`, `hostScope.test.ts`, `slotMachine.test.ts`, `remoteBridge.test.ts`, `e2e-multihost.mjs`, `e2e-real-hub.mjs`, `arch-guard.test.mjs`, `scripts/arch-guard/arch-guard.test.mjs`), `apps/gui/package.json` test/E2E script wiring, and `.github/workflows/ci.yml` full-crate & multi-platform CI coverage (including `build`, `build:android`, and `build:pwa`).
+8. **Axis 8 (Baseline Test Pyramid & CI Wiring)**: Presence of required contract and real-Hub E2E test suites (`hub_purify.rs`, `remote/tests.rs`, `apps/mobile/src-tauri/src/pool.rs`, `hostScope.test.ts`, `slotMachine.test.ts`, `remoteBridge.test.ts`, `e2e-multihost.mjs`, `e2e-real-hub.mjs`, `arch-guard.test.mjs`, `scripts/arch-guard/arch-guard.test.mjs`), `apps/gui/package.json` test/E2E script wiring, and `.github/workflows/ci.yml` full-crate & multi-platform CI coverage (including each platform npm build entry). The layout guard requires the canonical host projects and rejects the retired directory structure.

@@ -1,7 +1,0 @@
-{
-  "name": "crossagents-android",
-  "private": true,
-  "scripts": {
-    "tauri": "tauri"
-  }
-}

@@ -30,8 +30,9 @@
     "vite.config.ts",
     "../../packages/protocol/src",
     "../../packages/core/src",
-    "../../apps/desktop/src",
-    "../../apps/mobile/src",
-    "../../apps/web/src"
+    "../../packages/link-wasm/wasm-pkg.d.ts",
+    "../desktop/src",
+    "../mobile/src",
+    "../web/src"
   ]
 }

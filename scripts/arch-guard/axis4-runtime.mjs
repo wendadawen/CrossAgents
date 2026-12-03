@@ -109,9 +109,9 @@ const ALL_RUST_PROD_DIRS = [
   "crates/drivers/src",
   "crates/cli/src",
   "crates/mock-agent/src",
-  "apps/gui/src-tauri/src",
-  "apps/android/src-tauri/src",
-  "apps/android/wasm/src",
+  "apps/desktop/src-tauri/src",
+  "apps/mobile/src-tauri/src",
+  "crates/link-wasm/src",
 ];
 
 function countRustProdMatches(root, crateDir, re) {

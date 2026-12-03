@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "CrossAgents",
+  "version": "../../gui/package.json",
+  "identifier": "dev.crossagents.desktop",
+  "build": {
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm --prefix ../gui run dev -- --mode tauri",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": { "capabilities": [] }
+  },
+  "plugins": { "updater": { "pubkey": "", "endpoints": [] } },
+  "bundle": { "active": false, "icon": ["../../gui/build/icon.ico", "../../gui/build/icon.png"] }
+}

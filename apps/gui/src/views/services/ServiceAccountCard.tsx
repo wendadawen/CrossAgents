@@ -212,7 +212,7 @@ export function ServiceAccountCard({
   // A relay has no login: its key is set in 编辑. The machine login of a one-account vendor
   // is neither renamed nor removed here.
   const canLogin = !relay && !status.logged_in && !atRisk && !login;
-  const loginTip = multi ? "账号已改由 CrossAgents 管理，重新登录一次" : `在当前主机登录 ${vendorName(account.provider)}`;
+  const loginTip = multi ? "账号已改由 CrossAgents 管理，重新登录一次" : `在当前 Hub 所在机器登录 ${vendorName(account.provider)}`;
   const menu: MoreItem[] = [
     { key: "check", label: isChecking ? "自检中…" : "自检", disabled: !!atRisk || isChecking, onPick: () => void runSelfCheck() },
     ...(multi ? [{ key: "edit", label: "编辑", disabled: editing, onPick: openEdit }] : []),

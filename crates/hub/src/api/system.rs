@@ -188,7 +188,7 @@ pub(super) async fn set_hub_name(
 ) -> ApiResult<Json<HubInfo>> {
     let trimmed = req.name.trim();
     if trimmed.chars().any(char::is_control) {
-        return Err(AppError::bad_request("主机名称不能包含控制字符"));
+        return Err(AppError::bad_request("Hub 名称不能包含控制字符"));
     }
     let name: String = trimmed.chars().take(64).collect();
     let home = state.home.clone();

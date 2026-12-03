@@ -57,7 +57,7 @@ test("行：标题、时间文字、路由；单人对话没有主题时是「�
 test("点：等你 > 失败 > 在做 > 无；正看着的行不再提醒等你；归档的没有点", () => {
   const agents = [agent("w"), agent("f"), agent("b"), agent("n"), agent("e", { status: "error" }), agent("r", { status: "running" }), agent("arch", { archived_at: iso("2026-11-01T00:00:00") })];
   const waits = [{ kind: "question" as const, who: { id: "w", name: "w" }, conversation: { title: "w", route: "#/s/w" } }];
-  const input = base({ agents, waits, failedAgentIds: new Set(["f", "w"]), busyAgentIds: new Set(["b", "f", "w", "arch"]) });
+  const input = base({ agents, waits, failedAgentIds: new Set(["f", "w"]), busyAgentIds: new Set(["b", "f", "w", "arch", "r"]) });
   const dots = (v: ReturnType<typeof toConversationListView>) => Object.fromEntries([...v.groups.flatMap((g) => g.rows), ...v.archived.rows].map((r) => [r.agentId, r.dot]));
   assert.deepEqual(dots(toConversationListView(input)), { w: "wait", f: "failed", b: "busy", n: "none", e: "failed", r: "busy", arch: "none" });
   assert.equal(dots(toConversationListView({ ...input, currentRoute: "#/s/w" })).w, "failed");
@@ -74,12 +74,19 @@ test("没有对话标记也要出现：有等你的事的 agent", () => {
 test("团队对话是一行普通对话，路由仍指向工作组页；Leader 本身不重复出现", () => {
   const lead = agent("lead", { topic: "Leader 的话" });
   const works = [{ id: "w1", title: "做登录页", repo: "/code/alpha", lead: "lead", created_at: iso("2026-11-30T07:00:00"), updated_at: iso("2026-11-30T10:30:00") }];
-  const run = (id: string, status: string, at: string, landed: unknown = null) => ({ run: { id, work_id: "w1", planner: "lead", status, landed, created_at: iso(at) } as never, tasks: [] });
+  const run = (id: string, status: string, at: string, landed: unknown = null, activity: import("@bindings/ExecutionActivity").ExecutionActivity = "working") => ({ activity, run: { id, work_id: "w1", planner: "lead", status, landed, created_at: iso(at) } as never, tasks: [] });
   let v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "running", "2026-11-30T08:00:00")] }));
   const rows = v.groups.flatMap((g) => g.rows);
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].kind, rows[0].title, rows[0].route, rows[0].projectName, rows[0].movable, rows[0].timeText, rows[0].dot], ["team", "做登录页", "#/work/w1", "alpha", false, "10:30", "busy"]);
   assert.equal(rows[0].pinKey, "work:w1");
+  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "running", "2026-11-30T08:00:00", null, "stalled")] }));
+  assert.equal(v.groups[0].rows[0].dotWord, "卡住");
+  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "running", "2026-11-30T08:00:00", null, "retrying")] }));
+  assert.equal(v.groups[0].rows[0].dotWord, "待重试");
+  v = toConversationListView(base({ agents: [lead], works, failedAgentIds: new Set([lead.id]), runs: [run("r1", "running", "2026-11-30T08:00:00")] }));
+  assert.equal(v.groups[0].rows[0].dot, "busy");
+
   v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "completed", "2026-11-29T08:00:00"), run("r2", "failed", "2026-11-30T08:00:00")] }));
   assert.equal(v.groups[0].rows[0].dot, "failed");
   v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "failed", "2026-11-30T08:00:00", { mode: "merge" })] }));

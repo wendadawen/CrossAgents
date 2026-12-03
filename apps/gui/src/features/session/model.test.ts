@@ -150,7 +150,7 @@ test("turnStopNote returns null on end_turn and danger metadata on failure stops
   const cancelled = turnStopNote(
     makeTurn({ message_id: "m2", sent_at: "2026-12-01T10:00:00Z", started_at: "2026-12-01T10:00:01Z", completed_at: "2026-12-01T10:00:05Z", stop_reason: "cancelled" }),
   );
-  assert.equal(cancelled?.text, "本轮已中断");
+  assert.equal(cancelled?.text, "本次请求已中断");
   assert.equal(cancelled?.danger, false);
 
   const errored = turnStopNote(
@@ -176,6 +176,21 @@ test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => 
   const cancelled = makeRun({ status: "cancelled" });
   assert.equal(runWord(cancelled).word, "取消");
   assert.equal(headWord(cancelled), undefined);
+});
+
+test("a failed request and the round's activity are independent", () => {
+  assert.equal(turnStopNote(makeTurn({ message_id: "failed", sent_at: "2026-12-01T10:00:00Z", stop_reason: "error" }))?.text, "本次请求失败");
+  const run = makeRun({ status: "running" });
+  assert.equal(runWord(run, "stalled").word, "卡住");
+  assert.equal(headWord(run, "stalled")?.word, "卡住");
+  assert.equal(runWord(run, "retrying").word, "待重试");
+  assert.equal(runWord(run, "working").word, "在做");
+  assert.equal(runWord(run, "waiting_human").word, "等你");
+  const task = makeTask({ id: "task", status: "running" });
+  assert.equal(linesOf(run, [task], [], { task: "stalled" })[0].word.word, "卡住");
+  assert.equal(linesOf(run, [task], [], { task: "retrying" })[0].word.word, "待重试");
+  assert.equal(linesOf(run, [task], [], { task: "waiting_human" })[0].word.word, "等你");
+  assert.equal(linesOf(run, [task], [], { task: "working" })[0].word.word, "在做");
 });
 
 test("linesOf matches assignees strictly by agent.id and builds task segment links", () => {

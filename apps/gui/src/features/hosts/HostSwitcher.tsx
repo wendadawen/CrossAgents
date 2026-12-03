@@ -219,7 +219,7 @@ export function HostSwitcher() {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={`切换主机，当前：${activeHost?.name || "未连接主机"}`}
+        aria-label={`切换 Hub，当前：${activeHost?.name || "未连接 Hub"}`}
       >
         {showTriggerBrand && (
           <span className={styles.triggerBrand} aria-hidden="true">
@@ -235,7 +235,7 @@ export function HostSwitcher() {
         </span>
         <span className={styles.triggerMeta}>
           {totalOtherWaiting > 0 && (narrow || railCollapsed) && (
-            <span className={styles.otherWaitPill}>他机 {totalOtherWaiting}</span>
+            <span className={styles.otherWaitPill}>其他 Hub {totalOtherWaiting}</span>
           )}
           <ChevronDown
             size={14}
@@ -251,12 +251,12 @@ export function HostSwitcher() {
           <div
             ref={panelRef}
             role="dialog"
-            aria-label="切换主机"
+            aria-label="切换 Hub"
             className={styles.popover}
             style={popStyle}
           >
             <div className={styles.popHead}>
-              <span className={styles.popTitle}>切换主机</span>
+              <span className={styles.popTitle}>切换 Hub</span>
               {isMultiHost && <kbd className={styles.kbd}>{isMac ? "⌘1–9" : "Ctrl+1–9"}</kbd>}
             </div>
 
@@ -275,16 +275,16 @@ export function HostSwitcher() {
                   }}
                 >
                   <PanelLeftOpen size={14} aria-hidden="true" />
-                  <span>显示左侧主机栏</span>
+                  <span>显示左侧 Hub 栏</span>
                 </button>
               )}
               <button type="button" className={`${styles.footerBtn} ${styles.footerAccent}`} onClick={openPairModal}>
                 <Plus size={14} aria-hidden="true" />
-                <span>配对新主机</span>
+                <span>连接新 Hub</span>
               </button>
               <button type="button" className={styles.footerBtn} onClick={openManageHosts}>
                 <Settings2 size={14} aria-hidden="true" />
-                <span>管理主机…</span>
+                <span>管理 Hub…</span>
               </button>
             </div>
           </div>,
@@ -300,13 +300,13 @@ export function HostSwitcher() {
               ref={panelRef}
               role="dialog"
               aria-modal="true"
-              aria-label="选择主机"
+              aria-label="切换 Hub"
               className={styles.sheet}
             >
               <div className={styles.grabber} aria-hidden="true" />
               <div className={styles.sheetHead}>
-                <span className={styles.sheetTitle}>选择主机</span>
-                <span className={styles.sheetCount}>{onlineCount} 台在线</span>
+                <span className={styles.sheetTitle}>切换 Hub</span>
+                <span className={styles.sheetCount}>{onlineCount} 个在线</span>
               </div>
 
               <div className={styles.sheetList}>
@@ -316,11 +316,11 @@ export function HostSwitcher() {
               <div className={styles.sheetActions}>
                 <button type="button" className={styles.sheetPrimaryBtn} onClick={openPairModal}>
                   <Plus size={16} aria-hidden="true" />
-                  <span>配对新主机</span>
+                  <span>连接新 Hub</span>
                 </button>
                 <button type="button" className={styles.sheetSecondaryBtn} onClick={openManageHosts}>
                   <Settings2 size={15} aria-hidden="true" />
-                  <span>管理主机</span>
+                  <span>管理 Hub</span>
                 </button>
               </div>
             </div>

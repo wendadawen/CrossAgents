@@ -216,7 +216,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
   }, [status, reload]);
 
   useEffect(() => {
-    if (transcript) noteDelivery(transcript.agent.id, transcript.delivery);
+    if (transcript) noteDelivery(transcript.agent.id, transcript.delivery, transcript.last_seq);
   }, [transcript]);
 
   const loadEarlier = (all = false): Promise<TimelineEntry[]> => {

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { AgentExecution } from "@bindings/AgentExecution";
 import type { Handoff } from "@bindings/Handoff";
 import type { RunStatus } from "@bindings/RunStatus";
@@ -9,7 +10,7 @@ import type { Word } from "../../lib/taskWord";
 import type { WorkDecision } from "../../lib/workNotes";
 
 /** One round of a work group, marked where it began in the continuous conversation. */
-export type RoundMark = { id: string; n: number; title: string; status: RunStatus; at: string };
+export type RoundMark = { id: string; n: number; title: string; status: RunStatus; activity?: ExecutionActivity; at: string };
 
 /** One item a page adds to the header's more menu, after the conversation's own. */
 export type HeaderMenuItem = {

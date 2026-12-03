@@ -60,19 +60,19 @@ impl Left {
 }
 
 /// A place a handoff goes, as `spec.next` / `spec.on_reject` write it: a step of the run's
-/// plan (a task key) or a teammate (a name).
+/// plan (a task key) or a teammate (an immutable id).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     /// A step of the run's plan, by task key.
     Step(String),
-    /// A teammate of the run, by name.
-    Teammate(String),
+    /// A teammate of the run, by id.
+    Teammate(AgentId),
 }
 
 impl Target {
     /// Reads `raw` against `tasks`: `#b` always names step b; a bare name is a step when the
-    /// run has one with that key, and a teammate otherwise (the plan's own keys are what a
-    /// workflow is written in, so they win).
+    /// run has one with that key, and an agent id otherwise. MCP resolves teammate names
+    /// before storing the route.
     pub(crate) fn of(raw: &str, tasks: &[Task]) -> Option<Self> {
         let raw = raw.trim();
         let (key, forced) = match raw.strip_prefix('#') {
@@ -85,12 +85,13 @@ impl Target {
         if forced || tasks.iter().any(|t| t.key == key) {
             return Some(Self::Step(key.to_owned()));
         }
-        Some(Self::Teammate(key.to_owned()))
+        key.parse().ok().map(Self::Teammate)
     }
 
-    pub(crate) fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> String {
         match self {
-            Self::Step(name) | Self::Teammate(name) => name,
+            Self::Step(key) => key.clone(),
+            Self::Teammate(id) => id.to_string(),
         }
     }
 }

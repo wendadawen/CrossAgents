@@ -17,12 +17,12 @@ export { sessionScroll } from "./scrollMemory.ts";
 export const HISTORY_PAGE = 50;
 
 const STOP_TEXT: Record<string, string> = {
-  cancelled: "本轮已中断",
-  error: "本轮出错结束",
+  cancelled: "本次请求已中断",
+  error: "本次请求失败",
   max_tokens: "达到输出上限",
-  max_turn_requests: "达到单轮请求上限",
+  max_turn_requests: "达到请求次数上限",
   refusal: "agent 拒绝了这次请求",
-  interrupted: "本轮随上一个 hub 中断，结果未知，未自动重跑",
+  interrupted: "本次请求随上一个 hub 中断，结果未知，未自动重跑",
 };
 
 /**

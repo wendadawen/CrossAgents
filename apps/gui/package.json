@@ -1,20 +1,14 @@
 {
   "name": "crossagents-gui",
   "private": true,
-  "version": "0.6.7",
+  "version": "0.6.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "preview:mock": "vite --mode mock",
     "screenshot": "node scripts/screenshot.mjs",
     "build": "tsc --noEmit && vite build",
-    "build:android": "tsc --noEmit && vite build --mode android --outDir dist-android",
-    "build:pwa": "tsc --noEmit && vite build --mode pwa --outDir dist-pwa && node scripts/split-wasm.mjs dist-pwa/assets",
     "typecheck": "tsc --noEmit",
-    "tauri:dev": "tauri dev",
-    "tauri:build": "tsc --noEmit && vite build --mode tauri --outDir dist-tauri && cargo build --release --locked --manifest-path src-tauri/Cargo.toml",
-    "tauri:bundle": "node scripts/tauri-bundle.mjs",
-    "tauri:update-manifest": "node scripts/tauri-update-manifest.mjs",
     "test": "node --test \"src/lib/*.test.ts\" \"src/app/*.test.ts\" \"src/features/**/*.test.ts\" \"src/platform/*.test.ts\" \"src/remote/*.test.ts\" \"src/shell/*.test.ts\" \"src/state/*.test.ts\" \"src/ui/*.test.ts\" \"src/views/**/*.test.ts\" && node --test scripts/packaging.test.mjs scripts/ui-metrics.test.mjs ../../scripts/arch-guard.test.mjs",
     "check:ui-metrics": "node --test scripts/ui-metrics.test.mjs",
     "test:e2e": "node scripts/e2e-multihost.mjs",
@@ -44,7 +38,7 @@
     "typescript": "~5.9.3",
     "vite": "^8.3.4"
   },
-  "description": "CrossAgents desktop GUI (Tauri), a pure client of the hub API",
+  "description": "Shared CrossAgents GUI, a pure client of the hub API",
   "dependencies": {
     "jsqr": "^1.4.0"
   }

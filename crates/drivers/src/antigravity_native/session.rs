@@ -53,6 +53,8 @@ pub(super) struct AntigravitySession {
     pub(super) command: Vec<String>,
     pub(super) cwd: PathBuf,
     pub(super) env: Vec<(String, String)>,
+    /// The Hub's collaboration server and this session's credentials.
+    collab: Option<super::mcp::CollabMcp>,
     model: Mutex<Option<String>>,
     effort: Mutex<Option<String>>,
     /// Shared catalog from `agy models`, used to avoid passing unsupported `--effort`.
@@ -87,10 +89,11 @@ impl AntigravitySession {
                 .into(),
             );
         }
-        if !spec.mcp_servers.is_empty() {
+        let (collab, unmounted) = super::mcp::split_servers(&spec.mcp_servers);
+        if !unmounted.is_empty() {
             let _ = spec.events.send(
                 SessionEventKind::Warning {
-                    message: "Antigravity CLI（agy）不支持按单次会话临时挂载 MCP（仅读取全局 ~/.gemini/config/mcp_config.json），因此本次会话未挂载团队协作工具；普通单聊及你全局配置的 MCP 不受影响。".into(),
+                    message: super::mcp::unmounted_warning(&unmounted),
                 }
                 .into(),
             );
@@ -119,6 +122,7 @@ impl AntigravitySession {
             command,
             cwd: spec.agent.cwd,
             env: spec.env,
+            collab,
             model: Mutex::new(spec.agent.model.filter(|m| !m.is_empty())),
             effort: Mutex::new(initial_effort),
             listed,
@@ -228,6 +232,40 @@ impl AntigravitySession {
         args
     }
 
+    /// Environment for a headless or ACP process. When this session carries the
+    /// collaboration server, the global config gains that server with no
+    /// credentials, and this process receives the credentials so its MCP
+    /// children inherit them.
+    pub(super) async fn launch_env(&self) -> Result<Vec<(String, String)>, CoreError> {
+        let egress = resolve_egress(&self.env, None, "antigravity");
+        let extra =
+            check_proxy(&self.env, Some("daily-cloudcode-pa.googleapis.com"), egress).await?;
+        let mut env = system_proxy_env_for(&self.env);
+        env.extend(self.env.iter().cloned());
+        env.extend(extra);
+        env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
+        super::mcp::clear_session_env(&mut env);
+        let Some(collab) = &self.collab else {
+            return Ok(env);
+        };
+        let path = super::mcp::config_path(&env).map_err(CoreError::Agent)?;
+        let command = collab.command.clone();
+        let args = collab.args.clone();
+        let registered =
+            tokio::task::spawn_blocking(move || super::mcp::register(&path, &command, &args))
+                .await
+                .map_err(|err| {
+                    CoreError::Agent(format!("MCP registration was interrupted: {err}"))
+                })?;
+        match registered {
+            Ok(()) => super::mcp::apply_session_env(&mut env, &collab.env),
+            Err(err) => self.emit(SessionEventKind::Warning {
+                message: format!("未能登记 CrossAgents MCP 到 agy 的全局配置（{err}）。本次会话的协作工具不会出现。"),
+            }),
+        }
+        Ok(env)
+    }
+
     /// Starts the process when there is none.
     async fn ensure(&self) -> Result<(), CoreError> {
         let mut child = self.child.lock().await;
@@ -237,13 +275,7 @@ impl AntigravitySession {
         let args = self.args();
         let (program, all_args) = crate::argv::launch_command(&self.command, args)
             .ok_or_else(|| CoreError::Agent("empty Antigravity launch command".into()))?;
-        let egress = resolve_egress(&self.env, None, "antigravity");
-        let extra =
-            check_proxy(&self.env, Some("daily-cloudcode-pa.googleapis.com"), egress).await?;
-        let mut env = system_proxy_env_for(&self.env);
-        env.extend(self.env.iter().cloned());
-        env.extend(extra);
-        env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
+        let env = self.launch_env().await?;
         let launched = crate::launch::launch(LaunchSpec {
             program,
             args: all_args,

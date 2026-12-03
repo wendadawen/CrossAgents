@@ -1,3 +1,5 @@
+import { RENDERING_TURN, ROUND_STARTED } from "./transcript-fixture.mjs";
+
 /**
  * Init script for Mobile Test 6 (Android shell: real `installRemoteBridge("android")` +
  * real `TauriNativeIrohTransport` + real `RemoteAppShell` + real `PairingGate`).
@@ -168,12 +170,16 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
                   cwd: "/Users/dev/pro-repo",
                   config: {},
                   status: "idle",
+                  unguarded: false,
+                  delivery: { state: "idle", queued: 0 },
+                  now: null,
                   created_at: nowIso(),
                   updated_at: nowIso(),
                 },
               ],
             });
           }
+          if (args.method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/execution")) return jsonReply(200, { execution: null });
           if (args.method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/transcript")) {
             return jsonReply(200, {
               agent: {
@@ -195,11 +201,11 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
               driver: "claude-native",
               capabilities: PLUGINS[0].capabilities,
               delivery: { state: "idle", queued: 0 },
-              entries: [],
+              entries: [${JSON.stringify(ROUND_STARTED)}, ${JSON.stringify(RENDERING_TURN)}],
               usage: null,
               work_id: "w-pro-1",
               team: ["a-lead-1"],
-              last_seq: 1,
+              last_seq: 12,
             });
           }
           if (args.method === "GET" && path === "/v1/runs") {
@@ -273,6 +279,7 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
                 },
               ],
               history: [],
+              rounds: [{ run_id: "r-pro-1", round: 1, deleted: false, activity: "stalled" }],
             });
           }
           if (args.method === "GET" && path === "/v1/runs/r-pro-1") {
@@ -300,10 +307,11 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
                 updated_at: nowIso(),
               },
               tasks: [],
-              handoffs: [],
+              round: 1,
+              activity: "stalled",
             });
           }
-          if (args.method === "GET" && path === "/v1/questions") return jsonReply(200, { questions: [] });
+          if (args.method === "GET" && path === "/v1/questions") return jsonReply(200, { items: [] });
           if (args.method === "GET" && path === "/v1/plugins") return jsonReply(200, { plugins: PLUGINS });
           if (args.method === "GET" && path === "/v1/quota") return jsonReply(200, QUOTA);
           if (args.method === "GET" && path === "/v1/devices") return jsonReply(200, { devices: [] });

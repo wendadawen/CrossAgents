@@ -383,6 +383,32 @@ pub struct ListWorksResponse {
     pub works: Vec<crossagents_core::Work>,
 }
 
+/// Live execution of an unfinished run or task, independent of its durable lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionActivity {
+    Working,
+    Retrying,
+    WaitingHuman,
+    Stalled,
+}
+
+/// One round's place in its work. The number stays when the round is deleted, so a later
+/// round does not reuse it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkRound {
+    pub run_id: crossagents_core::RunId,
+    /// 1-based place in the work, oldest first (`created_at`, then run id).
+    pub round: u32,
+    /// The run is gone. The place stays so later rounds keep their numbers.
+    pub deleted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub activity: Option<ExecutionActivity>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct WorkDetail {
@@ -392,6 +418,10 @@ pub struct WorkDetail {
     /// (`RunHistory.deleted`): the work's history outlives its runs.
     #[serde(default)]
     pub history: Vec<crossagents_core::RunHistory>,
+    /// Every round of this work, oldest first, including deleted ones. This is the
+    /// round number the conversation and the picker both use.
+    #[serde(default)]
+    pub rounds: Vec<WorkRound>,
 }
 
 /// `GET /v1/history`: what runs left in a workspace, including the ones since deleted.
@@ -411,7 +441,17 @@ pub struct ListRunsResponse {
 #[ts(export)]
 pub struct RunDetail {
     pub run: crossagents_core::Run,
+    /// Authoritative 1-based round number. Ungrouped runs are round 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub round: Option<u32>,
     pub tasks: Vec<crossagents_core::Task>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub activity: Option<ExecutionActivity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task_activity: Option<std::collections::BTreeMap<crossagents_core::TaskId, ExecutionActivity>>,
 }
 
 /// What the person settles with the approval. Every field is

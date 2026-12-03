@@ -1,7 +1,5 @@
 use chrono::Utc;
-use crossagents_core::{
-    Agent, AgentId, CoreError, Run, Task, TaskId, TaskReport, TaskStatus,
-};
+use crossagents_core::{Agent, AgentId, CoreError, Run, Task, TaskId, TaskReport, TaskStatus};
 use serde_json::{Value, json};
 
 use crate::brief;
@@ -34,7 +32,7 @@ impl Orchestrator {
         }
         if let Some(raw) = on_reject_of(task) {
             out["on_reject"] = match Target::of(raw, &tasks) {
-                Some(target) => self.reject_preview(task, &target, &tasks).await,
+                Some(target) => self.reject_preview(run, task, &target, &tasks).await,
                 None => json!({ "name": raw, "note": "empty" }),
             };
         }
@@ -79,7 +77,7 @@ impl Orchestrator {
                     "note": format!("the run has no step #{key}, and no teammate of that name"),
                 }),
             },
-            Target::Teammate(name) => match self.teammate(run, name).await {
+            Target::Teammate(id) => match self.teammate(run, *id).await {
                 Some(agent) => {
                     let step = self.opened_step(run, task, tasks, &agent);
                     json!({
@@ -91,18 +89,24 @@ impl Orchestrator {
                     })
                 }
                 None => json!({
-                    "goes_to": name,
+                    "goes_to": id,
                     "who": Value::Null,
                     "when": when,
-                    "note": format!("the run has no step #{name}, and no teammate called {name}"),
+                    "note": format!("the run has no teammate with id {id}"),
                 }),
             },
         }
     }
 
-    async fn reject_preview(&self, task: &Task, target: &Target, tasks: &[Task]) -> Value {
+    async fn reject_preview(
+        &self,
+        run: &Run,
+        task: &Task,
+        target: &Target,
+        tasks: &[Task],
+    ) -> Value {
         let when = "when it is sent back (task_rework, or a review that fails)";
-        match self.reject_route(tasks, target).await {
+        match self.reject_route(run, tasks, target).await {
             Some(agent) => json!({
                 "goes_to": target.name(),
                 "who": format!("{}, in a new segment of its own", agent.name),
@@ -127,7 +131,13 @@ impl Orchestrator {
     /// The step `spec.next` opens for a teammate: this task's contract, with the routing
     /// cleared (the next step has no onward routing of its own) and this one named as the
     /// step before it. Built, not stored, so a preview can show it.
-    pub(super) fn opened_step(&self, run: &Run, task: &Task, tasks: &[Task], agent: &Agent) -> Task {
+    pub(super) fn opened_step(
+        &self,
+        run: &Run,
+        task: &Task,
+        tasks: &[Task],
+        agent: &Agent,
+    ) -> Task {
         let mut spec = task.spec.clone();
         spec.next = None;
         spec.on_reject = None;
@@ -172,9 +182,14 @@ impl Orchestrator {
 
     /// Who the work of `spec.on_reject` goes back to: the teammate it names, or the teammate
     /// the step it names is worked by.
-    pub(super) async fn reject_route(&self, tasks: &[Task], target: &Target) -> Option<Agent> {
+    pub(super) async fn reject_route(
+        &self,
+        run: &Run,
+        tasks: &[Task],
+        target: &Target,
+    ) -> Option<Agent> {
         let id = match target {
-            Target::Teammate(name) => self.agent_by_ref(name).await.ok()?.id,
+            Target::Teammate(id) => self.teammate(run, *id).await?.id,
             // A step goes back to the teammate it is for.
             Target::Step(key) => tasks.iter().find(|t| t.key == *key)?.worker_template?,
         };
@@ -192,13 +207,13 @@ impl Orchestrator {
         }
     }
 
-    /// The teammate `name` of the run, if it has one: its worker, reviewer, or a member of its team.
-    pub(super) async fn teammate(&self, run: &Run, name: &str) -> Option<Agent> {
-        let agent = self.agent_by_ref(name).await.ok()?;
-        let in_run = run.config.worker == agent.id
-            || run.config.reviewer == Some(agent.id)
-            || run.config.team.contains(&agent.id);
-        in_run.then_some(agent)
+    /// The teammate the run can hand work to, identified by its stored id.
+    pub(super) async fn teammate(&self, run: &Run, id: AgentId) -> Option<Agent> {
+        self.handoff_scope(run)
+            .await
+            .ok()?
+            .into_iter()
+            .find(|agent| agent.id == id)
     }
 
     /// Context tokens `agent` last reported in use (`agent.usage`), if it ever did.

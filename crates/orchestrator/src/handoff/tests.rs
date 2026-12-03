@@ -50,11 +50,13 @@ fn a_name_is_a_step_when_the_run_has_one() {
     assert_eq!(Target::of("#ada", &tasks), Some(Target::Step("ada".into())));
     // The plan's keys win over a teammate of the same name.
     assert_eq!(Target::of("ada", &tasks), Some(Target::Step("ada".into())));
-    // Not a key: a teammate.
+    // Stored routes may only address teammates by immutable id.
+    let teammate = crossagents_core::AgentId::new();
     assert_eq!(
-        Target::of("rex", &tasks),
-        Some(Target::Teammate("rex".into()))
+        Target::of(&teammate.to_string(), &tasks),
+        Some(Target::Teammate(teammate))
     );
+    assert_eq!(Target::of("rex", &tasks), None);
     assert_eq!(Target::of("  ", &tasks), None);
     assert_eq!(Target::of("  #  ", &tasks), None);
 }

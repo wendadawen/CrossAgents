@@ -25,7 +25,7 @@ export function transitionSlot(state: SlotState, event: SlotEvent): SlotState {
   if (state.phase === "revoked") return state;
   switch (event.type) {
     case "revoked":
-      return { phase: "revoked", detail: event.detail || "设备授权已被主机吊销，请重新配对" };
+      return { phase: "revoked", detail: event.detail || "客户端授权已被 Hub 吊销，请重新配对" };
     case "dial_start":
       return { phase: "connecting", detail: event.detail };
     case "dial_stage":
@@ -40,8 +40,8 @@ export function transitionSlot(state: SlotState, event: SlotEvent): SlotState {
 }
 
 export function formatRevokedNotice(hostDisplayName: string): string {
-  const label = hostDisplayName.trim() || "未命名主机";
-  return `主机「${label}」的设备授权已被吊销，已自动移除`;
+  const label = hostDisplayName.trim() || "未命名 Hub";
+  return `Hub「${label}」的客户端授权已被吊销，已自动移除`;
 }
 
 export function appendRevokedNotice(existing: string | undefined, hostDisplayName: string): string {
@@ -63,7 +63,7 @@ export function isCancelledError(err: unknown): boolean {
 }
 
 export function slotStatusString(active: { phase: SlotPhase; detail: string } | null): string {
-  if (!active) return "offline: 尚未配对主机";
+  if (!active) return "offline: 尚未连接 Hub";
   switch (active.phase) {
     case "connected":
       return "connected";
@@ -95,7 +95,7 @@ export function buildRemoteSnapshot(opts: {
   return {
     platform,
     phase: active ? active.phase : "unpaired",
-    detail: active ? active.detail : "尚未配对主机",
+    detail: active ? active.detail : "尚未连接 Hub",
     pairing: active ? active.record : null,
     activeHostId: active?.id,
     hosts,

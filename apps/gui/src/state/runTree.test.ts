@@ -125,3 +125,56 @@ test("stopProjectRun does not merge stale api.cancelRun response after host swit
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("work membership changes refresh the server round number", async () => {
+  startRunTreeEvents();
+  const initial = makeDetail("run-a");
+  initial.run.work_id = null;
+  const grouped = { ...initial, run: { ...initial.run, work_id: "w-1" }, round: 3 };
+  hubStore.cache.getOrCreate<RunDetail[]>("runTree", async () => [grouped], { pinned: true }).seed([initial]);
+  const status = hubEventBus.getStatus();
+  hubEventBus.setStatus("connected");
+  hubEventBus.dispatch(JSON.stringify({
+    seq: 10,
+    id: "ev-work",
+    ts: "2026-12-01T00:00:02Z",
+    schema: 1,
+    type: "work.updated",
+    data: { work: { id: "w-1" } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const [run] = peekHubResource<RunDetail[]>("runTree") ?? [];
+  hubEventBus.setStatus(status);
+  assert.equal(run?.run.work_id, "w-1");
+  assert.equal(run?.round, 3);
+});
+
+
+test("turn completion revalidates round activity even when lifecycle stays running", async () => {
+  const initial = { ...makeDetail("run-a"), activity: "working" as const };
+  const settled = { ...initial, activity: "retrying" as const };
+  const bridge = {
+    request: async (method: string, path: string) => {
+      assert.equal(method, "GET");
+      assert.equal(path, "/v1/runs/run-a");
+      return { status: 200, body: JSON.stringify(settled) };
+    },
+    startEvents() {},
+    onEvent: () => () => {},
+    onStatus: () => () => {},
+  } as unknown as CrossAgentsBridge;
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { crossagents: bridge } });
+  try {
+    startRunTreeEvents();
+    hubStore.cache.seed("runTree", [initial], async () => [], { pinned: true });
+    hubEventBus.dispatch(JSON.stringify({
+      seq: 20, id: "ev-turn-error", ts: "2026-12-01T00:00:03Z", schema: 1,
+      type: "agent.turn_completed", data: { id: "a-1", message_id: "m-1", stop_reason: "error" },
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(peekHubResource<RunDetail[]>("runTree")?.[0].activity, "retrying");
+    assert.equal(peekHubResource<RunDetail[]>("runTree")?.[0].run.status, "running");
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

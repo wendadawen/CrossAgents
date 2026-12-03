@@ -48,7 +48,7 @@ export function ServicesPage() {
   for (const p of quota.data?.providers ?? []) addVendor(p);
   for (const a of allAccounts) addVendor(a.account.provider);
 
-  const hostScope = isMultiHost && activeHost ? <p className="muted small">当前主机：{activeHost.name}</p> : null;
+  const hostScope = isMultiHost && activeHost ? <p className="muted small">当前 Hub：{activeHost.name}</p> : null;
 
   if (!vendors.length) {
     return (

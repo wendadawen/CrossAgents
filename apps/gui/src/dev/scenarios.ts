@@ -146,7 +146,7 @@ export const SCENARIOS: Scenario[] = [
     hint: "顶部断开横幅与版本更新提示",
     build: () => {
       const scene = oauthRun("running");
-      return { ...scene, state: { ...scene.state, remote: { phase: "offline", detail: "与主机连接中断" }, update: { state: "available", current: __BUILD__.version, version: "9.9.9", size: 48_000_000, checked_at: new Date().toISOString() } } };
+      return { ...scene, state: { ...scene.state, remote: { phase: "offline", detail: "与 Hub 连接中断" }, update: { state: "available", current: __BUILD__.version, version: "9.9.9", size: 48_000_000, checked_at: new Date().toISOString() } } };
     },
   },
   { key: "list", label: "对话列表", hint: "顶部「等你」卡片与分组列表", build: listScene },

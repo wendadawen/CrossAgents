@@ -18,9 +18,8 @@ export function checkRustPhysicalTotalLoc(root, ratchet) {
   const over = {};
   const allRs = [
     ...walkFiles(root, "crates", (p) => p.endsWith(".rs")),
-    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs")),
-    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs")),
-    ...walkFiles(root, "apps/android/wasm/src", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/desktop/src-tauri/src", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/mobile/src-tauri/src", (p) => p.endsWith(".rs")),
   ];
   for (const f of allRs) {
     const loc = readFileSync(resolve(root, f), "utf8").split("\n").length;
@@ -46,9 +45,8 @@ export function checkAxis2(root, ratchet, guiGraph) {
   const rustOver = {};
   const rsFiles = [
     ...walkFiles(root, "crates", (p) => /\/src\//.test(p) && p.endsWith(".rs") && !isRustTestFile(p)),
-    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
-    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
-    ...walkFiles(root, "apps/android/wasm/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/desktop/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/mobile/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
   ];
   for (const f of rsFiles) {
     const prod = rustProdCode(readFileSync(resolve(root, f), "utf8"));

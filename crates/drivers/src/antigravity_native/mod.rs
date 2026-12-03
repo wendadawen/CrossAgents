@@ -15,12 +15,21 @@
 //!   that would ask is refused, the turn carries on and exits 0. A bypassing session runs
 //!   `--dangerously-skip-permissions`, a guarding one `--mode accept-edits`, a denying one
 //!   leaves the default mode (everything that asks is refused).
-//! - Collaboration MCP servers cannot be mounted: the CLI reads `mcp_config.json` from
-//!   `~/.gemini/config/` only (`agy mcp add` writes there, for every session), and
-//!   `--settings` rejects `mcpServers`. The session says so rather than pretending.
+//! - Collaboration tools are the global `crossagents` entry in
+//!   `~/.gemini/config/mcp_config.json` plus this process's own
+//!   `CROSSAGENTS_URL` / `CROSSAGENTS_AGENT_TOKEN`. agy 1.5.21 has no per-session
+//!   MCP flag (`--settings` rejects `mcpServers`) and its headless and ACP
+//!   children inherit the process environment, so the token stays in that
+//!   environment and is never written into the shared file. Other servers in
+//!   the file are left as they are. A server the hub asked to mount besides
+//!   `crossagents` cannot be mounted; the session says so.
+//! - `agy acp --login` blocks until a code is written to stdin and has no
+//!   timeout of its own. Registration does not wait on that, and a logged-out
+//!   CLI never reaches an MCP handshake.
 
 mod image_turn;
 pub mod login;
+mod mcp;
 mod session;
 mod usage;
 pub mod wire;
@@ -35,8 +44,8 @@ use tokio::process::Command;
 
 use crate::locate::Cli;
 use crate::process::hide_console;
-use session::AntigravitySession;
 use session::ATTACHMENTS;
+use session::AntigravitySession;
 
 /// Disables the `agy` CLI background auto-updater across all platforms (so it does not
 /// spawn `--bg-updater` outside session/account proxy control) and hides Windows consoles.
@@ -104,10 +113,7 @@ pub(crate) fn resolve_model_effort(
         let allowed = listed_efforts_for_base(listed, model);
         if !allowed.is_empty() {
             let supported = allowed.iter().any(|a| a.eq_ignore_ascii_case(effort));
-            return (
-                Some(model.to_owned()),
-                supported.then(|| effort.to_owned()),
-            );
+            return (Some(model.to_owned()), supported.then(|| effort.to_owned()));
         }
         if listed.iter().any(|s| s.eq_ignore_ascii_case(model)) {
             return (Some(model.to_owned()), None);
@@ -184,6 +190,9 @@ impl Driver for AntigravityDriver {
             attachments: Some(ATTACHMENTS),
             // Conversations are stored per project directory.
             move_cwd: false,
+            // Collaboration is available in solo chats and team sessions through
+            // the global server and each process's own Hub credentials.
+            mcp: true,
             ..Capabilities::default()
         }
     }
@@ -205,8 +214,7 @@ impl Driver for AntigravityDriver {
         // `agy models` returns effort-suffixed slugs (`gemini-4-neon-xhigh`) whose effort is
         // already encoded in `--model`, and `auto` / orchestrator models reject `--effort`.
         // Reporting `Some(vec![])` keeps pickers from offering a conflicting `--effort` flag.
-        if effort_unsupported_model(model)
-            || crate::acp::wire::split_effort_suffix(model).is_some()
+        if effort_unsupported_model(model) || crate::acp::wire::split_effort_suffix(model).is_some()
         {
             return Some(Vec::new());
         }

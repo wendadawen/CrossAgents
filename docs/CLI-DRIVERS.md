@@ -29,6 +29,10 @@ CrossAgents connects to vendor coding CLIs through `crates/drivers` and manages 
 - **`PATH` Augmentation (`crates/drivers/src/process/`)**:
   - Desktop/daemon environments often start with a minimal `PATH`. `apply_cli_path`, `apply_cli_path_with_env`, and `ensure_cli_path_in_env` augment `PATH` with discovered CLI/toolchain locations across `locate`, `install`, `launch`, `host::serve`, and `accounts` probes.
 
+### Antigravity collaboration tools
+
+Antigravity agy 1.5.21 reads MCP servers from `~/.gemini/config/mcp_config.json`. CrossAgents registers its own server there under a file lock and updates the config atomically, preserving the other configured servers. Solo chats retain the existing ability to start collaborative work. Both headless and image-turn ACP processes inherit their own Hub URL and session token. The global entry contains only the executable, arguments and enabled state. The Hub continues to enforce its existing role-based tool permissions. An agy process started outside a CrossAgents session can initialize the global server but receives an empty tool list without session credentials. Other session-specific MCP providers still require configuration through agy's global file.
+
 ## Account Management & Isolation
 
 CrossAgents isolates agent runs from user shell profiles, third-party config switchers, and personal CLI directories.

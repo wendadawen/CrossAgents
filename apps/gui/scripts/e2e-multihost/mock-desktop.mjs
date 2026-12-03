@@ -1,3 +1,5 @@
+import { RENDERING_TURN, ROUND_STARTED } from "./transcript-fixture.mjs";
+
 /**
  * Shared init script injected before page boot for Desktop Tests 1-5.
  * Implements a real stateful 2-Host `window.__TAURI__.core` backend consumed by the real
@@ -216,15 +218,20 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       questions: [
         {
           id: "q-notice-1",
-          agent_id: "a-pro-1",
+          from: "a-pro-1",
           run_id: null,
           task_id: null,
           kind: "notice",
           status: "open",
-          prompt: "系统提示：编译已完成",
+          text: "系统提示：编译已完成",
+          detail: null,
           options: [],
+          default: null,
+          timeout_at: null,
+          answer: null,
+          answered_at: null,
+          action: null,
           created_at: nowIso(),
-          updated_at: nowIso(),
         },
       ],
       devices: [
@@ -346,7 +353,8 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       pushHubEvent({ type: "hub.changed", data: { id: host.hubId } });
       return jsonReply(200, infoPayload(host));
     }
-    if (method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: host.agents });
+    if (method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: host.agents.map((agent) => ({ ...agent, unguarded: false, delivery: { state: "idle", queued: 0 }, now: null })) });
+    if (method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/execution")) return jsonReply(200, { execution: null });
     if (method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/transcript")) {
       const aid = decodeURIComponent(path.split("/")[3]);
       const ag = host.agents.find((a) => a.id === aid) || host.agents[0];
@@ -366,12 +374,13 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
                   level: "warn",
                   message: "MCP server startup warning: demo-server timed out",
                 },
+                ${JSON.stringify(RENDERING_TURN)},
               ]
-            : [],
+            : aid === "a-lead-1" ? [${JSON.stringify(ROUND_STARTED)}] : [],
         usage: null,
         work_id: aid === "a-lead-1" ? "w-pro-1" : null,
         team: aid === "a-lead-1" ? ["a-lead-1", "a-pro-1"] : [],
-        last_seq: 11,
+        last_seq: 12,
       });
     }
     if (method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: host.runs || [] });
@@ -380,15 +389,16 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       const wid = decodeURIComponent(path.split("/")[3]);
       const work = (host.works || []).find((w) => w.id === wid);
       if (!work) return jsonReply(404, { error: { code: "not_found", message: "work not found" } });
-      return jsonReply(200, { work, runs: (host.runs || []).filter((r) => r.work_id === wid), history: [] });
+      const runs = (host.runs || []).filter((r) => r.work_id === wid);
+      return jsonReply(200, { work, runs, history: [], rounds: runs.map((run, index) => ({ run_id: run.id, round: index + 1, deleted: false, activity: "stalled" })) });
     }
     if (method === "GET" && path.startsWith("/v1/runs/") && path.split("/").length === 4) {
       const rid = decodeURIComponent(path.split("/")[3]);
       const run = (host.runs || []).find((r) => r.id === rid);
       if (!run) return jsonReply(404, { error: { code: "not_found", message: "run not found" } });
-      return jsonReply(200, { run, tasks: [], handoffs: [] });
+      return jsonReply(200, { run, round: 1, tasks: [], activity: "stalled" });
     }
-    if (method === "GET" && path === "/v1/questions") return jsonReply(200, { questions: host.questions });
+    if (method === "GET" && path === "/v1/questions") return jsonReply(200, { items: host.questions });
     if (method === "GET" && path === "/v1/plugins") return jsonReply(200, { plugins: PLUGINS });
     if (method === "GET" && path === "/v1/quota") return jsonReply(200, QUOTA);
     if (method === "GET" && path === "/v1/devices") return jsonReply(200, { devices: host.devices });
@@ -524,7 +534,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       const name = target ? target.hostname : hostId;
       hostOrder = hostOrder.filter((id) => id !== hostId);
       if (activeHostId === hostId) activeHostId = hostOrder[0] || "";
-      revokedNotice = "主机「" + name + "」的设备授权已被吊销，已自动移除";
+      revokedNotice = "Hub「" + name + "」的客户端授权已被吊销，已自动移除";
       // Trigger immediate refresh on desktop bridge so UI updates immediately without waiting for poll
       void window.crossagents?.connection?.get();
     },

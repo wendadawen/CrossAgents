@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Run } from "@bindings/Run";
-import { isRunActive, stopProjectRun, useRunTree, useRunsLedBy, useStoppingRun } from "../../state/runTree";
+import { stopProjectRun, useRunTree, useRunsLedBy, useStoppingRun } from "../../state/runTree";
+import { isRunActive } from "../../lib/taskState";
 import { view } from "../../state/activity";
 import { api } from "../../api";
 import { useAgents, useWorkGroupMembers } from "../../state/agents";

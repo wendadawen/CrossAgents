@@ -52,24 +52,28 @@ const loadWorks = async (): Promise<Work[]> => {
 };
 const loadQuestions = (): Promise<ListQuestionsResponse> => api.questions(true);
 
-const agentsLoadedListeners = new Set<(agents: readonly Agent[]) => void>();
-export function onAgentsLoaded(listener: (agents: readonly Agent[]) => void): () => void {
+type ListedAgent = Awaited<ReturnType<typeof api.listAgents>>["agents"][number];
+const agentsLoadedListeners = new Set<(agents: readonly ListedAgent[], seq: number) => void>();
+export function onAgentsLoaded(listener: (agents: readonly ListedAgent[], seq: number) => void): () => void {
   agentsLoadedListeners.add(listener);
   return () => agentsLoadedListeners.delete(listener);
 }
 
-const loadAgents = (): Promise<Agent[]> =>
-  api.listAgents(true).then((r) => {
+const loadAgents = (): Promise<Agent[]> => {
+  const seq = hubEventBus.getLatestSeq();
+  const epoch = hubEventBus.getEpoch();
+  return api.listAgents(true).then((r) => {
     const agents = r.agents;
-    agentsLoadedListeners.forEach((l) => {
+    if (hubEventBus.getEpoch() === epoch) agentsLoadedListeners.forEach((l) => {
       try {
-        l(agents);
+        l(agents, seq);
       } catch {
         // ignore listener errors
       }
     });
     return agents;
   });
+};
 
 /** Warms essential shared lists right after handshake so navigation between tabs renders immediately. */
 function prewarmCoreResources(info: HubInfo) {

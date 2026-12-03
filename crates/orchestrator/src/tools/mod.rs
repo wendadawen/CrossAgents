@@ -1,6 +1,7 @@
 //! Collaboration tools: definitions by permission
 //! group and dispatch.
 
+pub(crate) mod address;
 mod defs_extra;
 mod defs_run;
 mod schema;
@@ -27,17 +28,76 @@ pub(crate) fn args<T: DeserializeOwned>(value: Value) -> Result<T, CoreError> {
         .map_err(|e| CoreError::Conflict(format!("invalid arguments: {e}")))
 }
 
+fn push_agent(scope: &mut Vec<Agent>, agent: Agent) {
+    if scope.iter().all(|known| known.id != agent.id) {
+        scope.push(agent);
+    }
+}
+
 impl Orchestrator {
-    pub(crate) fn parse_agent_id(raw: &str) -> Result<crossagents_core::AgentId, CoreError> {
-        let trimmed = raw.trim();
-        trimmed.parse().map_err(|_| CoreError::NotFound {
-            kind: "agent",
-            id: trimmed.to_owned(),
+    /// Resolves `raw` (a display name or an agent id) against `scope` only.
+    ///
+    /// The lists passed in are the whole permission decision: a name or id outside
+    /// them is refused, and a name shared by more than one agent is refused.
+    pub(crate) async fn resolve_address(
+        &self,
+        raw: &str,
+        scope: &[Agent],
+    ) -> Result<address::Resolved, CoreError> {
+        let outside = self
+            .store
+            .list_agents()
+            .await?
+            .into_iter()
+            .filter(|agent| scope.iter().all(|known| known.id != agent.id))
+            .collect::<Vec<_>>();
+        Ok(match address::match_address(raw, scope, &outside) {
+            address::AddressMatch::One(agent) => address::Resolved::One(agent.clone()),
+            address::AddressMatch::OutOfScope { outside } => {
+                address::Resolved::OutOfScope(outside.cloned())
+            }
+            address::AddressMatch::Ambiguous { count } => address::Resolved::Ambiguous(count),
         })
     }
 
-    pub(crate) async fn agent_by_ref(&self, raw: &str) -> Result<Agent, CoreError> {
-        self.store.get_agent(Self::parse_agent_id(raw)?).await
+    /// Who `caller` may name on a collaboration tool: everyone in its workspace,
+    /// and the run's teammates when one is in progress (their home may differ).
+    pub(crate) async fn collab_scope(&self, caller: &Agent) -> Result<Vec<Agent>, CoreError> {
+        let mut scope = Vec::new();
+        for agent in self.store.list_agents().await? {
+            if agent.home() == caller.home() {
+                push_agent(&mut scope, agent);
+            }
+        }
+        if let Some((run, tasks)) = self.run_of(caller.id).await? {
+            for agent in self.assignment_scope(&run).await? {
+                push_agent(&mut scope, agent);
+            }
+            for id in tasks
+                .iter()
+                .flat_map(|task| [task.assignee, task.reviewer].into_iter().flatten())
+            {
+                if scope.iter().any(|agent| agent.id == id) {
+                    continue;
+                }
+                if let Ok(agent) = self.store.get_agent(id).await {
+                    push_agent(&mut scope, agent);
+                }
+            }
+        }
+        Ok(scope)
+    }
+
+    /// A teammate `caller` may address, by name or id, in [`Self::collab_scope`].
+    pub(crate) async fn address_workspace(
+        &self,
+        caller: &Agent,
+        raw: &str,
+    ) -> Result<Agent, CoreError> {
+        let scope = self.collab_scope(caller).await?;
+        self.resolve_address(raw, &scope)
+            .await?
+            .into_agent(raw, "your workspace")
     }
 
     /// The tools `agent` may call, by its permission groups.
@@ -93,7 +153,7 @@ impl Orchestrator {
                     name: String,
                 }
                 let a: A = args(input)?;
-                self.agent_get(&a.name).await
+                self.agent_get(caller, &a.name).await
             }
             "agent_send" => self.agent_send(caller, input).await,
             "message_withdraw" => self.message_withdraw(caller, input).await,
@@ -255,7 +315,7 @@ impl Orchestrator {
                 }))
             }
             "session_search" => self.session_search_tool(caller, input).await,
-            "session_read" => self.session_read_tool(input).await,
+            "session_read" => self.session_read_tool(caller, input).await,
             browser if crate::browser::is_browser_tool(browser) => {
                 self.browser_tool(caller, browser, input).await
             }
@@ -285,7 +345,7 @@ impl Orchestrator {
             return Err(CoreError::InvalidName("query cannot be empty".into()));
         }
         let agent = match a.agent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(key) => Some(self.agent_by_ref(key).await?.id),
+            Some(key) => Some(self.address_workspace(caller, key).await?.id),
             None => None,
         };
         let cwd = a
@@ -317,7 +377,7 @@ impl Orchestrator {
         }))
     }
 
-    async fn session_read_tool(&self, input: Value) -> Result<Value, CoreError> {
+    async fn session_read_tool(&self, caller: &Agent, input: Value) -> Result<Value, CoreError> {
         #[derive(Deserialize)]
         struct A {
             agent: String,
@@ -327,16 +387,17 @@ impl Orchestrator {
             limit: Option<usize>,
         }
         let a: A = args(input)?;
-        let agent = self.agent_by_ref(&a.agent).await?;
+        let agent = self.address_workspace(caller, &a.agent).await?;
         let target_msg: Option<crossagents_core::MessageId> = match a
             .message_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            Some(raw) => Some(raw.parse().map_err(|_| {
-                CoreError::InvalidName(format!("invalid message_id: {raw:?}"))
-            })?),
+            Some(raw) => Some(
+                raw.parse()
+                    .map_err(|_| CoreError::InvalidName(format!("invalid message_id: {raw:?}")))?,
+            ),
             None => None,
         };
         let limit = a.limit.unwrap_or(8).clamp(1, 20);
@@ -449,7 +510,6 @@ impl Orchestrator {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,5 +554,33 @@ mod tests {
         let required = schema::task_id_schema(json!({ "reason": { "type": "string" } }));
         assert_eq!(required["required"], json!(["task_id", "reason"]));
         assert!(required["properties"].get("reason").is_some());
+    }
+
+    #[test]
+    fn documented_mcp_tools_still_take_a_teammate_name() {
+        let tool = |name: &str| all_tools().find(|tool| tool.name == name).unwrap();
+        assert!(tool("agent_send").description.contains("name"));
+        assert!(tool("task_assign").description.contains("by name"));
+        assert!(tool("review_request").description.contains("by name"));
+        assert!(tool("watch").description.contains("by name"));
+        let read = (tool("session_read").schema)();
+        assert_eq!(
+            read["properties"]["agent"]["description"],
+            "Agent name or id."
+        );
+        let search = (tool("session_search").schema)();
+        assert!(
+            search["properties"]["agent"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("name or id")
+        );
+        let plan = (schema::planned_task_schema)();
+        assert!(
+            plan["properties"]["assignee"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("Name of the teammate")
+        );
     }
 }

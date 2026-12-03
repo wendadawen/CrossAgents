@@ -67,7 +67,7 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
 
   if (can.pairing && pairRecord) {
     return (
-      <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="配对新主机">
+      <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="连接新 Hub">
         <div className={styles.scrim} onClick={close} aria-hidden="true" />
         <div className={styles.mobileSheet}>
           <Suspense fallback={<div className={styles.loading}>正在加载…</div>}>
@@ -79,11 +79,11 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
   }
 
   return (
-    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="配对新主机">
+    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="连接新 Hub">
       <div className={styles.scrim} onClick={close} aria-hidden="true" />
       <div className={styles.dialog}>
         <div className={styles.head}>
-          <h2 className={styles.title}>配对新主机</h2>
+          <h2 className={styles.title}>连接新 Hub</h2>
           <button
             type="button"
             className={styles.closeBtn}
@@ -97,7 +97,7 @@ export function AddHostModal({ onPairRecord }: AddHostModalProps) {
         </div>
 
         {!conn ? (
-          <p className={styles.noticeText}>请使用桌面端或移动端 App 配对主机。</p>
+          <p className={styles.noticeText}>请使用桌面端或手机 App 连接 Hub。</p>
         ) : (
           <PairingCodeForm state={state} variant="modal" autoFocus={!touch} onCancel={close} modalClasses={styles} />
         )}

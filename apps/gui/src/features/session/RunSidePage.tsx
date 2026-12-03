@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { LandPolicy } from "@bindings/LandPolicy";
@@ -118,6 +119,8 @@ export function RunNeeds({
 export function RunSide({
   run,
   tasks,
+  activity,
+  taskActivity,
   agents,
   asks,
   picker,
@@ -125,6 +128,8 @@ export function RunSide({
 }: {
   run: Run;
   tasks: Task[];
+  activity?: ExecutionActivity;
+  taskActivity?: Record<string, ExecutionActivity | undefined>;
   agents?: Agent[];
   asks: HumanItem[];
   picker?: ReactNode;
@@ -134,6 +139,8 @@ export function RunSide({
     <RunSideView
       run={run}
       tasks={tasks}
+      activity={activity}
+      taskActivity={taskActivity}
       agents={agents}
       asks={asks}
       picker={picker}

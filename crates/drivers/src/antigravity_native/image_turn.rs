@@ -7,7 +7,6 @@ use crossagents_core::{
 
 use super::session::AntigravitySession;
 use crate::acp::{AcpLaunch, AcpOptions, AcpSession, ImageTurnOptions};
-use crate::process::{check_proxy, resolve_egress, system_proxy_env_for};
 
 impl AntigravitySession {
     pub(super) async fn run_image_turn(&self, prompt: &Prompt) -> Result<TurnOutcome, CoreError> {
@@ -48,15 +47,7 @@ impl AntigravitySession {
         if self.permission == PermissionPolicy::Bypass {
             launch.args.push("--dangerously-skip-permissions".into());
         }
-        let egress = resolve_egress(&self.env, None, "antigravity");
-        let extra =
-            check_proxy(&self.env, Some("daily-cloudcode-pa.googleapis.com"), egress).await?;
-        launch.env = system_proxy_env_for(&self.env);
-        launch.env.extend(self.env.iter().cloned());
-        launch.env.extend(extra);
-        launch
-            .env
-            .push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
+        launch.env = self.launch_env().await?;
 
         let (effective_model, effective_effort) = self.effective_model_and_effort();
         let opts = AcpOptions {

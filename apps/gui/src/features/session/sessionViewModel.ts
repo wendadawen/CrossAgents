@@ -6,6 +6,7 @@ import { planWaitsForPerson } from "../../lib/policy.ts";
 import { segmentsOf } from "../../lib/segments.ts";
 import { latestErrorOf, turnsOf } from "../../lib/transcriptFold.ts";
 import type { LiveTurn } from "./liveTurnModel";
+import { taskWord } from "../../lib/taskWord.ts";
 import { isRunActive } from "../../lib/taskState.ts";
 import { homeOf, isChat, wsKey } from "../../lib/projectView.ts";
 import { moderationTurn, selectWorkingTask } from "./model.ts";
@@ -33,7 +34,11 @@ export function deriveSessionViewState({
   const tasks = associated.flatMap((d) =>
     d.tasks.filter((t) => t.assignee === agent.id || t.reviewer === agent.id).map((t) => ({ run: d.run, task: t })),
   );
-  const segments = segmentsOf(agent.id, associated);
+  const segments = segmentsOf(agent.id, associated).map((segment) => {
+    const detail = associated.find((entry) => entry.run.id === segment.run_id);
+    const task = detail?.tasks.find((task) => task.id === segment.id);
+    return task && detail ? { ...segment, word: taskWord(task, detail.tasks, detail.task_activity?.[task.id]) } : segment;
+  });
   const queued = turns.filter(inNextUp);
   const poisoned = moderationTurn(turns, agent.status, latestErr?.message);
   const recruits = teamIds.flatMap((id) => everyone.filter((a) => a.id === id && !a.archived_at));
@@ -49,7 +54,8 @@ export function deriveSessionViewState({
           ? {
               task: workingTask.task,
               run: workingTask.run,
-              siblings: runs.find((d) => d.run.id === workingTask.run.id)?.tasks,
+              siblings: associated.find((d) => d.run.id === workingTask.run.id)?.tasks,
+              taskActivity: associated.find((d) => d.run.id === workingTask.run.id)?.task_activity,
             }
           : {}),
       }

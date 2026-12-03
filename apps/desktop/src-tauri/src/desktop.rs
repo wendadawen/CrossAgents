@@ -1,0 +1,601 @@
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::{LazyLock, Mutex},
+    time::Duration,
+};
+
+use regex::Regex;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State, Theme, Webview, Window, ipc::Channel};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_notification::NotificationExt;
+
+use crate::{
+    Hub,
+    remote::{Remote, client_headers, extract_error_message},
+};
+
+#[tauri::command]
+pub fn write_clipboard(app: AppHandle, text: String) -> Result<(), String> {
+    app.clipboard()
+        .write_text(text)
+        .map_err(|err| err.to_string())
+}
+
+// Commands below intentionally accept `Window` / `Webview` (and `app.get_window("main")`) rather
+// than `WebviewWindow` / `app.get_webview_window("main")`: once a built-in browser tab attaches a
+// child webview via `window.add_child(...)`, Tauri's `Window::is_webview_window()` becomes `false`
+// and `WebviewWindow` extraction fails with "current webview is not a WebviewWindow".
+
+#[tauri::command]
+pub fn set_theme(window: Window, dark: Option<bool>) -> Result<bool, String> {
+    let target = dark.map(|is_dark| if is_dark { Theme::Dark } else { Theme::Light });
+    window.set_theme(target).map_err(|err| err.to_string())?;
+    Ok(matches!(window.theme(), Ok(Theme::Dark)))
+}
+
+#[derive(Default)]
+pub struct NoticeListener(Mutex<Option<Channel<String>>>);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    title: String,
+    body: String,
+    agent_id: Option<String>,
+}
+
+#[tauri::command]
+pub fn listen_for_notice(
+    webview: Webview,
+    listener: State<'_, NoticeListener>,
+    channel: Channel<String>,
+) {
+    if webview.label() == "main" {
+        *crate::lock_unpoisoned(&listener.0) = Some(channel);
+    }
+}
+
+#[tauri::command]
+pub fn notify(app: AppHandle, window: Window, notice: Notice) -> Result<(), String> {
+    if window.is_focused().unwrap_or(true) {
+        return Ok(());
+    }
+    let mut toast = app
+        .notification()
+        .builder()
+        .title(notice.title.chars().take(120).collect::<String>())
+        .body(notice.body.chars().take(300).collect::<String>());
+    if let Some(agent) = notice.agent_id {
+        toast = toast.extra("agentId", agent);
+    }
+    toast.show().map_err(|err| err.to_string())
+}
+
+pub fn install_notice_actions(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
+    let handle = app.clone();
+    app.notification().on_action(move |action| {
+        if action.action_id() != "tap" {
+            return;
+        }
+        show_window(&handle);
+        if let Some(agent) = action
+            .notification()
+            .and_then(|toast| toast.extra().get("agentId"))
+            .and_then(serde_json::Value::as_str)
+            && let Some(channel) = &*crate::lock_unpoisoned(&handle.state::<NoticeListener>().0)
+        {
+            let _ = channel.send(agent.to_owned());
+        }
+    })
+}
+
+#[derive(Default)]
+pub struct Zoom(Mutex<i32>);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowAction {
+    Drag,
+    Minimize,
+    Maximize,
+    Close,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Reload,
+    Devtools,
+    Fullscreen,
+    Quit,
+}
+
+#[tauri::command]
+pub fn window_command(
+    window: Window,
+    webview: Webview,
+    zoom: State<'_, Zoom>,
+    action: WindowAction,
+) -> Result<(), String> {
+    let result = match action {
+        WindowAction::Drag => window.start_dragging(),
+        WindowAction::Minimize => window.minimize(),
+        WindowAction::Maximize => window.is_maximized().and_then(|max| {
+            if max {
+                window.unmaximize()
+            } else {
+                window.maximize()
+            }
+        }),
+        WindowAction::Close => window.close(),
+        WindowAction::Reload => webview.reload(),
+        WindowAction::Fullscreen => window
+            .is_fullscreen()
+            .and_then(|full| window.set_fullscreen(!full)),
+        WindowAction::Quit => {
+            window.app_handle().exit(0);
+            Ok(())
+        }
+        WindowAction::Devtools => {
+            #[cfg(debug_assertions)]
+            if webview.is_devtools_open() {
+                webview.close_devtools();
+            } else {
+                webview.open_devtools();
+            }
+            Ok(())
+        }
+        action => {
+            let mut step = crate::lock_unpoisoned(&zoom.0);
+            let next = match action {
+                WindowAction::ZoomIn => (*step + 1).min(8),
+                WindowAction::ZoomOut => (*step - 1).max(-6),
+                _ => 0,
+            };
+            webview
+                .set_zoom(1.2_f64.powf(f64::from(next) * 0.5))
+                .map_err(|err| err.to_string())?;
+            *step = next;
+            Ok(())
+        }
+    };
+    result.map_err(|err| err.to_string())
+}
+
+/// Tray status line for the active host in the pure-client pool.
+fn tray_status_label(active: Option<(String, bool)>) -> String {
+    match active {
+        Some((target, true)) => format!("当前 Hub：{target}（已连接）"),
+        Some((target, false)) => format!("当前 Hub：{target}（未连接）"),
+        None => "未连接 Hub".into(),
+    }
+}
+
+fn tray_update_item(state: crate::updates::UpdateState) -> Option<(&'static str, String, bool)> {
+    use crate::updates::UpdateState;
+    match state {
+        UpdateState::Manual { .. } => None,
+        UpdateState::Ready { version, .. } => {
+            Some(("update-install", format!("重启并更新到 {version}"), true))
+        }
+        UpdateState::Downloading {
+            version, percent, ..
+        } => Some((
+            "update-status",
+            format!("正在下载 {version}（{percent}%）"),
+            false,
+        )),
+        UpdateState::Installing { version, .. } => {
+            Some(("update-status", format!("正在安装 {version}…"), false))
+        }
+        UpdateState::Checking { .. } => Some(("update-status", "正在检查更新…".into(), false)),
+        UpdateState::Idle { current }
+        | UpdateState::Latest { current, .. }
+        | UpdateState::Error { current, .. } => {
+            Some(("update-check", format!("检查更新（当前 {current}）"), true))
+        }
+    }
+}
+
+fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+
+    let status_label = tray_status_label(app.state::<Remote>().active_summary());
+
+    let menu = Menu::new(app)?;
+    let status = MenuItem::with_id(app, "status", status_label, false, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let show = MenuItem::with_id(app, "show", "打开窗口", true, None::<&str>)?;
+    menu.append(&status)?;
+    menu.append(&sep1)?;
+    menu.append(&show)?;
+
+    if let Some((id, label, enabled)) = tray_update_item(crate::updates::current_state(app)) {
+        let item = MenuItem::with_id(app, id, label, enabled, None::<&str>)?;
+        menu.append(&item)?;
+    }
+
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    menu.append(&sep2)?;
+
+    let quit = MenuItem::with_id(app, "quit", "退出客户端", true, None::<&str>)?;
+    menu.append(&quit)?;
+    Ok(menu)
+}
+
+pub fn refresh_tray(app: &AppHandle) {
+    use crate::updates::UpdateState;
+
+    if let Some(tray) = app.tray_by_id("main") {
+        if let Ok(menu) = build_tray_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let tooltip = match crate::updates::current_state(app) {
+            UpdateState::Ready { version, .. } => {
+                format!("CrossAgents：{version} 已下载，退出时安装")
+            }
+            UpdateState::Downloading { version, .. } => format!("CrossAgents：正在下载 {version}"),
+            UpdateState::Installing { version, .. } => format!("CrossAgents：正在安装 {version}…"),
+            UpdateState::Manual { .. }
+            | UpdateState::Idle { .. }
+            | UpdateState::Checking { .. }
+            | UpdateState::Latest { .. }
+            | UpdateState::Error { .. } => "CrossAgents".to_owned(),
+        };
+        let _ = tray.set_tooltip(Some(&tooltip));
+    }
+}
+
+pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let menu = build_tray_menu(app)?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .menu(&menu)
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        .tooltip("CrossAgents")
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_window(app),
+            "update-check" => crate::updates::check_from_tray(app.clone()),
+            "update-install" => crate::updates::install_from_tray(app.clone()),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if cfg!(not(target_os = "macos"))
+                && matches!(
+                    event,
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    }
+                )
+            {
+                show_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+pub fn show_window(app: &AppHandle) {
+    if let Some(window) = app.get_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[derive(Deserialize)]
+struct ResolvedPaths {
+    entries: Vec<ResolvedPath>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ResolvedPath {
+    pub path: Option<String>,
+    #[serde(default)]
+    pub abs_path: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct OpenedPath {
+    copy: bool,
+}
+
+const MAX_OPEN_COPIES: usize = 32;
+
+#[derive(Default)]
+pub struct OpenCopies(Mutex<VecDeque<tempfile::TempDir>>);
+
+impl OpenCopies {
+    fn track(&self, directory: tempfile::TempDir) {
+        let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        while entries.len() >= MAX_OPEN_COPIES {
+            entries.pop_front();
+        }
+        entries.push_back(directory);
+    }
+}
+
+#[tauri::command]
+pub async fn open_path(
+    app: AppHandle,
+    scope: String,
+    path: String,
+    with: Option<String>,
+    line: Option<u32>,
+) -> Result<OpenedPath, String> {
+    let client = app.state::<Client>();
+    let remote = app.state::<Remote>();
+    let copies = app.state::<OpenCopies>();
+    let hub = remote.hub().await?;
+    let entry = resolve_path(&client, &remote, &hub, &scope, &path).await?;
+    let relative = entry.path.ok_or("文件不存在或不在工作区内")?;
+    if remote.is_direct_loopback(&hub.host_id)
+        && let Some(abs) = entry.abs_path.as_deref()
+    {
+        let local = Path::new(abs);
+        if local.is_file() && !runs_when_opened(local) {
+            crate::open_with::open_file_with(&app, local, with.as_deref(), line).await?;
+            return Ok(OpenedPath { copy: false });
+        }
+    }
+    let (directory, temp_path) = download_copy(&client, &remote, &hub, &scope, &relative).await?;
+    crate::open_with::open_file_with(&app, Path::new(&temp_path), with.as_deref(), line).await?;
+    copies.track(directory);
+    Ok(OpenedPath { copy: true })
+}
+
+pub(crate) async fn resolve_path(
+    client: &Client,
+    remote: &Remote,
+    hub: &Hub,
+    scope: &str,
+    path: &str,
+) -> Result<ResolvedPath, String> {
+    if path.is_empty() || !valid_scope(scope) {
+        return Err("需要工作区中的文件路径".into());
+    }
+    let url = hub.endpoint(&format!("{scope}/files/resolve"))?;
+    let request = client
+        .post(url)
+        .bearer_auth(&hub.token)
+        .timeout(Duration::from_secs(30))
+        .json(&serde_json::json!({ "paths": [path] }));
+    let response = client_headers(request)
+        .send()
+        .await
+        .map_err(|err| err.without_url().to_string())?;
+    if !response.status().is_success() {
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            remote.unauthorized(hub).await;
+        }
+        let body = response.text().await.unwrap_or_default();
+        return Err(extract_error_message(&body).unwrap_or_else(|| format!("Hub 返回 {status}")));
+    }
+    let resolved = response
+        .json::<ResolvedPaths>()
+        .await
+        .map_err(|err| err.to_string())?;
+    resolved
+        .entries
+        .into_iter()
+        .next()
+        .ok_or_else(|| "文件不存在或不在工作区内".into())
+}
+
+pub(crate) fn valid_scope(scope: &str) -> bool {
+    static FILE_SCOPE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r"\A/v1/(agents/[^/?#\\\p{C}]+|runs/[^/?#\\\p{C}]+(/tasks/[^/?#\\\p{C}]+)?)\z")
+            .ok()
+    });
+    FILE_SCOPE.as_ref().is_some_and(|re| re.is_match(scope))
+}
+
+async fn download_copy(
+    client: &Client,
+    remote: &Remote,
+    hub: &Hub,
+    scope: &str,
+    relative: &str,
+) -> Result<(tempfile::TempDir, String), String> {
+    use tokio::io::AsyncWriteExt;
+    const LIMIT: usize = 64 * 1024 * 1024;
+    let base = relative.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = base
+        .chars()
+        .take(160)
+        .map(|character| {
+            if character.is_control() || "<>:\"/\\|?*".contains(character) {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let name = format!("download-{}", name.trim_end_matches(['.', ' ']));
+    if runs_when_opened(Path::new(relative)) || runs_when_opened(Path::new(&name)) {
+        return Err("可执行文件或脚本不会用默认程序打开，请在查看器里阅读".into());
+    }
+    let mut url = hub
+        .base
+        .join(&format!("{scope}/files/raw"))
+        .map_err(|err| err.to_string())?;
+    if url.origin() != hub.base.origin() || url.fragment().is_some() {
+        return Err("无效的文件下载地址".into());
+    }
+    url.query_pairs_mut().append_pair("path", relative);
+    let request = client
+        .get(url)
+        .bearer_auth(&hub.token)
+        .timeout(Duration::from_secs(600));
+    let mut response = client_headers(request)
+        .send()
+        .await
+        .map_err(|err| err.without_url().to_string())?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        remote.unauthorized(hub).await;
+    }
+    if !response.status().is_success() {
+        return Err(format!("无法下载文件：{}", response.status()));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > LIMIT as u64)
+    {
+        return Err("文件超过 64 MiB".into());
+    }
+    let directory = tempfile::Builder::new()
+        .prefix("crossagents-open-")
+        .tempdir()
+        .map_err(|err| err.to_string())?;
+    let path = directory.path().join(name);
+    let mut file = tokio::fs::File::create_new(&path)
+        .await
+        .map_err(|err| err.to_string())?;
+    let mut total = 0;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| err.without_url().to_string())?
+    {
+        total += chunk.len();
+        if total > LIMIT {
+            return Err("文件超过 64 MiB".into());
+        }
+        file.write_all(&chunk)
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+    file.flush().await.map_err(|err| err.to_string())?;
+    drop(file);
+    let path = path
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "下载路径无法用 Unicode 表示".to_owned())?;
+    #[cfg(windows)]
+    tokio::fs::write(
+        format!("{path}:Zone.Identifier"),
+        "[ZoneTransfer]\r\nZoneId=3\r\n",
+    )
+    .await
+    .map_err(|err| err.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        let quarantine = format!(
+            "0081;{:x};CrossAgents;",
+            time::OffsetDateTime::now_utc().unix_timestamp()
+        );
+        let status = tokio::process::Command::new("/usr/bin/xattr")
+            .args(["-w", "com.apple.quarantine", &quarantine, &path])
+            .status()
+            .await
+            .map_err(|err| err.to_string())?;
+        if !status.success() {
+            return Err("无法标记远程下载文件".into());
+        }
+    }
+    Ok((directory, path))
+}
+
+fn runs_when_opened(path: &Path) -> bool {
+    static EXECUTABLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r"(?i)\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|pif|cpl|hta|lnk|url|reg|jar|app|command|sh|desktop|appimage|terminal|fileloc)$").ok()
+    });
+    path.components().any(|part| {
+        EXECUTABLE.as_ref().is_none_or(|re| {
+            re.is_match(
+                part.as_os_str()
+                    .to_string_lossy()
+                    .trim_end_matches(['.', ' ']),
+            )
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WindowAction, tray_status_label};
+
+    #[test]
+    fn tray_status_label_reflects_active_host_state() {
+        assert_eq!(tray_status_label(None), "未连接 Hub");
+        assert_eq!(
+            tray_status_label(Some(("MacBook".into(), true))),
+            "当前 Hub：MacBook（已连接）"
+        );
+        assert_eq!(
+            tray_status_label(Some(("GPU".into(), false))),
+            "当前 Hub：GPU（未连接）"
+        );
+    }
+
+    #[test]
+    fn window_actions_deserialize_from_frontend_names() {
+        for name in [
+            "drag",
+            "minimize",
+            "maximize",
+            "close",
+            "zoomIn",
+            "zoomOut",
+            "zoomReset",
+            "reload",
+            "devtools",
+            "fullscreen",
+            "quit",
+        ] {
+            let parsed: Result<WindowAction, _> = serde_json::from_str(&format!("\"{name}\""));
+            assert!(parsed.is_ok(), "failed to parse window action {name}");
+        }
+    }
+
+    #[test]
+    fn desktop_commands_avoid_webview_window_so_child_webviews_never_break_controls() {
+        // Once a built-in browser tab attaches via `window.add_child`, `Window::is_webview_window`
+        // returns false; commands and tray restore must use `Window`/`Webview`/`get_window`.
+        let src = include_str!("desktop.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        let code: String = prod
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !code.contains("WebviewWindow"),
+            "desktop.rs must not take WebviewWindow (breaks when child browser webviews exist)"
+        );
+        assert!(
+            !code.contains("get_webview_window"),
+            "desktop.rs must use get_window instead of get_webview_window"
+        );
+    }
+
+    #[test]
+    fn open_copies_evicts_oldest_temp_dirs_past_bound() {
+        let copies = super::OpenCopies::default();
+        let mut first_path = None;
+        for i in 0..=super::MAX_OPEN_COPIES {
+            let dir = tempfile::Builder::new()
+                .prefix("crossagents-open-test-")
+                .tempdir()
+                .unwrap();
+            if i == 0 {
+                first_path = Some(dir.path().to_path_buf());
+            }
+            copies.track(dir);
+        }
+        assert_eq!(copies.0.lock().unwrap().len(), super::MAX_OPEN_COPIES);
+        assert!(
+            !first_path.unwrap().exists(),
+            "oldest tracked TempDir should be evicted and removed from disk"
+        );
+    }
+}

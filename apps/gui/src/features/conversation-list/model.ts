@@ -1,11 +1,13 @@
 /**
  * 对话列表的 view-model。
  *
- * 输入是当前主机上的 hub 数据，输出是分组和行：置顶、各项目、
+ * 输入是当前 Hub 的会话数据，输出是分组和行：置顶、各项目、
  * 不在项目里、已归档（最底下，默认收起）。一行最多一个点：等你 / 失败 / 在做，空闲没有点。
  * 团队对话就是一行普通对话（路由暂时仍指向工作组页）；执行者的对话不出现。
  * 纯函数：不 import React 和数据层运行时，now 作参数。
  */
+import type { ExecutionActivity } from "@bindings/ExecutionActivity";
+import { activityWord } from "../../lib/taskWord.ts";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
@@ -83,7 +85,7 @@ export type ConversationListInput = {
   agents: readonly Agent[];
   works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at" | "archived_at">[];
   /** 全部的轮和任务：用来认出执行者，和团队对话的在做 / 失败。 */
-  runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[] }[];
+  runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[]; activity?: ExecutionActivity }[];
   /** 现在等你的事（lib 之外的 features/wait）：决定「等你」点。 */
   waits: readonly Pick<WaitItem, "kind" | "who" | "conversation">[];
   /** 正在做的 / 出错的 agent（来自 delivery、unread、agent.status，由页面组合算好）。 */
@@ -169,7 +171,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
     const route = path("work", w.id);
     const own = runs.filter(({ run }) => run.work_id === w.id).sort((a, b) => Date.parse(b.run.created_at) - Date.parse(a.run.created_at));
     const latest = own[0]?.run;
-    const live = own.some(({ run }) => run.status === "running" || run.status === "planning");
+    const activity = own.find(({run}) => run.status === "running" || run.status === "planning" || run.status === "paused" || run.status === "awaiting_approval")?.activity;
     const failed = !!latest && latest.status === "failed" && latest.landed == null;
     const project = w.repo ? wsName(w.repo) : "";
     const updatedAt = w.updated_at || w.created_at;
@@ -195,9 +197,15 @@ export function toConversationListView(input: ConversationListInput): Conversati
     };
     if (!row.archived) {
       const waiting = waitingRoutes.has(route) || (!!lead && waitingAgents.has(lead.id));
-      const busy = live || (!!lead && input.busyAgentIds.has(lead.id));
-      const bad = failed || (!!lead && input.failedAgentIds.has(lead.id));
-      row.dot = dotFor({ waiting, failed: bad, busy, current: input.currentRoute === route });
+      if (activity) {
+        const word = activityWord(activity);
+        row.dot = activity === "working" ? "busy" : activity === "stalled" ? "failed" : "wait";
+        row.dotWord = word.word;
+      } else {
+        const busy = !!lead && input.busyAgentIds.has(lead.id);
+        const bad = failed || (!!lead && input.failedAgentIds.has(lead.id));
+        row.dot = dotFor({ waiting, failed: bad, busy, current: input.currentRoute === route });
+      }
     }
     rows.push({ row, text: ["团队", lead?.plugin ?? ""].join(" ") });
   }
@@ -235,7 +243,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
       row.dot = dotFor({
         waiting: waitingAgents.has(a.id) || waitingRoutes.has(route),
         failed: a.status === "error" || input.failedAgentIds.has(a.id),
-        busy: input.busyAgentIds.has(a.id) || a.status === "running",
+        busy: input.busyAgentIds.has(a.id),
         current: input.currentRoute === route,
       });
     }
@@ -243,7 +251,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
     rows.push({ row, text: [a.name, modelLabel, a.plugin].join(" ") });
   }
 
-  for (const { row } of rows) row.dotWord = row.dot === "none" ? "" : DOT_WORD[row.dot];
+  for (const { row } of rows) if (!row.dotWord) row.dotWord = row.dot === "none" ? "" : DOT_WORD[row.dot];
 
   const terms = searchTerms(query);
   const q = query.trim();

@@ -118,11 +118,11 @@ a.whoChip:hover { text-decoration: none; background: var(--selected); }
 .toolBtn :global(.chip).tiny { padding: 0 var(--space-1-5); line-height: 16px; font-family: var(--font-sans); }
 /* A failed call says so on its line (OneLine, red ✕), and shows no +N −M: the diff it carries
    is the one the model meant to make, not a change that happened. */
-.toolStep :global(.out) { font-size: var(--text-xs); max-height: 360px; padding: var(--space-2) var(--space-2-5); color: var(--text-2); }
+.toolStep :global(.out) { font-size: var(--text-xs); max-height: 360px; min-width: 0; max-width: 100%; overflow: auto; white-space: pre; padding: var(--space-2) var(--space-2-5); color: var(--text-2); }
 .toolStep :global(.out.live) { max-height: none; margin-left: var(--space-4); opacity: 0.85; }
-.toolDetail { display: flex; flex-direction: column; gap: var(--space-1-5); margin: var(--space-0-5) 0 var(--space-1-5) var(--space-4); padding-left: var(--space-2-5); border-left: 2px solid var(--border); }
+.toolDetail { display: flex; flex-direction: column; gap: var(--space-1-5); min-width: 0; margin: var(--space-0-5) 0 var(--space-1-5) var(--space-4); padding-left: var(--space-2-5); border-left: 2px solid var(--border); }
 .onelineBody .toolDetail { margin-left: 0; }
-.toolDetail :global(.cmd) { font-size: var(--text-xs); background: none; padding: 0; color: var(--text); }
+.toolDetail :global(.cmd) { font-size: var(--text-xs); background: none; padding: 0; color: var(--text); min-width: 0; max-width: 100%; overflow: auto; white-space: pre; }
 .itemWarn { color: var(--warn-text); background: var(--warn-bg); border-radius: var(--radius); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); white-space: pre-wrap; }
 .diff { display: flex; flex-direction: column; gap: var(--space-2); }
 .diffFile { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }

@@ -43,10 +43,11 @@ test("the entrance says what to do in each state", () => {
 });
 
 test("what a pairing failure means", () => {
-  assert.equal(codeFailure("这个配对码已经用过、过期，或主机的 hub 重启过").title, "配对码不能用了");
+  assert.equal(codeFailure("这个配对码已经用过、过期，或 Hub 重启过，请在 Hub 上重新生成一个").title, "配对码不能用了");
   assert.equal(codeFailure("这不是 CrossAgents 的配对码（配对码以 ca1- 开头）").title, "配对码不对");
   assert.equal(codeFailure("找不到 crossagents-link（x）：这个安装包里缺少打洞程序").title, "这个安装包缺少打洞程序");
-  assert.equal(codeFailure("找不到主机：主机不在线\ncannot reach the hub: No addressing information available").title, "连不上主机");
+  assert.equal(codeFailure("找不到 Hub：Hub 不在线").title, "连不上 Hub");
+  assert.equal(codeFailure("cannot reach the hub: No addressing information available").title, "连不上 Hub");
   assert.equal(codeFailure("something else").title, "配对没有完成");
 });
 

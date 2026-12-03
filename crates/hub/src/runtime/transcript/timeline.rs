@@ -3,12 +3,11 @@
 use std::collections::HashMap;
 
 use crossagents_api_types::TimelineEntry;
-use crossagents_core::{AgentId, Event, EventKind, RunId, WorkId};
+use crossagents_core::{AgentId, Event, EventKind, RoundPlace, RunId, WorkId};
 
 #[derive(Debug, Clone)]
 pub(super) struct LedRound {
     work_id: Option<WorkId>,
-    round: u32,
     title: String,
     ended: bool,
 }
@@ -17,7 +16,6 @@ pub(super) struct LedRound {
 pub(super) struct LifecycleState {
     agent: Option<AgentId>,
     led_runs: HashMap<RunId, LedRound>,
-    work_rounds: HashMap<Option<WorkId>, u32>,
 }
 
 impl LifecycleState {
@@ -85,15 +83,15 @@ impl LifecycleState {
                 true
             }
             EventKind::RunCreated { run } => {
+                // Provisional. `run.created` can still say `work_id: null` after the run
+                // has been placed in a work, and this fold is cached from the event log.
+                // The transcript replaces `work_id` and `round` from the store before it
+                // is returned (`apply_round_places`).
                 if self.matches_agent(run.planner) && !self.led_runs.contains_key(&run.id) {
-                    let count = self.work_rounds.entry(run.work_id).or_insert(0);
-                    *count += 1;
-                    let round = *count;
                     self.led_runs.insert(
                         run.id,
                         LedRound {
                             work_id: run.work_id,
-                            round,
                             title: run.title.clone(),
                             ended: false,
                         },
@@ -104,7 +102,7 @@ impl LifecycleState {
                         at: event.ts,
                         run_id: run.id,
                         work_id: run.work_id,
-                        round,
+                        round: 1,
                         title: run.title.clone(),
                     });
                 }
@@ -122,7 +120,7 @@ impl LifecycleState {
                         at: event.ts,
                         run_id: *id,
                         work_id: round.work_id,
-                        round: round.round,
+                        round: 1,
                         title: round.title.clone(),
                         status: *to,
                         note: note.clone(),
@@ -149,6 +147,26 @@ impl LifecycleState {
             }
             _ => false,
         }
+    }
+}
+
+/// Writes each round's work and number from the store onto a transcript response.
+///
+/// The fold is left as the events wrote it. Membership changes after an event is folded
+/// (a run joins a work, a round is deleted), and a page is a slice of that fold, so the
+/// number has to be applied to the entries actually returned.
+pub(crate) fn apply_round_places(entries: &mut [TimelineEntry], places: &HashMap<RunId, RoundPlace>) {
+    for entry in entries.iter_mut() {
+        let (run_id, work_id, round) = match entry {
+            TimelineEntry::RoundStarted { run_id, work_id, round, .. }
+            | TimelineEntry::RoundEnded { run_id, work_id, round, .. } => (run_id, work_id, round),
+            _ => continue,
+        };
+        let Some(place) = places.get(run_id) else {
+            continue;
+        };
+        *work_id = Some(place.work_id);
+        *round = place.round;
     }
 }
 

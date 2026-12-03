@@ -26,6 +26,7 @@ fn agent_roster_preserves_optional_unusable_reason() {
         agents: vec![agent.clone(), agent],
         unusable: vec![Some("unavailable".into()), None],
         unguarded: vec![true, false],
+        delivery: vec![crossagents_core::DeliveryStatus { state: crossagents_core::DeliveryState::Turn, queued: 2 }, Default::default()],
         now: vec![
             Some(crossagents_core::AgentNow {
                 kind: crossagents_core::NowKind::Reviewing,
@@ -69,14 +70,17 @@ fn agent_roster_wire_format_is_the_agent_plus_extras() {
         agents: vec![agent.clone(), agent.clone()],
         unusable: vec![Some("unavailable".into())],
         unguarded: vec![true],
+        delivery: vec![Default::default()],
         now: Vec::new(),
     };
     let mut first = serde_json::to_value(&agent).unwrap();
     first["unusable"] = "unavailable".into();
     first["unguarded"] = true.into();
+    first["delivery"] = serde_json::json!({"state":"idle","queued":0});
     first["now"] = serde_json::Value::Null;
     let mut second = serde_json::to_value(&agent).unwrap();
     second["unguarded"] = false.into();
+    second["delivery"] = serde_json::json!({"state":"idle","queued":0});
     second["now"] = serde_json::Value::Null;
     assert_eq!(
         serde_json::to_value(&response).unwrap(),

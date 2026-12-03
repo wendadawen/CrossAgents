@@ -4,6 +4,31 @@ import { assertNoLegacyCopy, noSandbox, saveShot, sleep, waitUntil } from "./har
 import { DESKTOP_TAURI_INIT_SCRIPT } from "./mock-desktop.mjs";
 import { MOBILE_TAURI_INIT_SCRIPT } from "./mock-mobile.mjs";
 
+async function verifyExpandedTranscript(page) {
+  const turn = '[data-turn="rendering-regression"]';
+  await waitUntil(page, `!!document.querySelector('${turn} table')`, "five-column table rendered");
+  const table = await page.evaluate(`Array.from(document.querySelectorAll('${turn} table tr'), row => Array.from(row.cells, cell => cell.textContent))`);
+  assert.deepEqual(table, [["Name", "Code", "Filter", "Value", "Result"], ["row", "a|b", "x|y", "value", "done"]]);
+  await page.evaluate(`document.querySelector('${turn} .ca-proc-toggle').click()`);
+  await waitUntil(page, `!!document.querySelector('${turn} button.tool')`, "command step rendered");
+  await page.evaluate(`document.querySelector('${turn} button.tool').click()`);
+  await waitUntil(page, `!!document.querySelector('${turn} pre.out')`, "expanded command output rendered");
+  const layout = await page.evaluate(`(() => {
+    const turn = document.querySelector('${turn}');
+    const output = turn.querySelector('pre.out');
+    const command = turn.querySelector('pre.cmd');
+    const table = turn.querySelector('table');
+    const bounds = turn.getBoundingClientRect();
+    const contained = [command, output].every(el => el.getBoundingClientRect().right <= bounds.right + 1 && el.scrollWidth > el.clientWidth);
+    return { contained, scrollable: output.scrollHeight > output.clientHeight, outputHeight: output.getBoundingClientRect().height, separates: output.getBoundingClientRect().bottom <= table.getBoundingClientRect().top, overflow: document.documentElement.scrollWidth > innerWidth };
+  })()`);
+  assert.equal(layout.contained, true, JSON.stringify(layout));
+  assert.equal(layout.scrollable, true, JSON.stringify(layout));
+  assert.ok(layout.outputHeight <= 361, JSON.stringify(layout));
+  assert.equal(layout.separates, true, JSON.stringify(layout));
+  assert.equal(layout.overflow, false, JSON.stringify(layout));
+}
+
 export async function runDesktopTests(desktopUrl) {
   const consoleErrors = [];
   const page = await launchCdpBrowser({
@@ -23,11 +48,11 @@ export async function runDesktopTests(desktopUrl) {
     // -------------------------------------------------------------------------
     // Test 1 — HostRail Collapse & Expand Reversibility + Notice waitingCount===0
     // -------------------------------------------------------------------------
-    await waitUntil(page, '!!document.querySelector(\'nav[aria-label="主机栏"]\')', "HostRail visible");
+    await waitUntil(page, '!!document.querySelector(\'nav[aria-label="Hub 栏"]\')', "HostRail visible");
     await waitUntil(page, 'document.body.innerText.includes("优化 MacBook Pro 构建链路")', "local host conversation loaded");
 
     const railInit = await page.evaluate(`(() => {
-      const rail = document.querySelector('nav[aria-label="主机栏"]');
+      const rail = document.querySelector('nav[aria-label="Hub 栏"]');
       const rect = rail?.getBoundingClientRect();
       const waitBadges = [...(rail?.querySelectorAll('[class*="waitBadge"]') || [])].map((e) => e.textContent);
       return { visible: Boolean(rect && rect.width > 0 && rect.height > 0), waitBadges };
@@ -37,12 +62,12 @@ export async function runDesktopTests(desktopUrl) {
     await saveShot(page, "ca-e2e-01-desktop-rail.png");
 
     // Actually click collapse button
-    await page.evaluate(`document.querySelector('button[aria-label="收起主机栏"]').click()`);
-    await waitUntil(page, '!document.querySelector(\'nav[aria-label="主机栏"]\')', "HostRail unmounted after collapse");
+    await page.evaluate(`document.querySelector('button[aria-label="收起 Hub 栏"]').click()`);
+    await waitUntil(page, '!document.querySelector(\'nav[aria-label="Hub 栏"]\')', "HostRail unmounted after collapse");
     await waitUntil(
       page,
       `(() => {
-        const btn = document.querySelector('button[aria-label="展开主机栏"]');
+        const btn = document.querySelector('button[aria-label="展开 Hub 栏"]');
         if (!btn) return false;
         const r = btn.getBoundingClientRect();
         return r.width > 0 && r.height > 0;
@@ -52,11 +77,11 @@ export async function runDesktopTests(desktopUrl) {
     await saveShot(page, "ca-e2e-02-rail-collapsed.png");
 
     // Actually click expand button
-    await page.evaluate(`document.querySelector('button[aria-label="展开主机栏"]').click()`);
+    await page.evaluate(`document.querySelector('button[aria-label="展开 Hub 栏"]').click()`);
     await waitUntil(
       page,
       `(() => {
-        const rail = document.querySelector('nav[aria-label="主机栏"]');
+        const rail = document.querySelector('nav[aria-label="Hub 栏"]');
         if (!rail) return false;
         const r = rail.getBoundingClientRect();
         return r.width > 0 && r.height > 0;
@@ -72,7 +97,7 @@ export async function runDesktopTests(desktopUrl) {
     await waitUntil(page, '!!document.querySelector(\'[data-role="hub"]\')', "Devices hub row rendered");
     const devicesBefore = await page.evaluate(`document.querySelector('[data-role="hub"]').innerText`);
     assert.ok(devicesBefore.includes("MacBook-Pro"), `Devices should show MacBook-Pro, got: ${devicesBefore}`);
-    assert.ok(devicesBefore.includes("当前主机"), `Devices should show 当前主机 chip, got: ${devicesBefore}`);
+    assert.ok(devicesBefore.includes("当前 Hub"), `Devices should show 当前 Hub chip, got: ${devicesBefore}`);
     assertNoLegacyCopy(await page.evaluate("document.body.innerText"), "#/settings/device");
 
     // Click 改名 on hub row, type "Studio-Alpha", submit
@@ -100,14 +125,14 @@ export async function runDesktopTests(desktopUrl) {
       page,
       `(() => {
         const poolRow = document.querySelector('[data-section="hosts"] [data-host-id="host-pro"]')?.innerText || '';
-        const switcher = document.querySelector('button[aria-label*="切换主机"]')?.innerText || '';
+        const switcher = document.querySelector('button[aria-label*="切换 Hub"]')?.innerText || '';
         return poolRow.includes('Studio-Alpha') && switcher.includes('Studio-Alpha');
       })()`,
       "Both HostPoolCard and HostSwitcher synced to Studio-Alpha",
     );
     const connTexts = await page.evaluate(`({
       poolRow: document.querySelector('[data-section="hosts"] [data-host-id="host-pro"]').innerText,
-      switcher: document.querySelector('button[aria-label*="切换主机"]').innerText,
+      switcher: document.querySelector('button[aria-label*="切换 Hub"]').innerText,
     })`);
     assert.equal(connTexts.poolRow.includes("MacBook-Pro"), false, `Stale hostname in HostPoolCard: ${connTexts.poolRow}`);
     assert.equal(connTexts.switcher.includes("MacBook-Pro"), false, `Stale hostname in HostSwitcher: ${connTexts.switcher}`);
@@ -119,7 +144,7 @@ export async function runDesktopTests(desktopUrl) {
     // -------------------------------------------------------------------------
     // Click MacBook-Air tile in HostRail
     await page.evaluate(`(() => {
-      const tile = [...document.querySelectorAll('nav[aria-label="主机栏"] button')].find((b) => (b.getAttribute('aria-label') || '').includes('MacBook-Air'));
+      const tile = [...document.querySelectorAll('nav[aria-label="Hub 栏"] button')].find((b) => (b.getAttribute('aria-label') || '').includes('MacBook-Air'));
       if (!tile) throw new Error('Missing MacBook-Air HostRail tile');
       tile.click();
     })()`);
@@ -133,9 +158,18 @@ export async function runDesktopTests(desktopUrl) {
     );
     await saveShot(page, "ca-e2e-04-host-switch.png");
 
+    // Sharing and current Hub labels follow the selected remote Hub.
+    await page.evaluate(`location.hash = "#/settings/device"`);
+    await waitUntil(page, `(() => {
+      const row = document.querySelector('[data-role="hub"]');
+      const heading = document.querySelector('[data-section="host"] h2');
+      return row?.innerText.includes("MacBook-Air") && row.innerText.includes("当前 Hub")
+        && heading?.innerText.includes("共享 Hub（MacBook-Air）");
+    })()`, "My Hub and sharing title follow the selected MacBook-Air");
+
     // Switch back to Studio-Alpha and verify restoration with zero Host B leak
     await page.evaluate(`(() => {
-      const tile = [...document.querySelectorAll('nav[aria-label="主机栏"] button')].find((b) => (b.getAttribute('aria-label') || '').includes('Studio-Alpha'));
+      const tile = [...document.querySelectorAll('nav[aria-label="Hub 栏"] button')].find((b) => (b.getAttribute('aria-label') || '').includes('Studio-Alpha'));
       if (!tile) throw new Error('Missing Studio-Alpha HostRail tile');
       tile.click();
     })()`);
@@ -160,7 +194,7 @@ export async function runDesktopTests(desktopUrl) {
       page,
       `(() => {
         const airRow = document.querySelector('[data-section="hosts"] [data-host-id="host-air"]');
-        const rail = document.querySelector('nav[aria-label="主机栏"]');
+        const rail = document.querySelector('nav[aria-label="Hub 栏"]');
         const alert = document.querySelector('[role="alert"]');
         const txt = alert?.innerText || '';
         return !airRow && !rail && txt.includes('MacBook-Air') && txt.includes('吊销');
@@ -204,6 +238,7 @@ export async function runDesktopTests(desktopUrl) {
       'document.body.innerText.includes("MCP server startup warning: demo-server timed out")',
       "Startup driver warning rendered on session timeline",
     );
+    await verifyExpandedTranscript(page);
 
     await page.evaluate(`location.hash = "#/work/w-pro-1"`);
     await waitUntil(
@@ -211,6 +246,8 @@ export async function runDesktopTests(desktopUrl) {
       'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
       "Wide team page rendered",
     );
+    await waitUntil(page, `document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Hub-projected stalled round on wide team header");
+    await waitUntil(page, `document.querySelector('[data-round="r-pro-1"]')?.innerText.includes('第 1 轮')`, "Authoritative round number in wide team conversation");
     const wideTeamCheck = await page.evaluate(`(() => {
       const pane = document.querySelector(".pane");
       const topbar = document.querySelector(".topbar");
@@ -284,6 +321,10 @@ export async function runDesktopTests(desktopUrl) {
         `Wide team .rail must dock to the right of the composer, not inline above it: ${JSON.stringify(wideTeamCheck)}`,
       );
     }
+    await page.evaluate(`document.querySelector('.topbar .ca-chat-who [role="link"]').click()`);
+    await waitUntil(page, `location.hash === '#/s/a-lead-1' && !!document.querySelector('[data-round="r-pro-1"]')`, "Team Leader opens its original single conversation with the same round history");
+    await page.evaluate(`history.back()`);
+    await waitUntil(page, `location.hash === '#/work/w-pro-1' && document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Returning to the team preserves its round and status");
 
     // Test self-pairing rejection on #/settings/hosts using a valid ca1- invite targeting local host
     const selfCode = `ca1-${Buffer.from(
@@ -299,11 +340,11 @@ export async function runDesktopTests(desktopUrl) {
     await page.evaluate(`location.hash = "#/settings/hosts"`);
     await waitUntil(
       page,
-      `[...document.querySelectorAll('button')].some((b) => b.textContent?.includes('配对新主机'))`,
+      `[...document.querySelectorAll('button')].some((b) => b.textContent?.includes('连接新 Hub'))`,
       "Add host pairing button visible on hosts page",
     );
     await page.evaluate(`(() => {
-      const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('配对新主机'));
+      const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('连接新 Hub'));
       btn.click();
     })()`);
     await waitUntil(page, '!!document.querySelector(\'textarea[placeholder="ca1-…"]\')', "Pairing modal textarea visible");
@@ -394,6 +435,9 @@ export async function runMobileTest(androidUrl) {
       'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
       "Narrow 390px team page rendered",
     );
+    await waitUntil(page, `document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Hub-projected stalled round on narrow team header");
+    await waitUntil(page, `document.querySelector('[data-round="r-pro-1"]')?.innerText.includes('第 1 轮')`, "Authoritative round number in narrow team conversation");
+    await verifyExpandedTranscript(page);
     const narrowTeamCheck = await page.evaluate(`(() => {
       const topbar = document.querySelector(".topbar");
       const titleEl = [...(topbar?.querySelectorAll("h1, h2, .ca-chat-titles, .title, button, span") || [])]

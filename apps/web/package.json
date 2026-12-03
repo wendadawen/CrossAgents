@@ -1,0 +1,8 @@
+{
+  "name": "crossagents-web",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix ../gui run dev -- --mode pwa",
+    "build": "npm --prefix ../gui run build -- --mode pwa --outDir ../web/dist --emptyOutDir && node scripts/split-wasm.mjs dist/assets"
+  }
+}

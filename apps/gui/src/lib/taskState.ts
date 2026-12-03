@@ -2,6 +2,7 @@
 // colour alone, and the bucket that decides ordering and the "needs you" count. Pure, so it is
 // tested (taskState.test.ts) and shared by the sidebar, cards, boards and strips.
 
+import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { Task } from "@bindings/Task";
 import type { TaskStatus } from "@bindings/TaskStatus";
@@ -38,7 +39,11 @@ function reportedState(report: Task["report"] | undefined): State {
 }
 
 /** `siblings` (the run's tasks) lets a pending task say which dependencies it still waits for. */
-export function taskState(task: Reported, siblings?: Sibling[]): State {
+export function taskState(task: Reported, siblings?: Sibling[], activity?: ExecutionActivity): State {
+  if (activity === "stalled") return s("○", "卡住", "warn", "waiting");
+  if (activity === "retrying") return s("○", "待重试", "warn", "waiting");
+  if (activity === "waiting_human") return s("○", "等你", "warn", "needs_you");
+  if (activity === "working" && ["stalled", "retrying", "escalated"].includes(task.status)) return s("●", "运行中", "accent", "active", true);
   const status: TaskStatus = task.status;
   switch (status) {
     case "pending": {
@@ -52,9 +57,9 @@ export function taskState(task: Reported, siblings?: Sibling[]): State {
     case "verifying":
       return s("●", "验收中", "accent", "active", true);
     case "retrying":
-      return s("●", "重试中", "accent", "active", true);
+      return s("○", "待重试", "warn", "waiting");
     case "escalated":
-      return s("●", "已升级", "warn", "active", true);
+      return s("○", "已升级", "warn", "waiting");
     case "reviewing":
       return s("●", "审查中", "accent", "active", true);
     case "passed":
@@ -95,10 +100,10 @@ export function groupTasks<T extends Reported>(tasks: T[]): { bucket: Bucket; ta
 }
 
 /** "3/5 完成 · 2 进行中", the run's progress in one phrase. */
-export function progress(tasks: Reported[]): string {
+export function progress(tasks: (Reported & { id?: string })[], activity?: Record<string, ExecutionActivity | undefined>): string {
   if (!tasks.length) return "";
   const merged = tasks.filter((t) => t.status === "merged").length;
-  const active = tasks.filter((t) => taskState(t).bucket === "active").length;
+  const active = tasks.filter((t) => taskState(t, undefined, t.id ? activity?.[t.id] : undefined).bucket === "active").length;
   const failed = tasks.filter((t) => t.status === "failed").length;
   return [`${merged}/${tasks.length} 完成`, active && `${active} 进行中`, failed && `${failed} 失败`].filter(Boolean).join(" · ");
 }

@@ -34,7 +34,7 @@ export function FileContentView({
 }) {
   return (
     <>
-      {copyNoticeVisible && <div className={fs.fvBanner} role="status">打开的是副本，改动不会写回主机</div>}
+      {copyNoticeVisible && <div className={fs.fvBanner} role="status">打开的是副本，改动不会写回这台机器</div>}
       <section className={fs.fvCodePane}>
         <CodePreview
           scope={scope}

@@ -79,7 +79,7 @@ export function syncAndroidKeepAlive(opts: {
   if (opts.phase === "connected") {
     text = opts.host ? `已连接 ${opts.host}` : "已保持后台连接";
   } else if (opts.phase === "connecting") {
-    text = opts.host ? `正在连接 ${opts.host}…` : "正在连接主机…";
+    text = opts.host ? `正在连接 ${opts.host}…` : "正在连接 Hub…";
   } else if (opts.phase === "offline") {
     text = "连接已断开，等待自动重连";
   }

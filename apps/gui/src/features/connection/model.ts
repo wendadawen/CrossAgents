@@ -77,6 +77,6 @@ export function inviteExpiryState(invite: LinkInvite | undefined, now: Date): { 
 
 export function hostActionErrorText(message: string, isForbidden: boolean): string {
   return isForbidden
-    ? `${message}（当前客户端在此主机没有管理员权限，请使用具有 admin 权限的客户端或在主机终端操作）`
+    ? `${message}（当前客户端在此 Hub 没有管理员权限，请换一个有管理员权限的客户端，或在该 Hub 所在机器的终端操作）`
     : message;
 }

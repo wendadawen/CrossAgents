@@ -8,7 +8,7 @@ import { activeHostOfConnection, cleanHostName } from "./hosts.ts";
 export type Tone = "ok" | "warn" | "danger" | "muted";
 
 function hostPill(hostLabel: string, active: HostSummary): { label: string; tone: Tone; title: string } {
-  const host = hostLabel || "主机";
+  const host = hostLabel || "Hub";
   if (active.status === "revoked") {
     return { label: "已吊销", tone: "danger", title: [host, "已吊销", active.reason].filter(Boolean).join(" · ") };
   }
@@ -16,7 +16,7 @@ function hostPill(hostLabel: string, active: HostSummary): { label: string; tone
     return { label: "离线", tone: "danger", title: [host, "离线", active.reason].filter(Boolean).join(" · ") };
   }
   if (active.status === "connecting") {
-    return { label: "连接中", tone: "warn", title: [host, active.reason || "正在连接主机…"].filter(Boolean).join(" · ") };
+    return { label: "连接中", tone: "warn", title: [host, active.reason || "正在连接 Hub…"].filter(Boolean).join(" · ") };
   }
   if (active.path === "relay") {
     return { label: "经中继", tone: "warn", title: `${host} · 经中继转发` };
@@ -37,18 +37,18 @@ export function connectionPill(
     const hostLabel = active
       ? cleanHostName(active.rawHost || active.name)
       : (snap.pairing?.host ? cleanHostName(snap.pairing.host) : "");
-    const host = hostLabel || "主机";
+    const host = hostLabel || "Hub";
     if (snap.phase === "revoked" || active?.status === "revoked") {
-      return { label: "已吊销", tone: "danger", title: snap.detail || active?.reason || "设备授权已被主机吊销" };
+      return { label: "已吊销", tone: "danger", title: snap.detail || active?.reason || "客户端授权已被 Hub 吊销" };
     }
     if (snap.phase === "offline" || (!snap.phase && active?.status === "offline")) {
-      return { label: "离线", tone: "danger", title: snap.detail || active?.reason || "与主机连接中断" };
+      return { label: "离线", tone: "danger", title: snap.detail || active?.reason || "与 Hub 连接中断" };
     }
     if (snap.phase === "unpaired") {
-      return { label: "未连接", tone: "muted", title: snap.detail || "尚未连接主机" };
+      return { label: "未连接", tone: "muted", title: snap.detail || "尚未连接 Hub" };
     }
     if (snap.phase === "connecting") {
-      return { label: "连接中", tone: "warn", title: snap.detail || active?.reason || "正在连接主机…" };
+      return { label: "连接中", tone: "warn", title: snap.detail || active?.reason || "正在连接 Hub…" };
     }
     if (snap.linkStatus?.kind === "relay" || active?.path === "relay") {
       return {
@@ -64,7 +64,7 @@ export function connectionPill(
   }
   const active = activeHostOfConnection(state);
   if (!active) {
-    return { label: "未连接", tone: "muted", title: "尚未连接主机；点击前往连接设置" };
+    return { label: "未连接", tone: "muted", title: "尚未连接 Hub；点击前往连接设置" };
   }
   const hostLabel = cleanHostName(active.rawHost || active.name);
   return hostPill(hostLabel, active);
