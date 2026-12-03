@@ -1,12 +1,12 @@
 //! The MCP servers a CLI's own user configuration already has, and the ones the hub passes
 //!
-//! Claude Code, CodeBuddy and Qoder all take `--mcp-config` for the servers a session must
+//! Claude Code and CodeBuddy both take `--mcp-config` for the servers a session must
 //! have, and each reads a user-level file of its own (`~/.claude.json` for Claude Code,
-//! `~/.codebuddy/mcp.json` for CodeBuddy, `~/.qoder/settings.json` for Qoder; each moves with
-//! `CLAUDE_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` / `QODER_CONFIG_DIR`). What differs is what
+//! `~/.codebuddy/mcp.json` for CodeBuddy; each moves with
+//! `CLAUDE_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR`). What differs is what
 //! `--strict-mcp-config` does next:
 //!
-//! - **Claude Code** and **Qoder** are started with it: only `--mcp-config` counts, so every
+//! - **Claude Code** is started with it: only `--mcp-config` counts, so every
 //!   server the person configured for their own CLI would silently be gone inside a session.
 //!   We therefore read that file here and hand the servers over in `--mcp-config` too.
 //! - **CodeBuddy** is started without it: it loads its own `mcp.json` by itself, so merging
@@ -30,8 +30,8 @@ use serde_json::{Map, Value, json};
 use crate::claude_native::wire::Flavor;
 
 /// Where the CLI keeps the MCP servers its user configured, for the session's environment:
-/// `CLAUDE_CONFIG_DIR` / `QODER_CONFIG_DIR` (the account's own directory). Claude Code and
-/// Qoder never fall back to the person's own `~/.claude` / `~/.qoder`: a session whose
+/// `CLAUDE_CONFIG_DIR` (the account's own directory). Claude Code never
+/// falls back to the person's own `~/.claude`: a session whose
 /// environment names no config directory reads nothing. CodeBuddy runs on the machine's own
 /// login (`CODEBUDDY_CONFIG_DIR` when the environment moves it, `~/.codebuddy` otherwise).
 pub(crate) fn user_config(flavor: Flavor, env: &[(String, String)]) -> Option<PathBuf> {
@@ -42,12 +42,11 @@ pub(crate) fn user_config(flavor: Flavor, env: &[(String, String)]) -> Option<Pa
             Some(dir) => Some(dir.join("mcp.json")),
             None => Some(home()?.join(".codebuddy").join("mcp.json")),
         },
-        Flavor::Qoder => var(env, "QODER_CONFIG_DIR").map(|dir| dir.join("settings.json")),
     }
 }
 
 /// What goes in `--mcp-config`, as the JSON string the CLIs accept: the hub's servers,
-/// plus (Claude Code and Qoder, both started with `--strict-mcp-config`) the user's own that
+/// plus (Claude Code, started with `--strict-mcp-config`) the user's own that
 /// the hub does not define. `None` when there is nothing to pass.
 pub(crate) fn config_arg(
     flavor: Flavor,
@@ -55,9 +54,7 @@ pub(crate) fn config_arg(
     hub: &[McpServerSpec],
 ) -> Option<String> {
     let mut servers = hub_servers(hub);
-    if matches!(flavor, Flavor::Claude | Flavor::Qoder)
-        && let Some(path) = user_config(flavor, env)
-    {
+    if flavor == Flavor::Claude && let Some(path) = user_config(flavor, env) {
         for (name, server) in read_servers(&path) {
             servers.entry(name).or_insert(server);
         }
@@ -215,7 +212,6 @@ mod tests {
     #[test]
     fn without_an_account_directory_nothing_of_the_users_is_read() {
         assert!(user_config(Flavor::Claude, &[]).is_none());
-        assert!(user_config(Flavor::Qoder, &[]).is_none());
         assert!(config_arg(Flavor::Claude, &[], &[]).is_none());
         let codebuddy = user_config(Flavor::Codebuddy, &[]).unwrap();
         assert!(codebuddy.ends_with(".codebuddy/mcp.json"), "{codebuddy:?}");
@@ -229,32 +225,5 @@ mod tests {
             user_config(Flavor::Claude, &env).unwrap(),
             dir.path().join(".claude.json")
         );
-        let qoder_env = vec![(
-            "QODER_CONFIG_DIR".to_owned(),
-            dir.path().display().to_string(),
-        )];
-        assert_eq!(
-            user_config(Flavor::Qoder, &qoder_env).unwrap(),
-            dir.path().join("settings.json")
-        );
-    }
-
-    #[test]
-    fn qoder_gets_the_users_servers_merged_under_hub_servers() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("settings.json"),
-            r#"{"mcpServers":{"playwright":{"type":"stdio","command":"npx","args":["playwright"]},"crossagents":{"type":"stdio","command":"mine"}}}"#,
-        )
-        .unwrap();
-        let env = vec![(
-            "QODER_CONFIG_DIR".to_owned(),
-            dir.path().display().to_string(),
-        )];
-        let arg = config_arg(Flavor::Qoder, &env, &[hub("crossagents")]).unwrap();
-        let servers = parsed(&arg);
-        assert_eq!(servers["crossagents"]["command"], "/bin/crossagents");
-        assert_eq!(servers["playwright"]["command"], "npx");
-        assert_eq!(servers.len(), 2);
     }
 }

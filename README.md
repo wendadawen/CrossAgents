@@ -12,7 +12,7 @@
 ## 核心特性
 
 - **多机并行直连**：纯客户端架构统一纳管多台 Mac、Windows 与 Linux 主机，随时切换并管理各主机上的 AI 工具和代码仓库。
-- **主流编程 CLI 一站式接入**：支持 Claude Code、Codex、Cursor CLI、Antigravity、Qoder、CodeBuddy 等，支持多账号隔离、中转 / API 账号、独立代理与额度查看。
+- **主流编程 CLI 一站式接入**：支持 Claude Code、Codex、Cursor CLI、Antigravity、CodeBuddy 等，支持多账号隔离、中转 / API 账号、独立代理与额度查看。
 - **单人对话 & 多 Agent 团队协作**：既可直接单聊，也可由强模型拆解计划、并行派发实现、校验后由你确认合并。
 - **五端一致 + 免公网 IP 直连**：macOS、Windows、Android、iOS、浏览器共用一套界面，配对码或扫码即刻加密直连。
 

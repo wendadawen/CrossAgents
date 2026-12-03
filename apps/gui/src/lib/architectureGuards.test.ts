@@ -36,7 +36,6 @@ test("Guard 1: claude_native has zero sibling-driver dependencies and uses Diale
   for (const file of claudeFiles) {
     const src = readFileSync(file, "utf8");
     assert.equal(src.includes("codebuddy_native"), false, `${file} must not reference codebuddy_native`);
-    assert.equal(src.includes("qoder_native"), false, `${file} must not reference qoder_native`);
   }
 
   const dialectRs = readRepo("crates/drivers/src/claude_native/dialect.rs");
@@ -45,7 +44,6 @@ test("Guard 1: claude_native has zero sibling-driver dependencies and uses Diale
 
   for (const sibling of [
     "crates/drivers/src/codebuddy_native/mod.rs",
-    "crates/drivers/src/qoder_native/mod.rs",
   ]) {
     const src = readRepo(sibling);
     assert.equal(src.includes("ClaudeNativeDriver::with_dialect"), true, sibling);
@@ -117,7 +115,7 @@ test("Guard 2: unified egress control plane handles HTTP + SOCKS5, runtime-host 
   }
 });
 
-test("Guard 3: all 6 plugin providers use ProxyAwareTtlCache and implement forget_status", () => {
+test("Guard 3: all 5 plugin providers use ProxyAwareTtlCache and implement forget_status", () => {
   const statusCache = readRepo("crates/plugins/src/status_cache.rs");
   assert.equal(statusCache.includes("(PathBuf, Option<String>)"), true);
 
@@ -126,7 +124,6 @@ test("Guard 3: all 6 plugin providers use ProxyAwareTtlCache and implement forge
     "codex_account.rs",
     "codebuddy_account.rs",
     "cursor_account.rs",
-    "qoder_account.rs",
     "antigravity_account.rs",
   ]) {
     const src = readRepo(`crates/plugins/src/${provider}`);

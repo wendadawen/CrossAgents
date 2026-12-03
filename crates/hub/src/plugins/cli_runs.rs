@@ -468,16 +468,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runs = CliRuns::load(dir.path().join("cli-runs.json"));
         runs.record_self_check(
-            "qoder",
-            "/usr/local/bin/qodercli",
+            "codebuddy",
+            "/usr/local/bin/codebuddy",
             "1.1.101",
             "auth_required",
             Some("Not logged in"),
             Some(150),
         );
         runs.record_self_check(
-            "qoder",
-            "/usr/local/bin/qodercli",
+            "codebuddy",
+            "/usr/local/bin/codebuddy",
             "1.1.100",
             "ok",
             None,
@@ -492,15 +492,15 @@ mod tests {
             Some(120),
         );
 
-        assert!(runs.clear_auth_required("qoder"));
-        assert!(!runs.clear_auth_required("qoder"));
+        assert!(runs.clear_auth_required("codebuddy"));
+        assert!(!runs.clear_auth_required("codebuddy"));
         assert!(
-            runs.standing("qoder", "/usr/local/bin/qodercli", "1.1.101", false)
+            runs.standing("codebuddy", "/usr/local/bin/codebuddy", "1.1.101", false)
                 .self_check
                 .is_none()
         );
         assert_eq!(
-            runs.standing("qoder", "/usr/local/bin/qodercli", "1.1.100", false)
+            runs.standing("codebuddy", "/usr/local/bin/codebuddy", "1.1.100", false)
                 .self_check
                 .unwrap()
                 .status,

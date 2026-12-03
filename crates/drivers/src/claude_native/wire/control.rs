@@ -12,9 +12,7 @@ pub(crate) fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String
     ]
     .map(String::from)
     .to_vec();
-    if flavor != Flavor::Qoder {
-        args.push("--verbose".into());
-    }
+    args.push("--verbose".into());
     args.push("--include-partial-messages".into());
     args.push("--setting-sources".into());
     args.push(launch.setting_sources.clone());
@@ -28,15 +26,11 @@ pub(crate) fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String
         args.extend(["--settings".to_owned(), settings]);
     }
     // Only `--mcp-config` counts, so nothing from the CLI's own settings arrives with the
-    // session. Claude Code and Qoder need that; CodeBuddy reads its own `mcp.json` and loading
+    // session. Claude Code needs that; CodeBuddy reads its own `mcp.json` and loading
     // it twice would start those servers twice.
-    // NOTE: `qodercli >= 1.1.101` rejects `--permission-prompt-tool stdio` when combined with
-    // `--input-format stream-json`, so only Claude Code receives that flag.
-    if matches!(flavor, Flavor::Claude | Flavor::Qoder) {
+    if flavor == Flavor::Claude {
         args.push("--strict-mcp-config".into());
-        if matches!(flavor, Flavor::Claude) {
-            args.extend(["--permission-prompt-tool".into(), "stdio".into()]);
-        }
+        args.extend(["--permission-prompt-tool".into(), "stdio".into()]);
         // A steered/replayed message is echoed with `isReplay` and the uuid we gave it.
         args.push("--replay-user-messages".into());
     }
@@ -52,18 +46,12 @@ pub(crate) fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String
         args.push(model.clone());
     }
     if let Some(effort) = &launch.effort {
-        args.push(match flavor {
-            Flavor::Qoder => "--reasoning-effort".into(),
-            Flavor::Claude | Flavor::Codebuddy => "--effort".into(),
-        });
+        args.push("--effort".into());
         args.push(effort.clone());
     }
     if let Some(mode) = &launch.permission_mode {
         args.push("--permission-mode".into());
-        args.push(match flavor {
-            Flavor::Qoder => qoder_permission_mode(mode),
-            Flavor::Claude | Flavor::Codebuddy => mode.clone(),
-        });
+        args.push(mode.clone());
     }
     if let Some(instructions) = &launch.instructions {
         args.push("--append-system-prompt".into());
@@ -86,18 +74,6 @@ pub(crate) fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String
         }
     }
     args
-}
-
-/// Qoder CLI accepts snake_case choices on `--permission-mode`
-/// (`default`, `accept_edits`, `bypass_permissions`, `dont_ask`, `auto`). Normalize camelCase
-/// values configured in Claude Code's spelling so existing agent configs keep working.
-fn qoder_permission_mode(mode: &str) -> String {
-    match mode {
-        "acceptEdits" => "accept_edits".into(),
-        "bypassPermissions" => "bypass_permissions".into(),
-        "dontAsk" => "dont_ask".into(),
-        other => other.to_owned(),
-    }
 }
 
 /// A user message; `uuid` names it for rewinding and forking.
@@ -148,7 +124,7 @@ pub(crate) async fn user_content(prompt: &crossagents_core::Prompt) -> Value {
 }
 
 /// The control request that changes a running session's reasoning effort: Claude Code's
-/// `apply_flag_settings`, Qoder's `apply_flag_settings` under `model.reasoningEffort`, and
+/// `apply_flag_settings` and
 /// CodeBuddy's `set_config` (for this session only, its settings file is left alone).
 pub(crate) fn set_effort(flavor: Flavor, effort: &str) -> Value {
     match flavor {
@@ -158,26 +134,6 @@ pub(crate) fn set_effort(flavor: Flavor, effort: &str) -> Value {
         Flavor::Codebuddy => {
             json!({ "subtype": "set_config", "config": { "reasoningEffort": effort } })
         }
-        Flavor::Qoder => {
-            json!({ "subtype": "apply_flag_settings", "settings": { "model": { "reasoningEffort": effort } } })
-        }
-    }
-}
-
-/// Qoder CLI's token usage spans both its OpenAI-style gateway (where `input_tokens`
-/// already includes `cache_read_input_tokens`) and Anthropic-compatible BYOK (where
-/// `input_tokens` excludes cache read and cache creation). When the cache fields exceed
-/// `input_tokens`, they cannot be a subset and are added on top; otherwise `input_tokens`
-/// is already the whole prompt.
-pub fn qoder_input_tokens(usage: &Value) -> (u64, u64, u64) {
-    let num = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let raw = num("input_tokens");
-    let cache_read = num("cache_read_input_tokens");
-    let cache_write = num("cache_creation_input_tokens");
-    if cache_read + cache_write > raw {
-        (raw + cache_read + cache_write, cache_read, cache_write)
-    } else {
-        (raw, cache_read, cache_write)
     }
 }
 

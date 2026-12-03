@@ -2,7 +2,7 @@ import type { Agent } from "@bindings/Agent";
 import { prettyModel } from "./models.ts";
 import { relationText } from "./relations.ts";
 
-export type VendorId = "claude" | "codex" | "codebuddy" | "antigravity" | "cursor" | "gemini" | "qoder" | "other";
+export type VendorId = "claude" | "codex" | "codebuddy" | "antigravity" | "cursor" | "gemini" | "other";
 
 /** Which vendor runs a plugin (or account provider). */
 export function vendorOf(plugin: string): VendorId {
@@ -13,7 +13,6 @@ export function vendorOf(plugin: string): VendorId {
   if (p.startsWith("antigravity")) return "antigravity";
   if (p.startsWith("cursor")) return "cursor";
   if (p.startsWith("gemini")) return "gemini";
-  if (p.startsWith("qoder")) return "qoder";
   return "other";
 }
 
@@ -24,10 +23,9 @@ const VENDOR_DISPLAY: Record<Exclude<VendorId, "other">, string> = {
   antigravity: "Antigravity",
   cursor: "Cursor",
   gemini: "Gemini",
-  qoder: "Qoder",
 };
 
-/** "Claude", "Codex", "CodeBuddy", "Qoder", or the plugin's own name. */
+/** "Claude", "Codex", "CodeBuddy", or the plugin's own name. */
 export function vendorName(plugin: string): string {
   const v = vendorOf(plugin);
   return v === "other" ? plugin : VENDOR_DISPLAY[v];

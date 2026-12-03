@@ -184,7 +184,7 @@ pub(super) fn strip_account_env_among(
 
 /// Removes from `cmd` the routing, credential and config-directory variables it would
 /// inherit from this process (`ANTHROPIC_*`, `CLAUDE_CONFIG_DIR`, `OPENAI_API_KEY`,
-/// `CODEX_HOME`, `QODER_*`, … see [`crossagents_core::is_inherited_account_env_key`]). Call
+/// `CODEX_HOME`, … see [`crossagents_core::is_inherited_account_env_key`]). Call
 /// it before the account's own environment is applied: that is set after, and wins.
 pub fn strip_inherited_account_env(cmd: &mut Command) {
     strip_account_env_among(

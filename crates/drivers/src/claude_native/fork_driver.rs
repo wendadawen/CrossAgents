@@ -1,4 +1,4 @@
-//! The `Driver` of a stream-json fork (CodeBuddy, Qoder): [`ClaudeNativeDriver`] behind a
+//! The `Driver` of a stream-json fork (CodeBuddy): [`ClaudeNativeDriver`] behind a
 //! "this CLI is not installed" refusal. One definition, so a method added to `Driver` is
 //! forwarded for every fork or for none.
 

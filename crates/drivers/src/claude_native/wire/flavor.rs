@@ -48,12 +48,6 @@ pub(crate) enum Flavor {
     /// WorkBuddy's CodeBuddy CLI: it routes permission asks over the stream-json channel by
     /// itself and rejects `--permission-prompt-tool`.
     Codebuddy,
-    /// Qoder CLI (`qodercli`): speaks the full stream-json control protocol (`initialize`,
-    /// `can_use_tool`, `set_model`, `get_context_usage`, `get_usage_info`, `--strict-mcp-config`,
-    /// `--replay-user-messages`), with `--reasoning-effort` instead of `--effort`, snake_case
-    /// `--permission-mode`, and no `--verbose`. Not `--permission-prompt-tool stdio`:
-    /// `qodercli >= 1.1.101` rejects it together with `--input-format stream-json`.
-    Qoder,
 }
 
 /// `CODEBUDDY_*` variables a session keeps when started from inside another CodeBuddy or
@@ -70,12 +64,11 @@ impl Flavor {
         match self {
             Self::Claude => "claude",
             Self::Codebuddy => "codebuddy",
-            Self::Qoder => "qodercli",
         }
     }
 
     /// Whether an inherited variable is withheld from the CLI. A hub started from a
-    /// WorkBuddy or Qoder terminal inherits that session's vendor variables (its session id,
+    /// WorkBuddy terminal inherits that session's vendor variables (its session id,
     /// runtime role, or config directory), which would tie the worker to the enclosing
     /// session; everything but sign-in credentials is dropped. An agent's own `env` is
     /// applied after this and can set any of them again.
@@ -87,10 +80,6 @@ impl Flavor {
                         .iter()
                         .any(|kept| kept.eq_ignore_ascii_case(key))
             }
-            // Qoder's own variables and everything else that routes or signs in a CLI of the
-            // person's own (`crossagents_core::is_inherited_account_env_key`): only the
-            // account's environment, applied after this, reaches the CLI.
-            Self::Qoder => crossagents_core::is_inherited_account_env_key(key),
             Self::Claude => crossagents_core::is_inherited_account_env_key(key),
         }
     }
@@ -101,8 +90,7 @@ impl Flavor {
     /// `ANTHROPIC_BASE_URL` wins when the agent's environment sets it: a relay account points
     /// Claude Code at a gateway, and the CLI then never calls the vendor at all. Only the
     /// agent's own environment counts, never the hub's: a CLI does not inherit that. Otherwise Claude Code calls `api.anthropic.com`, a CodeBuddy
-    /// login talks to `www.workbuddy.cn` or `www.codebuddy.ai`, and Qoder CLI talks to
-    /// `api.qoder.sh` (or `gateway.qoder.com.cn` for the mainland site).
+    /// login talks to `www.workbuddy.cn` or `www.codebuddy.ai`.
     pub(crate) fn api_host(self, env: &[(String, String)]) -> String {
         if self == Self::Claude
             && let Some(host) = base_url_host(env)
@@ -122,21 +110,6 @@ impl Flavor {
                     "www.workbuddy.cn".to_owned()
                 } else {
                     "www.codebuddy.ai".to_owned()
-                }
-            }
-            Self::Qoder => {
-                let region = env
-                    .iter()
-                    .rev()
-                    .find(|(key, _)| key.eq_ignore_ascii_case("QODER_REGION"))
-                    .map(|(_, value)| value.clone());
-                if region
-                    .as_deref()
-                    .is_some_and(|r| r.eq_ignore_ascii_case("cn"))
-                {
-                    "gateway.qoder.com.cn".to_owned()
-                } else {
-                    "api.qoder.sh".to_owned()
                 }
             }
         }

@@ -1,5 +1,5 @@
 //! Loopback HTTP egress gateway for CLIs and HTTP clients that either do not natively speak
-//! `socks5://` (e.g. Claude, Codex, Cursor, CodeBuddy, Qoder) or use an authenticated `http://`
+//! `socks5://` (e.g. Claude, Codex, Cursor, CodeBuddy) or use an authenticated `http://`
 //! upstream whose real credentials must stay inside memory rather than leaking into child
 //! process environments, `Bash` subshells, logs, or `runtime-host` spec files.
 //!

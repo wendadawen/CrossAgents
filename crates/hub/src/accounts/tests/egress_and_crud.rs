@@ -271,7 +271,7 @@ async fn the_account_then_the_config_then_the_provider_decides() {
         EgressPolicy::ProxyOnly
     );
     assert_eq!(
-        plain.egress_for(&egress_account("qoder", "buddy", None)),
+        plain.egress_for(&egress_account("test-provider", "buddy", None)),
         EgressPolicy::AllowDirect
     );
     assert_eq!(
@@ -306,12 +306,12 @@ async fn the_account_then_the_config_then_the_provider_decides() {
         EgressPolicy::AllowDirect
     );
     assert_eq!(
-        overridden.egress_for(&egress_account("qoder", "buddy", None)),
+        overridden.egress_for(&egress_account("test-provider", "buddy", None)),
         EgressPolicy::ProxyOnly
     );
     assert_eq!(
         overridden
-            .egress_for(&egress_account("qoder", "buddy", None))
+            .egress_for(&egress_account("test-provider", "buddy", None))
             .as_str(),
         "proxy_only"
     );
@@ -548,7 +548,7 @@ async fn a_relay_account_is_created_updated_and_removed_with_its_key_kept_on_thi
         vec![
             Arc::new(crossagents_plugins::claude_account::ClaudeAccounts::default()),
             Arc::new(crossagents_plugins::codex_account::CodexAccounts::default()),
-            Arc::new(Fake::new("qoder", None)),
+            Arc::new(Fake::new("test-provider", None)),
         ],
         root.clone(),
     )
@@ -653,7 +653,7 @@ async fn a_relay_account_is_created_updated_and_removed_with_its_key_kept_on_thi
 
     assert!(
         accounts
-            .create(relay("qoder-relay", "qoder"))
+            .create(relay("test-provider-relay", "test-provider"))
             .await
             .is_err()
     );

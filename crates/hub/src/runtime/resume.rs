@@ -19,11 +19,10 @@ use crossagents_api_types::{ResumeCommandResponse, ResumeEnv};
 use crossagents_core::DriverKind;
 
 /// Where an account keeps its login: the only account variables a command carries.
-const CONFIG_DIRS: [&str; 5] = [
+const CONFIG_DIRS: [&str; 4] = [
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "CODEBUDDY_CONFIG_DIR",
-    "QODER_CONFIG_DIR",
     // A Claude relay account's endpoint (the host is not a secret; its key is).
     "ANTHROPIC_BASE_URL",
 ];
@@ -179,7 +178,7 @@ fn command(
         ));
     }
     let resume: Vec<String> = match kind {
-        DriverKind::ClaudeNative | DriverKind::CodebuddyNative | DriverKind::QoderNative => {
+        DriverKind::ClaudeNative | DriverKind::CodebuddyNative => {
             vec!["--resume".into()]
         }
         DriverKind::CodexNative => vec!["resume".into()],
@@ -389,7 +388,7 @@ fn without_credentials(url: &str) -> (String, bool) {
 fn is_claude_flavor(kind: Option<DriverKind>) -> bool {
     matches!(
         kind,
-        Some(DriverKind::ClaudeNative | DriverKind::CodebuddyNative | DriverKind::QoderNative)
+        Some(DriverKind::ClaudeNative | DriverKind::CodebuddyNative)
     )
 }
 
@@ -421,9 +420,8 @@ pub(super) fn find_session_file(config: &Path, id: &str) -> Option<PathBuf> {
 /// the hub was started with, else the default under the user's home.
 pub(super) fn claude_config_dir(kind: DriverKind, env: &[(String, String)]) -> Option<PathBuf> {
     let (var, default) = match kind {
-        // An account's own directory, never the person's own `~/.claude` / `~/.qoder`.
+        // An account's own directory, never the person's own `~/.claude`.
         DriverKind::ClaudeNative => ("CLAUDE_CONFIG_DIR", None),
-        DriverKind::QoderNative => ("QODER_CONFIG_DIR", None),
         // CodeBuddy runs on the machine's login.
         DriverKind::CodebuddyNative => ("CODEBUDDY_CONFIG_DIR", Some(".codebuddy")),
         _ => return None,
@@ -626,26 +624,6 @@ mod tests {
         let r = build(&f, Shell::Sh);
         let command = r.command.unwrap();
         assert!(command.ends_with("'agent' --resume '0b5c-11'"), "{command}");
-    }
-
-    #[test]
-    fn qoder_is_resumed_with_its_config_dir_and_session_id() {
-        let mut f = claude(Path::new("/w"));
-        f.kind = Some(DriverKind::QoderNative);
-        f.program = Some(vec!["qodercli".into()]);
-        f.env = vec![
-            ("QODER_CONFIG_DIR".into(), "/h/.qoder-work".into()),
-            ("QODER_PERSONAL_ACCESS_TOKEN".into(), "secret-pat".into()),
-        ];
-        let r = build(&f, Shell::Sh);
-        let command = r.command.unwrap();
-        assert!(
-            command.ends_with("QODER_CONFIG_DIR='/h/.qoder-work' 'qodercli' --resume '0b5c-11'"),
-            "{command}"
-        );
-        // The person's own Qoder credentials are unset, not carried.
-        assert!(command.contains("-u QODER_PERSONAL_ACCESS_TOKEN "), "{command}");
-        assert!(!command.contains("secret-pat"));
     }
 
     #[test]

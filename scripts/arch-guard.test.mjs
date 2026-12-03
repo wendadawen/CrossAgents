@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { DEFAULT_ROOT, walkFiles } from "./arch-guard/common.mjs";
 import {
   checkApiRouteParity,
   checkApiVersionParity,
@@ -17,6 +18,43 @@ import {
   runArchGuard,
   rustProdCode,
 } from "./arch-guard.mjs";
+
+test("retired agent has no remaining integration and built-in registration matches wire drivers", () => {
+  const read = (file) => readFileSync(join(DEFAULT_ROOT, file), "utf8");
+  const retired = /qoder/i;
+  const codeFile = /\.(rs|ts|tsx|toml|md|mjs|js|json|yaml|yml|css)$/;
+  const files = ["README.md", "crossagents.toml", "Cargo.toml", ...["apps", "crates", "docs", "packages", ".github", ".cargo", "scripts"].flatMap((dir) =>
+    walkFiles(DEFAULT_ROOT, dir, (file) => retired.test(file) || codeFile.test(file))
+  )].filter((file) => file !== "scripts/arch-guard.test.mjs");
+  assert.deepEqual(files.filter((file) => retired.test(file) || retired.test(read(file))), [], "retired agent references");
+  const names = ["antigravity", "claude", "codebuddy", "codex", "cursor"];
+  const manifests = walkFiles(DEFAULT_ROOT, "crates/plugins/agents", (file) => file.endsWith(".toml"));
+  assert.deepEqual(manifests.map((file) => file.split("/").pop().replace(/\.toml$/, "")), names);
+  const builtins = read("crates/plugins/src/builtin.rs");
+  assert.deepEqual([...builtins.matchAll(/\("([a-z]+)", include_str!\("\.\.\/agents\/\1\.toml"\)\)/g)].map((m) => m[1]).sort(), names);
+  for (const file of manifests) {
+    const name = file.split("/").pop().replace(/\.toml$/, "");
+    assert.match(read(file), new RegExp(`^name = "${name}"$`, "m"));
+    assert.match(read(file), new RegExp(`^driver = "${name}-native"$`, "m"));
+  }
+  const accountModules = walkFiles(DEFAULT_ROOT, "crates/plugins/src", (file) => /\w+_account\.rs$/.test(file));
+  assert.deepEqual(accountModules.map((file) => file.split("/").pop().replace(/_account\.rs$/, "")), names);
+  const hub = read("crates/hub/src/lib.rs");
+  const registeredAccounts = [...hub.matchAll(/use crossagents_plugins::(\w+)_account::\w+Accounts;/g)].map((m) => m[1]).sort();
+  assert.deepEqual(registeredAccounts, names);
+  const accounts = hub.match(/Accounts::new\(\s*bus\.clone\(\),\s*vec!\[([\s\S]*?)\]/)?.[1];
+  assert.ok(accounts, "hub account registration");
+  assert.deepEqual([...accounts.matchAll(/Arc::new\((\w+)/g)].map((m) => m[1].replace(/_accounts$|Accounts$/, "").toLowerCase()).sort(), names);
+  const drivers = [...names.map((name) => `${name}-native`), "acp-generic"].sort();
+  const rust = read("crates/core/src/driver/mod.rs").split("impl fmt::Display for DriverKind")[0];
+  const bindings = read("packages/protocol/bindings/DriverKind.ts");
+  const rustDrivers = [...rust.matchAll(/Self::(\w+) => "([a-z-]+)",/g)];
+  assert.deepEqual(rustDrivers.map((m) => m[2]).sort(), drivers);
+  const allDrivers = rust.match(/pub const ALL:[^=]+ = \[([\s\S]*?)\];/)?.[1];
+  assert.ok(allDrivers, "DriverKind::ALL");
+  assert.deepEqual([...allDrivers.matchAll(/Self::(\w+)/g)].map((m) => m[1]).sort(), rustDrivers.map((m) => m[1]).sort());
+  assert.deepEqual([...bindings.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]).sort(), drivers);
+});
 
 function makeTempRepo(files) {
   const root = mkdtempSync(join(tmpdir(), "arch-guard-test-"));
