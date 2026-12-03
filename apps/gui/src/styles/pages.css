@@ -45,7 +45,6 @@ code.bare { background: none; padding: 0; }
   padding: var(--space-2) var(--space-3);
 }
 .card.form { min-width: 0; max-width: 100%; }
-.card.form .segmented { flex-wrap: wrap; }
 
 .chip {
   display: inline-flex;
@@ -231,22 +230,38 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .table.clickable tbody tr:hover { background: var(--color-hover); }
 .table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
-.segmented { display: inline-flex; flex-wrap: wrap; gap: calc(var(--space-1) / 2); max-width: 100%; background: var(--color-sunken); border: 1px solid var(--glass-border); border-radius: var(--radius-full); padding: calc(var(--space-1) / 2); }
-.segmented button {
+.segmented {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  flex: none;
+  width: max-content;
+  max-width: 100%;
+  gap: var(--space-0-5);
+  background: var(--color-sunken);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-full);
+  padding: var(--space-0-5);
+}
+.segmented > button {
+  min-width: 0;
   border: none;
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-full);
   color: var(--color-text-secondary);
-  white-space: nowrap;
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
   transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
-.segmented.small button {
+.segmented.small > button {
   font-size: var(--text-xs);
-  padding: var(--space-1) var(--space-3);
 }
-.segmented button.active { background: var(--color-raised); color: var(--color-text); box-shadow: var(--shadow-raised); font-weight: var(--weight-medium); }
+.segmented > button.active { background: var(--color-raised); color: var(--color-text); box-shadow: var(--shadow-raised); }
 @media (prefers-reduced-motion: reduce) {
-  .segmented button {
+  .segmented > button {
     transition: none !important;
     transform: none !important;
   }
@@ -352,7 +367,4 @@ button kbd { font-family: var(--font-ui); font-size: var(--text-xs); border: 1px
   .page { overflow-x: hidden; }
   .page-inner { padding: var(--space-3) var(--space-3) calc(var(--space-5) + var(--safe-bottom)); }
   .setting-line { padding: var(--space-3); gap: var(--space-3); }
-  .setting-line > .segmented { width: 100%; display: flex; flex-wrap: wrap; }
-  .setting-line > .segmented > button { flex: 1 1 0; min-width: 0; padding: var(--space-1) var(--space-2); text-align: center; }
-  .segmented button { white-space: normal; line-height: var(--leading-tight); }
 }

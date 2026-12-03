@@ -22,8 +22,8 @@ export function DevicesPage() {
 
   return (
     <>
-      <div className="setting-card">
-        <div className={`setting-line device-row ${settingsStyles.hubRow}`} data-role="hub">
+      <div className={`setting-card ${settingsStyles.hubCard}`}>
+        <div className="setting-line device-row" data-role="hub">
           <div className="device-name">
             {editingHub ? (
               <InlineNameForm

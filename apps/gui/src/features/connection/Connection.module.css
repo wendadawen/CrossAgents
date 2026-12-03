@@ -105,19 +105,37 @@
 :global(.guide-steps > li.now::before) { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
 :global(.guide-steps > li.done::before) { content: "✓"; background: var(--color-ok-soft); border-color: var(--color-ok); color: var(--color-ok); }
 :global(.guide-step-title) { font-weight: var(--weight-medium); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.guideLine { padding: 0; border: none; gap: var(--space-3); }
+.guideLine {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.guideLine > :first-child { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 :global(.code-input) { width: 100%; box-sizing: border-box; font-size: var(--text-xs); word-break: break-all; min-height: 52px; }
 .codeBox { display: flex; gap: var(--space-2); align-items: center; }
 .open {}
 .codeBox.open { align-items: flex-start; }
 .codeBox :global(.code-input) { flex: 1; min-width: 0; }
-.hostSteps .guideLine { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
-.guideActions {}
-.hostSteps .guideActions { justify-content: flex-end; flex-wrap: nowrap; gap: var(--space-2); }
-.hostSteps .guideActions button { height: 30px; min-width: 88px; padding: 0 var(--space-3); font-size: var(--text-sm); white-space: nowrap; }
+.guideActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--space-2);
+}
+.guideActions > button {
+  flex: none;
+  min-width: 88px;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
 @container app (max-width: 719px) {
-  .hostSteps .guideLine { grid-template-columns: minmax(0, 1fr); }
-  .hostSteps .guideActions { justify-content: flex-start; }
+  .guideActions { width: 100%; justify-content: flex-start; }
 }
 .linkDetails { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
 .linkDetails > summary { cursor: pointer; color: var(--color-text-secondary); width: max-content; user-select: none; }

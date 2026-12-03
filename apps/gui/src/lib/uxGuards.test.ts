@@ -317,7 +317,9 @@ test("Hub product copy replaces 主机 on connection surfaces and keeps admin ga
   assert.equal(devices.includes("管理员权限"), true);
   assert.equal(guidePage.includes("共享 Hub（"), true);
   assert.equal(guide.includes("为该 Hub 生成配对码，供其他客户端连接。需要管理员权限。"), true);
-  assert.equal(guide.includes('inviteLevel === "admin"'), true);
+  assert.match(guide, /value: "admin", label: "管理"/);
+  assert.match(guide, /value=\{inviteLevel\}[\s\S]*onChange=\{onInviteLevelChange\}/);
+  assert.match(readGui("ui/Segmented.tsx"), /aria-pressed=\{value === option.value\}/);
   assert.equal(pool.includes("已连接 Hub 服务"), true);
   assert.equal(pool.includes("连接新 Hub"), true);
   assert.equal(switcher.includes("切换 Hub"), true);
@@ -397,6 +399,31 @@ test("user message bubble and assistant code blocks use distinct surface tokens"
   assert.equal(tokensCss.includes("--color-code-bg:"), true);
   assert.equal(/\.bubble\s*\{[^}]*background:\s*var\(--color-user-bubble\)/.test(pagesCss), true);
   assert.equal(/\.prose pre\s*\{[^}]*background:\s*var\(--color-code-bg\)/.test(proseCss), true);
+});
+
+test("segmented controls own their track and button geometry", () => {
+  const pagesCss = readGui("styles/pages.css");
+  const connectionCss = readGui("features/connection/Connection.module.css");
+  assert.match(pagesCss, /\.segmented\s*\{[^}]*grid-auto-flow:\s*column;/);
+  assert.match(pagesCss, /\.segmented\s*\{[^}]*flex:\s*none;/);
+  assert.doesNotMatch(pagesCss, /\.(?:setting-line|form)[^{}]*\.segmented/);
+  assert.doesNotMatch(connectionCss, /\.guideActions\s+button\b/);
+  assert.match(connectionCss, /\.guideActions\s*\{[^}]*flex-wrap:\s*wrap;/);
+  assert.match(connectionCss, /\.guideActions\s*>\s*button\s*\{/);
+  assert.doesNotMatch(readGui("features/connection/HostGuide.tsx"), /setting-line[^\n]*guideLine/);
+});
+
+test("the current Hub card owns its surface and fenced prose owns its padding", () => {
+  const devices = readGui("views/Devices.tsx");
+  const settingsCss = readGui("views/Settings.module.css");
+  assert.match(devices, /className=\{`setting-card \$\{settingsStyles\.hubCard\}/);
+  assert.doesNotMatch(settingsCss, /\.hubRow\b/);
+  assert.doesNotMatch(settingsCss, /\.hubCard\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(readGui("styles/prose.css"), /\.prose pre\s*\{[^}]*padding:\s*var\(--space-2\) var\(--space-3\);/);
+  for (const file of walkFiles(srcDir).filter((path) => path.endsWith(".css") && path !== join(srcDir, "styles/prose.css"))) {
+    const css = readFileSync(file, "utf8");
+    assert.doesNotMatch(css, /\.prose[^{}]*\bpre\b[^{}]*\{[^}]*\bpadding(?:-[\w-]+)?\s*:/, file);
+  }
 });
 
 test("HomeComposer uses Cursor-style 3-tier layout (quiet context bar above, clean card, mode pills below)", () => {
