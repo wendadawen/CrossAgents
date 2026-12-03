@@ -363,58 +363,63 @@ fn loads_saves_and_normalizes_uniform_pure_client_remote_v2_json() {
 
 #[test]
 fn deduplicates_hosts_by_hub_id_across_link_and_direct_routes() {
-    let dir = tempfile::tempdir().unwrap();
-    let remote = Remote::from_dir(dir.path());
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::from_dir(dir.path());
 
-    // First connect local Hub via Direct route.
-    let (id1, changed1, replaced1) = remote
-        .upsert_host_state(
-            sample_direct_pairing("dev-local-1", "MyMac.local", "http://127.0.0.1:4123"),
-            Some("hub-uuid-1".into()),
-        )
-        .unwrap();
-    assert_eq!(id1, "dev-local-1");
-    assert!(changed1);
-    assert!(replaced1.is_empty());
+        // First connect local Hub via Direct route.
+        let (id1, changed1, replaced1) = remote
+            .upsert_host_state(
+                sample_direct_pairing("dev-local-1", "MyMac.local", "http://127.0.0.1:4123"),
+                Some("hub-uuid-1".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(id1, "dev-local-1");
+        assert!(changed1);
+        assert!(replaced1.is_empty());
 
-    // Pairing the same Hub via iroh Link (self-pairing) deduplicates by hub_id in-place!
-    let (id2, changed2, replaced2) = remote
-        .upsert_host_state(
-            sample_link_pairing("dev-link-2", "MyMac.local", "ep-self"),
-            Some("hub-uuid-1".into()),
-        )
-        .unwrap();
-    assert_eq!(id2, "dev-link-2");
-    assert!(changed2);
-    assert_eq!(replaced2, vec!["dev-local-1".to_owned()]);
-    assert_eq!(remote.status().hosts.len(), 1);
-    assert_eq!(remote.status().hosts[0].id, "dev-link-2");
-    assert_eq!(remote.status().hosts[0].hub_id.as_deref(), Some("hub-uuid-1"));
+        // Pairing the same Hub via iroh Link (self-pairing) deduplicates by hub_id in-place!
+        let (id2, changed2, replaced2) = remote
+            .upsert_host_state(
+                sample_link_pairing("dev-link-2", "MyMac.local", "ep-self"),
+                Some("hub-uuid-1".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(id2, "dev-link-2");
+        assert!(changed2);
+        assert_eq!(replaced2, vec!["dev-local-1".to_owned()]);
+        assert_eq!(remote.status().hosts.len(), 1);
+        assert_eq!(remote.status().hosts[0].id, "dev-link-2");
+        assert_eq!(remote.status().hosts[0].hub_id.as_deref(), Some("hub-uuid-1"));
 
-    // Add a second distinct Hub, switch between them, and forget the active host.
-    remote
-        .upsert_host_state(
-            sample_link_pairing("dev-b", "gpu.lan", "ep-b"),
-            Some("hub-uuid-2".into()),
-        )
-        .unwrap();
-    assert_eq!(remote.status().hosts.len(), 2);
-    assert_eq!(remote.status().active_host_id, "dev-b");
+        // Add a second distinct Hub, switch between them, and forget the active host.
+        remote
+            .upsert_host_state(
+                sample_link_pairing("dev-b", "gpu.lan", "ep-b"),
+                Some("hub-uuid-2".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(remote.status().hosts.len(), 2);
+        assert_eq!(remote.status().active_host_id, "dev-b");
 
-    assert!(remote.switch_host_state("dev-link-2").unwrap());
-    assert_eq!(remote.status().active_host_id, "dev-link-2");
+        assert!(remote.switch_host_state("dev-link-2").await.unwrap());
+        assert_eq!(remote.status().active_host_id, "dev-link-2");
 
-    let (removed, was_active) = remote.forget_host_state("dev-link-2").unwrap();
-    assert_eq!(removed.id, "dev-link-2");
-    assert!(was_active);
-    // Falls back to remaining host "dev-b", NEVER "local".
-    assert_eq!(remote.status().active_host_id, "dev-b");
-    assert_eq!(remote.status().hosts.len(), 1);
+        let (removed, was_active) = remote.forget_host_state("dev-link-2").await.unwrap();
+        assert_eq!(removed.id, "dev-link-2");
+        assert!(was_active);
+        // Falls back to remaining host "dev-b", NEVER "local".
+        assert_eq!(remote.status().active_host_id, "dev-b");
+        assert_eq!(remote.status().hosts.len(), 1);
 
-    // Forgetting the last host resets active_host_id to "".
-    remote.forget_host_state("dev-b").unwrap();
-    assert_eq!(remote.status().active_host_id, "");
-    assert!(remote.status().hosts.is_empty());
+        // Forgetting the last host resets active_host_id to "".
+        remote.forget_host_state("dev-b").await.unwrap();
+        assert_eq!(remote.status().active_host_id, "");
+        assert!(remote.status().hosts.is_empty());
+    });
 }
 
 #[test]
@@ -462,12 +467,14 @@ fn integration_two_real_hubs_authoritative_summary_and_client_name_sync() {
                 sample_link_pairing("dev-a", "workstation.local", "ep-a"),
                 Some("hub-a".into()),
             )
+            .await
             .unwrap();
         remote
             .upsert_host_state(
                 sample_direct_pairing("dev-b", "GPU-Box.lan", &format!("http://127.0.0.1:{}", hub_b.port)),
                 Some("hub-b".into()),
             )
+            .await
             .unwrap();
         attach_connected_runtime(&remote, "dev-a", hub_a.port, "tok-a-12345", 1);
         attach_connected_runtime(&remote, "dev-b", hub_b.port, "tok-b-67890", 1);
@@ -478,8 +485,8 @@ fn integration_two_real_hubs_authoritative_summary_and_client_name_sync() {
         let stats_b = poll_hub_stats(&client, &hub_b.hub("dev-b", 1), &HostStats::default())
             .await
             .unwrap();
-        assert!(remote.apply_poll_stats("dev-a", 1, stats_a));
-        assert!(remote.apply_poll_stats("dev-b", 1, stats_b));
+        assert!(remote.apply_poll_stats("dev-a", 1, stats_a).await);
+        assert!(remote.apply_poll_stats("dev-b", 1, stats_b).await);
 
         assert_eq!(hub_a.state.info_hits.load(Ordering::SeqCst), 1);
         assert_eq!(hub_b.state.info_hits.load(Ordering::SeqCst), 1);
@@ -487,12 +494,12 @@ fn integration_two_real_hubs_authoritative_summary_and_client_name_sync() {
         assert_eq!(hub_b.state.unexpected_hits.load(Ordering::SeqCst), 0);
 
         // Set Unicode client name and push to every connected hub.
-        let (clean, hubs) = remote.set_client_name_state("  主力桌面端  ").unwrap();
+        let (clean, hubs) = remote.set_client_name_state("  主力桌面端  ").await.unwrap();
         assert_eq!(clean, "主力桌面端");
         assert_eq!(hubs.len(), 2);
         for h in hubs {
             let dev = post_self_device_name(&client, &h, &clean).await.unwrap();
-            remote.sync_device_meta(&h.host_id, &dev.name);
+            remote.sync_device_meta(&h.host_id, &dev.name).await;
         }
         assert_eq!(hub_a.state.self_rename_hits.load(Ordering::SeqCst), 1);
         assert_eq!(hub_b.state.self_rename_hits.load(Ordering::SeqCst), 1);
@@ -527,6 +534,7 @@ fn integration_canonical_rename_strictly_errors_on_403_and_offline() {
                 sample_link_pairing("dev-a", "OldMac.local", "ep-a"),
                 Some("hub-a".into()),
             )
+            .await
             .unwrap();
 
         // Offline host strictly rejects rename (zero local alias fallback!).
@@ -587,12 +595,14 @@ fn integration_revocation_deletes_host_falls_back_to_next_or_empty_and_dismisses
                 sample_link_pairing("dev-a", "Alpha.local", "ep-a"),
                 Some("hub-a".into()),
             )
+            .await
             .unwrap();
         remote
             .upsert_host_state(
                 sample_link_pairing("dev-b", "Beta.lan", "ep-b"),
                 Some("hub-b".into()),
             )
+            .await
             .unwrap();
         attach_connected_runtime(&remote, "dev-a", hub_a.port, "tok-a-12345", 1);
         attach_connected_runtime(&remote, "dev-b", hub_b.port, "tok-b-67890", 1);
@@ -603,7 +613,7 @@ fn integration_revocation_deletes_host_falls_back_to_next_or_empty_and_dismisses
             .await
             .unwrap_err();
         assert!(matches!(err, PollError::Unauthorized));
-        assert!(remote.handle_revoked("dev-b", 1));
+        assert!(remote.handle_revoked("dev-b", 1).await);
 
         let conn = remote.status();
         assert_eq!(conn.active_host_id, "dev-a");
@@ -620,7 +630,7 @@ fn integration_revocation_deletes_host_falls_back_to_next_or_empty_and_dismisses
         assert_eq!(remote.status().revoked_notice, None);
 
         // Revoking the final host dev-a resets active_host_id to "".
-        assert!(remote.handle_revoked("dev-a", 1));
+        assert!(remote.handle_revoked("dev-a", 1).await);
         assert_eq!(remote.status().active_host_id, "");
         assert!(remote.status().hosts.is_empty());
     });
@@ -628,160 +638,170 @@ fn integration_revocation_deletes_host_falls_back_to_next_or_empty_and_dismisses
 
 #[test]
 fn find_host_by_hub_id_or_direct_url_reuses_existing_host_without_duplicates() {
-    let dir = tempfile::tempdir().unwrap();
-    let remote = Remote::from_dir(dir.path());
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::from_dir(dir.path());
 
-    // Save a local Direct host and a remote Link host.
-    remote
-        .upsert_host_state(
-            sample_direct_pairing("dev-local-1", "MyMac.local", "http://127.0.0.1:4123"),
-            Some("hub-local-1".into()),
-        )
-        .unwrap();
-    remote
-        .upsert_host_state(
-            sample_link_pairing("dev-remote-1", "gpu.lan", "ep-gpu"),
-            Some("hub-remote-1".into()),
-        )
-        .unwrap();
-    // Active host is currently dev-remote-1.
-    assert_eq!(remote.status().active_host_id, "dev-remote-1");
+        // Save a local Direct host and a remote Link host.
+        remote
+            .upsert_host_state(
+                sample_direct_pairing("dev-local-1", "MyMac.local", "http://127.0.0.1:4123"),
+                Some("hub-local-1".into()),
+            )
+            .await
+            .unwrap();
+        remote
+            .upsert_host_state(
+                sample_link_pairing("dev-remote-1", "gpu.lan", "ep-gpu"),
+                Some("hub-remote-1".into()),
+            )
+            .await
+            .unwrap();
+        // Active host is currently dev-remote-1.
+        assert_eq!(remote.status().active_host_id, "dev-remote-1");
 
-    // 1. Lookup by hub_id succeeds even when the local Hub restarted on a new port.
-    assert_eq!(
-        remote.find_host_by_hub_id_or_direct_url(Some("hub-local-1"), "http://127.0.0.1:5999"),
-        Some((
-            "dev-local-1".to_owned(),
-            "dev-local-1".to_owned(),
-            "http://127.0.0.1:4123".to_owned(),
-        ))
-    );
+        // 1. Lookup by hub_id succeeds even when the local Hub restarted on a new port.
+        assert_eq!(
+            remote.find_host_by_hub_id_or_direct_url(Some("hub-local-1"), "http://127.0.0.1:5999"),
+            Some((
+                "dev-local-1".to_owned(),
+                "dev-local-1".to_owned(),
+                "http://127.0.0.1:4123".to_owned(),
+            ))
+        );
 
-    // 2. Lookup by Direct URL (normalized, ignoring trailing slash / case) succeeds when hub_id is absent.
-    assert_eq!(
-        remote.find_host_by_hub_id_or_direct_url(None, "HTTP://127.0.0.1:4123/"),
-        Some((
-            "dev-local-1".to_owned(),
-            "dev-local-1".to_owned(),
-            "http://127.0.0.1:4123".to_owned(),
-        ))
-    );
+        // 2. Lookup by Direct URL (normalized, ignoring trailing slash / case) succeeds when hub_id is absent.
+        assert_eq!(
+            remote.find_host_by_hub_id_or_direct_url(None, "HTTP://127.0.0.1:4123/"),
+            Some((
+                "dev-local-1".to_owned(),
+                "dev-local-1".to_owned(),
+                "http://127.0.0.1:4123".to_owned(),
+            ))
+        );
 
-    // 3. Lookup by hub_id also matches a Link-routed host (returns empty saved_route_url).
-    assert_eq!(
-        remote.find_host_by_hub_id_or_direct_url(Some("hub-remote-1"), "http://127.0.0.1:9999"),
-        Some((
-            "dev-remote-1".to_owned(),
-            "dev-remote-1".to_owned(),
-            String::new(),
-        ))
-    );
+        // 3. Lookup by hub_id also matches a Link-routed host (returns empty saved_route_url).
+        assert_eq!(
+            remote.find_host_by_hub_id_or_direct_url(Some("hub-remote-1"), "http://127.0.0.1:9999"),
+            Some((
+                "dev-remote-1".to_owned(),
+                "dev-remote-1".to_owned(),
+                String::new(),
+            ))
+        );
 
-    // 4. Unknown hub_id and URL return None.
-    assert_eq!(
-        remote.find_host_by_hub_id_or_direct_url(Some("hub-other"), "http://127.0.0.1:8888"),
-        None
-    );
+        // 4. Unknown hub_id and URL return None.
+        assert_eq!(
+            remote.find_host_by_hub_id_or_direct_url(Some("hub-other"), "http://127.0.0.1:8888"),
+            None
+        );
 
-    // 5. Updating Direct URL on restart without activate=true preserves active_host_id and avoids duplicates.
-    let (updated_pairing, active_changed, route_changed, is_active) = remote
-        .update_direct_host_state(
-            "dev-local-1",
-            "http://127.0.0.1:5999/",
-            Some("hub-local-1".into()),
-            Some("Workstation-A.local".into()),
-            false,
-        )
-        .unwrap();
-    assert_eq!(
-        updated_pairing.route,
-        Route::Direct {
-            url: "http://127.0.0.1:5999".to_owned()
-        }
-    );
-    assert!(!active_changed);
-    assert!(route_changed);
-    assert!(!is_active);
-    assert_eq!(remote.status().active_host_id, "dev-remote-1");
-    assert_eq!(remote.status().hosts.len(), 2);
+        // 5. Updating Direct URL on restart without activate=true preserves active_host_id and avoids duplicates.
+        let (updated_pairing, active_changed, route_changed, is_active) = remote
+            .update_direct_host_state(
+                "dev-local-1",
+                "http://127.0.0.1:5999/",
+                Some("hub-local-1".into()),
+                Some("Workstation-A.local".into()),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            updated_pairing.route,
+            Route::Direct {
+                url: "http://127.0.0.1:5999".to_owned()
+            }
+        );
+        assert!(!active_changed);
+        assert!(route_changed);
+        assert!(!is_active);
+        assert_eq!(remote.status().active_host_id, "dev-remote-1");
+        assert_eq!(remote.status().hosts.len(), 2);
 
-    // 6. Reusing with activate=true switches active_host_id to dev-local-1 and persists on disk.
-    let (_, active_changed, route_changed, is_active) = remote
-        .update_direct_host_state(
-            "dev-local-1",
-            "http://127.0.0.1:5999",
-            Some("hub-local-1".into()),
-            None,
-            true,
-        )
-        .unwrap();
-    assert!(active_changed);
-    assert!(!route_changed);
-    assert!(is_active);
-    let reloaded = Remote::from_dir(dir.path());
-    let conn = reloaded.status();
-    assert_eq!(conn.active_host_id, "dev-local-1");
-    assert_eq!(conn.hosts.len(), 2);
-    assert_eq!(conn.hosts[0].id, "dev-local-1");
-    assert_eq!(conn.hosts[0].name, "Workstation-A");
-    assert_eq!(
-        reloaded.find_host_by_hub_id_or_direct_url(Some("hub-local-1"), "http://127.0.0.1:5999"),
-        Some((
-            "dev-local-1".to_owned(),
-            "dev-local-1".to_owned(),
-            "http://127.0.0.1:5999".to_owned(),
-        ))
-    );
+        // 6. Reusing with activate=true switches active_host_id to dev-local-1 and persists on disk.
+        let (_, active_changed, route_changed, is_active) = remote
+            .update_direct_host_state(
+                "dev-local-1",
+                "http://127.0.0.1:5999",
+                Some("hub-local-1".into()),
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        assert!(active_changed);
+        assert!(!route_changed);
+        assert!(is_active);
+        let reloaded = Remote::from_dir(dir.path());
+        let conn = reloaded.status();
+        assert_eq!(conn.active_host_id, "dev-local-1");
+        assert_eq!(conn.hosts.len(), 2);
+        assert_eq!(conn.hosts[0].id, "dev-local-1");
+        assert_eq!(conn.hosts[0].name, "Workstation-A");
+        assert_eq!(
+            reloaded.find_host_by_hub_id_or_direct_url(Some("hub-local-1"), "http://127.0.0.1:5999"),
+            Some((
+                "dev-local-1".to_owned(),
+                "dev-local-1".to_owned(),
+                "http://127.0.0.1:5999".to_owned(),
+            ))
+        );
+    });
 }
 
 #[test]
 fn upsert_host_state_deduplicates_when_existing_hub_id_was_only_in_runtime_stats() {
-    let dir = tempfile::tempdir().unwrap();
-    let remote = Remote::from_dir(dir.path());
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::from_dir(dir.path());
 
-    // Legacy saved host with hub_id=None, later discovered in runtime stats.
-    remote
-        .upsert_host_state(
-            sample_direct_pairing("dev-old", "MyMac.local", "http://127.0.0.1:4123"),
-            None,
-        )
-        .unwrap();
-    {
-        let mut state = remote.state.lock().expect("remote state");
-        state.hosts.insert(
-            "dev-old".to_owned(),
-            HostRuntime {
-                tunnel: Tunnel::connecting(),
-                token: None,
-                stats: HostStats {
-                    hub_id: Some("hub-discovered".to_owned()),
-                    ..HostStats::default()
+        // Legacy saved host with hub_id=None, later discovered in runtime stats.
+        remote
+            .upsert_host_state(
+                sample_direct_pairing("dev-old", "MyMac.local", "http://127.0.0.1:4123"),
+                None,
+            )
+            .await
+            .unwrap();
+        {
+            let mut state = remote.state.lock().expect("remote state");
+            state.hosts.insert(
+                "dev-old".to_owned(),
+                HostRuntime {
+                    tunnel: Tunnel::connecting(),
+                    token: None,
+                    stats: HostStats {
+                        hub_id: Some("hub-discovered".to_owned()),
+                        ..HostStats::default()
+                    },
+                    generation: 1,
+                    worker: None,
                 },
-                generation: 1,
-                worker: None,
-            },
-        );
-    }
+            );
+        }
 
-    // Lookup by hub_id finds it via runtime stats, and upsert deduplicates in place.
-    assert_eq!(
-        remote.find_host_by_hub_id_or_direct_url(Some("hub-discovered"), "http://127.0.0.1:7777"),
-        Some((
-            "dev-old".to_owned(),
-            "dev-old".to_owned(),
-            "http://127.0.0.1:4123".to_owned(),
-        ))
-    );
-    let (new_id, _, replaced) = remote
-        .upsert_host_state(
-            sample_link_pairing("dev-new", "MyMac.local", "ep-self"),
-            Some("hub-discovered".into()),
-        )
-        .unwrap();
-    assert_eq!(new_id, "dev-new");
-    assert_eq!(replaced, vec!["dev-old".to_owned()]);
-    assert_eq!(remote.status().hosts.len(), 1);
-    assert_eq!(remote.status().hosts[0].id, "dev-new");
+        // Lookup by hub_id finds it via runtime stats, and upsert deduplicates in place.
+        assert_eq!(
+            remote.find_host_by_hub_id_or_direct_url(Some("hub-discovered"), "http://127.0.0.1:7777"),
+            Some((
+                "dev-old".to_owned(),
+                "dev-old".to_owned(),
+                "http://127.0.0.1:4123".to_owned(),
+            ))
+        );
+        let (new_id, _, replaced) = remote
+            .upsert_host_state(
+                sample_link_pairing("dev-new", "MyMac.local", "ep-self"),
+                Some("hub-discovered".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(new_id, "dev-new");
+        assert_eq!(replaced, vec!["dev-old".to_owned()]);
+        assert_eq!(remote.status().hosts.len(), 1);
+        assert_eq!(remote.status().hosts[0].id, "dev-new");
+    });
 }
 
 #[test]
@@ -795,47 +815,53 @@ fn self_link_pair_is_rejected_when_hub_id_matches_local_machine() {
 
 #[test]
 fn apply_hub_info_notifies_active_switch_when_deduplicating_active_duplicate() {
-    let dir = tempfile::tempdir().unwrap();
-    let remote = Remote::from_dir(dir.path());
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::from_dir(dir.path());
 
-    remote
-        .upsert_host_state(
-            sample_direct_pairing("dev-old", "HostA.local", "http://127.0.0.1:4123"),
-            None,
-        )
-        .unwrap();
-    remote
-        .upsert_host_state(
-            sample_link_pairing("dev-new", "HostA.local", "ep-new"),
-            None,
-        )
-        .unwrap();
-    assert!(remote.switch_host_state("dev-old").unwrap());
-    assert_eq!(remote.active_host_id().as_deref(), Some("dev-old"));
+        remote
+            .upsert_host_state(
+                sample_direct_pairing("dev-old", "HostA.local", "http://127.0.0.1:4123"),
+                None,
+            )
+            .await
+            .unwrap();
+        remote
+            .upsert_host_state(
+                sample_link_pairing("dev-new", "HostA.local", "ep-new"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(remote.switch_host_state("dev-old").await.unwrap());
+        assert_eq!(remote.active_host_id().as_deref(), Some("dev-old"));
 
-    {
-        let mut state = remote.state.lock().unwrap();
-        let old = state.saved.hosts.iter_mut().find(|h| h.id == "dev-old").unwrap();
-        old.hub_id = Some("hub-shared".to_owned());
-    }
+        {
+            let mut state = remote.state.lock().unwrap();
+            let old = state.saved.hosts.iter_mut().find(|h| h.id == "dev-old").unwrap();
+            old.hub_id = Some("hub-shared".to_owned());
+        }
 
-    let mut switch_rx = remote.subscribe_active_switch();
-    let _ = switch_rx.borrow_and_update();
+        let mut switch_rx = remote.subscribe_active_switch();
+        let _ = switch_rx.borrow_and_update();
 
-    let updated = remote.apply_hub_info(
-        "dev-new",
-        &HubInfoPayload {
-            hub_id: Some("hub-shared".to_owned()),
-            version: None,
-            machine: None,
-            summary: None,
-        },
-    );
-    assert!(updated);
-    assert_eq!(remote.active_host_id().as_deref(), Some("dev-new"));
-    assert_eq!(remote.status().hosts.len(), 1);
-    assert!(
-        switch_rx.has_changed().unwrap(),
-        "deduplicating active dup_id into host_id must emit active switch notification"
-    );
+        let updated = remote
+            .apply_hub_info(
+                "dev-new",
+                &HubInfoPayload {
+                    hub_id: Some("hub-shared".to_owned()),
+                    version: None,
+                    machine: None,
+                    summary: None,
+                },
+            )
+            .await;
+        assert!(updated);
+        assert_eq!(remote.active_host_id().as_deref(), Some("dev-new"));
+        assert_eq!(remote.status().hosts.len(), 1);
+        assert!(
+            switch_rx.has_changed().unwrap(),
+            "deduplicating active dup_id into host_id must emit active switch notification"
+        );
+    });
 }

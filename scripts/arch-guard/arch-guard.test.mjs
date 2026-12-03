@@ -17,7 +17,7 @@ import {
   countTsAnyEscapeHatches,
 } from "./axis3-parity.mjs";
 import { checkRustProdExpects, checkRustProdUnwraps } from "./axis4-runtime.mjs";
-import { checkAxis6, checkLegacyTerminology } from "./axis5-8-guards.mjs";
+import { checkAxis6, checkCiWorkflows, checkLegacyTerminology } from "./axis5-8-guards.mjs";
 import { buildGuiGraph, resolveTsImport } from "./graph.mjs";
 
 function makeTempRepo(files) {
@@ -392,5 +392,72 @@ test("checkGuiLayerEdges flags ui/ -> shell/ when enabled and enforces maxFeatur
     assert.ok(improved.notes.some((n) => n.includes("improved 5 -> 1")));
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkCiWorkflows bans macos-latest across all workflow files and requires cargo test -p <crate>", () => {
+  const validCi = [
+    "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "cargo clippy --manifest-path apps/gui/src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "cargo clippy --manifest-path apps/android/src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "cargo clippy --manifest-path apps/android/wasm/Cargo.toml --all-targets -- -D warnings",
+    "node scripts/bump-version.mjs --check",
+    "cargo test -p crossagents-core --locked",
+    "cargo test -p crossagents-api-types --locked",
+    "cargo test -p crossagents-store-sqlite --locked",
+    "cargo test -p crossagents-orchestrator --locked",
+    "cargo test -p crossagents-drivers --locked",
+    "cargo test -p crossagents-plugins --locked",
+    "cargo test -p crossagents-link --locked",
+    "cargo test -p crossagents-cli --locked",
+    "cargo test -p crossagents-hub --locked",
+    "cargo test -p crossagents-mock-agent --locked",
+    "cargo test --manifest-path apps/android/wasm/Cargo.toml --locked",
+    "cargo test --manifest-path apps/android/src-tauri/Cargo.toml",
+    "cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --locked",
+    "os: [macos-15-intel, windows-latest]",
+    "npm --prefix apps/gui test",
+    "npm --prefix apps/gui run test:e2e",
+    "npm --prefix apps/gui run test:e2e:real-hub",
+    "rm -rf packages/protocol/bindings/* && cargo test -p crossagents-api-types && git diff --exit-code packages/protocol/bindings/",
+  ].join("\n");
+  const validPwa = "key: ${{ hashFiles('crates/link/src/**', 'Cargo.lock') }}\n";
+
+  const badRoot = makeTempRepo({
+    ".github/workflows/ci.yml": validCi.replace(
+      "cargo test -p crossagents-core --locked",
+      "echo crossagents-core",
+    ),
+    ".github/workflows/mac.yml": "jobs:\n  build:\n    runs-on: macos-latest\n",
+    ".github/workflows/mobile-pwa.yml": validPwa,
+  });
+
+  try {
+    const res = checkCiWorkflows(badRoot);
+    assert.equal(res.ok, false);
+    assert.ok(
+      res.failures.some((f) => f.includes("Core tests")),
+      `expected bare crate name to fail Core tests check, got:\n${res.failures.join("\n")}`,
+    );
+    assert.ok(
+      res.failures.some((f) => f.includes(".github/workflows/mac.yml") && f.includes("macos-latest")),
+      `expected macos-latest in mac.yml to fail, got:\n${res.failures.join("\n")}`,
+    );
+    assert.equal(res.failures.length, 2, res.failures.join("\n"));
+  } finally {
+    rmSync(badRoot, { recursive: true, force: true });
+  }
+
+  const okRoot = makeTempRepo({
+    ".github/workflows/ci.yml": validCi,
+    ".github/workflows/mac.yml": "jobs:\n  build:\n    runs-on: macos-15-intel\n",
+    ".github/workflows/mobile-pwa.yml": validPwa,
+  });
+
+  try {
+    const res = checkCiWorkflows(okRoot);
+    assert.equal(res.ok, true, res.failures.join("\n"));
+  } finally {
+    rmSync(okRoot, { recursive: true, force: true });
   }
 });

@@ -74,6 +74,48 @@ pub struct BrowserConsoleEntry {
     pub ts: f64,
 }
 
+fn deserialize_rounded_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct RoundedI64Visitor;
+
+    impl serde::de::Visitor<'_> for RoundedI64Visitor {
+        type Value = i64;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("an integer or finite float")
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<i64, E> {
+            Ok(value)
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<i64, E> {
+            Ok(i64::try_from(value).unwrap_or(i64::MAX))
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<i64, E>
+        where
+            E: serde::de::Error,
+        {
+            if !value.is_finite() {
+                return Err(E::custom("expected finite number"));
+            }
+            let rounded = value.round();
+            if rounded <= i64::MIN as f64 {
+                Ok(i64::MIN)
+            } else if rounded >= 9_223_372_036_854_775_808.0_f64 {
+                Ok(i64::MAX)
+            } else {
+                Ok(rounded as i64)
+            }
+        }
+    }
+
+    deserializer.deserialize_any(RoundedI64Visitor)
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum BrowserActionResult {
@@ -97,7 +139,9 @@ pub enum BrowserActionResult {
     },
     Scroll {
         ok: bool,
+        #[serde(deserialize_with = "deserialize_rounded_i64")]
         scroll_y: i64,
+        #[serde(deserialize_with = "deserialize_rounded_i64")]
         max_scroll_y: i64,
         at_top: bool,
         at_bottom: bool,

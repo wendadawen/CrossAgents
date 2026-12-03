@@ -24,7 +24,7 @@ CrossAgents enforces least-privilege access uniformly across all pure clients (d
 
 The Tauri desktop backend is a pure client that authenticates every Hub (local or remote) with an OS-keyring `Grant::Device` bearer token:
 
-1. `hub_request` enforces that paths start with `/v1/`, preserve the active hub's origin, contain no URL fragment, and exclude streaming endpoints (`/v1/events`, `/v1/terminals/*/output`, which use dedicated audited Tauri streaming commands).
+1. `hub_request` enforces that paths start with `/v1/`, preserve the active hub's origin, contain no URL fragment, and exclude `/v1/events` (which uses the dedicated `hub_events` Tauri SSE streaming command; terminal output streaming uses `terminal_start`).
 2. Endpoint authorization is enforced centrally by the Hub (`crates/hub/src/transport/access.rs`) rather than duplicated in a static desktop route allowlist.
 3. Optional local Hub start/stop/connect controls live in an isolated leaf module (`apps/gui/src-tauri/src/local_hub_switch/mod.rs`); connecting issues a standard `Grant::Device` credential stored in the uniform host pool so normal API traffic never reads disk master tokens.
 

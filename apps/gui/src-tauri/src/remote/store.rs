@@ -1,4 +1,10 @@
-use std::{collections::HashSet, fs, io::Write, path::Path, sync::LazyLock};
+use std::{
+    collections::HashSet,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 use regex::Regex;
 use reqwest::{RequestBuilder, Url};
@@ -164,17 +170,23 @@ pub(super) fn default_client_name() -> String {
     }
 }
 
-pub(super) fn persist_saved(file: &Path, saved: &Saved) -> Result<(), String> {
+pub(super) fn persist_saved_bytes(file: &Path, bytes: &[u8]) -> Result<(), String> {
     let persist = || -> Result<(), Box<dyn std::error::Error>> {
         let parent = file.parent().ok_or("missing app data directory")?;
         fs::create_dir_all(parent)?;
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer(&mut temp, saved)?;
+        temp.write_all(bytes)?;
         temp.flush()?;
         temp.persist(file)?;
         Ok(())
     };
     persist().map_err(|err| format!("无法保存配对设置：{err}"))
+}
+
+pub(super) async fn write_saved_bytes(file: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || persist_saved_bytes(&file, &bytes))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 pub(super) fn normalize_saved(mut saved: Saved) -> Saved {

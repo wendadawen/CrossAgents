@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import {
   DEFAULT_ROOT,
@@ -215,6 +215,84 @@ export function checkAxis7(root, ratchet) {
   };
 }
 
+export function checkCiWorkflows(root = DEFAULT_ROOT) {
+  const failures = [];
+
+  // 8c. .github/workflows/ci.yml must run full-crate Rust, Android, Desktop Tauri, WASM, GUI, E2E & Real-Hub E2E tests
+  const ciPath = resolve(root, ".github/workflows/ci.yml");
+  if (!existsSync(ciPath)) {
+    failures.push("Baseline CI wiring: missing .github/workflows/ci.yml");
+  } else {
+    const ci = readFileSync(ciPath, "utf8").replace(/^\s*#.*$/gm, "");
+    const requiredChecks = [
+      { label: "Workspace Clippy --all-targets warnings-as-errors", re: /cargo\s+clippy\s+--workspace\s+--all-targets[^\n]*-D\s+warnings/ },
+      { label: "Desktop Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "Android Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "Android WASM Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "All-repo version parity check", re: /node\s+scripts\/bump-version\.mjs\s+--check\b/ },
+      { label: "Core tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-core\b/ },
+      { label: "API types tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-api-types\b/ },
+      { label: "SQLite store tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-store-sqlite\b/ },
+      { label: "Orchestrator tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-orchestrator\b/ },
+      { label: "Drivers tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-drivers\b/ },
+      { label: "Plugins tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-plugins\b/ },
+      { label: "Link tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-link\b/ },
+      { label: "CLI tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-cli\b/ },
+      { label: "Hub tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-hub\b/ },
+      { label: "Mock-agent integration tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-mock-agent\b/ },
+      { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml\b/ },
+      { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml\b/ },
+      { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml\b/ },
+      { label: "Desktop native macOS (fast runner)/Windows CI", re: /macos-15-intel[\s\S]*windows-latest/ },
+      { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
+      { label: "Multi-host E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
+      { label: "Real-Hub E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e:real-hub\b/ },
+      {
+        label: "Clean ts-rs bindings regeneration check",
+        re: /rm\s+-rf\s+packages\/protocol\/bindings\/\*[\s\S]*cargo\s+test\s+-p\s+crossagents-api-types[\s\S]*git\s+(?:diff\s+--exit-code|status\s+--porcelain)\s+packages\/protocol\/bindings\//,
+      },
+    ];
+    for (const check of requiredChecks) {
+      if (!check.re.test(ci)) {
+        failures.push(`Baseline CI wiring: .github/workflows/ci.yml must run ${check.label}`);
+      }
+    }
+  }
+
+  // Scan ALL .github/workflows/*.yml files to ban macos-latest (queue starvation)
+  const workflowsDir = resolve(root, ".github/workflows");
+  if (existsSync(workflowsDir)) {
+    const workflowFiles = readdirSync(workflowsDir)
+      .filter((name) => /\.ya?ml$/i.test(name))
+      .sort();
+    for (const name of workflowFiles) {
+      const content = readFileSync(resolve(workflowsDir, name), "utf8");
+      if (/\bmacos-latest\b/.test(content)) {
+        failures.push(
+          `Baseline CI wiring: .github/workflows/${name} must not use macos-latest (queue starvation); use macos-15-intel`,
+        );
+      }
+    }
+  }
+
+  // 8d. .github/workflows/mobile-pwa.yml WASM cache key must hash all crates/link/src/** + Cargo.lock
+  const pwaPath = resolve(root, ".github/workflows/mobile-pwa.yml");
+  if (!existsSync(pwaPath)) {
+    failures.push("Baseline CI wiring: missing .github/workflows/mobile-pwa.yml");
+  } else {
+    const pwa = readFileSync(pwaPath, "utf8");
+    const keyLine = pwa.match(/key:\s*\$\{\{[^\n]*hashFiles\(([^)]+)\)/)?.[1] ?? "";
+    if (!keyLine.includes("crates/link/src/**")) {
+      failures.push("Baseline CI wiring: .github/workflows/mobile-pwa.yml WASM cache hashFiles(...) must include 'crates/link/src/**'");
+    }
+    if (!keyLine.includes("Cargo.lock")) {
+      failures.push("Baseline CI wiring: .github/workflows/mobile-pwa.yml WASM cache hashFiles(...) must include 'Cargo.lock'");
+    }
+  }
+
+  return { ok: failures.length === 0, failures };
+}
+
 export function checkAxis8(root = DEFAULT_ROOT) {
   const failures = [];
 
@@ -257,64 +335,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     }
   }
 
-  // 8c. .github/workflows/ci.yml must run full-crate Rust, Android, Desktop Tauri, WASM, GUI, E2E & Real-Hub E2E tests
-  const ciPath = resolve(root, ".github/workflows/ci.yml");
-  if (!existsSync(ciPath)) {
-    failures.push("Baseline CI wiring: missing .github/workflows/ci.yml");
-  } else {
-    const ci = readFileSync(ciPath, "utf8");
-    const requiredChecks = [
-      { label: "Workspace Clippy --all-targets warnings-as-errors", re: /cargo\s+clippy\s+--workspace\s+--all-targets[^\n]*-D\s+warnings/ },
-      { label: "Desktop Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
-      { label: "Android Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
-      { label: "Android WASM Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml[^\n]*-D\s+warnings/ },
-      { label: "All-repo version parity check", re: /node\s+scripts\/bump-version\.mjs\s+--check\b/ },
-      { label: "Core tests", re: /crossagents-core\b/ },
-      { label: "API types tests", re: /crossagents-api-types\b/ },
-      { label: "SQLite store tests", re: /crossagents-store-sqlite\b/ },
-      { label: "Orchestrator tests", re: /crossagents-orchestrator\b/ },
-      { label: "Drivers tests", re: /crossagents-drivers\b/ },
-      { label: "Plugins tests", re: /crossagents-plugins\b/ },
-      { label: "Link tests", re: /crossagents-link\b/ },
-      { label: "CLI tests", re: /crossagents-cli\b/ },
-      { label: "Hub tests", re: /cargo\s+test\s+-p\s+crossagents-hub\b/ },
-      { label: "Mock-agent integration tests", re: /crossagents-mock-agent\b/ },
-      { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml\b/ },
-      { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml\b/ },
-      { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml\b/ },
-      { label: "Desktop native macOS (fast runner)/Windows CI", re: /macos-15-intel[\s\S]*windows-latest/ },
-      { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
-      { label: "Multi-host E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
-      { label: "Real-Hub E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e:real-hub\b/ },
-      {
-        label: "Clean ts-rs bindings regeneration check",
-        re: /rm\s+-rf\s+packages\/protocol\/bindings\/\*[\s\S]*cargo\s+test\s+-p\s+crossagents-api-types[\s\S]*git\s+(?:diff\s+--exit-code|status\s+--porcelain)\s+packages\/protocol\/bindings\//,
-      },
-    ];
-    for (const check of requiredChecks) {
-      if (!check.re.test(ci)) {
-        failures.push(`Baseline CI wiring: .github/workflows/ci.yml must run ${check.label}`);
-      }
-    }
-    if (/\bmacos-latest\b/.test(ci)) {
-      failures.push("Baseline CI wiring: .github/workflows/ci.yml must not use macos-latest (queue starvation); use macos-15-intel");
-    }
-  }
-
-  // 8d. .github/workflows/mobile-pwa.yml WASM cache key must hash all crates/link/src/** + Cargo.lock
-  const pwaPath = resolve(root, ".github/workflows/mobile-pwa.yml");
-  if (!existsSync(pwaPath)) {
-    failures.push("Baseline CI wiring: missing .github/workflows/mobile-pwa.yml");
-  } else {
-    const pwa = readFileSync(pwaPath, "utf8");
-    const keyLine = pwa.match(/key:\s*\$\{\{[^\n]*hashFiles\(([^)]+)\)/)?.[1] ?? "";
-    if (!keyLine.includes("crates/link/src/**")) {
-      failures.push("Baseline CI wiring: .github/workflows/mobile-pwa.yml WASM cache hashFiles(...) must include 'crates/link/src/**'");
-    }
-    if (!keyLine.includes("Cargo.lock")) {
-      failures.push("Baseline CI wiring: .github/workflows/mobile-pwa.yml WASM cache hashFiles(...) must include 'Cargo.lock'");
-    }
-  }
+  failures.push(...checkCiWorkflows(root).failures);
 
   return {
     failures,

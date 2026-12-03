@@ -5,10 +5,11 @@ use crate::Hub;
 use super::{
     Remote,
     store::{
-        clean_host_name, normalize_direct_url, normalize_hub_id, normalize_saved, persist_saved,
+        clean_host_name, normalize_direct_url, normalize_hub_id, normalize_saved,
         resolved_active_host_id, route_identity, validate_client_name, validate_direct_url,
+        write_saved_bytes,
     },
-    types::{Connection, HostSummary, Pairing, Route, Saved, SavedHost, Tunnel},
+    types::{Connection, HostSummary, Pairing, Route, SavedHost, Tunnel},
 };
 
 #[derive(Clone, Debug, Default)]
@@ -122,39 +123,43 @@ impl Remote {
             .clone()
     }
 
-    pub(super) fn replace_saved(&self, saved: Saved) -> Result<(), String> {
-        let saved = normalize_saved(saved);
-        let mut state = crate::lock_unpoisoned(&self.state);
-        persist_saved(&self.file, &saved)?;
-        state.saved = saved;
-        Ok(())
-    }
-
-    pub(super) fn set_client_name_state(&self, name: &str) -> Result<(String, Vec<Hub>), String> {
+    pub(super) async fn set_client_name_state(
+        &self,
+        name: &str,
+    ) -> Result<(String, Vec<Hub>), String> {
         let clean = validate_client_name(name)?;
-        let mut state = crate::lock_unpoisoned(&self.state);
-        let mut next_saved = state.saved.clone();
-        next_saved.client_name = clean.clone();
-        let next_saved = normalize_saved(next_saved);
-        persist_saved(&self.file, &next_saved)?;
-        state.saved = next_saved;
+        let _io = self.persist_lock.lock().await;
+        let (next_saved, bytes) = {
+            let state = crate::lock_unpoisoned(&self.state);
+            let mut next_saved = state.saved.clone();
+            next_saved.client_name = clean.clone();
+            let next_saved = normalize_saved(next_saved);
+            let bytes =
+                serde_json::to_vec(&next_saved).map_err(|err| format!("无法保存配对设置：{err}"))?;
+            (next_saved, bytes)
+        };
+        write_saved_bytes(self.file.clone(), bytes).await?;
 
-        let hubs = state
-            .saved
-            .hosts
-            .iter()
-            .filter_map(|saved_host| {
-                let rt = state.hosts.get(&saved_host.id)?;
-                let (token, base) = (rt.token.as_ref()?, rt.tunnel.base_url.as_ref()?);
-                Some(Hub {
-                    base: base.clone(),
-                    token: token.clone(),
-                    host_id: saved_host.id.clone(),
-                    device_id: saved_host.pairing.device_id.clone(),
-                    generation: rt.generation,
+        let hubs = {
+            let mut state = crate::lock_unpoisoned(&self.state);
+            state.saved = next_saved;
+            state
+                .saved
+                .hosts
+                .iter()
+                .filter_map(|saved_host| {
+                    let rt = state.hosts.get(&saved_host.id)?;
+                    let (token, base) = (rt.token.as_ref()?, rt.tunnel.base_url.as_ref()?);
+                    Some(Hub {
+                        base: base.clone(),
+                        token: token.clone(),
+                        host_id: saved_host.id.clone(),
+                        device_id: saved_host.pairing.device_id.clone(),
+                        generation: rt.generation,
+                    })
                 })
-            })
-            .collect();
+                .collect()
+        };
         Ok((clean, hubs))
     }
 
@@ -175,7 +180,7 @@ impl Remote {
         }))
     }
 
-    pub(super) fn upsert_host_state(
+    pub(super) async fn upsert_host_state(
         &self,
         pairing: Pairing,
         hub_id: Option<String>,
@@ -183,8 +188,9 @@ impl Remote {
         let new_id = pairing.device_id.clone();
         let new_hub_id = normalize_hub_id(hub_id.as_deref());
         let new_route_id = route_identity(&pairing.route);
-        let (active_changed, replaced_device_ids) = {
-            let mut state = crate::lock_unpoisoned(&self.state);
+        let _io = self.persist_lock.lock().await;
+        let (next_saved, bytes, prev_active, old_ids, old_device_ids) = {
+            let state = crate::lock_unpoisoned(&self.state);
             let prev_active = resolved_active_host_id(&state.saved).to_owned();
             let mut next_saved = state.saved.clone();
             let mut first_idx = None;
@@ -223,7 +229,14 @@ impl Remote {
             }
             next_saved.hosts = kept;
             next_saved.active_host_id = new_id.clone();
-            persist_saved(&self.file, &next_saved)?;
+            let next_saved = normalize_saved(next_saved);
+            let bytes =
+                serde_json::to_vec(&next_saved).map_err(|err| format!("无法保存配对设置：{err}"))?;
+            (next_saved, bytes, prev_active, old_ids, old_device_ids)
+        };
+        write_saved_bytes(self.file.clone(), bytes).await?;
+        let active_changed = {
+            let mut state = crate::lock_unpoisoned(&self.state);
             for old_id in old_ids {
                 if let Some(mut old_rt) = state.hosts.remove(&old_id)
                     && let Some(worker) = old_rt.worker.take()
@@ -232,16 +245,17 @@ impl Remote {
                 }
             }
             state.saved = next_saved;
-            (prev_active != new_id, old_device_ids)
+            prev_active != new_id
         };
         if active_changed {
             self.notify_active_switch();
         }
-        Ok((new_id, active_changed, replaced_device_ids))
+        Ok((new_id, active_changed, old_device_ids))
     }
 
-    pub(super) fn switch_host_state(&self, host_id: &str) -> Result<bool, String> {
-        let (next_saved, changed) = {
+    pub(super) async fn switch_host_state(&self, host_id: &str) -> Result<bool, String> {
+        let _io = self.persist_lock.lock().await;
+        let (next_saved, bytes, changed) = {
             let state = crate::lock_unpoisoned(&self.state);
             if !state.saved.hosts.iter().any(|h| h.id == host_id) {
                 return Err("找不到指定主机".into());
@@ -249,18 +263,26 @@ impl Remote {
             let prev_active = resolved_active_host_id(&state.saved).to_owned();
             let mut next_saved = state.saved.clone();
             next_saved.active_host_id = host_id.to_owned();
-            (next_saved, prev_active != host_id)
+            let next_saved = normalize_saved(next_saved);
+            let bytes =
+                serde_json::to_vec(&next_saved).map_err(|err| format!("无法保存配对设置：{err}"))?;
+            (next_saved, bytes, prev_active != host_id)
         };
-        self.replace_saved(next_saved)?;
+        write_saved_bytes(self.file.clone(), bytes).await?;
+        crate::lock_unpoisoned(&self.state).saved = next_saved;
         if changed {
             self.notify_active_switch();
         }
         Ok(changed)
     }
 
-    pub(super) fn forget_host_state(&self, host_id: &str) -> Result<(SavedHost, bool), String> {
-        let (removed, active_changed) = {
-            let mut state = crate::lock_unpoisoned(&self.state);
+    pub(super) async fn forget_host_state(
+        &self,
+        host_id: &str,
+    ) -> Result<(SavedHost, bool), String> {
+        let _io = self.persist_lock.lock().await;
+        let (next_saved, bytes, removed, was_active) = {
+            let state = crate::lock_unpoisoned(&self.state);
             let mut next_saved = state.saved.clone();
             let Some(pos) = next_saved.hosts.iter().position(|h| h.id == host_id) else {
                 return Err("找不到指定主机".into());
@@ -274,7 +296,14 @@ impl Remote {
                     .map(|h| h.id.clone())
                     .unwrap_or_default();
             }
-            persist_saved(&self.file, &next_saved)?;
+            let next_saved = normalize_saved(next_saved);
+            let bytes =
+                serde_json::to_vec(&next_saved).map_err(|err| format!("无法保存配对设置：{err}"))?;
+            (next_saved, bytes, removed, was_active)
+        };
+        write_saved_bytes(self.file.clone(), bytes).await?;
+        {
+            let mut state = crate::lock_unpoisoned(&self.state);
             if let Some(mut rt) = state.hosts.remove(host_id) {
                 rt.generation += 1;
                 if let Some(worker) = rt.worker.take() {
@@ -282,12 +311,11 @@ impl Remote {
                 }
             }
             state.saved = next_saved;
-            (removed, was_active)
-        };
-        if active_changed {
+        }
+        if was_active {
             self.notify_active_switch();
         }
-        Ok((removed, active_changed))
+        Ok((removed, was_active))
     }
 
     pub(super) fn resolve_reconnect_target(&self, host_id: &str) -> Result<SavedHost, String> {
@@ -301,20 +329,26 @@ impl Remote {
             .ok_or_else(|| "找不到指定主机".into())
     }
 
-    pub(crate) fn sync_device_meta(&self, host_id: &str, name: &str) -> bool {
+    pub(crate) async fn sync_device_meta(&self, host_id: &str, name: &str) -> bool {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return false;
         }
-        let mut state = crate::lock_unpoisoned(&self.state);
-        let Some(host) = state.saved.hosts.iter_mut().find(|h| h.id == host_id) else {
-            return false;
+        let _io = self.persist_lock.lock().await;
+        let bytes = {
+            let mut state = crate::lock_unpoisoned(&self.state);
+            let Some(host) = state.saved.hosts.iter_mut().find(|h| h.id == host_id) else {
+                return false;
+            };
+            if host.pairing.device_name == trimmed {
+                return false;
+            }
+            host.pairing.device_name = trimmed.to_owned();
+            serde_json::to_vec(&state.saved).ok()
         };
-        if host.pairing.device_name == trimmed {
-            return false;
+        if let Some(bytes) = bytes {
+            let _ = write_saved_bytes(self.file.clone(), bytes).await;
         }
-        host.pairing.device_name = trimmed.to_owned();
-        let _ = persist_saved(&self.file, &state.saved);
         true
     }
 
@@ -363,7 +397,7 @@ impl Remote {
     /// in place without creating duplicates. When `activate` is true, also switches
     /// `active_host_id` to `host_id`.
     /// Returns `(updated_pairing, active_changed, route_changed, is_active)`.
-    pub(super) fn update_direct_host_state(
+    pub(super) async fn update_direct_host_state(
         &self,
         host_id: &str,
         raw_url: &str,
@@ -378,8 +412,9 @@ impl Remote {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        let (pairing, active_changed, route_changed, is_active) = {
-            let mut state = crate::lock_unpoisoned(&self.state);
+        let _io = self.persist_lock.lock().await;
+        let (pending_save, pairing, active_changed, route_changed, is_active) = {
+            let state = crate::lock_unpoisoned(&self.state);
             let prev_active = resolved_active_host_id(&state.saved).to_owned();
             let mut next_saved = state.saved.clone();
             let Some(saved_host) = next_saved.hosts.iter_mut().find(|h| h.id == host_id) else {
@@ -412,13 +447,20 @@ impl Remote {
                 next_saved.active_host_id = host_id.to_owned();
             }
             let is_active = resolved_active_host_id(&next_saved) == host_id;
-            if dirty || active_changed {
+            let pending_save = if dirty || active_changed {
                 let next_saved = normalize_saved(next_saved);
-                persist_saved(&self.file, &next_saved)?;
-                state.saved = next_saved;
-            }
-            (pairing, active_changed, route_changed, is_active)
+                let bytes = serde_json::to_vec(&next_saved)
+                    .map_err(|err| format!("无法保存配对设置：{err}"))?;
+                Some((next_saved, bytes))
+            } else {
+                None
+            };
+            (pending_save, pairing, active_changed, route_changed, is_active)
         };
+        if let Some((next_saved, bytes)) = pending_save {
+            write_saved_bytes(self.file.clone(), bytes).await?;
+            crate::lock_unpoisoned(&self.state).saved = next_saved;
+        }
         if active_changed {
             self.notify_active_switch();
         }

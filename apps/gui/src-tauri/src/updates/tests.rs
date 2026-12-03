@@ -205,7 +205,6 @@ fn update_state_and_mirror_view_preserve_wire_shapes() {
     let ready = UpdateState::Ready {
         current: "0.6.4".into(),
         version: "0.6.5".into(),
-        permission_needed: None,
         auto_install: Some(true),
         restart_in: Some(9),
     };

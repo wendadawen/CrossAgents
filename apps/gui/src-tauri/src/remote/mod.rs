@@ -29,6 +29,7 @@ pub struct Remote {
     file: PathBuf,
     state: Mutex<Runtime>,
     actions: tokio::sync::Mutex<()>,
+    persist_lock: tokio::sync::Mutex<()>,
     active_switch_tx: tokio::sync::watch::Sender<u64>,
 }
 
@@ -44,6 +45,7 @@ impl Remote {
                 ..Default::default()
             }),
             actions: Default::default(),
+            persist_lock: Default::default(),
             active_switch_tx,
         }
     }
@@ -135,8 +137,8 @@ impl Remote {
             })
     }
 
-    pub fn unauthorized(&self, hub: &Hub) -> bool {
-        self.handle_revoked(&hub.host_id, hub.generation)
+    pub async fn unauthorized(&self, hub: &Hub) -> bool {
+        self.handle_revoked(&hub.host_id, hub.generation).await
     }
 
     pub fn dismiss_revoked_notice(&self) {

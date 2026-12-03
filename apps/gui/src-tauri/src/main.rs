@@ -103,7 +103,7 @@ async fn hub_request(
         .await
         .map_err(|err| err.without_url().to_string())?;
     let status = response.status().as_u16();
-    if status == 401 && remote.unauthorized(&hub) {
+    if status == 401 && remote.unauthorized(&hub).await {
         desktop::refresh_tray(&app);
     }
     let body = response
@@ -194,7 +194,7 @@ async fn stream_hub_events(
         .await
         .map_err(|_| "Timed out opening the Hub event stream")?
         .map_err(|err| err.without_url().to_string())?;
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED && remote.unauthorized(&hub) {
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED && remote.unauthorized(&hub).await {
         desktop::refresh_tray(app);
     }
     let response = response
@@ -217,7 +217,7 @@ async fn stream_hub_events(
             && env.data.device.id == hub.device_id
             && let Some(name) = env.data.device.name.as_deref()
         {
-            remote.sync_device_meta(&hub.host_id, name);
+            remote.sync_device_meta(&hub.host_id, name).await;
         } else if event.event == "hub.changed" {
             let app_clone = app.clone();
             let client_clone = client.clone();
@@ -239,7 +239,7 @@ async fn stream_hub_events(
             break;
         }
         if revoked_self {
-            if remote.unauthorized(&hub) {
+            if remote.unauthorized(&hub).await {
                 desktop::refresh_tray(app);
             }
             break;

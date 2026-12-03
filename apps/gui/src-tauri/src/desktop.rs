@@ -375,7 +375,7 @@ pub(crate) async fn resolve_path(
     if !response.status().is_success() {
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
-            remote.unauthorized(hub);
+            remote.unauthorized(hub).await;
         }
         let body = response.text().await.unwrap_or_default();
         return Err(extract_error_message(&body).unwrap_or_else(|| format!("Hub 返回 {status}")));
@@ -441,7 +441,7 @@ async fn download_copy(
         .await
         .map_err(|err| err.without_url().to_string())?;
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        remote.unauthorized(hub);
+        remote.unauthorized(hub).await;
     }
     if !response.status().is_success() {
         return Err(format!("无法下载文件：{}", response.status()));
