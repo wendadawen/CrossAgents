@@ -72,9 +72,9 @@
       "crates/drivers/src": 0,
       "crates/cli/src": 0,
       "crates/mock-agent/src": 0,
-      "apps/gui/src-tauri/src": 0,
-      "apps/android/src-tauri/src": 0,
-      "apps/android/wasm/src": 0
+      "apps/desktop/src-tauri/src": 0,
+      "apps/mobile/src-tauri/src": 0,
+      "crates/link-wasm/src": 0
     },
     "rustProdExpects": {
       "crates/core/src": 0,
@@ -87,9 +87,9 @@
       "crates/drivers/src": 0,
       "crates/cli/src": 0,
       "crates/mock-agent/src": 0,
-      "apps/gui/src-tauri/src": 0,
-      "apps/android/src-tauri/src": 0,
-      "apps/android/wasm/src": 0
+      "apps/desktop/src-tauri/src": 0,
+      "apps/mobile/src-tauri/src": 0,
+      "crates/link-wasm/src": 0
     },
     "guiEventCallbackReset": 0,
     "guiEventCallbackResetAll": 0,

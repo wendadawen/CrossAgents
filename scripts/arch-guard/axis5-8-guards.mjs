@@ -71,10 +71,10 @@ const HUB_PRODUCT_COPY_DIRS = [
   "apps/gui/src/features/hosts",
   "apps/gui/src/remote",
   "apps/gui/src/views/services",
-  "apps/gui/src-tauri/src",
-  "apps/android/android-src",
-  "apps/android/src-tauri/src",
-  "apps/android/wasm/src",
+  "apps/desktop/src-tauri/src",
+  "apps/mobile/android-src",
+  "apps/mobile/src-tauri/src",
+  "crates/link-wasm/src",
 ];
 
 const HUB_PRODUCT_COPY_FILES = [
@@ -112,7 +112,7 @@ export function scanHubProductCopy(root) {
     failures.push(...checkHubProductCopy(src, rel, kind));
   };
   for (const dir of HUB_PRODUCT_COPY_DIRS) {
-    const ext = dir.endsWith("android-src") ? ".kt" : dir.includes("src-tauri") || dir.endsWith("wasm/src") ? ".rs" : ".ts";
+    const ext = dir.endsWith("android-src") ? ".kt" : dir.includes("src-tauri") || dir === "crates/link-wasm/src" ? ".rs" : ".ts";
     const pred = (p) => (ext === ".ts" ? /\.tsx?$/.test(p) : p.endsWith(ext));
     for (const rel of walkFiles(root, dir, pred)) {
       consider(rel, readFileSync(resolve(root, rel), "utf8"), { isRust: ext === ".rs", isKt: ext === ".kt" });
@@ -195,9 +195,8 @@ export function checkAxis6(root, guiGraph, ratchet) {
   }
   const prodRustFiles = [
     ...walkFiles(root, "crates", (p) => /\/src\//.test(p) && p.endsWith(".rs") && !isRustTestFile(p)),
-    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
-    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
-    ...walkFiles(root, "apps/android/wasm/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/desktop/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/mobile/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
   ];
   for (const f of prodRustFiles) {
     const src = readFileSync(resolve(root, f), "utf8");
@@ -208,7 +207,7 @@ export function checkAxis6(root, guiGraph, ratchet) {
   }
 
   if (cfg.axis6?.scanKtAndDocs === true) {
-    for (const f of walkFiles(root, "apps/android/android-src", (p) => p.endsWith(".kt"))) {
+    for (const f of walkFiles(root, "apps/mobile/android-src", (p) => p.endsWith(".kt"))) {
       const src = readFileSync(resolve(root, f), "utf8");
       if (!/中心|远端执行节点/.test(src)) continue;
       const hits = checkLegacyTerminology(src, f, { isKt: true });
@@ -298,9 +297,9 @@ export function checkCiWorkflows(root = DEFAULT_ROOT) {
     const ci = readFileSync(ciPath, "utf8").replace(/^\s*#.*$/gm, "");
     const requiredChecks = [
       { label: "Workspace Clippy --all-targets warnings-as-errors", re: /cargo\s+clippy\s+--workspace\s+--all-targets[^\n]*-D\s+warnings/ },
-      { label: "Desktop Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
-      { label: "Android Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
-      { label: "Android WASM Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "Desktop Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/desktop\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "Android Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/mobile\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "Link WASM Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+crates\/link-wasm\/Cargo\.toml[^\n]*-D\s+warnings/ },
       { label: "All-repo version parity check", re: /node\s+scripts\/bump-version\.mjs\s+--check\b/ },
       { label: "Core tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-core\b/ },
       { label: "API types tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-api-types\b/ },
@@ -312,10 +311,13 @@ export function checkCiWorkflows(root = DEFAULT_ROOT) {
       { label: "CLI tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-cli\b/ },
       { label: "Hub tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-hub\b/ },
       { label: "Mock-agent integration tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-mock-agent\b/ },
-      { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml\b/ },
-      { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml\b/ },
-      { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml\b/ },
+      { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+crates\/link-wasm\/Cargo\.toml\b/ },
+      { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/mobile\/src-tauri\/Cargo\.toml\b/ },
+      { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/desktop\/src-tauri\/Cargo\.toml\b/ },
       { label: "Desktop native macOS (fast runner)/Windows CI", re: /macos-15-intel[\s\S]*windows-latest/ },
+      { label: "Desktop frontend build", re: /npm\s+--prefix\s+apps\/desktop\s+run\s+build:frontend\b/ },
+      { label: "Android frontend build", re: /npm\s+--prefix\s+apps\/mobile\s+run\s+build\b/ },
+      { label: "Web/PWA frontend build", re: /npm\s+--prefix\s+apps\/web\s+run\s+build\b/ },
       { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
       { label: "Multi-host E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
       { label: "Real-Hub E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e:real-hub\b/ },
@@ -354,6 +356,9 @@ export function checkCiWorkflows(root = DEFAULT_ROOT) {
   } else {
     const pwa = readFileSync(pwaPath, "utf8");
     const keyLine = pwa.match(/key:\s*\$\{\{[^\n]*hashFiles\(([^)]+)\)/)?.[1] ?? "";
+    if (!keyLine.includes("crates/link-wasm/**")) {
+      failures.push("Baseline CI wiring: .github/workflows/mobile-pwa.yml WASM cache hashFiles(...) must include 'crates/link-wasm/**'");
+    }
     if (!keyLine.includes("crates/link/src/**")) {
       failures.push("Baseline CI wiring: .github/workflows/mobile-pwa.yml WASM cache hashFiles(...) must include 'crates/link/src/**'");
     }
@@ -365,14 +370,47 @@ export function checkCiWorkflows(root = DEFAULT_ROOT) {
   return { ok: failures.length === 0, failures };
 }
 
+export function checkHostLayout(root = DEFAULT_ROOT) {
+  const failures = [];
+  const required = [
+    "apps/desktop/package.json",
+    "apps/desktop/src/host.ts",
+    "apps/desktop/src-tauri/Cargo.toml",
+    "apps/desktop/src-tauri/tauri.conf.json",
+    "apps/desktop/scripts/tauri-bundle.mjs",
+    "apps/mobile/package.json",
+    "apps/mobile/src/host.ts",
+    "apps/mobile/src-tauri/Cargo.toml",
+    "apps/mobile/src-tauri/tauri.conf.json",
+    "apps/mobile/android-src/KeepAliveService.kt",
+    "apps/mobile/scripts/patch-android-manifest.mjs",
+    "apps/web/package.json",
+    "apps/web/src/host.ts",
+    "apps/web/scripts/split-wasm.mjs",
+    "apps/gui/src/platform/host.ts",
+    "crates/link-wasm/Cargo.toml",
+    "crates/link-wasm/.cargo/config.toml",
+    "packages/link-wasm/package.json",
+    "packages/link-wasm/wasm-pkg.d.ts",
+    "packages/link-wasm/.gitignore",
+  ];
+  for (const rel of required) {
+    if (!existsSync(resolve(root, rel))) failures.push(`Host layout: missing '${rel}'`);
+  }
+  for (const rel of ["apps/android", "apps/gui/src-tauri", "apps/gui/src/remote/wasm-pkg"]) {
+    if (existsSync(resolve(root, rel))) failures.push(`Host layout: obsolete path '${rel}' must be removed`);
+  }
+  return { ok: failures.length === 0, failures };
+}
+
 export function checkAxis8(root = DEFAULT_ROOT) {
   const failures = [];
 
   // 8a. Critical contract test files must exist
   const requiredTests = [
     "crates/hub/tests/hub_purify.rs",
-    "apps/gui/src-tauri/src/remote/tests.rs",
-    "apps/android/src-tauri/src/pool.rs",
+    "apps/desktop/src-tauri/src/remote/tests.rs",
+    "apps/mobile/src-tauri/src/pool.rs",
     "apps/gui/src/lib/hostScope.test.ts",
     "apps/gui/src/remote/slotMachine.test.ts",
     "apps/gui/src/remote/remoteBridge.test.ts",
@@ -407,7 +445,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     }
   }
 
-  failures.push(...checkCiWorkflows(root).failures);
+  failures.push(...checkHostLayout(root).failures, ...checkCiWorkflows(root).failures);
 
   return {
     failures,

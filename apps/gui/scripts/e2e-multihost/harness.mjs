@@ -26,7 +26,7 @@ const MIME = {
 };
 
 export async function startFrontendServer(kind) {
-  const distDir = join(guiRoot, kind === "android" ? "dist-android" : "dist");
+  const distDir = join(guiRoot, kind === "android" ? "../mobile/dist" : "dist");
   if (existsSync(join(distDir, "index.html"))) {
     const server = createHttpServer((req, res) => {
       const reqPath = (req.url || "/").split("?")[0];
@@ -45,7 +45,7 @@ export async function startFrontendServer(kind) {
     const { port } = server.address();
     return {
       url: `http://127.0.0.1:${port}`,
-      source: kind === "android" ? "dist-android" : "dist",
+      source: kind === "android" ? "../mobile/dist" : "dist",
       close: () => new Promise((ok) => server.close(ok)),
     };
   }

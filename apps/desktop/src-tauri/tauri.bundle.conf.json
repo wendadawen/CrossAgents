@@ -1,7 +1,7 @@
 {
   "bundle": {
     "active": true,
-    "icon": ["../build/icon.ico", "../build/icon.png"],
+    "icon": ["../../gui/build/icon.ico", "../../gui/build/icon.png"],
     "targets": ["nsis", "app", "dmg"],
     "externalBin": ["binaries/crossagents", "binaries/crossagents-link"]
   }

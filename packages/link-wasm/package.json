@@ -1,0 +1,9 @@
+{
+  "name": "@crossagents/link-wasm",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./crossagents_link_wasm.js": "./pkg/crossagents_link_wasm.js",
+    "./crossagents_link_wasm_bg.wasm": "./pkg/crossagents_link_wasm_bg.wasm"
+  }
+}

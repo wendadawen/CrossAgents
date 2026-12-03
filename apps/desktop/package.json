@@ -1,0 +1,11 @@
+{
+  "name": "crossagents-desktop",
+  "private": true,
+  "scripts": {
+    "dev": "node ../gui/node_modules/@tauri-apps/cli/tauri.js dev",
+    "build:frontend": "npm --prefix ../gui run build -- --mode tauri --outDir ../desktop/dist --emptyOutDir",
+    "build": "npm run build:frontend && cargo build --release --locked --manifest-path src-tauri/Cargo.toml",
+    "bundle": "node scripts/tauri-bundle.mjs",
+    "update-manifest": "node scripts/tauri-update-manifest.mjs"
+  }
+}

@@ -74,6 +74,8 @@ export function loadCrateGraph(root, requireCargo) {
     const tomls = walkFiles(root, "crates", (p) => /^crates\/[^/]+\/Cargo\.toml$/.test(p));
     for (const rel of tomls) {
       const txt = readFileSync(resolve(root, rel), "utf8");
+      // Standalone workspaces (the link-wasm target) are not root workspace members.
+      if (/^\s*\[workspace\]\s*$/m.test(txt)) continue;
       const nameMatch = txt.match(/^\s*name\s*=\s*"([^"]+)"/m);
       if (!nameMatch) continue;
       const normal = new Set();

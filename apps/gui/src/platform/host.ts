@@ -1,6 +1,6 @@
-import { createDesktopHost } from "../../../../apps/desktop/src/host.ts";
-import { createMobileHost } from "../../../../apps/mobile/src/host.ts";
-import { createWebHost } from "../../../../apps/web/src/host.ts";
+import { createDesktopHost } from "../../../desktop/src/host.ts";
+import { createMobileHost } from "../../../mobile/src/host.ts";
+import { createWebHost } from "../../../web/src/host.ts";
 import type { HostKind, PlatformHost } from "../../../../packages/core/src/host.ts";
 import { getTarget, type Target } from "./target.ts";
 

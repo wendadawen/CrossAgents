@@ -4,9 +4,9 @@
   "version": "../../gui/package.json",
   "identifier": "dev.crossagents.android",
   "build": {
-    "beforeDevCommand": "npm --prefix ../gui run dev",
+    "beforeDevCommand": "npm --prefix ../gui run dev -- --mode android",
     "devUrl": "http://localhost:1420",
-    "frontendDist": "../../gui/dist-android"
+    "frontendDist": "../dist"
   },
   "app": {
     "withGlobalTauri": true,

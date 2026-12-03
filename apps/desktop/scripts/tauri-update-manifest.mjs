@@ -5,7 +5,7 @@ const [base, ...inputs] = process.argv.slice(2);
 if (!base || !inputs.length) {
   throw new Error("Usage: node scripts/tauri-update-manifest.mjs https://host/path/ platform=installer [...]");
 }
-const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+const version = JSON.parse(readFileSync(new URL("../../gui/package.json", import.meta.url), "utf8")).version;
 const root = new URL(base);
 if (root.protocol !== "https:" || root.username || root.password || root.search || root.hash || !root.pathname.endsWith("/")) {
   throw new Error("The release URL must be an HTTPS directory ending in /");

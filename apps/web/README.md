@@ -1,6 +1,8 @@
-# CrossAgents Web / PWA Host Shell
+# CrossAgents Web / PWA
 
-Thin browser & iOS/Android PWA host adapter (`vite --mode pwa`).
+Browser and PWA host, with its platform adapter in `src/host.ts`. The application builds the shared GUI and loads the shared generated WASM bindings from `packages/link-wasm/pkg`.
 
-- **Capabilities**: WASM `iroh` (`iroh-wasm`) remote transport, Web Push notifications, and `visualViewport` soft-keyboard adaptation.
-- **Boundary**: implements `PlatformHost` from `@crossagents/core` (`packages/core/src/host.ts`) and must never import from `apps/desktop` or `apps/mobile`.
+- `npm run dev` starts Vite in PWA mode.
+- `npm run build` writes the PWA bundle and split WASM assets to `dist/`.
+
+Install dependencies in `../gui` and generate the WASM bindings as described in the [development guide](../../docs/DEVELOPMENT.md).

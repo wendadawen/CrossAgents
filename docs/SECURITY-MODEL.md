@@ -20,13 +20,13 @@ CrossAgents enforces least-privilege access uniformly across all pure clients (d
 - Pairing generates an in-memory one-time invite whose SHA-256 secret hash is stored with a 30-minute TTL (`INVITE_TTL_MINUTES = 30`, max `16` pending invites); invites do not persist across hub restarts.
 - `crossagents-link`'s `Gate` validates either an active invite (`redeem`) or a previously issued device bearer token (`tunnel`) on the stream's opening JSON `Hello` line before forwarding any byte to the hub's loopback port.
 
-## Pure-Client Desktop Proxy (`apps/gui/src-tauri/src/main.rs`)
+## Pure-Client Desktop Proxy (`apps/desktop/src-tauri/src/main.rs`)
 
 The Tauri desktop backend is a pure client that authenticates every Hub (local or remote) with an OS-keyring `Grant::Device` bearer token:
 
 1. `hub_request` enforces that paths start with `/v1/`, preserve the active hub's origin, contain no URL fragment, and exclude `/v1/events` (which uses the dedicated `hub_events` Tauri SSE streaming command; terminal output streaming uses `terminal_start`).
 2. Endpoint authorization is enforced centrally by the Hub (`crates/hub/src/transport/access.rs`) rather than duplicated in a static desktop route allowlist.
-3. Optional local Hub start/stop/connect controls live in an isolated leaf module (`apps/gui/src-tauri/src/local_hub_switch/mod.rs`); connecting issues a standard `Grant::Device` credential stored in the uniform host pool so normal API traffic never reads disk master tokens.
+3. Optional local Hub start/stop/connect controls live in an isolated leaf module (`apps/desktop/src-tauri/src/local_hub_switch/mod.rs`); connecting issues a standard `Grant::Device` credential stored in the uniform host pool so normal API traffic never reads disk master tokens.
 
 ## Secret Handling and Egress Guardrails
 
@@ -37,11 +37,11 @@ The Tauri desktop backend is a pure client that authenticates every Hub (local o
 ## Tauri WebView Capability & CSP Posture
 
 - **Desktop Content Security Policy (`apps/gui/index.html`)**: Production builds enforce `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'` (Desktop Tauri builds add `ipc: http://ipc.localhost` to `connect-src`).
-- **Desktop Window & IPC Isolation (`apps/gui/src-tauri/src/main.rs`)**:
+- **Desktop Window & IPC Isolation (`apps/desktop/src-tauri/src/main.rs`)**:
   - `invoke_handler` rejects Tauri IPC calls from any webview whose label is not `"main"` (isolating built-in browser child webviews).
   - `on_navigation` restricts top-level navigation to `tauri://localhost` / `http://tauri.localhost` (and `http://localhost:1420` in debug builds only).
   - `on_new_window` denies in-app new windows and opens external `http`/`https` URLs (without embedded userinfo and excluding `tauri.localhost`, `ipc.localhost`, and `crossagents-preview.localhost`) via `tauri-plugin-opener` with `open_js_links_on_click(false)`.
-- **Android WebView Origin & IPC Isolation (`apps/android/src-tauri/src/lib.rs`, `apps/android/src-tauri/tauri.conf.json`)**:
-  - Android Tauri serves the bundled `dist-android` frontend from the `https://tauri.localhost` origin; `on_navigation` restricts top-level navigation to `https://tauri.localhost`, `http://tauri.localhost`, and `tauri://localhost` (plus `http://localhost:1420` in debug builds only), and `on_new_window` denies all in-app popups.
+- **Android WebView Origin & IPC Isolation (`apps/mobile/src-tauri/src/lib.rs`, `apps/mobile/src-tauri/tauri.conf.json`)**:
+  - Android Tauri serves the bundled `apps/mobile/dist` frontend from the `https://tauri.localhost` origin; `on_navigation` restricts top-level navigation to `https://tauri.localhost`, `http://tauri.localhost`, and `tauri://localhost` (plus `http://localhost:1420` in debug builds only), and `on_new_window` denies all in-app popups.
   - `invoke_handler` and per-command `ensure_main_webview` guards reject IPC calls from any webview whose label is not `"main"`.
   - Android CSP enforces `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https: wss: http: ws:; object-src 'none'; base-uri 'none'; form-action 'none'`.

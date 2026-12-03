@@ -1,6 +1,10 @@
-# CrossAgents Mobile Host Shell
+# CrossAgents Mobile
 
-Thin mobile platform adapter for Android (`apps/android`).
+Android Tauri application, with its native project in `src-tauri/`, Kotlin extensions in `android-src/` and platform adapter in `src/host.ts`.
 
-- **Capabilities**: Android WebView + native bridge pairing, remote hub transport (`iroh` QUIC / direct HTTPS), safe-area insets, system back-gesture integration, and soft-keyboard viewport adaptation.
-- **Boundary**: implements `PlatformHost` from `@crossagents/core` (`packages/core/src/host.ts`) and must never import from `apps/desktop` or `apps/web`.
+- `npm run build` builds the shared GUI as Android WebView assets in `dist/`.
+- `npm run tauri -- android init` generates the Android project.
+- `node scripts/patch-android-manifest.mjs` applies the tracked native patches.
+- `npm run tauri -- android build --apk --target aarch64` builds the APK.
+
+Install dependencies in `../gui` first. The Android native transport uses the shared Rust protocol in `crates/link-wasm`.

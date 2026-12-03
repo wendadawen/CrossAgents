@@ -149,20 +149,20 @@ function parseTsIpcCalls(src, fnNames) {
 
 /**
  * Axis 3d: Statically verifies TS->Rust Tauri IPC command names and parameter contracts
- * across both Desktop (`tauriBridge.ts` <-> `apps/gui/src-tauri/src`) and Android
- * (`nativeBridge.ts` <-> `apps/android/src-tauri/src`).
+ * across both Desktop (`tauriBridge.ts` <-> `apps/desktop/src-tauri/src`) and Android
+ * (`nativeBridge.ts` <-> `apps/mobile/src-tauri/src`).
  */
 export function checkTauriIpcContracts(root = DEFAULT_ROOT) {
   const pairs = [
     {
       label: "desktop",
-      rustDir: "apps/gui/src-tauri/src",
+      rustDir: "apps/desktop/src-tauri/src",
       tsFile: "apps/gui/src/tauriBridge.ts",
       fnNames: ["invoke", "switchConnection", "changeConnection"],
     },
     {
       label: "android",
-      rustDir: "apps/android/src-tauri/src",
+      rustDir: "apps/mobile/src-tauri/src",
       tsFile: "apps/gui/src/remote/nativeBridge.ts",
       fnNames: ["invoke"],
     },

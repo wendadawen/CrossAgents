@@ -6,13 +6,13 @@ version = "0.3.10"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/wendadawen/CrossAgents"
-description = "Browser WASM iroh client bridging CrossAgents mobile PWA directly to a CrossAgents hub over E2EE relays"
+description = "Browser WASM iroh client bridging CrossAgents Web/PWA directly to a CrossAgents hub over E2EE relays"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-crossagents-link = { path = "../../../crates/link", default-features = false }
+crossagents-link = { path = "../link", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring"] }
