@@ -1,4 +1,5 @@
 mod dial;
+mod media_save;
 mod pool;
 
 use std::sync::Arc;
@@ -545,8 +546,10 @@ pub fn run() {
         link_unsubscribe_events,
         link_is_closed,
         link_disconnect,
+        media_save::media_save,
     ];
     let builder = tauri::Builder::default()
+        .plugin(media_save::init())
         .manage(LinkPool::<NativeSession>::default())
         .invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
             if invoke.message.webview_ref().label() == "main" {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -141,6 +141,7 @@ export async function runTest1RealSqliteAndRoutes(hub) {
   );
 
   await verifyCommandLogPersistence(hub, createdAgent);
+  await verifyPdfMedia(hub, createdAgent);
 
   console.log(
     `[PASS] Real-Hub Test 1 — SQLite /v1/info SSOT (hub_id=${info.hub_id}, hostname=${info.machine.hostname}), 404 deleted routes, self-rename, 403 device shutdown, agent ID-keyed transcript`,
@@ -232,6 +233,91 @@ export async function verifyCommandLogPersistence(hub, agent) {
   assert.equal(events.filter((event) => event.type === "agent.tool_output").map((event) => event.data.text).join(""), restored.output);
   assert.equal(events.find((event) => event.type === "agent.tool_call_updated").data.status, restored.status);
   console.log("[PASS] Real-Hub command log — real subprocess, SQLite active snapshot, complete historical page, lazy detail and SSE replay");
+}
+
+// Three real PDF image pages, ~15 MiB, with exact xref offsets and different visible colors.
+function multiPagePdf() {
+  const blocks = [Buffer.from("%PDF-1.4\n")];
+  const offsets = [0];
+  let length = blocks[0].length;
+  const object = (parts) => {
+    offsets.push(length);
+    const bytes = Buffer.concat([Buffer.from(`${offsets.length - 1} 0 obj\n`), ...parts.map(p => Buffer.isBuffer(p) ? p : Buffer.from(p)), Buffer.from("\nendobj\n")]);
+    blocks.push(bytes);
+    length += bytes.length;
+  };
+  object(["<< /Type /Catalog /Pages 2 0 R >>"]);
+  object(["<< /Type /Pages /Kids [3 0 R 6 0 R 9 0 R] /Count 3 >>"]);
+  const colors = [[220, 30, 30], [30, 180, 30], [30, 30, 220]];
+  const draw = "q 612 0 0 792 0 0 cm /Im0 Do Q\n";
+  for (const [i, color] of colors.entries()) {
+    const image = 4 + i * 3;
+    object([`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im0 ${image} 0 R >> >> /Contents ${image + 1} 0 R >>`]);
+    const pixels = Buffer.alloc(1024 * 1700 * 3, Buffer.from(color));
+    object([`<< /Type /XObject /Subtype /Image /Width 1024 /Height 1700 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${pixels.length} >>\nstream\n`, pixels, "\nendstream"]);
+    object([`<< /Length ${draw.length} >>\nstream\n${draw}endstream`]);
+  }
+  blocks.push(Buffer.from(`xref\n0 ${offsets.length}\n0000000000 65535 f \n${offsets.slice(1).map(offset => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${length}\n%%EOF\n`));
+  return Buffer.concat(blocks);
+}
+
+export async function verifyPdfMedia(hub, agent) {
+  const fileName = "large-multipage-report.pdf";
+  const pdf = multiPagePdf();
+  assert.ok(pdf.length > 14 * 1024 * 1024 && pdf.length < 16 * 1024 * 1024);
+  writeFileSync(join(agent.cwd, fileName), pdf);
+  writeFileSync(join(agent.cwd, "corrupt-report.pdf"), "%PDF-1.4\ninvalid document");
+  const path = `/v1/agents/${agent.id}/files/media?path=${encodeURIComponent(fileName)}`;
+  assert.equal((await hubRequest(hub.port, "GET", path)).status, 401);
+  const device = await hubRequest(hub.port, "POST", "/v1/devices", {
+    token: hub.token, body: { name: "pdf-read-client", level: "read", os: "android" },
+  });
+  assert.equal(device.status, 200);
+  const paired = device.json();
+  try {
+    const digest = createHash("sha256");
+    const limit = 3 * 1024 * 1024;
+    let offset = 0;
+    let chunks = 0;
+    while (offset < pdf.length) {
+      const response = await hubRequest(hub.port, "GET", `${path}&offset=${offset}&limit=${limit}`, { token: paired.token });
+      assert.equal(response.status, 200);
+      const chunk = response.json();
+      assert.equal(chunk.offset, offset);
+      assert.equal(chunk.size, pdf.length);
+      assert.equal(chunk.mime, "application/pdf");
+      assert.equal(chunk.kind, "pdf");
+      const bytes = Buffer.from(chunk.data, "base64");
+      assert.ok(bytes.length > 0 && bytes.length <= limit);
+      offset += bytes.length;
+      chunks++;
+      digest.update(bytes);
+      assert.equal(chunk.eof, offset === pdf.length);
+    }
+    assert.equal(chunks, Math.ceil(pdf.length / limit));
+    assert.equal(digest.digest("hex"), createHash("sha256").update(pdf).digest("hex"));
+  } finally {
+    await hubRequest(hub.port, "DELETE", `/v1/devices/${paired.device.id}`, { token: hub.token });
+  }
+  const db = new DatabaseSync(join(hub.home, "state.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    const id = agent.id;
+    const message_id = randomUUID();
+    const insert = db.prepare("INSERT INTO events (id, ts, schema, type, data, agent_id, message_id) VALUES (?, ?, 1, ?, ?, ?, ?)");
+    for (const [type, data] of [
+      ["agent.input", { id, message_id, text: "PDF preview regression", queued: false }],
+      ["agent.turn_started", { id, message_id }],
+      ["agent.output", { id, stream: "text", text: `![${fileName}](${fileName})\n\n![corrupt-report.pdf](corrupt-report.pdf)` }],
+      ["agent.turn_completed", { id, message_id, stop_reason: "end_turn" }],
+    ]) {
+      insert.run(randomUUID(), new Date().toISOString(), type, JSON.stringify(data), id, type === "agent.input" ? message_id : null);
+    }
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+  console.log(`[PASS] Real-Hub ${pdf.length} byte 3-page PDF — authenticated chunk sizes, offsets, EOF and SHA-256`);
 }
 
 /** Test 2 — Real Device Issue -> Live SSE -> Real Revoke -> Instant `device.revoked` + Immediate EOF + `401` */

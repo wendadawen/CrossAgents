@@ -129,10 +129,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-5);
+  padding: var(--space-3);
 }
 .mediaModalSheet {
-  width: min(980px, 94vw);
+  width: min(980px, 100%);
   height: min(86dvh, 860px);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -158,11 +158,44 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mediaPdfFrame {
+.mediaModalStatus {
+  padding: var(--space-2) var(--space-3);
+}
+.mediaPdfViewport {
   flex: 1;
-  width: 100%;
-  border: 0;
-  background: var(--color-paper);
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface-sunk);
+  padding: var(--space-3);
+}
+.mediaPdfPage {
+  width: max-content;
+  min-width: 100%;
+  display: flex;
+  justify-content: center;
+}
+.mediaPdfPage > canvas {
+  display: block;
+  max-width: none;
+  background: white;
+}
+.mediaPdfMessage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-5) var(--space-2);
+  overflow-wrap: anywhere;
+}
+.mediaPdfControls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-xs);
 }
 @keyframes spin {
   from { transform: rotate(0deg); }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
@@ -205,6 +206,41 @@ export async function verifyCommandLogChrome(page, consoleErrors = []) {
   await page.evaluate(`[...document.querySelectorAll('button')].find(el => el.textContent.includes('展开前面')).click()`);
   await waitUntil(page, `[...document.querySelectorAll('pre.out')].some(el => el.textContent.includes('COMMAND_LOG_E2E_START') && el.textContent.includes('COMMAND_LOG_E2E_END')) && document.body.innerText.includes('退出码 7') && [...document.querySelectorAll('pre.out')].some(el => el.textContent.includes('COMMAND_LOG_E2E_FINAL_REPORT'))`, "Complete persisted command output and exit code shown", 10_000, consoleErrors);
   console.log("[PASS] Real-Hub Chrome command log — title, failure, exit code and expandable full output");
+}
+
+/** The portrait run is a narrow browser check; it exercises the shared renderer, not Android native saving. */
+export async function verifyPdfChrome(page, errors = [], expectedPdf) {
+  await waitUntil(page, `!!document.querySelector('[title="large-multipage-report.pdf"]')`, "PDF card from persisted Hub reply", 10_000, errors);
+  await page.evaluate(`document.querySelector('[title="large-multipage-report.pdf"] button').click()`);
+  const canvasColor = (number, channel) => `(() => {
+    const canvas = document.querySelector('canvas[aria-label="PDF 第 ${number} 页"]');
+    if (!canvas) return false;
+    const data = canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data;
+    return data[${channel}] > 120 && data[${(channel + 1) % 3}] < 100 && data[${(channel + 2) % 3}] < 100;
+  })()`;
+  await waitUntil(page, canvasColor(1, 0), "First PDF page visibly rendered red from real Hub bytes", 20_000, errors);
+  await page.evaluate(`[...document.querySelectorAll('[role="dialog"][aria-label="large-multipage-report.pdf"] button')].find(b => b.textContent === '下一页').click()`);
+  await waitUntil(page, canvasColor(2, 1), "Second PDF page visibly rendered green", 20_000, errors);
+  await page.evaluate(`[...document.querySelectorAll('[role="dialog"][aria-label="large-multipage-report.pdf"] button')].find(b => b.textContent === '下一页').click()`);
+  await waitUntil(page, canvasColor(3, 2), "Last PDF page visibly rendered blue", 20_000, errors);
+  if (expectedPdf) {
+    const downloadDir = mkdtempSync(join(tmpdir(), "crossagents-pdf-download-"));
+    try {
+      await page.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloadDir });
+      await page.evaluate(`[...document.querySelectorAll('[role="dialog"][aria-label="large-multipage-report.pdf"] button')].find(b => b.textContent === '下载').click()`);
+      const file = join(downloadDir, "large-multipage-report.pdf");
+      for (let i = 0; i < 100 && (!existsSync(file) || statSync(file).size !== expectedPdf.length); i++) await sleep(100);
+      assert.ok(readFileSync(file).equals(expectedPdf), "Downloaded browser PDF must contain the original bytes");
+    } finally {
+      await page.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
+      rmSync(downloadDir, { recursive: true, force: true });
+    }
+  }
+  await page.evaluate(`document.querySelector('button[aria-label="关闭预览"]').click()`);
+  await page.evaluate(`document.querySelector('[title="corrupt-report.pdf"] button').click()`);
+  await waitUntil(page, `!!document.querySelector('[role="dialog"][aria-label="corrupt-report.pdf"] [role="alert"]')`, "Corrupt PDF reports a renderer error instead of a blank preview", 10_000, errors);
+  await page.evaluate(`document.querySelector('button[aria-label="关闭预览"]').click()`);
+  console.log(`[PASS] Real-Hub Chrome PDF — every page rendered with expected pixels${expectedPdf ? " and downloaded original bytes" : ""}`);
 }
 
 export async function runTest3RealChromeDom(hub, initialInfo, agent) {
@@ -413,6 +449,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
 
           await verifySessionUxAndFloatingViewer(page, consoleErrors);
           await verifyCommandLogChrome(page, consoleErrors);
+          await verifyPdfChrome(page, consoleErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
           await page.navigate(`${uiSrv.url}/?command-log-recovery=1${hash}`);
           await verifyCommandLogChrome(page, consoleErrors);
 
@@ -523,6 +560,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         }
         if (hash.startsWith("#/s/")) {
           await verifyCommandLogChrome(phone, mobileErrors);
+          await verifyPdfChrome(phone, mobileErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
           assert.equal(await phone.evaluate("document.documentElement.scrollWidth > innerWidth"), false);
           for (const bannedUi of ["自定义规则", "改动与文件", "名片"]) {
             assert.equal(check.text.includes(bannedUi), false, `[mobile 390px ${hash}] Deleted UI '${bannedUi}' must not appear`);
