@@ -247,7 +247,7 @@
 }
 
 /* 行间细线：从文字起点开始，到卡片右边；第一行上面、最后一行下面都没有。 */
-.content :global(.setting-card:not(.model-grid) > .setting-line ~ .setting-line::before) {
+.content :global(.setting-card):not(.modelGrid) > :global(.setting-line ~ .setting-line::before) {
   content: "";
   position: absolute;
   top: 0;
@@ -269,19 +269,19 @@
 }
 
 /* AI 服务这样的表格也是一张卡片：表头不画线，行间细线和上面一样内缩。 */
-.content :global(.ca-svc) {
+.content .servicesCard {
   overflow: hidden;
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
   background: var(--color-raised);
   box-shadow: var(--shadow-raised);
 }
-.content :global(.ca-svc-row) {
+.content .servicesRow {
   position: relative;
   padding: 0 var(--space-4);
   border-bottom: 0;
 }
-.content :global(.ca-svc-row ~ .ca-svc-row::before) {
+.content .servicesRow ~ .servicesRow::before {
   content: "";
   position: absolute;
   top: 0;
@@ -413,31 +413,23 @@
     display: none;
   }
   .content :global(.setting-card),
-  .content :global(.ca-svc) {
+  .content .servicesCard {
     border: 0;
   }
 }
 
 /* Settings. */
-:global(.settings-nav) { position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--space-0-5); }
-:global(.settings-nav button) { display: flex; align-items: center; gap: var(--space-2-5); padding: var(--space-2) var(--space-2-5); border: 0; border-radius: var(--radius-md); background: none; color: var(--text-2); font-size: var(--text-md); text-align: left; cursor: pointer; }
-:global(.settings-nav button:hover) { background: var(--hover); color: var(--text); }
-:global(.settings-nav button.on) { background: var(--hover); color: var(--text); font-weight: 500; }
-/* A page the hub refused (403): still readable and explained by its tooltip, but not clickable. */
-:global(.settings-nav button:disabled) { opacity: 0.5; cursor: default; color: var(--muted); }
-:global(.settings-nav button:disabled:hover) { background: none; color: var(--text-2); }
-:global(.settings-nav button.on:disabled:hover) { background: var(--hover); color: var(--text); }
-:global(.settings-lead) { margin: -10px 0 0; font-size: var(--text-sm); color: var(--muted); max-width: 640px; }
-:global(.settings-search) { display: flex; align-items: center; gap: var(--space-2); max-width: 320px; padding: var(--space-1-5) var(--space-3); border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); }
-:global(.settings-search input) { border: 0; outline: 0; background: none; flex: 1; min-width: 0; padding: 0; color: var(--text); }
+:global(.settings-lead) { margin: calc(-1 * var(--space-2-5)) 0 0; font-size: var(--text-sm); color: var(--muted); max-width: 640px; }
+.settingsSearch { display: flex; align-items: center; gap: var(--space-2); max-width: 320px; padding: var(--space-1-5) var(--space-3); border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); }
+.settingsSearch input { border: 0; outline: 0; background: none; flex: 1; min-width: 0; padding: 0; color: var(--text); }
 :global(.setting-card) { background: var(--surface); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-raised); }
 :global(.setting-line) { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--glass-border); min-width: 0; max-width: 100%; }
 :global(.setting-line > *) { min-width: 0; max-width: 100%; }
 :global(.setting-card > .setting-line:first-child) { border-top: 0; }
-:global(.setting-card.model-grid) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-:global(.model-grid .setting-line) { flex-wrap: nowrap; }
-:global(.model-grid .setting-line:nth-child(2)) { border-top: 0; }
-:global(.model-grid .setting-line:nth-child(odd)) { border-right: 1px solid var(--border); }
+.modelGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.modelGrid :global(.setting-line) { flex-wrap: nowrap; }
+.modelGrid :global(.setting-line:nth-child(2)) { border-top: 0; }
+.modelGrid :global(.setting-line:nth-child(odd)) { border-right: 1px solid var(--border); }
 :global(.model-name) { min-width: 0; }
 :global(.model-name .setting-label) { display: flex; align-items: center; gap: var(--space-1-5); }
 :global(.model-name .setting-hint) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -450,38 +442,38 @@
 :global(.toggle:disabled) { opacity: 0.55; cursor: not-allowed; }
 :global(.toggle.mixed) { background: var(--edge-accent); }
 :global(.toggle.mixed span) { transform: translateX(7px); }
-:global(.model-family + .model-family) { border-top: 1px solid var(--border); }
-:global(.model-family-head) { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2-5) var(--space-4); background: var(--hover); }
-:global(.model-family:first-child .model-family-head) { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
-:global(.model-family-name) { display: flex; align-items: center; gap: var(--space-2); padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; }
-:global(.model-family-name:disabled) { cursor: default; }
-:global(.model-family-name .chip.muted) { color: var(--muted); }
-:global(.model-family-name .family-mark) { flex-shrink: 0; }
-:global(.model-family .model-grid) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.modelFamily + .modelFamily { border-top: 1px solid var(--border); }
+.modelFamilyHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2-5) var(--space-4); background: var(--hover); }
+.modelFamily:first-child .modelFamilyHead { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.modelFamilyName { display: flex; align-items: center; gap: var(--space-2); padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; }
+.modelFamilyName:disabled { cursor: default; }
+.modelFamilyName :global(.chip.muted) { color: var(--muted); }
+.modelFamilyName :global(.family-mark) { flex-shrink: 0; }
+.modelFamily .modelGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @container app (max-width: 719px) {
-  :global(.setting-card.model-grid) { grid-template-columns: minmax(0, 1fr); }
-  :global(.model-family .model-grid) { grid-template-columns: minmax(0, 1fr); }
-  :global(.model-grid .setting-line:nth-child(odd)) { border-right: 0; }
-  :global(.model-grid .setting-line:nth-child(2)) { border-top: 1px solid var(--border); }
+  .modelGrid,
+  .modelFamily .modelGrid { grid-template-columns: minmax(0, 1fr); }
+  .modelGrid :global(.setting-line:nth-child(odd)) { border-right: 0; }
+  .modelGrid :global(.setting-line:nth-child(2)) { border-top: 1px solid var(--border); }
 }
 :global(.setting-label) { font-weight: 500; display: inline-flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
 :global(.setting-hint) { font-size: var(--text-xs); color: var(--muted); margin-top: var(--space-0-5); }
 
-:global(.inline-rename) { display: inline-flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
-:global(.inline-rename input) { width: min(220px, 55vw); min-height: 28px; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); }
+.inlineRename { display: inline-flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
+.inlineRename input { width: min(220px, 55vw); min-height: 28px; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); }
 /* 设置 → 设备: a revoked credential stays listed, faded, with when it was revoked. */
 :global(.device-row .setting-label) { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
-:global(.device-times) { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-:global(.device-times .setting-hint) { margin-top: 0; }
+.deviceTimes { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.deviceTimes :global(.setting-hint) { margin-top: 0; }
 :global(.device-row.revoked) { opacity: 0.55; }
 :global(.device-row.revoked .device-name) { min-width: 0; }
 
 
 :global(.os-icon) { color: var(--muted); vertical-align: -2px; }
-:global(.device-presence) { display: inline-flex; align-items: center; gap: var(--space-1-5); }
-:global(.hub-row) { background: var(--hover); }
+.devicePresence { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.hubRow { background: var(--hover); }
 
-:global(.device-actions) { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; flex-wrap: nowrap; }
+.deviceActions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; flex-wrap: nowrap; }
 :global(.device-level-select) {
   width: auto;
   max-width: 100%;
@@ -499,8 +491,8 @@
 
 
 @container app (max-width: 719px) {
-  :global(.device-actions) { gap: var(--space-2); flex-wrap: nowrap; }
-  :global(.device-actions button.small) { padding: var(--space-1) var(--space-2); white-space: nowrap; }
+  .deviceActions { gap: var(--space-2); flex-wrap: nowrap; }
+  .deviceActions button:global(.small) { padding: var(--space-1) var(--space-2); white-space: nowrap; }
   :global(.device-level-select) { font-size: var(--text-xs); max-width: 148px; }
 
 }

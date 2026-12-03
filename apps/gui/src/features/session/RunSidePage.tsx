@@ -9,6 +9,7 @@ import { ApiError, api, errorText } from "../../api";
 import { patchWorkInCache, upsertAgentInCache, usePlugins } from "../../state/hub";
 import { failureText, resetBody } from "../../lib/continuation";
 import { applyPermission } from "../../state/agents";
+import { answerHumanItem, dismissHumanItem } from "../../state/humanItems";
 import { createAgentOn, createTeammate } from "../../state/teamAgents";
 import { RunNeedsView, RunSideView } from "./RunSidePanel";
 import { TeamPanelView } from "./TeamPanel";
@@ -107,6 +108,8 @@ export function RunNeeds({
       agents={agents}
       place={place}
       onContinue={() => resetContinuation(run.id)}
+      onAnswer={answerHumanItem}
+      onDismiss={dismissHumanItem}
     />
   );
 }
@@ -148,6 +151,8 @@ export function RunSide({
       }
       onContinue={() => resetContinuation(run.id)}
       onSavePolicy={(body) => savePolicy(run.id, body)}
+      onAnswer={answerHumanItem}
+      onDismiss={dismissHumanItem}
     />
   );
 }

@@ -337,10 +337,10 @@ test("createEpochTracker invalidates stale async ops across resetKey bumps", () 
 test("RoundDivider and SegmentDivider key start/end anchors uniquely while keeping data-segment on start", () => {
   const here = fileURLToPath(new URL(".", import.meta.url));
   const notes = readFileSync(join(here, "ConversationNotes.tsx"), "utf8");
-  const stream = readFileSync(join(here, "ConversationStream.tsx"), "utf8");
+  const item = readFileSync(join(here, "ConversationItem.tsx"), "utf8");
 
   assert.equal(notes.includes("id: `round-${edge}-${round.id}`"), true);
   assert.equal(notes.includes('edge === "start" ? { "data-segment": segment.id }'), true);
-  assert.equal(stream.includes('edge: "start"'), true);
-  assert.equal(stream.includes('edge: "end"'), true);
+  assert.equal(item.includes('edge: "start"'), true);
+  assert.equal(item.includes('edge: "end"'), true);
 });

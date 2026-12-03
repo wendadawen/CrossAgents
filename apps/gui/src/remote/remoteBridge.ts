@@ -342,6 +342,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     syncKeepAliveForActive(true);
     notifySnapshots();
   });
+  const androidUpdates = platform === "android" ? createAndroidUpdatesBridge() : undefined;
 
   const remoteClient: RemoteClientBridge = {
     platform,
@@ -373,7 +374,10 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
   };
 
   const bridge: RemoteBridge = {
-    destroy: disposeLifecycle,
+    destroy() {
+      disposeLifecycle();
+      androidUpdates?.destroy();
+    },
     connection: {
       get: async () => buildConnectionState(),
       setClientName: async (name) => { await setClientName(name); return buildConnectionState(); },
@@ -454,7 +458,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     },
     setTheme: ({ dark, background }) => applyRemoteTheme(dark, background),
     remoteClient,
-    updates: platform === "android" ? createAndroidUpdatesBridge() : undefined,
+    updates: androidUpdates,
   };
 
   if (deps.autoConnect !== false && slots.size > 0) {

@@ -12,6 +12,8 @@ import { StateWord } from "../../ui/StateWord";
 import { TaskCard } from "./TaskCard";
 import { Avatar } from "../../ui/Avatar";
 import { CopyButton } from "../../ui";
+import msgStyles from "./SessionMessage.module.css";
+import rw from "../../ui/RunWidgets.module.css";
 
 function preview(text: string): string {
   // Skip the "Message from alice:" header agent_send adds; the sender is shown already.
@@ -43,32 +45,32 @@ export function PeerMessage({ turn, agents, tree }: { turn: TranscriptTurn; agen
   const card = found ?? askedTask;
 
   return (
-    <div className={`peer ${open ? "open" : ""}`}>
-      <button className="peer-line" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="peer-arrow" aria-hidden="true">
+    <div className={`${rw.peer} ${open ? rw.open : ""}`}>
+      <button className={rw.peerLine} onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className={rw.peerArrow} aria-hidden="true">
           ↙
         </span>
         {asked ? (
           <>
-            <span className="peer-from">
+            <span className={rw.peerFrom}>
               {sender && <Avatar agent={sender} size={16} />}
               {sender ? displayName(sender) : "另一个 agent"} 问 Leader
             </span>
-            <span className="peer-task">
+            <span className={rw.peerTask}>
               · <code>#{asked.key}</code>
               {askedTask && <StateWord state={taskState(askedTask.task, askedTask.tasks)} />}
             </span>
-            <span className="peer-badge" title="这是问 Leader 的，你不用回答">
+            <span className={msgStyles.peerBadge} title="这是问 Leader 的，你不用回答">
               Leader 处理
             </span>
           </>
         ) : from.kind === "agent" ? (
-          <span className="peer-from">
+          <span className={rw.peerFrom}>
             来自 {sender && <Avatar agent={sender} size={16} />}
             {sender ? displayName(sender) : "另一个 agent"}
           </span>
         ) : (
-          <span className="peer-from">编排</span>
+          <span className={rw.peerFrom}>编排</span>
         )}
         {turn.reply_excerpt && (
           <span className="peer-reply" title="回复的消息">
@@ -76,21 +78,21 @@ export function PeerMessage({ turn, agents, tree }: { turn: TranscriptTurn; agen
           </span>
         )}
         {found && (
-          <span className="peer-task">
+          <span className={rw.peerTask}>
             <code>#{found.task.key}</code>
             <StateWord state={taskState(found.task, found.tasks)} />
           </span>
         )}
-        {!found && run && <span className="peer-run">{run.title}</span>}
-        <span className="peer-preview">{from.kind === "orchestrator" && isKickoff(turn.input) ? "开始新一轮" : preview(body)}</span>
+        {!found && run && <span className={rw.peerRun}>{run.title}</span>}
+        <span className={rw.peerPreview}>{from.kind === "orchestrator" && isKickoff(turn.input) ? "开始新一轮" : preview(body)}</span>
         <span className="disclosure" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
       </button>
       {open && (
-        <div className="peer-body">
+        <div className={`peer-body ${rw.peerBody}`}>
           {card && <TaskCard task={card.task} run={card.run} agents={agents} siblings={card.tasks} />}
-          <div className="peer-text">{body}</div>
+          <div className={rw.peerText}>{body}</div>
           <div className="copy-row">
             <CopyButton className="msg-copy" text={body} iconOnly title="复制这条消息的 markdown 原文" />
           </div>

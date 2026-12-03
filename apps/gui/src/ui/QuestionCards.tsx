@@ -15,7 +15,19 @@ const FIT = 3;
  * What waits for the person. `from` narrows it to one agent's own items: a conversation shows
  * only what its agent asked, never another session's questions (lib/conversation.ts).
  */
-export function QuestionCards({ items: allItems, agents, from }: { items: HumanItem[]; agents: Agent[]; from?: string }) {
+export function QuestionCards({
+  items: allItems,
+  agents,
+  from,
+  onAnswer,
+  onDismiss,
+}: {
+  items: HumanItem[];
+  agents: Agent[];
+  from?: string;
+  onAnswer: (itemId: string, value: string) => Promise<void>;
+  onDismiss: (itemId: string) => Promise<void>;
+}) {
   const [all, setAll] = useState(false);
   const items = questionsFrom(pending(allItems), from);
   if (!items.length) return null;
@@ -29,6 +41,8 @@ export function QuestionCards({ items: allItems, agents, from }: { items: HumanI
           agent={agents.find((a) => a.id === item.from)}
           variant="question"
           own={from !== undefined}
+          onAnswer={onAnswer}
+          onDismiss={onDismiss}
         />
       ))}
       {items.length > shown.length && (

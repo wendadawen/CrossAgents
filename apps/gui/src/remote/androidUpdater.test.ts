@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareSemver, formatApkSize, parseNativeUpdateState } from "./androidUpdater.ts";
+import { compareSemver, createAndroidUpdatesBridge, formatApkSize, parseNativeUpdateState } from "./androidUpdater.ts";
 
 test("compareSemver orders stable and pre-release versions accurately", () => {
   assert.equal(compareSemver("0.3.29", "0.3.28"), 1);
@@ -57,4 +57,54 @@ test("parseNativeUpdateState validates variants and clamps percentages", () => {
       permission_needed: true,
     },
   );
+});
+
+test("createAndroidUpdatesBridge.destroy() clears timers, visibilitychange listener, and global state callback", () => {
+  const docAdded: Array<[string, unknown]> = [];
+  const docRemoved: Array<[string, unknown]> = [];
+  const clearedTimeouts: unknown[] = [];
+  const clearedIntervals: unknown[] = [];
+  const origDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const origWin = Object.getOwnPropertyDescriptor(globalThis, "window");
+
+  let nextTimerId = 1;
+  const fakeWin: Record<string, unknown> = {
+    CrossAgentsAndroidUpdater: {
+      getStateJson: () => '{"state":"idle","current":"0.6.6"}',
+      check: () => {},
+      download: () => {},
+      install: () => {},
+    },
+    setTimeout: () => nextTimerId++,
+    clearTimeout: (id: unknown) => void clearedTimeouts.push(id),
+    setInterval: () => nextTimerId++,
+    clearInterval: (id: unknown) => void clearedIntervals.push(id),
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: fakeWin });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      visibilityState: "visible",
+      addEventListener: (type: string, fn: unknown) => void docAdded.push([type, fn]),
+      removeEventListener: (type: string, fn: unknown) => void docRemoved.push([type, fn]),
+    },
+  });
+  try {
+    const bridge = createAndroidUpdatesBridge();
+    assert.ok(bridge);
+    assert.equal(typeof fakeWin.__crossagentsAndroidUpdateState, "function");
+    assert.equal(docAdded.length, 1);
+    assert.equal(docAdded[0][0], "visibilitychange");
+
+    bridge.destroy();
+    assert.equal(fakeWin.__crossagentsAndroidUpdateState, undefined);
+    assert.deepEqual(docRemoved, docAdded);
+    assert.equal(clearedTimeouts.length >= 1, true);
+    assert.equal(clearedIntervals.length, 1);
+  } finally {
+    if (origWin) Object.defineProperty(globalThis, "window", origWin);
+    else Reflect.deleteProperty(globalThis, "window");
+    if (origDoc) Object.defineProperty(globalThis, "document", origDoc);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
 });

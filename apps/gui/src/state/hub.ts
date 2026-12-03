@@ -7,8 +7,8 @@ import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { Work } from "@bindings/Work";
-import { api, errorText, refuseRequests } from "../api";
-import { startHubBridgeEvents } from "../platform/bridge";
+import { api, errorText, refuseRequests } from "../api.ts";
+import { startHubBridgeEvents } from "../platform/bridge.ts";
 import {
   HUB_KEYS,
   hubStore,
@@ -16,13 +16,13 @@ import {
   patchHubResource,
   prefetchHubResource,
   useSharedHubResource,
-} from "./hubCacheStore";
-import { API_VERSION, hubEventBus, noteKnownSeq, onHubEvent, type ConnectionStatus, type HubEvent } from "../hubEvents";
-import { clearRefusals, forgetHub, noteHub } from "../lib/features";
-import { notifyHostScopeChange } from "../lib/hostScope";
-import { HostSnapshotPark, hostCacheIdentity } from "../lib/hosts";
+} from "./hubCacheStore.ts";
+import { API_VERSION, hubEventBus, noteKnownSeq, onHubEvent, type ConnectionStatus, type HubEvent } from "../hubEvents.ts";
+import { clearRefusals, forgetHub, noteHub } from "../lib/features.ts";
+import { notifyHostScopeChange } from "../lib/hostScope.ts";
+import { HostSnapshotPark, hostCacheIdentity } from "../lib/hosts.ts";
 
-export { useHubData } from "./hubCacheStore";
+export { useHubData } from "./hubCacheStore.ts";
 
 let started = false;
 /** What the event stream says, before the hub's version is checked. */
@@ -173,14 +173,17 @@ function switchHostCache(nextHostId: string, validIds?: readonly string[]) {
   const parked = nextHostId !== "unpaired" ? hostPark.get(nextHostId) : undefined;
   hubStore.clearPluginRefresh();
   hubEventBus.bumpEpoch();
-  hubEventBus.resetSeq();
-  if (parked) hubEventBus.setLatestSeq(parked.seq);
   hubEventBus.setMismatch(undefined);
   refuseRequests(undefined);
   clearRefusals();
   forgetHub();
   hubStore.plugins.reset();
   hubStore.cache.resetAll();
+  if (parked) {
+    hubEventBus.setLatestSeq(parked.seq);
+  } else {
+    hubEventBus.resetSeq();
+  }
 
   if (nextHostId === "unpaired") {
     hostPark.clear();

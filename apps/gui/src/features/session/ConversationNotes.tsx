@@ -1,7 +1,6 @@
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
-import { useWorkGroupMembers } from "../../state/agents";
 import { errorHint } from "../../lib/errors";
 import { runHash } from "../../lib/routes";
 import { segmentAnchor, type SegmentMark } from "../../lib/segments";
@@ -13,13 +12,15 @@ import type { WorkDecision } from "../../lib/workNotes";
 import { Icon } from "../../ui";
 import type { Execution, RoundMark } from "./types";
 import styles from "./Session.module.css";
+import workStyles from "./WorkSide.module.css";
+import sl from "./StreamLayout.module.css";
 
 export { SwitchNote } from "./SwitchNote";
 export type { RoundMark };
 
 /** Empty conversation welcome banner before the first turn. */
-export function ConversationEmpty({ agent }: { agent: Agent }) {
-  const named = goesByName(agent, useWorkGroupMembers());
+export function ConversationEmpty({ agent, members }: { agent: Agent; members?: Set<string> }) {
+  const named = goesByName(agent, members ?? new Set());
   return (
     <div className="empty">
       <h1>{named ? `和 ${displayName(agent)} 开始对话` : chatTitleOf(agent)}</h1>
@@ -30,12 +31,20 @@ export function ConversationEmpty({ agent }: { agent: Agent }) {
   );
 }
 
+const ROUND_STATE_TONE: Record<string, string> = {
+  accent: workStyles.stateAccent,
+  ok: workStyles.stateOk,
+  warn: workStyles.stateWarn,
+  danger: workStyles.stateDanger,
+  muted: workStyles.stateMuted,
+};
+
 /** Only the lead's note: a teammate's tasks are segments of its own conversation, marked in it. */
 export function WorkContext({ led, execution: x }: { led: RunDetail[]; execution?: Execution }) {
   const lead = led.find(({ run }) => run.id === x?.run_id);
   if (!lead?.run.lead_note) return null;
   return (
-    <div className="session-work-context">
+    <div className={workStyles.workContext}>
       <span>{lead.run.lead_note}</span>
     </div>
   );
@@ -59,27 +68,27 @@ function MarkDivider({
   tip?: string;
 }) {
   return (
-    <div className="round-note" id={anchor.id} {...anchor.data} role="separator" aria-label={`${label} ${title}，${state.word}`}>
-      <span className="round-rule" aria-hidden="true" />
+    <div className={workStyles.roundNote} id={anchor.id} {...anchor.data} role="separator" aria-label={`${label} ${title}，${state.word}`}>
+      <span className={workStyles.roundRule} aria-hidden="true" />
       {href ? (
-        <a className="round-label" href={href} title={tip}>
+        <a className={workStyles.roundLabel} href={href} title={tip}>
           {label}
         </a>
       ) : (
-        <span className="round-label" title={tip}>
+        <span className={workStyles.roundLabel} title={tip}>
           {label}
         </span>
       )}
-      <span className="round-title" title={title}>
+      <span className={workStyles.roundTitle} title={title}>
         {title}
       </span>
-      <span className={`round-state ${state.tone}`} title={state.detail}>
+      <span className={`${workStyles.roundState} ${ROUND_STATE_TONE[state.tone] ?? ""}`.trim()} title={state.detail}>
         <span aria-hidden="true">{state.glyph}</span> {state.word}
       </span>
-      <span className="round-at" title={time(at)}>
+      <span className={workStyles.roundAt} title={time(at)}>
         {clock(at)}
       </span>
-      <span className="round-rule" aria-hidden="true" />
+      <span className={workStyles.roundRule} aria-hidden="true" />
     </div>
   );
 }
@@ -139,7 +148,7 @@ export function WorkNote({ work, runs }: { work: WorkDecision; runs?: RunDetail[
   const title = firstLine(work.title);
   const run = work.run_id ? runs?.find((d) => d.run.id === work.run_id)?.run : undefined;
   return (
-    <div className="switch-note" title={`${time(work.at)} · 下一条消息会告诉 agent`}>
+    <div className={sl.switchNote} title={`${time(work.at)} · 下一条消息会告诉 agent`}>
       <Icon name="branch" size={13} />
       {run ? (
         <a href={runHash(run)}>开始了一轮「{title}」</a>
@@ -148,7 +157,7 @@ export function WorkNote({ work, runs }: { work: WorkDecision; runs?: RunDetail[
       ) : (
         <span>没有开始一轮「{title}」</span>
       )}
-      <span className="switch-at">{clock(work.at)}</span>
+      <span className={sl.switchAt}>{clock(work.at)}</span>
     </div>
   );
 }

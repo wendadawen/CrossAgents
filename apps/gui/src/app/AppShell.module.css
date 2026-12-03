@@ -67,3 +67,32 @@
   from { opacity: 0.65; transform: translate3d(0, 6px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
+
+.versionMismatch {
+  max-width: 560px;
+  margin: 15dvh auto 0;
+  padding: var(--space-4-5) var(--space-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--edge-danger);
+  background: var(--danger-bg);
+  font-size: var(--text-sm);
+  color: var(--text);
+  line-height: 1.6;
+}
+.versionMismatch h2 { margin: 0 0 var(--space-2); font-size: var(--text-lg); }
+.versionMismatch p { margin: var(--space-1-5) 0 0; }
+
+.versionMismatchError {
+  max-width: 780px;
+  margin: 0 auto var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--edge-danger);
+  background: var(--danger-bg);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+@container app (max-width: 719px) {
+  .versionMismatch { margin: var(--space-5) var(--space-4) 0; }
+}

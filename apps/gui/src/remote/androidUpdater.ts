@@ -154,7 +154,9 @@ export function parseNativeUpdateState(
   }
 }
 
-export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["updates"]> | undefined {
+export type AndroidUpdatesBridge = NonNullable<CrossAgentsBridge["updates"]> & { destroy(): void };
+
+export function createAndroidUpdatesBridge(): AndroidUpdatesBridge | undefined {
   if (typeof window === "undefined") return undefined;
   const win = window as UpdaterWindow;
   const maybeBridge = win.CrossAgentsAndroidUpdater;
@@ -164,6 +166,7 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
   const fallbackCurrent = fallbackVersion();
   const listeners = new Set<(state: UpdateState) => void>();
   const pendingCheckWaiters: Array<(state: UpdateState | null) => void> = [];
+  let disposed = false;
   let cachedState: UpdateState | null = parseNativeUpdateState(
     nativeBridge.getStateJson(),
     fallbackCurrent,
@@ -177,7 +180,8 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
     }
   }
 
-  win.__crossagentsAndroidUpdateState = (rawJson: string) => {
+  const onNativeUpdateState = (rawJson: string) => {
+    if (disposed) return;
     const parsed = parseNativeUpdateState(rawJson, fallbackCurrent);
     if (!parsed) return;
     cachedState = parsed;
@@ -193,8 +197,10 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
       }
     });
   };
+  win.__crossagentsAndroidUpdateState = onNativeUpdateState;
 
   function runCheck(): Promise<UpdateState | null> {
+    if (disposed) return Promise.resolve(cachedState);
     if (cachedState?.state === "downloading") {
       return Promise.resolve(cachedState);
     }
@@ -222,7 +228,8 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
     });
   }
 
-  window.setTimeout(() => {
+  const initialTimer = window.setTimeout(() => {
+    if (disposed) return;
     const fresh = parseNativeUpdateState(nativeBridge.getStateJson(), fallbackCurrent);
     if (fresh) cachedState = fresh;
     if (cachedState?.state === "idle") {
@@ -230,14 +237,15 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
     }
   }, AUTO_CHECK_INITIAL_MS);
 
-  window.setInterval(() => {
+  const intervalTimer = window.setInterval(() => {
+    if (disposed) return;
     if (cachedState?.state !== "downloading" && cachedState?.state !== "checking") {
       void runCheck();
     }
   }, AUTO_CHECK_INTERVAL_MS);
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") return;
+  const onVisibilityChange = () => {
+    if (disposed || document.visibilityState !== "visible") return;
     if (
       cachedState?.state === "checking" ||
       cachedState?.state === "downloading" ||
@@ -248,7 +256,8 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
     if (Date.now() - lastCheckAt >= RESUME_RECHECK_MIN_MS) {
       void runCheck();
     }
-  });
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   const defaultMirrorConfig = (): UpdateMirrorConfig => ({
     mode: "auto",
@@ -308,6 +317,18 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
       return () => {
         listeners.delete(listener);
       };
+    },
+    destroy() {
+      if (disposed) return;
+      disposed = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalTimer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (win.__crossagentsAndroidUpdateState === onNativeUpdateState) {
+        delete win.__crossagentsAndroidUpdateState;
+      }
+      resolveCheckWaiters(null);
+      listeners.clear();
     },
   };
 }

@@ -1,7 +1,7 @@
 /* The info inspector on the right of a conversation (src/rail.tsx): unified with Team right rail. */
 :global(.pane) { position: relative; }
 :global(.pane.with-rail) { --rail-width: 300px; --run-side-w: var(--rail-width); }
-:global(.pane.with-rail .convo), :global(.pane.with-rail .dock) { padding-right: var(--rail-width, 300px); }
+:global(.pane.with-rail .convo), :global(.pane.with-rail .dock) { padding-right: var(--rail-width); }
 /* Header pop-outs center in the same space left of the rail. */
 :global(.pane.with-rail .resume-pop) { position: relative; left: calc(var(--rail-width, 300px) / -2); max-width: min(820px, calc(100% - var(--rail-width, 300px) - 32px)); }
 :global(.rail) { position: absolute; top: 0; right: 0; bottom: 0; width: var(--rail-width, 300px); overflow: auto; display: flex; flex-direction: column; gap: 0; z-index: 2; background: var(--color-canvas); border-left: 1px solid var(--glass-border); }
@@ -12,7 +12,7 @@
 
 /* ---- A run's rail (views/Run.tsx): the run's structure beside its conversation -------------- */
 :global(.rail.rail-run) { width: var(--rail-width, 300px); }
-:global(.pane.with-rail.run-side .convo), :global(.pane.with-rail.run-side .dock) { padding-right: var(--rail-width, 300px); }
+:global(.pane.with-rail.run-side .convo), :global(.pane.with-rail.run-side .dock) { padding-right: var(--rail-width); }
 :global(.pane.with-rail.run-side .turn-map) { right: calc(var(--rail-width, 300px) + 12px); }
 /* Panels inside a panel: no second border, no second title. */
 :global(.rail .board) { border: none; border-radius: 0; background: none; }

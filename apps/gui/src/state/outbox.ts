@@ -14,9 +14,9 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { AttachmentUpload } from "@bindings/AttachmentUpload";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
-import { api } from "../api";
-import { deliveryFailure, deliveryHint } from "../lib/errors";
-import { adoptUnscoped, getActiveHostScopeId, registerHostScoped } from "../lib/hostScope";
+import { api } from "../api.ts";
+import { deliveryFailure, deliveryHint } from "../lib/errors.ts";
+import { adoptUnscoped, getActiveHostScopeId, registerHostScoped } from "../lib/hostScope.ts";
 
 export type Outgoing = {
   key: number;
@@ -46,6 +46,7 @@ export type Outgoing = {
 
 let items: Outgoing[] = [];
 let next = 0;
+const inFlight = new Set<number>();
 const listeners = new Set<() => void>();
 const deliveredListeners = new Set<(agentId: string, messageId: string) => void>();
 
@@ -72,11 +73,12 @@ const getItemsSnapshot = () => items;
 registerHostScoped({
   onSwitch: (prev, next) => {
     if (prev === undefined) {
-      // First identity: messages sent before it was known were never delivered; deliver them now.
-      const stranded = items.filter((x) => x.hostId === "");
-      if (stranded.length) {
+      // First identity: messages sent before it was known (and not already in flight) must deliver now.
+      const unscoped = items.filter((x) => x.hostId === "");
+      if (unscoped.length) {
+        const toDeliver = unscoped.filter((x) => !inFlight.has(x.key) && !x.id);
         set((xs) => adoptUnscoped(xs, next));
-        for (const item of stranded) void deliver({ ...item, hostId: next }).catch(() => {});
+        for (const item of toDeliver) void deliver({ ...item, hostId: next }).catch(() => {});
         return;
       }
     }
@@ -98,6 +100,8 @@ function clientId(): string {
 
 async function deliver(item: Outgoing): Promise<void> {
   if (item.hostId !== getActiveHostScopeId()) return;
+  if (inFlight.has(item.key)) return;
+  inFlight.add(item.key);
   try {
     const attachments = item.attachments?.length ? item.attachments : undefined;
     // `steered: false` in the answer is not a failure: `queued_reason` says why it waits instead
@@ -116,10 +120,11 @@ async function deliver(item: Outgoing): Promise<void> {
           : x,
       ),
     );
-    if (item.hostId === getActiveHostScopeId()) {
+    const current = items.find((x) => x.key === item.key);
+    if (current && current.hostId === getActiveHostScopeId()) {
       deliveredListeners.forEach((l) => {
         try {
-          l(item.agent, sent.message_id);
+          l(current.agent, sent.message_id);
         } catch {
           // ignore listener errors
         }
@@ -137,6 +142,8 @@ async function deliver(item: Outgoing): Promise<void> {
       ),
     );
     throw err;
+  } finally {
+    inFlight.delete(item.key);
   }
 }
 

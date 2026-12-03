@@ -111,16 +111,6 @@
   flex-direction: column;
 }
 
-.railScroll :global(.ca-work-side) {
-  height: auto;
-  min-height: 100%;
-}
-
-.railScroll :global(.ca-work-tasks) {
-  flex: 0 0 auto;
-  overflow-y: visible;
-}
-
 .railSection {
   display: flex;
   flex-direction: column;
@@ -337,7 +327,6 @@
 }
 
 .chatTitles :global(.title),
-.chatTitles :global(.ca-work-title-btn),
 .chatTitles > :global(.name-button) {
   display: block;
   max-width: 100%;
@@ -411,25 +400,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .chatHead :global(.ca-ctx) {
-    padding: 0 var(--space-1);
-    min-width: var(--space-6);
-  }
-
-  .chatHead :global(.ca-ctx-text) {
-    display: none;
-  }
-
-  .chatTitles :global(.ca-work-strip.inline) {
-    gap: var(--space-1);
-    max-width: 100%;
-    overflow: hidden;
-  }
-
-  .chatTitles :global(.ca-work-strip.inline .ca-work-mini) {
-    display: none;
   }
 }
 
@@ -523,25 +493,25 @@
   color: var(--color-text-tertiary);
 }
 
-:global(.live-turn) :global(.working-row) {
+.liveTurn .workingRow {
   flex-wrap: wrap;
   row-gap: var(--space-1);
 }
 
-:global(.live-turn) :global(.live-rate) {
+.liveTurn .liveRate {
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   font-size: var(--text-xs);
 }
 
-:global(.live-turn) :global(.live-task) {
+.liveTurn .liveTask {
   flex-shrink: 0;
 }
 
-:global(.live-turn) :global(.live-note),
-:global(.live-turn) :global(.live-run),
-:global(.live-turn) :global(.live-checks) {
+.liveTurn .liveNote,
+.liveTurn .liveRun,
+.liveTurn .liveChecks {
   min-width: 0;
   max-width: 40ch;
   overflow: hidden;
@@ -551,12 +521,12 @@
   font-size: var(--text-xs);
 }
 
-:global(.live-turn) a:global(.live-run) {
+.liveTurn a.liveRun {
   color: var(--color-accent);
   text-decoration: none;
 }
 
-:global(.live-turn) a:global(.live-run):hover {
+.liveTurn a.liveRun:hover {
   text-decoration: underline;
 }
 
@@ -686,4 +656,91 @@
   border-color: var(--border);
   background: var(--surface-sunk);
   color: var(--muted);
+}
+
+.composerWrap {
+  padding: 0 var(--space-5) var(--space-4);
+}
+
+.composerBarChips {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.composerBarChips::-webkit-scrollbar { display: none; }
+.composerBarChips > * { flex-shrink: 0; }
+
+.composerBarActions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.dockRecall {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 780px;
+  width: 100%;
+  margin: 0 auto var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-color: transparent;
+  border-radius: var(--radius-lg);
+}
+.dockRecall :global(.disclosure) { color: var(--warn); }
+
+.archivedBar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  max-width: 780px;
+  width: calc(100% - 48px);
+  margin: 0 auto var(--space-4);
+  padding: var(--space-2-5) var(--space-3-5);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.archivedBar button { margin-left: auto; }
+
+.errorBar {
+  max-width: 780px;
+  margin: 0 auto var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--edge-danger);
+  background: var(--danger-bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+.errorBarMono { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.chatWhoLink { cursor: pointer; }
+.chatWhoLink:hover { text-decoration: underline; }
+
+.steps { display: flex; flex-direction: column; gap: var(--space-0-5); }
+.steps :global(.tools-more) { padding-left: 0; }
+
+.busyDots { display: inline-flex; gap: var(--space-1); }
+.busyDots i { width: 4px; height: 4px; border-radius: 50%; background: var(--claude); animation: pulse 1.2s ease-in-out infinite; }
+.busyDots i:nth-child(2) { animation-delay: 0.2s; }
+.busyDots i:nth-child(3) { animation-delay: 0.4s; }
+.busyDotsStill i { animation: none; opacity: 0.45; }
+
+@container app (max-width: 719px) {
+  .composerWrap { padding: 0 var(--sp-3) calc(var(--sp-2) + var(--safe-bottom)); }
+  :global(.ca-keyboard) .composerWrap { padding-bottom: var(--sp-2); }
 }

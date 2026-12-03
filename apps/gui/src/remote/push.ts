@@ -58,22 +58,27 @@ function arrayBufferToBase64Url(buffer: ArrayBuffer | null): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-let swReloadWired = false;
+const wiredContainers = new WeakSet<ServiceWorkerContainer>();
 
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (isTauriAndroid() || !("serviceWorker" in navigator)) return null;
   try {
-    const hadController = Boolean(navigator.serviceWorker.controller);
-    if (!swReloadWired) {
-      swReloadWired = true;
+    const sw = navigator.serviceWorker;
+    if (!wiredContainers.has(sw)) {
+      wiredContainers.add(sw);
+      let hadController = Boolean(sw.controller);
       let reloading = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (!hadController || reloading) return;
+      sw.addEventListener("controllerchange", () => {
+        if (!hadController) {
+          hadController = Boolean(sw.controller);
+          return;
+        }
+        if (reloading) return;
         reloading = true;
         window.location.reload();
       });
     }
-    const reg = await navigator.serviceWorker.register("./sw.js", {
+    const reg = await sw.register("./sw.js", {
       scope: "./",
       updateViaCache: "none",
     });

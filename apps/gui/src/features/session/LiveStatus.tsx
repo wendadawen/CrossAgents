@@ -1,19 +1,15 @@
 import { useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { QueuedReason } from "@bindings/QueuedReason";
-import type { TranscriptItem } from "@bindings/TranscriptItem";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
-import { useDelivery, usePulse } from "../../state/activity";
-import { useSpeakerName } from "../../state/agents";
-import { useClockTick } from "../../lib/clock";
+import { useDelivery } from "../../state/activity";
+import { agentModel } from "../../lib/brands";
 import { reasonText } from "../../lib/delivery";
-import { QUIET_AFTER, duration, liveActivity, liveNow, quietSeconds } from "../../lib/workLive";
-import { LiveExtras } from "./LiveTurn";
-import { quietBaseline } from "./liveTurnModel";
+import { displayName } from "../../lib/text";
+import { goesByName } from "../../lib/workGroup";
 import { openTool } from "../../state/panes";
 import { PersonMessage } from "./SessionMessage";
 import { turnStopNote } from "./model";
-import { useLiveLineContexts } from "./sessionContext";
 import styles from "./Session.module.css";
 
 export type OutgoingSummary = {
@@ -31,16 +27,18 @@ export type OutgoingSummary = {
 export function Sending({
   message,
   agent,
+  members,
   onRetry,
   onDismiss,
 }: {
   message: OutgoingSummary;
   agent: Agent;
+  members?: Set<string>;
   onRetry: (key: number) => void;
   onDismiss: (key: number) => void;
 }) {
   const delivery = useDelivery(agent.id);
-  const speaker = useSpeakerName(agent);
+  const speaker = goesByName(agent, members ?? new Set()) ? displayName(agent) : agentModel(agent);
   const state = message.steered
     ? "已插入本轮，等模型读取"
     : message.queued
@@ -80,7 +78,7 @@ export function Sending({
         </div>
       ) : (
         <div className="working">
-          <span className="busy-dots" aria-hidden="true">
+          <span className={styles.busyDots} aria-hidden="true">
             <i />
             <i />
             <i />
@@ -129,60 +127,6 @@ export function WaitingTurn({
           {error}
         </span>
       )}
-    </div>
-  );
-}
-
-/**
- * The bottom of a running turn using server-authored `last_output_at` (with `started_at` / pulse fallback)
- * so switching conversations never resets the elapsed quiet timer.
- */
-export function LiveLine({
-  agentId,
-  since,
-  lastOutputAt,
-  items,
-}: {
-  agentId: string;
-  since: string;
-  lastOutputAt?: string;
-  items: TranscriptItem[];
-}) {
-  const { cwd, info, shown } = useLiveLineContexts();
-  const now = useClockTick();
-  const pulse = usePulse(agentId);
-  const seenAt = quietBaseline({ lastOutputAt, since, pulseAt: pulse?.at });
-  const last = items[items.length - 1];
-  const onScreen = last?.type === "tool_call" && shown.id === last.tool_call_id;
-  const current = onScreen ? undefined : liveNow(items, cwd);
-  const quiet = seenAt !== undefined ? quietSeconds(seenAt, now) : 0;
-  return (
-    <div className="working live-turn">
-      <div className="working-row">
-        <span className={`busy-dots ${quiet >= QUIET_AFTER ? "still" : ""}`} aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="muted small">{duration(now - new Date(since).getTime())}</span>
-        <span>· {liveActivity(items)}</span>
-        {info && <LiveExtras agentId={info.agentId} task={info.task} siblings={info.siblings} />}
-      </div>
-      {current && (
-        <div className="working-now" title={current.title}>
-          {current.title}
-        </div>
-      )}
-      {current?.output && (
-        <pre
-          className="working-out"
-          aria-label="最新输出"
-          title={current.output.hidden ? `前面还有 ${current.output.hidden} 行` : undefined}
-        >
-          {current.output.lines.join("\n")}
-        </pre>
-      )}
-      {quiet >= QUIET_AFTER && <div className="muted small">已 {quiet} 秒没有新输出</div>}
     </div>
   );
 }

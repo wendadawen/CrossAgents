@@ -14,7 +14,7 @@ import { useLongPress } from "../../lib/useLongPress";
 import { useSmoothText } from "../../lib/useSmoothText";
 import { AdaptiveSheet } from "../../ui/AdaptiveSheet";
 import { getVisualViewportBox } from "../../ui/floating";
-import "./SessionMessage.module.css";
+import styles from "./SessionMessage.module.css";
 
 /**
  * A person's own words, or a message recorded before senders were: a bubble. Their answer to a
@@ -27,8 +27,8 @@ export const CiteContext = createContext<((text: string) => void) | undefined>(u
 
 export function PersonMessage({ children }: { children: ReactNode }) {
   return (
-    <div className="person-message">
-      <div className="person-message-content">{children}</div>
+    <div className={styles.personMessage}>
+      <div className={styles.personMessageContent}>{children}</div>
     </div>
   );
 }
@@ -92,7 +92,7 @@ export function Bubble({ turn, tree }: { turn: TranscriptTurn; tree: RunDetail[]
   const shown = long && !open ? foldText(turn.input) : visible;
   const { press, sheet } = useMessageSheet("这条消息", turn.input);
   return (
-    <div className="bubble bubble-md" title={time(turn.sent_at)} {...press}>
+    <div className={`bubble ${styles.bubbleMd}`} title={time(turn.sent_at)} {...press}>
       {sheet}
       <div className="bubble-text">
         <Prose text={shown} />
@@ -183,7 +183,7 @@ export function AgentText({ text, streaming = false }: { text: string; streaming
         createPortal(
           <button
             type="button"
-            className="cite-pop"
+            className={styles.citePop}
             style={popStyle}
             title="引用到输入框"
             aria-label="引用到输入框"

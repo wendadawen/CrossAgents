@@ -19,7 +19,6 @@
     "check:ui-metrics": "node --test scripts/ui-metrics.test.mjs",
     "test:e2e": "node scripts/e2e-multihost.mjs",
     "test:e2e:real-hub": "node scripts/e2e-real-hub.mjs",
-    "test:browser": "node scripts/browser-regression.mjs",
     "test:browser-page": "node --test scripts/browser-page.test.mjs"
   },
   "devDependencies": {

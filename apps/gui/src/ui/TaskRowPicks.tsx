@@ -12,6 +12,7 @@ import { ReasoningPicks } from "./ReasoningPicks";
 import { VendorMark } from ".";
 import { Avatar } from "./Avatar";
 import { ChipMenu, type MenuItem } from "./Menu";
+import rw from "./RunWidgets.module.css";
 
 import type { ReasoningChoice, TaskApprovalRowProps, TeammateOption } from "../lib/usePlanApproval";
 export type { ReasoningChoice, TeammateOption };
@@ -96,7 +97,7 @@ export function TaskApprovalRow({
 }) {
   if (busy) {
     return (
-      <span className="who-pick">
+      <span className={rw.whoPick}>
         <button type="button" className="chip-pick" disabled>
           {icon}
           <span className="chip-label">{label}</span>
@@ -105,7 +106,7 @@ export function TaskApprovalRow({
     );
   }
   return (
-    <span className="who-pick" data-task={task.key}>
+    <span className={rw.whoPick} data-task={task.key}>
       <ChipMenu icon={icon} label={label} title={title} items={items} align="right" searchable={items.length > 6} menuClassName="who-pick-menu" />
       {/* A new segment can run on another model or effort, for this task only. */}
       {task.fresh && plugin ? (
@@ -126,9 +127,9 @@ export function TaskApprovalRow({
       />
       {guardRun && perm === "bypass" && unguardedMark}
       {refusal && (
-        <span className="plan-refused" title={refusal} role="alert">
+        <span className={rw.planRefused} title={refusal} role="alert">
           <span className="chip small danger">hub 拒绝</span>
-          <span className="plan-refused-text">{refusal}</span>
+          <span className={rw.planRefusedText}>{refusal}</span>
         </span>
       )}
     </span>

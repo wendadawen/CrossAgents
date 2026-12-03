@@ -12,6 +12,7 @@ import { needsToolDetail, summarizeProcessSteps } from "./model";
 import { ToolDetailView, formatStepDuration as took } from "./ToolDetailView";
 import type { ToolCall } from "./types";
 import styles from "./Session.module.css";
+import rw from "../../ui/RunWidgets.module.css";
 
 export { ActionCard } from "./ActionCard";
 export { ToolDetailView } from "./ToolDetailView";
@@ -37,7 +38,7 @@ export function Steps({
   const bad = steps.some(failed);
   const summary = useMemo(() => summarizeProcessSteps(steps), [steps]);
   return (
-    <div className={`steps ca-proc ${styles.proc}`}>
+    <div className={`${styles.steps} ca-proc ${styles.proc}`}>
       <button
         type="button"
         className={`ca-proc-toggle ${styles.procToggle} ${bad ? `bad ${styles.procToggleBad}` : ""}`}
@@ -73,7 +74,7 @@ export function StepRow({ step, cwd }: { step: Step; cwd?: string }) {
     const allowed = step.decision === "allow" || step.decision === "allow_for_session";
     return (
       <div className="tool" title={`${step.kind} · ${step.decision}`}>
-        <span className={allowed ? "pass" : "fail"}>{allowed ? "✓" : "✕"}</span>
+        <span className={allowed ? rw.pass : rw.fail}>{allowed ? "✓" : "✕"}</span>
         <span className="title muted">
           {allowed ? "已授权" : "已拒绝"}：{step.title}
         </span>
@@ -98,7 +99,7 @@ export function ToolStep({ step, cwd }: { step: ToolCall; cwd?: string }) {
   if (bad) {
     const reason = firstLine(hasImages ? extractToolImages(toolError(step) ?? "").text : toolError(step));
     return (
-      <div className="tool-step failed">
+      <div className={`${rw.toolStep} failed`}>
         <OneLine
           tone="danger"
           icon={
@@ -122,9 +123,9 @@ export function ToolStep({ step, cwd }: { step: ToolCall; cwd?: string }) {
   const tone = running ? "accent pulse" : "ok";
   const live = running && step.output ? tailLines(step.output, LIVE_LINES) : undefined;
   return (
-    <div className="tool-step">
+    <div className={rw.toolStep}>
       <button
-        className="tool"
+        className={`tool ${rw.toolBtn}`}
         onClick={() => more && setOpen(!open)}
         aria-expanded={more ? open : undefined}
         disabled={!more}
@@ -137,8 +138,8 @@ export function ToolStep({ step, cwd }: { step: ToolCall; cwd?: string }) {
             <ImageIcon size={14} />
           </span>
         )}
-        {code != null && code !== 0 ? <span className="chip danger tiny">退出 {code}</span> : null}
-        {d?.duration_ms != null && <span className="muted tiny">{took(d.duration_ms)}</span>}
+        {code != null && code !== 0 ? <span className={`chip danger ${rw.tiny}`}>退出 {code}</span> : null}
+        {d?.duration_ms != null && <span className={`muted ${rw.tiny}`}>{took(d.duration_ms)}</span>}
         {toolShowsStat(step) && changes.length > 0 && <ChangeStat files={changes} />}
         {more && (
           <span className="disclosure muted" aria-hidden="true">

@@ -9,6 +9,7 @@ import { AgentImageContext, useProseRuntime, type ImageLoad } from "../../ui/Pro
 import { ToolImages } from "./ToolImages";
 import { useLazyToolDetail } from "./sessionContext";
 import type { ToolCall } from "./types";
+import rw from "../../ui/RunWidgets.module.css";
 
 export const formatStepDuration = (ms: number) => (ms < 1000 ? `${ms}ms` : duration(ms));
 
@@ -45,16 +46,16 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
 
   if (lazy.loading) {
     return (
-      <div className="tool-detail">
-        <div className="muted tiny">加载详情…</div>
+      <div className={rw.toolDetail}>
+        <div className={`muted ${rw.tiny}`}>加载详情…</div>
       </div>
     );
   }
   if (lazy.error) {
     return (
-      <div className="tool-detail">
+      <div className={rw.toolDetail}>
         <div className="item-error">{lazy.error}</div>
-        <button type="button" className="ghost tiny" onClick={lazy.retry}>
+        <button type="button" className={`ghost ${rw.tiny}`} onClick={lazy.retry}>
           重试
         </button>
       </div>
@@ -77,18 +78,18 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
   );
   const result = extracted?.text ? tailLines(extracted.text, OPEN_LINES).text : undefined;
   return (
-    <div className="tool-detail">
+    <div className={rw.toolDetail}>
       {d?.command && <pre className="cmd">$ {d.command}</pre>}
-      {d?.cwd && <div className="muted tiny mono">{d.cwd}</div>}
+      {d?.cwd && <div className={`muted ${rw.tiny} mono`}>{d.cwd}</div>}
       {error && <div className="item-error">{error}</div>}
       {shown && (
         <>
-          {shown.hidden > 0 && <div className="muted tiny">… 前面还有 {shown.hidden} 行</div>}
+          {shown.hidden > 0 && <div className={`muted ${rw.tiny}`}>… 前面还有 {shown.hidden} 行</div>}
           <pre className="out">{shown.text || "（没有输出）"}</pre>
         </>
       )}
       {d?.exit_code != null && (
-        <div className={`tiny ${d.exit_code === 0 ? "muted" : "fail"}`}>
+        <div className={`${rw.tiny} ${d.exit_code === 0 ? "muted" : rw.fail}`}>
           退出码 {d.exit_code}
           {d.duration_ms != null ? ` · ${took(d.duration_ms)}` : ""}
         </div>
@@ -96,7 +97,7 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
       {resolvedChanges.length > 0 && <DiffView files={resolvedChanges} />}
       {d?.arguments && (
         <>
-          <div className="muted tiny">参数</div>
+          <div className={`muted ${rw.tiny}`}>参数</div>
           <pre className="out">{d.arguments}</pre>
           <ToolImages images={pathImages} />
           {paths.map((path) =>
@@ -115,8 +116,8 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
       {d?.result != null && (
         <>
           <div className="tool-result-heading">
-            <span className="muted tiny">结果</span>
-            <button className="ghost tiny" onClick={() => void writeClipboard(d.result!)}>
+            <span className={`muted ${rw.tiny}`}>结果</span>
+            <button className={`ghost ${rw.tiny}`} onClick={() => void writeClipboard(d.result!)}>
               复制原始结果
             </button>
           </div>

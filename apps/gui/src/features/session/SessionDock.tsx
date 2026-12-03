@@ -3,6 +3,7 @@ import type { Agent } from "@bindings/Agent";
 import type { AgentExit } from "@bindings/AgentExit";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
+import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { Icon } from "../../ui";
@@ -11,7 +12,6 @@ import { errorHint } from "../../lib/errors";
 import { isModerationError } from "../../lib/moderation";
 import { lookupQuestion, pending } from "../../lib/questionRoute";
 import { usePlatform } from "../../platform";
-import { useQuestions } from "../../state/humanItems";
 import { QuestionCards } from "../../ui/QuestionCards";
 import { replaceNavigate } from "../../state/router";
 import { QueuePanel } from "./QueuePanel";
@@ -29,6 +29,7 @@ export function SessionDock({
   transcriptError,
   transcriptExit,
   everyone,
+  questions,
   queued,
   pendingPlans,
   mates,
@@ -41,6 +42,8 @@ export function SessionDock({
   onUnarchive,
   onFocusComposer,
   onNewChat,
+  onAnswerQuestion,
+  onDismissQuestion,
 }: {
   name: string;
   agent: Agent;
@@ -50,6 +53,7 @@ export function SessionDock({
   transcriptError?: string | null;
   transcriptExit?: AgentExit;
   everyone: Agent[];
+  questions: { data?: ListQuestionsResponse; loading: boolean; error?: string };
   queued: TranscriptTurn[];
   pendingPlans: RunDetail[];
   mates: Agent[];
@@ -62,9 +66,10 @@ export function SessionDock({
   onUnarchive: () => Promise<unknown> | void;
   onFocusComposer: () => void;
   onNewChat?: (wsKey: string) => void;
+  onAnswerQuestion: (itemId: string, value: string) => Promise<void>;
+  onDismissQuestion: (itemId: string) => Promise<void>;
 }) {
   const touch = usePlatform().input === "touch";
-  const questions = useQuestions();
   const questionArea = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
   const [unarchiving, setUnarchiving] = useState(false);
@@ -128,7 +133,13 @@ export function SessionDock({
     <div className={`dock ${styles.dock}`}>
       {!hasSide && (
         <div className="dock-asks" ref={questionArea}>
-          <QuestionCards items={questions.data?.items ?? []} agents={everyone} from={agent.id} />
+          <QuestionCards
+            items={questions.data?.items ?? []}
+            agents={everyone}
+            from={agent.id}
+            onAnswer={onAnswerQuestion}
+            onDismiss={onDismissQuestion}
+          />
           {questionLookup === "failed" && <p role="alert" className="question-missing">没能读取待办：{questions.error}</p>}
           {questionLookup === "missing" && (
             <p role="alert" className="question-missing">找不到这条待办：它可能已过期或已被删除。</p>
@@ -138,9 +149,9 @@ export function SessionDock({
       )}
       <QueuePanel agent={agent} agents={everyone} queued={queued} delivery={delivery} compact={narrow} />
       {agent.status === "error" && transcriptError && !isModerationError(transcriptError) && (
-        <div className="error-bar" role="alert" title={transcriptError}>
+        <div className={styles.errorBar} role="alert" title={transcriptError}>
           <strong>{errorHint(transcriptError, transcriptExit)}</strong>
-          <span className="mono small">{transcriptError}</span>
+          <span className={`mono small ${styles.errorBarMono}`}>{transcriptError}</span>
         </div>
       )}
       {poisoned && !agent.archived_at && (
@@ -148,7 +159,7 @@ export function SessionDock({
       )}
       {agent.archived_at ? (
         <>
-          <div className="archived-bar">
+          <div className={styles.archivedBar}>
             <Icon name="archive" size={14} />
             <span>这个对话已归档，它的团队也一起停下了。恢复后可以继续。</span>
             <button
@@ -170,7 +181,7 @@ export function SessionDock({
             </button>
           </div>
           {unarchiveError && (
-            <div className="error-bar" role="alert">
+            <div className={styles.errorBar} role="alert">
               <span>{unarchiveError}</span>
             </div>
           )}

@@ -6,6 +6,8 @@ import { CopyButton } from "../../ui";
 import { Prose, useFileScope } from "../../ui/Prose";
 import { PersonMessage } from "./SessionMessage";
 import styles from "./Steer.module.css";
+import msgStyles from "./SessionMessage.module.css";
+import rw from "../../ui/RunWidgets.module.css";
 
 type Steer = Extract<TranscriptItem, { type: "steer" }>;
 
@@ -25,7 +27,7 @@ export function SteerItem({ item }: { item: TranscriptItem }) {
     <PersonMessage>
       {item.read ? (
         // Read: an ordinary message of yours, the same as Bubble's.
-        <div className="bubble bubble-md">
+        <div className={`bubble ${msgStyles.bubbleMd}`}>
           <div className="bubble-text">
             <Prose text={item.text} />
           </div>
@@ -35,7 +37,7 @@ export function SteerItem({ item }: { item: TranscriptItem }) {
         </div>
       ) : (
         <div className={styles.steerInserted}>
-          <div className={`bubble bubble-md ${styles.steerWaiting}`}>
+          <div className={`bubble ${msgStyles.bubbleMd} ${styles.steerWaiting}`}>
             <div className="bubble-text">
               <Prose text={item.text} />
             </div>
@@ -68,11 +70,11 @@ function SteerFiles({ item }: { item: Steer }) {
 
 function FileCards({ files }: { files: Attachment[] }) {
   return (
-    <div className={`turn-files-list ${styles.steerFiles}`}>
+    <div className={`${rw.turnFilesList} ${styles.steerFiles}`}>
       {files.map((f) => (
-        <span key={f.id + f.name} className="file-chip" title={`${f.path} · ${f.mime}`}>
-          <span className="file-name">{f.name}</span>
-          <span className="muted tiny">{Math.max(1, Math.round(f.size / 1024))} KB</span>
+        <span key={f.id + f.name} className={`file-chip ${rw.fileChip}`} title={`${f.path} · ${f.mime}`}>
+          <span className={rw.fileName}>{f.name}</span>
+          <span className={`muted ${rw.tiny}`}>{Math.max(1, Math.round(f.size / 1024))} KB</span>
         </span>
       ))}
     </div>

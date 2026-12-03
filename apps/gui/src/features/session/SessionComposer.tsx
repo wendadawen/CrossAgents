@@ -9,6 +9,7 @@ import { PlanDock } from "./PlanDock";
 import { ModelEffortPicks } from "./ModelPick";
 import { useComposerState } from "./useComposerState";
 import "../../views/Session.module.css";
+import styles from "./Session.module.css";
 
 export function Composer({
   agent,
@@ -44,11 +45,11 @@ export function Composer({
   }
 
   return (
-    <div className="composer-wrap">
+    <div className={styles.composerWrap}>
       {s.error && <ErrorBox error={s.error} />}
       {s.compact.error && <ErrorBox error={s.compact.error} />}
       {plans.length > 0 && (
-        <button type="button" className="dock-recall" onClick={() => s.setDeferred([])}>
+        <button type="button" className={styles.dockRecall} onClick={() => s.setDeferred([])}>
           <span className="disclosure" aria-hidden="true">
             ▴
           </span>
@@ -83,7 +84,7 @@ export function Composer({
           placeholder={s.placeholder}
         />
         <div className="bar">
-          <div className="composer-bar-chips">
+          <div className={styles.composerBarChips}>
             {agent.plugin === "external" ? (
               <span className="chip">
                 <Vendor plugin={agent.plugin} model={agent.model} />
@@ -93,7 +94,7 @@ export function Composer({
             )}
             {s.compact.busy && <span className="muted small">压缩中…</span>}
           </div>
-          <div className="composer-bar-actions">
+          <div className={styles.composerBarActions}>
             {s.shortcutHint && <InfoTip label="快捷键说明" text={s.shortcutHint} />}
             {agent.plugin !== "external" && s.files.picker}
             {/* One button: stop while it works and nothing is typed, else send (which queues). */}

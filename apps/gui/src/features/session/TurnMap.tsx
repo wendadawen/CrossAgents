@@ -3,6 +3,7 @@
 // the messages, and a click scrolls to one.
 
 import { useEffect, useState, type RefObject } from "react";
+import sl from "./StreamLayout.module.css";
 
 export type MapEntry = { id: string; text: string };
 
@@ -42,22 +43,22 @@ export function TurnMap({ scroller, entries, onJump }: { scroller: RefObject<HTM
   if (entries.length < 2 || !scrollable) return null;
 
   return (
-    <nav className="turn-map" aria-label="跳到某条消息" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <nav className={sl.turnMap} data-turn-map="" aria-label="跳到某条消息" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       {open && (
-        <div className="turn-list">
-          <div className="turn-list-inner">
+        <div className={sl.turnList}>
+          <div className={sl.turnListInner}>
             {entries.map((e, i) => (
-              <button key={e.id} className={`turn-entry ${i === current ? "on" : ""}`} onClick={() => onJump(e.id)} title={e.text.slice(0, 300)}>
-                <span className="turn-text">{e.text.replace(/\s+/g, " ").trim() || "（空消息）"}</span>
-                <span className="tick" />
+              <button key={e.id} className={`${sl.turnEntry} ${i === current ? sl.turnEntryOn : ""}`.trim()} onClick={() => onJump(e.id)} title={e.text.slice(0, 300)}>
+                <span className={sl.turnText}>{e.text.replace(/\s+/g, " ").trim() || "（空消息）"}</span>
+                <span className={`${sl.tick} ${i === current ? sl.tickOn : ""}`.trim()} />
               </button>
             ))}
           </div>
         </div>
       )}
-      <div className="turn-ticks">
+      <div className={sl.turnTicks}>
         {entries.map((e, i) => (
-          <button key={e.id} className={`tick ${i === current ? "on" : ""}`} onClick={() => onJump(e.id)} aria-label={`第 ${i + 1} 条消息`} />
+          <button key={e.id} className={`${sl.tick} ${i === current ? sl.tickOn : ""}`.trim()} onClick={() => onJump(e.id)} aria-label={`第 ${i + 1} 条消息`} />
         ))}
       </div>
     </nav>

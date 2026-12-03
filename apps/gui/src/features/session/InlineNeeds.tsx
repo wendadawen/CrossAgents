@@ -7,7 +7,17 @@ import type { HumanItem } from "@bindings/HumanItem";
 import { HumanItemCard } from "../../ui/HumanItemCard";
 import "./InlineAsk.module.css";
 
-export function InlineNeeds({ items, agents }: { items: HumanItem[]; agents: Agent[] }) {
+export function InlineNeeds({
+  items,
+  agents,
+  onAnswer,
+  onDismiss,
+}: {
+  items: HumanItem[];
+  agents: Agent[];
+  onAnswer: (itemId: string, value: string) => Promise<void>;
+  onDismiss: (itemId: string) => Promise<void>;
+}) {
   if (!items.length) return null;
   return (
     <div className="inline-needs" role="region" aria-label="需要你">
@@ -15,7 +25,14 @@ export function InlineNeeds({ items, agents }: { items: HumanItem[]; agents: Age
         需要你 · {items.length}
       </div>
       {items.map((item) => (
-        <HumanItemCard key={item.id} item={item} agent={agents.find((a) => a.id === item.from)} variant="inline" />
+        <HumanItemCard
+          key={item.id}
+          item={item}
+          agent={agents.find((a) => a.id === item.from)}
+          variant="inline"
+          onAnswer={onAnswer}
+          onDismiss={onDismiss}
+        />
       ))}
     </div>
   );

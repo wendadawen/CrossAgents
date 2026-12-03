@@ -103,6 +103,10 @@ export function progress(tasks: Reported[]): string {
   return [`${merged}/${tasks.length} 完成`, active && `${active} 进行中`, failed && `${failed} 失败`].filter(Boolean).join(" · ");
 }
 
+/** Whether a run has not finished yet. */
+export const isRunActive = (status: RunStatus): boolean =>
+  status === "planning" || status === "awaiting_approval" || status === "running" || status === "paused";
+
 /**
  * "3/4 检查通过", from a task's latest acceptance. Empty when no check has run: the task has not
  * been verified, and counting its spec's commands as failures would say something untrue.

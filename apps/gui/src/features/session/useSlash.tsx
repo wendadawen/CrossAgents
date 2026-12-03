@@ -8,6 +8,7 @@ import { matchCommands, type SlashCommand, type SlashGroup } from "../../lib/sla
 import { dedupeGroups } from "../../lib/slashDedupe";
 import { isImeEvent } from "../../lib/ime";
 import { getVisualViewportBox } from "../../ui/floating";
+import menuStyles from "../../ui/MentionMenu.module.css";
 
 /**
  * A command the menu can offer. With `run` it happens on pick (and the input clears); without
@@ -122,7 +123,7 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
   };
 
   const menu = open ? (
-    <div className="menu up left mention-menu slash-menu" role="listbox" id={SLASH_MENU_ID} aria-label="指令">
+    <div className={`menu up left ${menuStyles.mentionMenu} ${menuStyles.slashMenu}`} role="listbox" id={SLASH_MENU_ID} aria-label="指令">
       {shown.map((c, i) => (
         <Fragment key={c.key}>
           {(i === 0 || shown[i - 1].group !== c.group) && <div className="menu-head">{label(c.group)}</div>}
@@ -139,8 +140,8 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
           >
             <span className="menu-text">
               <span className="menu-label">
-                <code className="slash-name">/{c.name}</code>
-                {c.kind && <span className="slash-kind">{c.kind === "skill" ? "skill" : "指令"}</span>}
+                <code className={menuStyles.slashName}>/{c.name}</code>
+                {c.kind && <span className={menuStyles.slashKind}>{c.kind === "skill" ? "skill" : "指令"}</span>}
                 {!c.kind && <span>{c.title}</span>}
               </span>
               {(c.blocked || c.sub || (c.kind && c.title)) && <span className="menu-sub">{c.blocked ? `不可用 · ${c.blocked}` : c.sub ?? c.title}</span>}
@@ -148,7 +149,7 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
           </button>
         </Fragment>
       ))}
-      {groups.filter((g) => g.note).map((g) => <div key={`${g.key}-note`}><div className="menu-head">{g.label}</div><div className="slash-note">{g.note}</div></div>)}
+      {groups.filter((g) => g.note).map((g) => <div key={`${g.key}-note`}><div className="menu-head">{g.label}</div><div className={menuStyles.slashNote}>{g.note}</div></div>)}
     </div>
   ) : null;
 

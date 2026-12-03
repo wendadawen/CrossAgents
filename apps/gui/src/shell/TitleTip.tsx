@@ -146,19 +146,33 @@ export function TitleTipLayer() {
     return () => cancelAnimationFrame(raf);
   }, [shown]);
 
+  useLayoutEffect(() => {
+    const bubble = bubbleRef.current;
+    if (!bubble) return;
+    if (pos) {
+      bubble.style.left = `${pos.left}px`;
+      bubble.style.top = `${pos.top}px`;
+      bubble.style.maxWidth = `${pos.maxWidth}px`;
+      bubble.style.maxHeight = `${pos.maxHeight}px`;
+      bubble.style.visibility = "";
+      bubble.style.setProperty("--tip-arrow-left", `${pos.arrowLeft}px`);
+    } else {
+      bubble.style.left = "0px";
+      bubble.style.top = "0px";
+      bubble.style.maxWidth = `${Math.min(280, Math.max(120, getVisualViewportBox().width - 24))}px`;
+      bubble.style.maxHeight = "";
+      bubble.style.visibility = "hidden";
+    }
+  }, [pos, shown]);
+
   if (!shown || typeof document === "undefined") return null;
   return createPortal(
     <div
       ref={bubbleRef}
       role="tooltip"
       className={`info-tip-portal ${pos ? `place-${pos.placement}` : "measuring"}`}
-      style={
-        pos
-          ? { left: pos.left, top: pos.top, maxWidth: pos.maxWidth, maxHeight: pos.maxHeight }
-          : { left: 0, top: 0, maxWidth: Math.min(280, Math.max(120, getVisualViewportBox().width - 24)), visibility: "hidden" }
-      }
     >
-      {pos && <span className="info-tip-arrow" aria-hidden="true" style={{ left: pos.arrowLeft }} />}
+      {pos && <span className="info-tip-arrow" aria-hidden="true" />}
       <span className="info-tip-text">{shown.text}</span>
     </div>,
     document.body,

@@ -19,7 +19,18 @@ import { RoundSettings } from "./RoundSettings";
 import { linesOf, runWord, terminalRunNote } from "./runModel";
 import { useSideSlot } from "./sessionContext";
 import type { Line } from "./types";
+import workTasks from "../../ui/WorkTasks.module.css";
 import styles from "./Session.module.css";
+import workStyles from "./WorkSide.module.css";
+
+const TICK_TONE: Record<string, string> = {
+  act: workStyles.toneAct,
+  check: workStyles.toneCheck,
+  back: workStyles.toneBack,
+  ok: workStyles.toneOk,
+  you: workStyles.toneYou,
+  off: workStyles.toneOff,
+};
 
 function StateWordV3({ word, className = "" }: { word: Word; className?: string }) {
   return (
@@ -47,9 +58,9 @@ function Progress({
   const rawNote = terminalRunNote(run);
   const statusNote = rawNote ? firstSentence(rawNote) : undefined;
   return (
-    <div className="ca-work-prog">
-      <div className="ca-work-prog-top">
-        <div className="ca-work-prog-pick">{picker ?? <span className="ca-work-prog-title">当前任务</span>}</div>
+    <div className={workStyles.workProg}>
+      <div className={workStyles.workProgTop}>
+        <div className={workStyles.workProgPick}>{picker ?? <span className={workStyles.workProgTitle}>当前任务</span>}</div>
         {terminal && <StateWordV3 word={word} />}
       </div>
       <RailSection
@@ -60,34 +71,34 @@ function Progress({
         className={styles.railSubSection}
       >
         {(narrow || statusNote) && (
-          <p className="ca-work-now-say" title={statusNote ?? word.detail}>
+          <p className={workStyles.workNowSay} title={statusNote ?? word.detail}>
             {statusNote ? (
-              <span className="ca-work-now-text">{statusNote}</span>
+              <span className={workStyles.workNowText}>{statusNote}</span>
             ) : (
               <>
                 <StateWordV3 word={word} />{" "}
-                <span className="ca-work-now-text">{firstSentence(word.detail)}</span>
+                <span className={workStyles.workNowText}>{firstSentence(word.detail)}</span>
               </>
             )}
           </p>
         )}
         {lines.length > 0 && (
           <>
-            <div className="ca-work-prog-n" aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
+            <div className={workStyles.workProgN} aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
               {done} / {lines.length} 完成
             </div>
-            <div className={`ca-work-ticks ${styles.ticks}`}>
+            <div className={`${workStyles.workTicks} ${styles.ticks}`}>
               {lines.map((l) =>
                 l.href ? (
                   <a
                     key={l.key}
-                    className={`ca-work-tick ${l.word.tone}`}
+                    className={`${workStyles.workTick} ${TICK_TONE[l.word.tone] ?? ""}`.trim()}
                     href={l.href}
                     title={`${l.title}：${l.word.word}`}
                     aria-label={`${l.title}，${l.word.word}`}
                   />
                 ) : (
-                  <span key={l.key} className={`ca-work-tick ${l.word.tone}`} title={`${l.title}：${l.word.word}`} />
+                  <span key={l.key} className={`${workStyles.workTick} ${TICK_TONE[l.word.tone] ?? ""}`.trim()} title={`${l.title}：${l.word.word}`} />
                 ),
               )}
             </div>
@@ -98,18 +109,20 @@ function Progress({
   );
 }
 
-function TaskLines({ lines, selected }: { lines: Line[]; selected?: string }) {
+function TaskLines({ lines, selected, narrow }: { lines: Line[]; selected?: string; narrow: boolean }) {
   if (!lines.length) return null;
+  const listCls = `${workTasks.tasks} ${narrow ? workTasks.tasksNarrow : workTasks.tasksInRail}`;
+  const itemCls = `${workTasks.task} ${narrow ? workTasks.taskNarrow : ""}`.trim();
   return (
-    <ul className="ca-work-tasks" aria-label="任务">
+    <ul className={listCls} aria-label="任务">
       {lines.map((l) => {
         const body = (
           <>
-            <span className="ca-work-task-n">{l.title}</span>
+            <span className={workTasks.taskName}>{l.title}</span>
             {l.who && (
-              <span className="ca-work-task-who">
+              <span className={workTasks.taskWho}>
                 <Avatar agent={l.who} size={16} />
-                <span className="ca-work-task-who-n">{displayName(l.who)}</span>
+                <span className={workTasks.taskWhoName}>{displayName(l.who)}</span>
               </span>
             )}
             <span className={`v3-st ${stClass(l.word.tone)}`}>{l.word.word}</span>
@@ -119,7 +132,7 @@ function TaskLines({ lines, selected }: { lines: Line[]; selected?: string }) {
           <li key={l.key}>
             {l.href ? (
               <a
-                className={`ca-work-task ${selected === l.key ? "on" : ""}`}
+                className={`${itemCls} ${selected === l.key ? workTasks.taskOn : ""}`.trim()}
                 href={l.href}
                 title={l.tip}
                 aria-current={selected === l.key ? "true" : undefined}
@@ -127,7 +140,7 @@ function TaskLines({ lines, selected }: { lines: Line[]; selected?: string }) {
                 {body}
               </a>
             ) : (
-              <span className="ca-work-task" title={l.tip}>
+              <span className={itemCls} title={l.tip}>
                 {body}
               </span>
             )}
@@ -154,7 +167,7 @@ function LeaderStopped({ run, onContinue }: { run: Run; onContinue: () => Promis
     }
   }
   return (
-    <div className="v3-ask ca-work-stopped">
+    <div className={`v3-ask ${workStyles.workStopped}`}>
       <div className="q">
         <b>Leader 停下了</b>
         <span title={error ?? run.continuation?.next_step ?? undefined}>
@@ -174,12 +187,16 @@ export function RunNeedsView({
   agents,
   place,
   onContinue,
+  onAnswer,
+  onDismiss,
 }: {
   run: Run;
   asks: HumanItem[];
   agents?: Agent[];
   place: "side" | "top";
   onContinue: () => Promise<void>;
+  onAnswer: (itemId: string, value: string) => Promise<void>;
+  onDismiss: (itemId: string) => Promise<void>;
 }) {
   const { narrow } = useSideSlot();
   const [open, setOpen] = useState(true);
@@ -187,7 +204,7 @@ export function RunNeedsView({
   const paused = run.status === "paused";
   const allowApply = !["cancelled", "failed"].includes(run.status);
   return (
-    <section className={`ca-work-needs ${place}`} aria-label="等你">
+    <section className={`${workStyles.workNeeds} ${place === "side" ? workStyles.workNeedsSide : workStyles.workNeedsTop}`} aria-label="等你">
       {place === "side" && (
         <button
           type="button"
@@ -205,7 +222,7 @@ export function RunNeedsView({
           <h3>等你</h3>
         </button>
       )}
-      <div className={`ca-work-needs-body ${place === "side" && !open ? styles.needsCollapsed : ""}`.trim()}>
+      <div className={`${workStyles.workNeedsBody} ${place === "side" && !open ? styles.needsCollapsed : ""}`.trim()}>
         {paused && (
           <div className="v3-ask">
             <div className="q">
@@ -215,7 +232,7 @@ export function RunNeedsView({
           </div>
         )}
         <LeaderStopped run={run} onContinue={onContinue} />
-        {asks.length > 0 && <InlineNeeds items={asks} agents={agents ?? []} />}
+        {asks.length > 0 && <InlineNeeds items={asks} agents={agents ?? []} onAnswer={onAnswer} onDismiss={onDismiss} />}
         {allowApply && <ApplyButton run={run} />}
       </div>
     </section>
@@ -233,6 +250,8 @@ export function RunSideView({
   teamPanel,
   onContinue,
   onSavePolicy,
+  onAnswer,
+  onDismiss,
 }: {
   run: Run;
   tasks: Task[];
@@ -243,6 +262,8 @@ export function RunSideView({
   teamPanel: ReactNode;
   onContinue: () => Promise<void>;
   onSavePolicy: (body: { plan_approval?: PlanApproval; land?: LandPolicy }) => Promise<Run["config"]["policy"]>;
+  onAnswer: (itemId: string, value: string) => Promise<void>;
+  onDismiss: (itemId: string) => Promise<void>;
 }) {
   const { narrow } = useSideSlot();
   const lines = linesOf(run, tasks, agents);
@@ -250,7 +271,7 @@ export function RunSideView({
   const selected = tasks.find((t) => t.id === selectedTask || t.key === selectedTask)?.id;
 
   return (
-    <div className={`ca-work-side ${narrow ? "narrow" : ""}`.trim()}>
+    <div className={`${workStyles.workSide} ${narrow ? workStyles.workSideNarrow : workStyles.workSideInRail}`.trim()}>
       <Progress
         run={run}
         word={word}
@@ -258,13 +279,23 @@ export function RunSideView({
         picker={picker}
         narrow={narrow}
       />
-      {!narrow && <RunNeedsView run={run} asks={asks} agents={agents} place="side" onContinue={onContinue} />}
+      {!narrow && (
+        <RunNeedsView
+          run={run}
+          asks={asks}
+          agents={agents}
+          place="side"
+          onContinue={onContinue}
+          onAnswer={onAnswer}
+          onDismiss={onDismiss}
+        />
+      )}
       {(lines.length > 0 || narrow) && (
         <RailSection id="run-tasks" title="任务" aside={lines.length > 0 ? `${lines.length} 个` : undefined} defaultOpen>
           {lines.length > 0 ? (
-            <TaskLines lines={lines} selected={selected} />
+            <TaskLines lines={lines} selected={selected} narrow={narrow} />
           ) : (
-            <p className="ca-work-empty">{run.status === "planning" ? "Leader 正在拆解计划，暂未生成任务" : "暂无任务"}</p>
+            <p className={workStyles.workEmpty}>{run.status === "planning" ? "Leader 正在拆解计划，暂未生成任务" : "暂无任务"}</p>
           )}
         </RailSection>
       )}
@@ -297,20 +328,20 @@ export function ProgressStrip({
   return (
     <button
       type="button"
-      className={`ca-work-strip ${inline ? "inline" : ""}`.trim()}
+      className={`${workStyles.workStrip} ${inline ? workStyles.workStripInline : ""}`.trim()}
       onClick={toggle}
       aria-expanded={open}
       aria-label={label}
     >
       {lines.length > 0 && (
-        <span className="ca-work-mini" aria-hidden="true">
+        <span className={workStyles.workMini} aria-hidden="true">
           {lines.map((l) => (
-            <i key={l.key} className={l.word.tone} />
+            <i key={l.key} className={TICK_TONE[l.word.tone]} />
           ))}
         </span>
       )}
-      <span className="ca-work-strip-x">{lines.length > 0 ? `${done} / ${lines.length}` : "进度"}</span>
-      {you && <span className="ca-work-strip-you">等你</span>}
+      <span className={workStyles.workStripX}>{lines.length > 0 ? `${done} / ${lines.length}` : "进度"}</span>
+      {you && <span className={workStyles.workStripYou}>等你</span>}
       <Icon name="chevron" size={inline ? 12 : 14} />
     </button>
   );

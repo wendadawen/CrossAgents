@@ -13,7 +13,7 @@ import { Ending } from "./Run";
 import { useWorkPageData } from "./useWorkPageData";
 import { DeleteRunDialog } from "./widgets/deleteRun";
 import { FileScopeProvider } from "../ui/Prose";
-import "./Work.module.css";
+import workStyles from "./Work.module.css";
 import { isVersionedRun } from "../lib/runMode.ts";
 
 /** How a round reads in the conversation's separators. */
@@ -86,7 +86,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
 
   const title = renaming ? (
     <WorkTitleEditor
-      className="ca-work-title-input"
+      className={workStyles.workTitleInput}
       label="团队名称"
       value={work.title}
       onCancel={() => setRenaming(false)}
@@ -96,7 +96,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
       }}
     />
   ) : (
-    <button type="button" className="title ca-chat-title ca-work-title-btn" title="点击改名" onClick={() => setRenaming(true)}>
+    <button type="button" className={`title ca-chat-title ${workStyles.workTitleBtn}`} title="点击改名" onClick={() => setRenaming(true)}>
       {work.title}
     </button>
   );
@@ -105,7 +105,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
   const below = (
     <>
       {toast && (
-        <div className="work-toast" role="status">
+        <div className={workStyles.workToast} role="status">
           {toast}
         </div>
       )}

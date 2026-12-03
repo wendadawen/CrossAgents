@@ -16,14 +16,14 @@
 import { useSyncExternalStore } from "react";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
-import { onAgentsLoaded } from "./hub";
-import { onHubEvent } from "../hubEvents";
-import { onHubReset } from "./hubCacheStore";
-import { isPerson } from "../lib/conversation";
-import { turnNeedsAttention } from "../lib/delivery";
-import { registerHostScoped, scopedStorageKey } from "../lib/hostScope";
-import { stepLine } from "../lib/workGroups";
-import { addSample, type RateSample } from "../lib/tokenRate";
+import { onAgentsLoaded } from "./hub.ts";
+import { onHubEvent } from "../hubEvents.ts";
+import { onHubReset } from "./hubCacheStore.ts";
+import { isPerson } from "../lib/conversation.ts";
+import { turnNeedsAttention } from "../lib/delivery.ts";
+import { registerHostScoped, scopedStorageKey } from "../lib/hostScope.ts";
+import { stepLine } from "../lib/workGroups.ts";
+import { addSample, type RateSample } from "../lib/tokenRate.ts";
 
 type Unread = { kind: "done" | "error"; at: string };
 
@@ -283,13 +283,19 @@ export function startActivity() {
       case "agent.error":
         push(e.data.id, Date.parse(e.ts), { type: "error", message: e.data.message });
         return changed();
-      case "agent.removed":
-        activity.delete(e.data.id);
-        pulses.delete(e.data.id);
-        rates.delete(e.data.id);
-        deliveries.delete(e.data.id);
-        if (unread[e.data.id]) markSeen(e.data.id);
+      case "agent.removed": {
+        const hadActivity = activity.delete(e.data.id);
+        const hadPulse = pulses.delete(e.data.id);
+        const hadRates = rates.delete(e.data.id);
+        const hadDelivery = deliveries.delete(e.data.id);
+        deliveryUpdatedAt.delete(e.data.id);
+        if (unread[e.data.id]) {
+          markSeen(e.data.id);
+        } else if (hadActivity || hadPulse || hadRates || hadDelivery) {
+          changed();
+        }
         return;
+      }
     }
   });
 }
@@ -343,6 +349,10 @@ export function noteTurn(agentId: string, since: number, items: TranscriptItem[]
   const baseline = lastOutputAt !== undefined && Number.isFinite(lastOutputAt) ? lastOutputAt : since;
   pulses.set(agentId, { since, at: p?.at ?? baseline, items: items.slice(-PULSE_ITEMS), over: false });
   changed();
+}
+
+export function subscribeActivity(l: () => void): () => void {
+  return subscribe(l);
 }
 
 export const useUnread = () => useSyncExternalStore(subscribe, () => unread);

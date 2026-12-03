@@ -73,6 +73,14 @@ test("checkBreakpoints catches stray widths and a mismatch with tokens.css", asy
 test("importsDataLayer resolves relative paths against rel", () => {
   assert.equal(importsDataLayer('import { x } from "../state/hub";', "views/Foo.tsx"), true);
   assert.equal(importsDataLayer('import { x } from "../../state/outbox";', "features/home/Bar.ts"), true);
+  assert.equal(importsDataLayer('import { x } from "../../state/agents";', "features/home/Bar.ts"), true);
+  assert.equal(importsDataLayer('import { x } from "../../state/runTree";', "features/home/Bar.ts"), true);
+  assert.equal(importsDataLayer('import { x } from "../../state/terminals";', "features/home/Bar.ts"), true);
+  assert.equal(importsDataLayer('import { x } from "../../state/servicesActions";', "features/home/Bar.ts"), true);
+  assert.equal(importsDataLayer('import { x } from "../../state/hubInstallJobs";', "features/home/Bar.ts"), true);
+  assert.equal(importsDataLayer('import { x } from "../../state/humanItems";', "features/home/Bar.ts"), true);
+  assert.equal(importsDataLayer('import { x } from "../../state/notices";', "features/home/Bar.ts"), true);
+  assert.equal(importsDataLayer('import { x } from "../../state/hubCacheStore";', "features/home/Bar.ts"), true);
   assert.equal(importsDataLayer('import { x } from "./api";', "App.tsx"), true);
   assert.equal(importsDataLayer('import { x } from "./api";', "views/Foo.tsx"), false);
   assert.equal(importsDataLayer('import { x } from "../lib/api";', "views/Foo.tsx"), false);
@@ -114,7 +122,7 @@ test("measure counts .ts data imports and api calls but exempts use* hooks", asy
   for (const d of ["features/demo", "views"]) mkdirSync(join(src, d), { recursive: true });
   writeFileSync(
     join(src, "features/demo/helper.ts"),
-    'import { x } from "../../api";\nimport { h } from "../../state/hub";\nexport const f = () => api.ping() + x + h;\n',
+    'import { x } from "../../api";\nimport { h } from "../../state/hub";\nexport const f = () => api.ping() + api?.pong() + x + h;\n',
   );
   writeFileSync(
     join(src, "features/demo/useDemoData.ts"),
@@ -126,7 +134,7 @@ test("measure counts .ts data imports and api calls but exempts use* hooks", asy
   );
   const res = measure(src);
   assert.equal(res.newDirs.features.dataImportComponents, 1);
-  assert.equal(res.newDirs.features.apiCallsOutsidePages, 1);
+  assert.equal(res.newDirs.features.apiCallsOutsidePages, 2);
   assert.equal(res.total.dataImportComponents, 1);
   assert.equal(res.total.apiCallsOutsidePages, 1);
 });

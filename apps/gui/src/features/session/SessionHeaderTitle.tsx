@@ -1,6 +1,5 @@
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
-import { useWorkGroupMembers } from "../../state/agents";
 import { agentModel, vendorName } from "../../lib/brands";
 import { agentStateWord } from "../../lib/conversationMeta";
 import { goesByName } from "../../lib/workGroup";
@@ -13,6 +12,7 @@ export function SessionHeaderTitle({
   agent,
   driver,
   narrow,
+  members,
   extras,
   task,
   reviewing,
@@ -21,6 +21,7 @@ export function SessionHeaderTitle({
   agent: Agent;
   driver: string | null;
   narrow: boolean;
+  members: Set<string>;
   extras?: HeaderExtras;
   task?: { id: string; key: string; href?: string };
   reviewing: boolean;
@@ -29,7 +30,7 @@ export function SessionHeaderTitle({
   const own = agentStateWord(agent.status);
   const state = extras?.state ?? own;
   const titled = !!extras?.title;
-  const named = goesByName(agent, useWorkGroupMembers());
+  const named = goesByName(agent, members);
   const topic = titled ? undefined : agent.topic?.trim() || (named ? undefined : "新对话");
   const model = agentModel(agent);
   const sub: ReactNode = narrow ? extras?.sub : undefined;
@@ -55,7 +56,7 @@ export function SessionHeaderTitle({
             {(topic || titled) && named && <AgentName agent={agent} small onRename={onRenameAgent} />}
             {group ? (
               <span
-                className={`ca-chat-who-link ${(topic || titled) && named ? "ca-chat-model" : ""}`}
+                className={`${styles.chatWhoLink} ${(topic || titled) && named ? "ca-chat-model" : ""}`.trim()}
                 title="这是和 Leader 的对话，放在团队里看；点一下打开它自己的会话页"
                 role="link"
                 tabIndex={0}

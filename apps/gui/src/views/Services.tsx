@@ -14,7 +14,7 @@ import { VendorAccountsSection } from "./Quota";
 import { VendorModelsSection } from "./services/VendorModelsSection";
 import { buildServiceRowInfo, type ServiceTab } from "./services/serviceRows";
 import styles from "./services/Services.module.css";
-import "./Settings.module.css";
+import settingsStyles from "./Settings.module.css";
 import "./Network.module.css";
 
 export { VendorModelsSection };
@@ -75,7 +75,7 @@ export function ServicesPage() {
       {hostScope}
       <ErrorBox error={plugins.error ?? quota.error} />
       {/* The list is the service picker (retains service-tabs hook). */}
-      <div className={`ca-svc service-tabs ${styles.table}`} role="list" aria-label="AI 服务">
+      <div className={`${settingsStyles.servicesCard} service-tabs ${styles.table}`} role="list" aria-label="AI 服务">
         {vendors.map((v) => {
           const plugin = pluginList.find((p) => p.name === v);
           const accounts = allAccounts.filter((a) => a.account.provider === v);
@@ -87,7 +87,7 @@ export function ServicesPage() {
           };
 
           return (
-            <div key={v} className={`ca-svc-row ${styles.row}${open ? " on" : ""}`} role="listitem">
+            <div key={v} className={`${settingsStyles.servicesRow} ${styles.row}${open ? ` ${styles.rowOn}` : ""}`} role="listitem">
               <div className={styles.main}>
                 <VendorMark plugin={v} size={22} />
                 <div className={styles.identity}>
@@ -139,9 +139,9 @@ export function ServicesPage() {
       </div>
 
       {activeVendor && (
-        <section className={`ca-svc-detail ${styles.detail}`} aria-label={`${vendorLabel(activeVendor)} 管理`}>
+        <section className={styles.detail} aria-label={`${vendorLabel(activeVendor)} 管理`}>
           <div className={styles.detailHead}>
-            <h2 className="ca-svc-detail-title">
+            <h2 className={styles.detailTitle}>
               <VendorMark plugin={activeVendor} size={18} />
               {vendorLabel(activeVendor)}
             </h2>

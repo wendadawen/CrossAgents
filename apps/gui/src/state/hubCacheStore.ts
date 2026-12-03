@@ -1,11 +1,11 @@
 // Shared SWR hub cache registry, plugin catalog cache, and view-local `useHubData` hook.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, errorText } from "../api";
-import { hubEventBus, onHubEvent, type HubEvent } from "../hubEvents";
-import { catalogEvent } from "../lib/catalogEvents";
-import { HubCacheRegistry, type HubCacheEntryOptions } from "../lib/hubCache";
-import { ResourceCache } from "../lib/resourceCache";
+import { api, errorText } from "../api.ts";
+import { hubEventBus, onHubEvent, type HubEvent } from "../hubEvents.ts";
+import { catalogEvent } from "../lib/catalogEvents.ts";
+import { HubCacheRegistry, type HubCacheEntryOptions } from "../lib/hubCache.ts";
+import { ResourceCache } from "../lib/resourceCache.ts";
 
 export type Loaded<T> = { data?: T; error?: string; loading: boolean; reload: () => void };
 

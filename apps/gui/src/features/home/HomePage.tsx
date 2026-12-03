@@ -103,7 +103,7 @@ export function HomePage() {
           ready={ctrl.ready}
           onSubmit={() => void ctrl.submit()}
         />
-        <div className="home-note">{ctrl.missing ? <span>{ctrl.missing}</span> : null}</div>
+        <div className={styles.homeNote}>{ctrl.missing ? <span>{ctrl.missing}</span> : null}</div>
         {ctrl.options && ctrl.mode === "run" && (
           <HomeWorkOptions
             plugins={ctrl.pluginsData}

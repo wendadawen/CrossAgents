@@ -311,21 +311,48 @@ test("401 during background status poll auto-removes host and cancelled dial doe
   assert.equal(bridge2.remoteClient!.getSnapshot().phase, "connecting");
 });
 
-test("destroy() detaches the browser lifecycle listeners", () => {
+test("destroy() detaches the browser lifecycle listeners and androidUpdater listeners", () => {
   installMemoryStorage();
   const added: Array<[string, unknown]> = [];
   const removed: Array<[string, unknown]> = [];
-  const target = {
+  const docAdded: Array<[string, unknown]> = [];
+  const docRemoved: Array<[string, unknown]> = [];
+  const origDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const target: Record<string, unknown> = {
+    CrossAgentsAndroidUpdater: {
+      getStateJson: () => '{"state":"idle","current":"0.6.6"}',
+      check: () => {},
+      download: () => {},
+      install: () => {},
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 2,
+    clearInterval: () => {},
     addEventListener: (type: string, fn: unknown) => void added.push([type, fn]),
     removeEventListener: (type: string, fn: unknown) => void removed.push([type, fn]),
   };
   Object.defineProperty(globalThis, "window", { value: target, configurable: true });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      visibilityState: "visible",
+      addEventListener: (type: string, fn: unknown) => void docAdded.push([type, fn]),
+      removeEventListener: (type: string, fn: unknown) => void docRemoved.push([type, fn]),
+    },
+  });
   try {
     const bridge = createRemoteBridge("android", { autoConnect: false });
     assert.equal(added.length > 0, true);
+    assert.equal(docAdded.some(([t]) => t === "visibilitychange"), true);
+    assert.equal(typeof target.__crossagentsAndroidUpdateState, "function");
     bridge.destroy();
     assert.deepEqual(removed, added);
+    assert.deepEqual(docRemoved, docAdded);
+    assert.equal(target.__crossagentsAndroidUpdateState, undefined);
   } finally {
     Reflect.deleteProperty(globalThis, "window");
+    if (origDoc) Object.defineProperty(globalThis, "document", origDoc);
+    else Reflect.deleteProperty(globalThis, "document");
   }
 });

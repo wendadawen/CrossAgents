@@ -162,7 +162,7 @@ export function HomeComposer({
   const optionsButton = (
     <button
       type="button"
-      className={`icon-btn options-btn ${options ? "on" : ""}`}
+      className={`icon-btn ${styles.optionsBtn} ${options ? "on" : ""}`}
       onClick={onToggleOptions}
       aria-expanded={options}
       title={t("home.options")}
@@ -234,7 +234,7 @@ export function HomeComposer({
           autoFocus={!touch}
         />
         {pathEntry && (
-          <div className="home-path">
+          <div className={styles.homePath}>
             <input
               data-field="cwd"
               value={manualPath}

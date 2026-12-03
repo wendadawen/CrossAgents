@@ -5,19 +5,19 @@
     "overlayLines": 0,
     "hardColorsCss": 2,
     "hardColorsTsx": 0,
-    "fontSizePx": 1,
-    "spacingPx": 10,
+    "fontSizePx": 0,
+    "spacingPx": 0,
     "widthMediaRules": 0,
     "widthDistinctValues": 5,
     "width1180OutsideFrame": 0,
     "duplicateSelectors": 0,
-    "dataImportComponents": 5,
+    "dataImportComponents": 6,
     "apiCallsOutsidePages": 6,
     "platformChecks": 0,
-    "inlineStyles": 1
+    "inlineStyles": 0
   },
   "max": {
-    "globalCssSelectors": 1390
+    "globalCssSelectors": 938
   },
   "newDirs": {}
 }

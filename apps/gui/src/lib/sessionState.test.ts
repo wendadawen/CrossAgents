@@ -7,6 +7,7 @@ import type { Transcript } from "@bindings/Transcript";
 import {
   applyEarlierPage,
   assertValidTranscript,
+  isSessionEventRelevant,
   reconcileTranscriptWithBuffer,
   shouldAcceptTranscriptResponse,
   transcriptContainsMessage,
@@ -198,4 +199,12 @@ test("applyEarlierPage prepends older entries only onto the conversation the req
   assert.equal(applyEarlierPage(asked, undefined, older), undefined);
   const moved = { ...asked, entries: asked.entries.slice(1) };
   assert.equal(applyEarlierPage(asked, moved, older), undefined);
+});
+
+test("isSessionEventRelevant rejects unrelated agents even before first transcript snapshot arrives", () => {
+  assert.equal(isSessionEventRelevant(inputEvent(1, "m1", "agent-1"), undefined, "agent-1"), true);
+  assert.equal(isSessionEventRelevant(inputEvent(2, "m2", "agent-other"), undefined, "agent-1"), false);
+  const t = makeTranscript(5, ["m1"]);
+  assert.equal(isSessionEventRelevant(inputEvent(6, "m3", "agent-1"), t, "agent-1"), true);
+  assert.equal(isSessionEventRelevant(inputEvent(7, "m4", "agent-other"), t, "agent-1"), false);
 });

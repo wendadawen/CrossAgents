@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AccountQuota } from "@bindings/AccountQuota";
 import type { LoginStarted } from "@bindings/LoginStarted";
 import { errorText } from "../../lib/apiClient";
-import { deleteServiceAccount, loginServiceAccount, rearmServiceAccount, selfCheckServiceAccount, updateServiceAccount } from "../../state/servicesActions";
+import { deleteServiceAccount, loginServiceAccount, rearmServiceAccount, selfCheckServiceAccount, updateServiceAccount } from "./useServiceActions";
 import { parseModelList, relayHint } from "../../lib/accounts";
 import { vendorName } from "../../lib/brands";
 import { planLabel } from "../../lib/quota";
@@ -12,6 +12,18 @@ import { MoreMenu, type MoreItem } from "../../ui/Menu";
 import { checkIsRecent, lastCheckTip } from "../../ui/selfCheck";
 import { RelayFields } from "./AccountForms";
 import { withoutAddresses } from "./redact";
+import styles from "./Services.module.css";
+
+const DOT_TONES: Record<string, string> = {
+  ok: styles.serviceAccountDotOk,
+  warn: styles.serviceAccountDotWarn,
+  danger: styles.serviceAccountDotDanger,
+};
+
+const CHECK_TONES: Record<string, string> = {
+  warn: styles.serviceAccountCheckWarn,
+  danger: styles.serviceAccountCheckDanger,
+};
 
 function selfCheckBadge(status?: string | null) {
   switch (status) {
@@ -219,11 +231,11 @@ export function ServiceAccountCard({
   ];
 
   return (
-    <article className={`service-account-card${atRisk ? " is-risk" : blocked ? " is-blocked" : ""}`}>
-      <div className="service-account-head">
-        <span className={`service-account-dot ${statusTone}`} role="img" aria-label={statusText} title={checkTip ? `${statusText}\n${checkTip}` : statusText} />
-        <strong className="service-account-name">{displayName}</strong>
-        <span className="service-account-acts">
+    <article className={`${styles.serviceAccountCard}${atRisk ? ` ${styles.serviceAccountRisk}` : blocked ? ` ${styles.serviceAccountBlocked}` : ""}`}>
+      <div className={styles.serviceAccountHead}>
+        <span className={`${styles.serviceAccountDot} ${DOT_TONES[statusTone] ?? ""}`.trim()} role="img" aria-label={statusText} title={checkTip ? `${statusText}\n${checkTip}` : statusText} />
+        <strong className={styles.serviceAccountName}>{displayName}</strong>
+        <span className={styles.serviceAccountActs}>
           {canLogin && (
             <button type="button" className="ghost small" title={loginTip} onClick={() => void startLogin()}>
               登录
@@ -233,7 +245,7 @@ export function ServiceAccountCard({
         </span>
       </div>
       {meta && (
-        <div className="service-account-meta" title={relay ? "中转：没有套餐和额度" : undefined}>
+        <div className={styles.serviceAccountMeta} title={relay ? "中转：没有套餐和额度" : undefined}>
           {meta}
         </div>
       )}
@@ -263,8 +275,8 @@ export function ServiceAccountCard({
       )}
 
       {editing && (
-        <form className="service-account-edit" onSubmit={(e) => void saveEdit(e)}>
-          <div className="service-account-edit-fields">
+        <form className={styles.serviceAccountEdit} onSubmit={(e) => void saveEdit(e)}>
+          <div className={styles.serviceAccountEditFields}>
             <Field label="名称">
               <input
                 value={editLabel}
@@ -295,9 +307,9 @@ export function ServiceAccountCard({
             )}
           </div>
           {/* The details a card no longer carries: models, sessions, the vendor's note. */}
-          {details && <p className="setting-hint service-account-details">{details}</p>}
+          {details && <p className={`setting-hint ${styles.serviceAccountDetails}`}>{details}</p>}
           <ErrorBox error={editError} />
-          <div className="service-account-edit-actions">
+          <div className={styles.serviceAccountEditActions}>
             <button type="submit" className="primary small" disabled={savingEdit}>
               {savingEdit ? "保存中…" : "保存"}
             </button>
@@ -342,7 +354,7 @@ export function ServiceAccountCard({
 
       {checkLine && (
         <div
-          className={`service-account-check ${isChecking ? "" : (checkBadge?.cls ?? "")}`}
+          className={`${styles.serviceAccountCheck} ${isChecking ? "" : (CHECK_TONES[checkBadge?.cls ?? ""] ?? "")}`.trim()}
           title={checkTip}
         >
           {checkLine}

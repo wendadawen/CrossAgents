@@ -3,13 +3,14 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { diffStat, type DiffFile, type DiffLine } from "../lib/diff";
 import styles from "./DiffView.module.css";
+import rw from "./RunWidgets.module.css";
 
 export function ChangeStat({ files }: { files: { added: number; removed: number }[] }) {
   const { added, removed } = diffStat(files);
   if (!added && !removed) return null;
   return (
-    <span className="tiny mono change-stat">
-      <span className="add">+{added}</span> <span className="del">−{removed}</span>
+    <span className={`${rw.tiny} mono ${rw.changeStat}`}>
+      <span className={rw.add}>+{added}</span> <span className={rw.del}>−{removed}</span>
     </span>
   );
 }
@@ -34,10 +35,10 @@ export function DiffView({ files, focus, review, onOpenFile }: { files: DiffFile
     el?.scrollIntoView({ block: "start" });
   }, [focus, files]);
   return (
-    <div className={`diff ${review ? "reviewing" : ""}`} ref={ref}>
+    <div className={`${rw.diff} ${review ? rw.reviewing : ""}`} ref={ref}>
       {files.map((file, i) => (
-        <div key={i} className={`diff-file ${focus === file.path ? "focus" : ""}`} data-path={file.path}>
-          <div className="diff-head">
+        <div key={i} className={`diff-file ${rw.diffFile} ${focus === file.path ? "focus" : ""}`} data-path={file.path}>
+          <div className={rw.diffHead}>
             {onOpenFile && file.path ? (
               <button className="link mono file-link" onClick={() => onOpenFile(file.path)} title="打开这个文件">
                 {file.path}
@@ -48,20 +49,20 @@ export function DiffView({ files, focus, review, onOpenFile }: { files: DiffFile
             <span className={`row ${styles.actions}`}>
               <ChangeStat files={[file]} />
               {review && file.path && (
-                <button className="link tiny" onClick={() => review.onFile(file.path)} title="对整个文件提意见">
+                <button className={`link ${rw.tiny}`} onClick={() => review.onFile(file.path)} title="对整个文件提意见">
                   评论文件
                 </button>
               )}
             </span>
           </div>
           {review?.below(file.path)}
-          <pre className="diff-body">
+          <pre className={rw.diffBody}>
             {file.lines.map((line, j) => (
               <div key={j}>
-                <div className={`dl ${line.kind}`}>
+                <div className={`${rw.dl} ${rw[line.kind] ?? ""}`}>
                   {review && <LineNo line={line} onClick={() => review.onLine(file.path, line)} />}
-                  <span className="sign">{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</span>
-                  <span className="dl-text">{line.text}</span>
+                  <span className={rw.sign}>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</span>
+                  <span className={rw.dlText}>{line.text}</span>
                 </div>
                 {review?.below(file.path, line)}
               </div>
@@ -76,9 +77,9 @@ export function DiffView({ files, focus, review, onOpenFile }: { files: DiffFile
 /** The line's number (new file, or old for a removed line); a button that opens a comment. */
 function LineNo({ line, onClick }: { line: DiffLine; onClick: () => void }) {
   const n = line.new ?? line.old;
-  if (n === undefined) return <span className="ln" />;
+  if (n === undefined) return <span className={rw.ln} />;
   return (
-    <button className="ln" onClick={onClick} title="在这一行提意见">
+    <button className={rw.ln} onClick={onClick} title="在这一行提意见">
       {n}
     </button>
   );

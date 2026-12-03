@@ -15,6 +15,7 @@ import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reason
 import { unusableOf } from "../lib/unusable";
 import { isImeEvent } from "../lib/ime";
 import { getVisualViewportBox } from "./floating";
+import styles from "./MentionMenu.module.css";
 
 export type Mention = { key: string; token: string; search: string; label: ReactNode; sub?: ReactNode; icon?: ReactNode; group: string; /** Why this machine cannot hand work to it: greyed out, unselectable. */ unusable?: string };
 
@@ -141,7 +142,7 @@ export function useMention(ref: RefObject<HTMLTextAreaElement | null>, setValue:
   };
 
   const menu = open ? (
-    <div ref={menuRef} className="menu up left mention-menu" role="listbox" aria-label="点名协作者或模型">
+    <div ref={menuRef} className={`menu up left mention-menu ${styles.mentionMenu}`} role="listbox" aria-label="点名协作者或模型">
       {shown.map((c, i) => (
         <Fragment key={c.key}>
           {(i === 0 || shown[i - 1].group !== c.group) && <div className="menu-head">{c.group}</div>}

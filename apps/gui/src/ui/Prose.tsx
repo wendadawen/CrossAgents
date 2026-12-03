@@ -4,6 +4,7 @@ import { parseBlocks, parseInline, softBreaks, splitStableMarkdown, type Block, 
 import { MermaidBlock } from "./MermaidBlock";
 import { MathFormula } from "./MathFormula";
 import styles from "./Prose.module.css";
+import rw from "./RunWidgets.module.css";
 
 /** Structural mirror of the hub's file scope, keeping `ui/` decoupled from the data layer. */
 export type ProseFileScope =
@@ -90,11 +91,11 @@ export function ImageThumb({ src, alt, title }: { src: string; alt: string; titl
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button className="thumb" onClick={() => setOpen(true)} title={title ?? alt}>
+      <button className={`thumb ${rw.thumb}`} onClick={() => setOpen(true)} title={title ?? alt}>
         <img src={src} alt={alt} />
       </button>
       {open && (
-        <div className="lightbox" onClick={() => setOpen(false)} role="dialog" aria-label={alt}>
+        <div className={rw.lightbox} onClick={() => setOpen(false)} role="dialog" aria-label={alt}>
           <img src={src} alt={alt} />
         </div>
       )}
@@ -105,7 +106,7 @@ export function ImageThumb({ src, alt, title }: { src: string; alt: string; titl
 /** `git diff --stat` with the +/- bars coloured. */
 export function DiffStat({ text }: { text: string }) {
   return (
-    <div className="diffstat">
+    <div className={rw.diffstat}>
       {text.split("\n").map((line, i) => {
         const m = line.match(/^(.*\|\s*\d+\s)(\+*)(-*)\s*$/);
         return (
@@ -113,8 +114,8 @@ export function DiffStat({ text }: { text: string }) {
             {m ? (
               <>
                 {m[1]}
-                <span className="a">{m[2]}</span>
-                <span className="d">{m[3]}</span>
+                <span className={rw.a}>{m[2]}</span>
+                <span className={rw.d}>{m[3]}</span>
               </>
             ) : (
               line || " "

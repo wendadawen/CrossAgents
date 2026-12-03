@@ -1,8 +1,8 @@
 import type { ApiError as ApiErrorJson } from "@bindings/ApiError";
 import type { ApplyRerun } from "@bindings/ApplyRerun";
 import type { QueuedReason } from "@bindings/QueuedReason";
-import { refusalHint } from "./errors";
-import { noteForbidden } from "./features";
+import { refusalHint } from "./errors.ts";
+import { noteForbidden } from "./features.ts";
 import { sendBridgeRequest } from "../platform/bridge.ts";
 
 /**

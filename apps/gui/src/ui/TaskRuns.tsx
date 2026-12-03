@@ -7,6 +7,7 @@ import type { Task } from "@bindings/Task";
 import type { TaskRun } from "@bindings/TaskRun";
 import type { TaskRunOutcome } from "@bindings/TaskRunOutcome";
 import { clock } from "../lib/time";
+import rw from "./RunWidgets.module.css";
 
 /** How one outcome reads, and in what tone. */
 export const RUN_OUTCOME: Record<TaskRunOutcome, { label: string; tone: string }> = {
@@ -36,7 +37,7 @@ export function TaskRuns({ task }: { task: Task }) {
       <h2>
         运行 <span className="muted small">共 {runs.length} 次</span>
       </h2>
-      <ul className="plain">
+      <ul className={rw.plain}>
         {newestFirst.map((run) => (
           <RunLine key={run.index} run={run} />
         ))}
@@ -49,8 +50,8 @@ function RunLine({ run }: { run: TaskRun }) {
   const outcome = RUN_OUTCOME[run.outcome] ?? { label: run.outcome, tone: "" };
   const ended = run.ended_at ? clock(run.ended_at) : "进行中";
   return (
-    <li className="small rw-attempt">
-      <div className="row rw-gap">
+    <li className={`small ${rw.attempt}`}>
+      <div className={`row ${rw.gap}`}>
         <span className="muted">第 {run.index} 次</span>
         <span className={`chip ${outcome.tone}`}>{outcome.label}</span>
         {run.retried && <span className="chip accent">已自动重试</span>}
@@ -60,7 +61,7 @@ function RunLine({ run }: { run: TaskRun }) {
         </span>
       </div>
       {run.note && (
-        <div className="muted rw-pre">
+        <div className={`muted ${rw.pre}`}>
           {run.note}
         </div>
       )}

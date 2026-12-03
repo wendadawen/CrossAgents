@@ -8,7 +8,7 @@ import { useHubData } from "../../state/hub";
 import { turnsOf } from "../../lib/transcriptFold";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../state/outbox";
 import { selectWorkspace } from "../../state/workspace";
-import { useQuestions } from "../../state/humanItems";
+import { answerHumanItem, dismissHumanItem, useQuestions } from "../../state/humanItems";
 import { useSession, useToolCallDetail } from "../../state/session";
 import { HISTORY_PAGE } from "./model";
 
@@ -111,6 +111,8 @@ export function useSessionData(name: string, activeRun?: Run, onRunStopped?: () 
       retryOutbox: retryMessage,
       dismissOutbox: dismissMessage,
       selectWorkspace,
+      answerHumanItem,
+      dismissHumanItem,
     },
   };
 }

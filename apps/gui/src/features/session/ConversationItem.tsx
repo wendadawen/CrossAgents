@@ -1,0 +1,167 @@
+import type { Agent } from "@bindings/Agent";
+import type { Handoff } from "@bindings/Handoff";
+import type { RunDetail } from "@bindings/RunDetail";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
+import { HandoffLine } from "../../ui/Handoff";
+import type { SegmentMark } from "../../lib/segments";
+import type { WorkDecision } from "../../lib/workNotes";
+import {
+  RoundDivider,
+  SegmentDivider,
+  SwitchNote,
+  TimelineNoticeRow,
+  WorkNote,
+  type RoundMark,
+} from "./ConversationNotes";
+import { TurnRow } from "./TurnRow";
+import type { Note } from "./types";
+
+type WorkDecisionWithAt = WorkDecision;
+type RoundNote = RoundMark & { round_id: string };
+type SegmentNote = SegmentMark & { segment_id: string };
+export type ConversationStreamEntry = TimelineEntry | Handoff | WorkDecisionWithAt | RoundNote | SegmentNote;
+
+/** Merges fallback client-side run/segment/handoff annotations not already materialized by backend timeline entries. */
+export function mergeStreamNotes(
+  entries: readonly TimelineEntry[],
+  handoffs: readonly Handoff[],
+  works: readonly WorkDecision[],
+  rounds?: readonly RoundMark[],
+  segments?: readonly SegmentMark[],
+): Note[] {
+  const backendHandoffIds = new Set(entries.filter((e) => e.kind === "handoff").map((e) => e.handoff.id));
+  const backendRoundRunIds = new Set(entries.filter((e) => e.kind === "round_started" || e.kind === "round_ended").map((e) => e.run_id));
+  const backendSegmentKeys = new Set(entries.filter((e) => e.kind === "segment_started" || e.kind === "segment_ended").map((e) => `${e.task_id}:${e.role}`));
+  return [
+    ...handoffs.filter((h) => !backendHandoffIds.has(h.id)),
+    ...works,
+    ...(rounds ?? []).filter((round) => !backendRoundRunIds.has(round.id)).map((round) => ({ ...round, round_id: round.id })),
+    ...(segments ?? []).filter((segment) => !backendSegmentKeys.has(`${segment.id}:${segment.role}`)).map((segment) => ({ ...segment, segment_id: `${segment.id}:${segment.role}` })),
+  ];
+}
+
+/** Stable React key for a merged timeline item or annotation. */
+export function conversationItemKey(item: ConversationStreamEntry): string {
+  if ("round_id" in item) return item.round_id;
+  if ("segment_id" in item) return item.segment_id;
+  if ("task_key" in item) return item.id;
+  if (!("kind" in item)) return item.id;
+  return item.kind === "turn" ? item.message_id : item.id;
+}
+
+/** Renders a single entry or run/segment divider row inside `ConversationStream`. */
+export function ConversationItem({
+  item,
+  agent,
+  agents,
+  tree,
+  onSendNow,
+  onWithdraw,
+}: {
+  item: ConversationStreamEntry;
+  agent: Agent;
+  agents: Agent[];
+  tree: RunDetail[];
+  onSendNow: (messageId: string) => Promise<unknown>;
+  onWithdraw: (messageId: string) => Promise<unknown>;
+}) {
+  if ("round_id" in item) return <RoundDivider round={item} />;
+  if ("segment_id" in item) return <SegmentDivider segment={item} />;
+  if ("task_key" in item) return <HandoffLine handoff={item} agents={agents} />;
+  if (!("kind" in item)) return <WorkNote work={item} runs={tree} />;
+  if (item.kind === "turn") {
+    return (
+      <TurnRow
+        turn={item}
+        agent={agent}
+        agents={agents}
+        tree={tree}
+        onSendNow={onSendNow}
+        onWithdraw={onWithdraw}
+      />
+    );
+  }
+  if (item.kind === "notice") {
+    return (
+      <div data-entry={item.id}>
+        <TimelineNoticeRow notice={item} />
+      </div>
+    );
+  }
+  if (item.kind === "model_switch") {
+    return (
+      <div data-entry={item.id}>
+        <SwitchNote change={item} />
+      </div>
+    );
+  }
+  if (item.kind === "handoff") {
+    return (
+      <div data-entry={item.id}>
+        <HandoffLine handoff={item.handoff} agents={agents} />
+      </div>
+    );
+  }
+  if (item.kind === "round_started") {
+    return (
+      <div data-entry={item.id}>
+        <RoundDivider round={{ id: item.run_id, n: item.round, title: item.title, status: "running", at: item.at, edge: "start" }} />
+      </div>
+    );
+  }
+  if (item.kind === "round_ended") {
+    return (
+      <div data-entry={item.id}>
+        <RoundDivider round={{ id: item.run_id, n: item.round, title: item.title, status: item.status, at: item.at, edge: "end" }} />
+      </div>
+    );
+  }
+  if (item.kind === "segment_started") {
+    const role = item.role === "reviewer" ? "reviewer" : "worker";
+    return (
+      <div data-entry={item.id}>
+        <SegmentDivider
+          segment={{
+            id: item.task_id,
+            run_id: item.run_id,
+            key: item.key,
+            title: item.title,
+            role,
+            at: item.at,
+            edge: "start",
+            word: { tone: "act", word: role === "reviewer" ? "检查中" : "进行中", detail: "" },
+          }}
+        />
+      </div>
+    );
+  }
+  const role = item.role === "reviewer" ? "reviewer" : "worker";
+  const ok = item.status === "merged" || item.status === "passed";
+  return (
+    <div data-entry={item.id}>
+      <SegmentDivider
+        segment={{
+          id: item.task_id,
+          run_id: item.run_id,
+          key: item.key,
+          title: item.title,
+          role,
+          at: item.at,
+          edge: "end",
+          word: {
+            tone: ok ? "ok" : "back",
+            word:
+              item.status === "merged"
+                ? "完成"
+                : item.status === "passed"
+                  ? "已通过"
+                  : item.status === "failed"
+                    ? "失败"
+                    : "已结束",
+            detail: "",
+          },
+        }}
+      />
+    </div>
+  );
+}

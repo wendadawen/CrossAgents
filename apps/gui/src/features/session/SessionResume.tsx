@@ -6,6 +6,7 @@ import { writeClipboard } from "../../lib/clipboard";
 import { isImeEvent } from "../../lib/ime";
 import { useAutoFocus } from "../../platform/input";
 import styles from "./Session.module.css";
+import resumeStyles from "./SessionResume.module.css";
 
 /** The command that carries this session on in its own CLI, in a terminal, by the same session id. */
 export function ResumePanel({
@@ -30,8 +31,8 @@ export function ResumePanel({
     }
   }
   return (
-    <div className="resume-pop">
-      <div className="resume-head">
+    <div className={resumeStyles.resumePop}>
+      <div className={resumeStyles.resumeHead}>
         <strong>在终端里接着聊</strong>
         <span className="muted small">
           用同一个 session id 恢复原生 CLI 会话{r?.shell === "powershell" ? "，PowerShell 写法" : ""}
@@ -46,8 +47,8 @@ export function ResumePanel({
         !error && <p className="muted small">读取中…</p>
       ) : (
         <>
-          {r.command ? <pre className="resume-command">{r.command}</pre> : <p className="resume-why">{r.unavailable}</p>}
-          <div className="resume-actions">
+          {r.command ? <pre className={resumeStyles.resumeCommand}>{r.command}</pre> : <p className={resumeStyles.resumeWhy}>{r.unavailable}</p>}
+          <div className={resumeStyles.resumeActions}>
             <button
               className="small"
               disabled={!r.command}
@@ -67,7 +68,7 @@ export function ResumePanel({
             </p>
           )}
           {r.notes.map((n) => (
-            <p key={n} className="resume-note">
+            <p key={n} className={resumeStyles.resumeNote}>
               {n}
             </p>
           ))}

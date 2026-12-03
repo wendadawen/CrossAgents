@@ -6,6 +6,7 @@ import { ChangeStat } from "./DiffView";
 import { sumStats } from "../lib/diff";
 import { clock } from "../lib/time";
 import { DiffStat } from "./Prose";
+import rw from "./RunWidgets.module.css";
 
 /**
  * What a task changed: every turn of its worker that changed files, summed, each one opening
@@ -38,17 +39,17 @@ export function TaskChanges({
   if (!changed.length && !diffStat) return null;
   const total = sumStats(changed.map((x) => x.turn.diff!));
   return title(
-    <div className="task-turns">
+    <div className={rw.taskTurns}>
       {worker && changed.length > 0 && (
         <>
-          <div className="tt-total small">
+          <div className={`${rw.ttTotal} small`}>
             ✎ {changed.length} 轮改了 {total.files.length} 个文件 <ChangeStat files={[total]} />
           </div>
           {changed.map(({ turn, n }) => (
-            <button key={turn.message_id} className="tt-row" onClick={() => onOpenTurn(worker.id, turn.message_id)} title="查看改动">
-              <span className="tt-n">第 {n} 轮</span>
+            <button key={turn.message_id} className={rw.ttRow} onClick={() => onOpenTurn(worker.id, turn.message_id)} title="查看改动">
+              <span className={rw.ttN}>第 {n} 轮</span>
               <span className="muted">{clock(turn.completed_at ?? turn.started_at!)}</span>
-              <span className="tt-files">{turn.diff!.files.map((f) => f.path.split("/").pop()).join(" · ")}</span>
+              <span className={rw.ttFiles}>{turn.diff!.files.map((f) => f.path.split("/").pop()).join(" · ")}</span>
               <ChangeStat files={[turn.diff!]} />
               <span className="disclosure" aria-hidden="true">
                 ▸
@@ -58,7 +59,7 @@ export function TaskChanges({
         </>
       )}
       {diffStat && (
-        <details className="tt-stat" open={!changed.length}>
+        <details className={rw.ttStat} open={!changed.length}>
           <summary className="small muted">对集成分支的 diff stat</summary>
           <DiffStat text={diffStat} />
         </details>

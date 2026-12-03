@@ -68,6 +68,17 @@ export function shouldAcceptTranscriptResponse(opts: {
   return true;
 }
 
+/** True when a hub event belongs to the current session (or requested agent key before first snapshot). */
+export function isSessionEventRelevant(
+  event: HubEvent,
+  current: Transcript | undefined,
+  requestedKey: string,
+): boolean {
+  return current
+    ? eventBelongsToAgent(event, current.agent.id, current.work_id)
+    : eventBelongsToAgent(event, requestedKey);
+}
+
 /** True once the hub's transcript contains `messageId` (as its own turn or an inserted steer). */
 export function transcriptContainsMessage(
   t: Transcript | undefined,

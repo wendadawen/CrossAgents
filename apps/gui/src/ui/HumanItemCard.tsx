@@ -4,7 +4,6 @@ import type { HumanItem } from "@bindings/HumanItem";
 import { errorText } from "../lib/apiClient";
 import { remaining } from "../lib/policy";
 import { displayName, sessionHref } from "../lib/text";
-import { answerHumanItem, dismissHumanItem } from "../state/humanItems";
 import { ErrorBox } from ".";
 import { Avatar } from "./Avatar";
 
@@ -65,11 +64,15 @@ export function HumanItemCard({
   agent,
   variant,
   own = false,
+  onAnswer,
+  onDismiss,
 }: {
   item: HumanItem;
   agent?: Agent;
   variant: "inline" | "question";
   own?: boolean;
+  onAnswer: (itemId: string, value: string) => Promise<void>;
+  onDismiss: (itemId: string) => Promise<void>;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -99,9 +102,9 @@ export function HumanItemCard({
     }
   }
 
-  const answer = (value: string) => runAction(() => answerHumanItem(item.id, value), true);
+  const answer = (value: string) => runAction(() => onAnswer(item.id, value), true);
 
-  const dismiss = () => runAction(() => dismissHumanItem(item.id), false);
+  const dismiss = () => runAction(() => onDismiss(item.id), false);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();

@@ -5,6 +5,7 @@ import { isOnline, LEVEL_LABELS, OS_UNKNOWN_HINT } from "../lib/devices";
 import { full, when } from "../lib/time";
 import { OsIcon, osName } from "../ui/OsIcon";
 import { useArmed } from "../lib/useArmed";
+import settingsStyles from "./Settings.module.css";
 
 /** One paired client device: what it is, what it may do, when it was made and last seen. */
 export function DeviceRow({
@@ -43,8 +44,8 @@ export function DeviceRow({
           {thisWindow && <span className="chip small accent">这个窗口</span>}
           <span className={`chip small ${device.level === "admin" ? "accent" : ""}`}>{LEVEL_LABELS[device.level]}</span>
         </div>
-        <div className="device-times">
-          <span className="setting-hint device-presence" data-online={isOnline(device, now)}>
+        <div className={settingsStyles.deviceTimes}>
+          <span className={`setting-hint ${settingsStyles.devicePresence}`} data-online={isOnline(device, now)}>
             <span className={`dot ${isOnline(device, now) ? "ok" : ""}`} />
             {isOnline(device, now) ? "在线" : device.last_seen_at ? `离线 · ${when(device.last_seen_at)}` : "离线 · 从未连接"}
           </span>
@@ -56,7 +57,7 @@ export function DeviceRow({
           </span>
         </div>
       </div>
-      <div className="row device-actions">
+      <div className={`row ${settingsStyles.deviceActions}`}>
         <select
           className="device-level-select"
           aria-label={`调整 ${device.name} 权限级别`}

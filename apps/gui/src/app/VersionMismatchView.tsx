@@ -2,6 +2,7 @@ import { useState } from "react";
 import { errorText } from "../lib/apiClient";
 import type { VersionMismatch } from "../hubEvents";
 import { getLocalHubBridge } from "../platform/bridge";
+import styles from "./AppShell.module.css";
 
 /** In place of every page while the hub speaks another API version: nothing else is safe to show. */
 export function VersionMismatchView({ hub, gui }: VersionMismatch) {
@@ -23,7 +24,7 @@ export function VersionMismatchView({ hub, gui }: VersionMismatch) {
   };
 
   return (
-    <div className="version-mismatch" role="alert">
+    <div className={styles.versionMismatch} role="alert">
       <h2>Hub 与客户端版本不匹配</h2>
       <p>
         当前 Hub 接口版本为 <code>{hub}</code>，本客户端要求 <code>{gui}</code>。为避免数据读写异常，客户端已暂停连接。
@@ -35,7 +36,7 @@ export function VersionMismatchView({ hub, gui }: VersionMismatch) {
               {busy ? "正在重启并升级本机 Hub…" : "重启并升级本机 Hub"}
             </button>
           </div>
-          {error && <p className="error-bar">{error}</p>}
+          {error && <p className={styles.versionMismatchError}>{error}</p>}
           <p className="muted small">
             若当前连接的是远程主机，请在该主机升级并重启 Hub（<code>crossagents hub start</code>），完成后这里会自动重连。
           </p>
