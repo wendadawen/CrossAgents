@@ -200,7 +200,16 @@ const longCode = [
   "  | -> " + "中文 English pipeline / ".repeat(7) + "END",
 ].join("\n");
 const shortCode = "  | -> ok\n  +---+";
-const codeMarkdown = ["```text", longCode, "```", "", "```", shortCode, "```"].join("\n");
+const singleText = "one line of text";
+const singleCode = "const answer = 42;";
+const multiCode = "function answer() {\n  return 42;\n}";
+const codeMarkdown = [
+  "```text", longCode, "```", "",
+  "```", shortCode, "```", "",
+  "```text", singleText, "```", "",
+  "```js", singleCode, "```", "",
+  "```js", multiCode, "```",
+].join("\n");
 const markdownFile = "code-overflow.md";
 const mermaidSource = "flowchart LR\nA --> B";
 
@@ -229,8 +238,11 @@ function seedMarkdownOverflow(hub, agent) {
 
 export async function verifyMarkdownCodeOverflow(page, errors = [], touch = false) {
   async function verifyBlocks(selector) {
-    await waitUntil(page, `[...document.querySelectorAll(${JSON.stringify(selector + " pre")})].some(pre => pre.textContent === ${JSON.stringify(longCode)})`,
-      `Long fenced code rendered in ${selector}`, 10_000, errors);
+    const expectedBlocks = [longCode, shortCode, singleText, singleCode, multiCode];
+    await waitUntil(page, `(() => {
+      const blocks = [...document.querySelectorAll(${JSON.stringify(selector + " pre")})];
+      return ${JSON.stringify(expectedBlocks)}.every(text => blocks.some(pre => pre.textContent === text));
+    })()`, `All fenced blocks rendered in ${selector}`, 10_000, errors);
     const state = await page.evaluate(`(() => {
       const blocks = [...document.querySelectorAll(${JSON.stringify(selector + " pre")})];
       const long = blocks.find(pre => pre.textContent === ${JSON.stringify(longCode)});
@@ -238,6 +250,25 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
       const rect = long.getBoundingClientRect();
       const prose = long.closest(".prose").getBoundingClientRect();
       const css = getComputedStyle(long);
+      const geometry = ${JSON.stringify(expectedBlocks)}.map(text => {
+        const pre = blocks.find(el => el.textContent === text);
+        const style = getComputedStyle(pre);
+        const box = pre.getBoundingClientRect();
+        const content = document.createRange();
+        content.selectNodeContents(pre);
+        const lines = [...content.getClientRects()].filter(rect => rect.width > 0);
+        const inset = Math.min(...lines.map(rect => rect.left)) - box.left;
+        return {
+          text,
+          padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map(parseFloat),
+          font: parseFloat(style.fontSize),
+          weight: Number(style.fontWeight),
+          inset,
+          contained: box.left >= pre.closest(".prose").getBoundingClientRect().left - 1 && box.right <= pre.closest(".prose").getBoundingClientRect().right + 1,
+          lines: lines.length,
+          verticalInset: lines[0].top - box.top,
+        };
+      });
       const range = document.createRange();
       range.setStart(long.firstChild, long.textContent.length - 3);
       range.setEnd(long.firstChild, long.textContent.length);
@@ -259,6 +290,7 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
         endAfter,
         right: rect.right,
         shortFits: !!short && short.scrollWidth <= short.clientWidth,
+        geometry,
         pageFits: document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth,
         convoFits: [...document.querySelectorAll(".convo")].every(el => el.scrollWidth <= el.clientWidth + 1),
       };
@@ -271,6 +303,13 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
     assert.ok(state.width > state.client && state.scrollLeft > 0, context);
     assert.ok(state.endBefore > state.right && state.endAfter <= state.right + 1, context);
     assert.ok(state.shortFits, context);
+    for (const block of state.geometry) {
+      assert.deepEqual(block.padding, [8, 12, 8, 12], context);
+      assert.ok(block.contained && block.inset >= 12 && block.verticalInset >= 6, context);
+      assert.ok(block.font > 0 && block.weight >= 400, context);
+      if (!block.text.includes("\n")) assert.equal(block.lines, 1, context);
+      else assert.ok(block.lines >= block.text.split("\n").length, context);
+    }
   }
 
   await verifyBlocks(".agent-text .prose");
@@ -297,6 +336,110 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
   await page.evaluate(`document.querySelector('[role="dialog"][aria-label="文件查看器"] button[aria-label="关闭"]').click()`);
   await waitUntil(page, `!document.querySelector('[role="dialog"][aria-label="文件查看器"]')`, "Markdown preview closed", 10_000, errors);
   console.log("[PASS] Real-Hub Markdown — reply, user bubble and file preview preserve and scroll fenced code");
+}
+
+async function verifyHubSettingsLayout(page, errors, expectWrap = false) {
+  const selector = '[role="group"][aria-label="配对客户端权限"]';
+  await waitUntil(page, `!!document.querySelector(${JSON.stringify(selector)})`, "Pairing permission control rendered", 10_000, errors);
+  await page.evaluate("document.fonts.ready.then(() => true)");
+  const state = await page.evaluate(`(() => {
+    const group = document.querySelector(${JSON.stringify(selector)});
+    const action = group.parentElement.querySelector('[data-action="link-invite"]');
+    const actions = group.parentElement;
+    const hub = document.querySelector('[data-role="hub"]');
+    const card = hub.closest(".setting-card");
+    const root = document.documentElement;
+    const previousSize = root.dataset.fontSize;
+    const rect = el => el.getBoundingClientRect();
+    const inside = (el, parent) => {
+      const a = rect(el), b = rect(parent);
+      return a.left >= b.left - 1 && a.right <= b.right + 1 &&
+        a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+    };
+    const rowStyle = getComputedStyle(hub);
+    const cardStyle = getComputedStyle(card);
+    const surface = {
+      rowBackground: rowStyle.backgroundColor,
+      rowImage: rowStyle.backgroundImage,
+      cardImage: cardStyle.backgroundImage,
+      cardRadius: parseFloat(cardStyle.borderTopLeftRadius),
+      cardOverflow: cardStyle.overflow,
+      contained: inside(hub, card),
+    };
+    try {
+      return { surface, layouts: ["md", "xl"].map(size => {
+        root.dataset.fontSize = size;
+        const buttons = [...group.querySelectorAll(":scope > button")];
+        const items = buttons.map(button => {
+          const box = rect(button);
+          const style = getComputedStyle(button);
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          return {
+            top: box.top, height: box.height, width: box.width,
+            font: parseFloat(style.fontSize), weight: Number(style.fontWeight),
+            radius: parseFloat(style.borderTopLeftRadius),
+            lines: range.getClientRects().length,
+            contained: inside(button, group),
+          };
+        });
+        const groupBox = rect(group), actionBox = rect(action);
+        const gap = parseFloat(getComputedStyle(actions).columnGap);
+        return {
+          size, items,
+          trackFits: inside(group, actions) && inside(action, actions),
+          fitsTogether: groupBox.width + actionBox.width + gap <= rect(actions).width + 0.5,
+          wrapped: actionBox.top >= groupBox.bottom,
+          centerDifference: Math.abs(groupBox.top + groupBox.height / 2 - actionBox.top - actionBox.height / 2),
+          actionFont: parseFloat(getComputedStyle(action).fontSize),
+        };
+      }) };
+    } finally {
+      if (previousSize === undefined) delete root.dataset.fontSize;
+      else root.dataset.fontSize = previousSize;
+    }
+  })()`);
+  const context = JSON.stringify(state);
+  assert.equal(state.surface.rowBackground, "rgba(0, 0, 0, 0)", context);
+  assert.equal(state.surface.rowImage, "none", context);
+  assert.notEqual(state.surface.cardImage, "none", context);
+  assert.ok(state.surface.cardRadius >= 20 && state.surface.contained, context);
+  assert.equal(state.surface.cardOverflow, "visible", context);
+  for (const layout of state.layouts) {
+    const [write, admin] = layout.items;
+    assert.equal(layout.items.length, 2, context);
+    assert.ok(Math.abs(write.top - admin.top) < 1 && Math.abs(write.height - admin.height) < 1, context);
+    assert.ok(Math.abs(write.width - admin.width) < 1, context);
+    assert.ok(layout.trackFits, context);
+    assert.equal(layout.wrapped, !layout.fitsTogether, context);
+    if (!layout.wrapped) assert.ok(layout.centerDifference < 1, context);
+    for (const item of layout.items) {
+      assert.ok(item.contained && item.radius >= item.height / 2, context);
+      assert.equal(item.lines, 1, context);
+      assert.equal(item.weight, 500, context);
+      assert.equal(item.font, layout.size === "md" ? 12 : 15, context);
+    }
+    assert.equal(layout.actionFont, layout.size === "md" ? 13 : 16.25, context);
+  }
+  if (expectWrap) assert.ok(state.layouts.some(layout => layout.wrapped), context);
+  const selection = await page.evaluate(`(() => {
+    const group = document.querySelector(${JSON.stringify(selector)});
+    const buttons = [...group.querySelectorAll(":scope > button")];
+    const selected = buttons.findIndex(button => button.getAttribute("aria-pressed") === "true");
+    const oldWidth = group.getBoundingClientRect().width;
+    buttons[1 - selected].click();
+    return { selected, oldWidth };
+  })()`);
+  await waitUntil(page, `document.querySelector(${JSON.stringify(selector)}).children[${1 - selection.selected}].getAttribute("aria-pressed") === "true"`,
+    "Pairing permission selection changed", 5_000, errors);
+  await waitUntil(page, `(() => {
+    const active = document.querySelector(${JSON.stringify(selector)}).querySelector("button.active[aria-pressed=true]");
+    return !!active && getComputedStyle(active).boxShadow !== "none" && getComputedStyle(active).backgroundColor !== "rgba(0, 0, 0, 0)";
+  })()`, "Selected permission capsule rendered", 5_000, errors);
+  assert.ok(Math.abs(await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`) - selection.oldWidth) < 1,
+    "Changing permission must preserve track width");
+  await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).children[${selection.selected}].click()`);
+  console.log("[PASS] Real-Hub settings — rounded Hub surface and stable pairing permission track");
 }
 
 /** Test 3 & 4 — Real Headless Chrome DOM (Desktop 1280x800 + Mobile 390x844) against REAL Hub */
@@ -399,6 +542,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
       const devicePage = await page.evaluate(`document.body.innerText`);
       assert.ok(devicePage.includes("连接的客户端"), "我的Hub should title the client list 连接的客户端");
       assert.ok(devicePage.includes(`共享 Hub（${initialInfo.machine.hostname}）`), "我的Hub should name the Hub in the sharing heading");
+      await verifyHubSettingsLayout(page, consoleErrors);
 
       // Assert Settings nav renders exact 4 canonical pages under 连接与Hub, sits flush-left beside the sidebar,
       // and removes deleted Git / Notes / Hub pages & 收起分类 button.
@@ -665,6 +809,15 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         if (hash === "#/settings/device") {
           assert.ok(check.text.includes("连接的客户端"), "Mobile My Hub includes the client list title");
           assert.ok(check.text.includes("共享 Hub（Real-Hub-Alpha）"), "Mobile sharing title names the current Hub");
+          await verifyHubSettingsLayout(phone, mobileErrors);
+          await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true });
+          try {
+            await waitUntil(phone, "innerWidth === 320", "320px compact settings viewport", 5_000, mobileErrors);
+            await verifyHubSettingsLayout(phone, mobileErrors, true);
+          } finally {
+            await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+            await waitUntil(phone, "innerWidth === 390", "390px settings viewport restored", 5_000, mobileErrors);
+          }
         }
         if (hash.startsWith("#/s/")) {
           await verifyMarkdownCodeOverflow(phone, mobileErrors, true);
