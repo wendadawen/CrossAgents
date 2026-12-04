@@ -103,8 +103,7 @@ fn yes() -> bool {
 
 /// The result of one acceptance command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(into = "CheckResultWire")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(as = "CheckResultWire"))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CheckResult {
     pub command: String,
     #[serde(default)]
@@ -144,32 +143,6 @@ impl CheckResult {
     }
 }
 
-/// The result of one acceptance command.
-#[derive(Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-struct CheckResultWire {
-    command: String,
-    execution_id: Option<ExecutionId>,
-    outcome: ExecutionOutcome,
-    exit_code: Option<i32>,
-    passed: bool,
-    /// Combined stdout and stderr, truncated.
-    output: String,
-}
-
-impl From<CheckResult> for CheckResultWire {
-    fn from(result: CheckResult) -> Self {
-        Self {
-            exit_code: result.exit_code(),
-            passed: result.passed(),
-            command: result.command,
-            execution_id: result.execution_id,
-            outcome: result.outcome,
-            output: result.output,
-        }
-    }
-}
-
 #[cfg(test)]
 mod check_result_tests {
     use super::*;
@@ -192,8 +165,8 @@ mod check_result_tests {
             }
         ));
         let wire = serde_json::to_value(&result).unwrap();
-        assert_eq!(wire["exit_code"], serde_json::Value::Null);
-        assert_eq!(wire["passed"], false);
+        assert!(wire.get("exit_code").is_none());
+        assert!(wire.get("passed").is_none());
         assert_eq!(wire["outcome"]["kind"], "unknown");
     }
 
@@ -210,8 +183,10 @@ mod check_result_tests {
         });
         let result = CheckResult::new("check".into(), receipt, String::new());
         let mut wire = serde_json::to_value(&result).unwrap();
-        assert_eq!(wire["exit_code"], 0);
-        assert_eq!(wire["passed"], false);
+        assert!(wire.get("exit_code").is_none());
+        assert!(wire.get("passed").is_none());
+        assert_eq!(result.exit_code(), Some(0));
+        assert!(!result.passed());
         wire["passed"] = true.into();
         wire["exit_code"] = 75.into();
         assert_eq!(serde_json::from_value::<CheckResult>(wire).unwrap(), result);

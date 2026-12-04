@@ -243,8 +243,7 @@ pub struct TurnTrace {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(into = "CommandTraceWire")]
-#[ts(export, as = "CommandTraceWire")]
+#[ts(export)]
 pub struct CommandTrace {
     /// Who ran it: the agent itself, or a checker through `workspace_run`.
     pub agent: AgentId,
@@ -268,45 +267,19 @@ impl CommandTrace {
     }
 }
 
-#[derive(Serialize, TS)]
-struct CommandTraceWire {
-    /// Who ran it: the agent itself, or a checker through `workspace_run`.
-    agent: AgentId,
-    command: String,
-    execution_id: Option<ExecutionId>,
-    outcome: ExecutionOutcome,
-    exit_code: Option<i32>,
-    #[ts(type = "number | null")]
-    duration_ms: Option<u64>,
-    at: DateTime<Utc>,
-    /// `true` for `workspace_run`.
-    checker: bool,
-    /// The end of the reported output, when available.
-    output_tail: Option<String>,
-}
-
-impl From<CommandTrace> for CommandTraceWire {
-    fn from(command: CommandTrace) -> Self {
-        Self {
-            exit_code: command.exit_code(),
-            agent: command.agent,
-            command: command.command,
-            execution_id: command.execution_id,
-            outcome: command.outcome,
-            duration_ms: command.duration_ms,
-            at: command.at,
-            checker: command.checker,
-            output_tail: command.output_tail,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CheckTrace {
     pub at: DateTime<Utc>,
-    pub passed: bool,
-    pub checks: Vec<crossagents_core::CheckResult>,
+    #[serde(default)]
+    pub expected_commands: Vec<String>,
+    pub checks: Vec<CheckResult>,
+}
+
+impl CheckTrace {
+    pub fn passed(&self) -> bool {
+        CheckResult::matches_commands(&self.checks, &self.expected_commands)
+    }
 }
 
 /// `POST /v1/runs/{key}/land`; merge when `mode` is omitted.

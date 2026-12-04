@@ -7,7 +7,7 @@ export type CommandTrace = {
 /**
  * Who ran it: the agent itself, or a checker through `workspace_run`.
  */
-agent: AgentId, command: string, execution_id: ExecutionId | null, outcome: ExecutionOutcome, exit_code: number | null, duration_ms: number | null, at: string, 
+agent: AgentId, command: string, execution_id: ExecutionId | null, outcome: ExecutionOutcome, duration_ms: number | null, at: string, 
 /**
  * `true` for `workspace_run`.
  */

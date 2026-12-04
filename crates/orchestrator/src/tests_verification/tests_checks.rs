@@ -182,6 +182,37 @@ async fn only_failed_with_nothing_failed_is_refused() {
     assert_eq!(task.report.checks.len(), 1, "{task:?}");
 }
 
+#[tokio::test]
+async fn only_failed_reruns_a_declared_command_that_has_never_run() {
+    let f = Fixture::new(&["check-a", "check-b"]).await;
+    let mut task = f.task().await;
+    task.status = TaskStatus::Passed;
+    task.report.checks = vec![crate::verify::test_check(
+        "check-a".into(),
+        0,
+        String::new(),
+    )];
+    let first_id = task.report.checks[0].execution_id;
+    task.report.verified_sha = Some("fake-head".into());
+    task.record_verification_receipt("fake-head".into(), task.spec.acceptance.clone(), None);
+    f.store.update_task(&task).await.unwrap();
+
+    f.orchestrator
+        .task_verify(&f.lead, json!({"task": "a", "only_failed": true}))
+        .await
+        .unwrap();
+    let verified = f.settled().await;
+    assert_eq!(
+        f.checks.seen.lock().await.as_slice(),
+        &[vec!["check-b".to_owned()]]
+    );
+    assert!(crossagents_core::CheckResult::matches_commands(
+        &verified.report.checks,
+        &verified.spec.acceptance,
+    ));
+    assert_eq!(verified.report.checks[0].execution_id, first_id);
+}
+
 // ---------------------------------------------------------------------------------------
 // 2. A restart settles Verifying whether or not the worker is busy
 
@@ -721,7 +752,10 @@ async fn workspace_run_uses_orchestrator_verifier() {
         )
         .await
         .unwrap();
-    assert_eq!(out["passed"], true);
+    let outcome: crossagents_core::exec::ExecutionOutcome =
+        serde_json::from_value(out["outcome"].clone()).unwrap();
+    assert!(outcome.passed());
+    assert!(out.get("passed").is_none() && out.get("exit_code").is_none());
     assert_eq!(
         f.checks.seen.lock().await.as_slice(),
         &[vec!["echo check-via-verifier".to_owned()]]
@@ -733,12 +767,17 @@ async fn historical_unproven_checks_cannot_be_promoted_by_a_diagnostic_check() {
     let f = Fixture::with_checks(&["check"], vec![true]).await;
     let mut task = f.task().await;
     task.status = TaskStatus::Passed;
+    task.report.summary = Some("same report".into());
     task.report.verified_sha = Some("fake-head".into());
     task.record_verification_receipt("fake-head".into(), task.spec.acceptance.clone(), None);
     task.report.checks = serde_json::from_value(json!([{
         "command": "check", "passed": true, "exit_code": 0, "output": "old"
     }]))
     .unwrap();
+    task.report.passed_on = Some(crossagents_core::PassedChecks {
+        sha: "fake-head".into(),
+        checks: task.report.checks.clone(),
+    });
     f.store.update_task(&task).await.unwrap();
 
     let diagnostic = f
@@ -746,7 +785,14 @@ async fn historical_unproven_checks_cannot_be_promoted_by_a_diagnostic_check() {
         .checks_run(&f.lead, json!({"task": "a"}))
         .await
         .unwrap();
-    assert_eq!(diagnostic["passed"], true);
+    let checks: Vec<crossagents_core::CheckResult> =
+        serde_json::from_value(diagnostic["checks"].clone()).unwrap();
+    let expected: Vec<String> =
+        serde_json::from_value(diagnostic["expected_commands"].clone()).unwrap();
+    assert!(crossagents_core::CheckResult::matches_commands(
+        &checks, &expected
+    ));
+    assert!(diagnostic.get("passed").is_none());
     let stored = f.task().await;
     assert_eq!(stored.report.checks, task.report.checks);
     assert!(!stored.report.checks[0].passed());
@@ -761,6 +807,24 @@ async fn historical_unproven_checks_cannot_be_promoted_by_a_diagnostic_check() {
             .contains("checks did not all run and pass"),
         "{rejected}"
     );
+
+    // The old receipt, SHA, summary and cached results cannot suppress a real verification.
+    f.orchestrator
+        .complete(&f.worker, task.id, "same report".into())
+        .await
+        .unwrap();
+    let verified = f.settled().await;
+    assert!(crossagents_core::CheckResult::matches_commands(
+        &verified.report.checks,
+        &task.spec.acceptance,
+    ));
+    assert!(verified.report.checks[0].execution_id.is_some());
+    assert_eq!(*f.checks.rounds.lock().await, 2); // diagnostic plus formal verification
+    f.orchestrator
+        .complete(&f.worker, task.id, "same report".into())
+        .await
+        .unwrap();
+    assert_eq!(*f.checks.rounds.lock().await, 2); // actual verified result can be reused
 }
 
 #[tokio::test]
@@ -838,8 +902,11 @@ async fn real_git_checks_persist_execution_evidence_and_landing_distinguishes_ex
         .workspace_run(&f.lead, json!({"task": "a", "command": command}))
         .await
         .unwrap();
-    assert_eq!(workspace_run["exit_code"], 75);
-    assert_eq!(workspace_run["passed"], false);
+    let outcome: ExecutionOutcome =
+        serde_json::from_value(workspace_run["outcome"].clone()).unwrap();
+    assert_eq!(outcome.exit_code(), Some(75));
+    assert!(!outcome.passed());
+    assert!(workspace_run.get("exit_code").is_none() && workspace_run.get("passed").is_none());
     assert_eq!(workspace_run["outcome"]["root"]["code"], 75);
     let events = f.store.events_since(0, 100).await.unwrap();
     let event = events

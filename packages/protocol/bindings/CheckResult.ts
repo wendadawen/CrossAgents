@@ -5,7 +5,7 @@ import type { ExecutionOutcome } from "./ExecutionOutcome";
 /**
  * The result of one acceptance command.
  */
-export type CheckResult = { command: string, execution_id: ExecutionId | null, outcome: ExecutionOutcome, exit_code: number | null, passed: boolean, 
+export type CheckResult = { command: string, execution_id: ExecutionId | null, outcome: ExecutionOutcome, 
 /**
  * Combined stdout and stderr, truncated.
  */

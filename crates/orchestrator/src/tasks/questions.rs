@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crossagents_core::{
-    Agent, CheckResult, CoreError, EventKind, RunStatus, TaskId, TaskRunOutcome, TaskStatus,
+    Agent, CoreError, EventKind, RunStatus, TaskId, TaskRunOutcome, TaskStatus,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -255,8 +255,6 @@ impl Orchestrator {
         Ok(json!({
             "execution_id": result.execution_id,
             "outcome": result.outcome,
-            "exit_code": result.exit_code(),
-            "passed": result.passed(),
             "duration_ms": duration_ms,
             "output": result.output,
         }))
@@ -284,7 +282,6 @@ impl Orchestrator {
             .check_with(&dir, &plan.declared, plan.timeout, &plan.env)
             .await;
         let check_ms = started.elapsed().as_millis() as u64;
-        let passed = CheckResult::matches_commands(&checks, &plan.declared);
         let _guard = self.lock(run.id).await;
         let before = task.updated_at;
         let mut task = self.store.get_task(task.id).await?;
@@ -311,10 +308,12 @@ impl Orchestrator {
             run_id: run.id,
             id: task.id,
             key: task.key.clone(),
-            expected_commands: plan.declared,
+            expected_commands: plan.declared.clone(),
             checks: checks.clone(),
         })
         .await;
-        Ok(json!({ "passed": passed, "summary": brief::checks(&checks), "checks": checks }))
+        Ok(
+            json!({ "expected_commands": plan.declared, "summary": brief::checks(&checks), "checks": checks }),
+        )
     }
 }

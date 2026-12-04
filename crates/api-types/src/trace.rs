@@ -6,8 +6,7 @@ use std::collections::HashMap;
 
 use crossagents_core::exec::ExecutionOutcome;
 use crossagents_core::{
-    AgentId, AgentStatus, CheckResult, Event, EventKind, HumanItem, HumanItemKind, RunId,
-    StopReason, TaskId,
+    AgentId, AgentStatus, Event, EventKind, HumanItem, HumanItemKind, RunId, StopReason, TaskId,
 };
 
 use crate::{
@@ -163,7 +162,7 @@ impl Tracer {
             } if *run_id == self.run => {
                 self.task_mut(*id, key).checks.push(CheckTrace {
                     at: event.ts,
-                    passed: CheckResult::matches_commands(checks, expected_commands),
+                    expected_commands: expected_commands.clone(),
                     checks: checks.clone(),
                 });
             }
@@ -388,7 +387,7 @@ impl Tracer {
 
 /// The earliest failed check, failed command, or failed turn, in words.
 fn first_failure(task: &TaskTrace) -> Option<String> {
-    let checks = task.checks.iter().filter(|c| !c.passed).map(|c| {
+    let checks = task.checks.iter().filter(|c| !c.passed()).map(|c| {
         let failed = c.checks.iter().find(|r| !r.passed());
         let what = failed.map_or("a check".to_owned(), |r| {
             format!("`{}` ({})", r.command, r.outcome.description())
@@ -467,7 +466,8 @@ mod tests {
         Completion, ExecutionPhase, ExecutionReceipt, NotStartedReason, RootExit, TreeDisposition,
     };
     use crossagents_core::{
-        EVENT_SCHEMA_VERSION, MessageId, TaskStatus, TokenUsage, ToolDetail, ToolStatus,
+        CheckResult, EVENT_SCHEMA_VERSION, MessageId, TaskStatus, TokenUsage, ToolDetail,
+        ToolStatus,
     };
 
     struct Script {
@@ -675,6 +675,11 @@ mod tests {
         assert_eq!(commands[2].execution_id, None);
         assert_eq!(commands[2].outcome, ExecutionOutcome::default());
         assert_eq!(commands[2].exit_code(), None);
+        for command in commands {
+            let wire = serde_json::to_value(command).unwrap();
+            assert!(wire.get("exit_code").is_none());
+            assert!(wire.get("passed").is_none());
+        }
     }
 
     #[test]
@@ -720,10 +725,14 @@ mod tests {
         }
         let trace = tracer.finish();
         let checks = &trace.tasks[0].checks;
-        assert!(checks[0].passed);
-        assert!(!checks[1].passed);
-        assert!(!checks[2].passed);
+        assert!(checks[0].passed());
+        assert!(!checks[1].passed());
+        assert!(!checks[2].passed());
         assert_eq!(checks[2].checks[0].outcome, ExecutionOutcome::default());
+        for check in checks {
+            let wire = serde_json::to_value(check).unwrap();
+            assert!(wire.get("passed").is_none());
+        }
     }
 
     /// Every dispatch says which accounts were weighed, best first, and why (§2.8): the
