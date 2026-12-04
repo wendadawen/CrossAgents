@@ -74,8 +74,23 @@ test("the conversation and creation menus use the same model row presentation", 
   assert.doesNotMatch(session, /modelFavorites|modelDisplay|onToggleStar:/);
 });
 
-test("permission pickers use the shared guard rule for local and hub machines", () => {
+test("permission pickers render resolved capabilities and access without reading hub or client state", () => {
   const picks = read("ui/PermissionPicks.tsx");
-  assert.match(picks, /cursorCannotGuard\(cursorNative \|\| plugin === "cursor"\)/);
-  assert.match(picks, /cursorCannotGuard\(cursor, scope === "agent" \? undefined : hubInfo\.data\?\.machine\?\.os === "windows"\)/);
+  assert.doesNotMatch(picks, /from ["']\.\.\/(?:state\/|lib\/features|api)|\b(?:useHubInfo|useOperation|navigator|cursorCannotGuard|scope|plugin)\b/);
+  assert.doesNotMatch(read("lib/permission.ts"), /\bnavigator\b/);
+  assert.match(picks, /capabilities: PermissionCapabilities/);
+  assert.match(picks, /access: PermissionEditAccess/);
+  assert.match(picks, /disabledReason: cursorOff \? guardReason : undefined/);
+  assert.match(picks, /const off = disabled \|\| !access\.allowed/);
+
+  const controller = read("features/home/useHomeController.ts");
+  assert.match(controller, /browseTargetOs = hubInfo\.data\?\.machine\?\.os/);
+  assert.match(controller, /chatPermissionCapabilities = permissionCapabilities\(\{\s*hostOs: browseTargetOs,/);
+  assert.match(controller, /workPermissionCapabilities = permissionCapabilities\(\{\s*hostOs: browseTargetOs,/);
+  assert.match(controller, /cursorPlugin: chatModel\?\.plugin === "cursor"/);
+  assert.match(controller, /cursorPlugin: team\.some\(\(member\) => member\.plugin === "cursor"\)/);
+  assert.doesNotMatch(controller, /useOperation\("agent\.settings"\)/);
+  assert.match(read("features/home/useHomeMenus.ts"), /capabilities: chatPermissionCapabilities/);
+  assert.match(read("features/home/HomePage.tsx"), /capabilities=\{ctrl\.workPermissionCapabilities\}/);
+  assert.match(read("features/home/HomeWorkOptions.tsx"), /capabilities=\{capabilities\} access=\{\{ allowed: true \}\}/);
 });

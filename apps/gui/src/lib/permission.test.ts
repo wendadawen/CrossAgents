@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PERMISSION_OPTIONS, configWithPermission, cursorCannotGuard, cursorMcpWarning, permissionHint, permissionOf } from "./permission.ts";
+import { PERMISSION_OPTIONS, CURSOR_GUARD_REFUSED, configWithPermission, cursorCannotGuard, cursorMcpWarning, permissionCapabilities, permissionHint, permissionOf } from "./permission.ts";
 
 test("permissionOf reads the three stored states and treats anything else as follow-the-run", () => {
   assert.equal(permissionOf({ config: { permission: "guard" } }), "guard");
@@ -30,10 +30,28 @@ test("configWithPermission writes the choice into a createAgent body and 跟随 
 });
 
 test("native Cursor cannot guard on Windows, and only there", () => {
-  assert.equal(cursorCannotGuard(true, true), true);
-  assert.equal(cursorCannotGuard(true, false), false);
-  assert.equal(cursorCannotGuard(false, true), false);
-  assert.equal(cursorCannotGuard(false, false), false);
+  assert.equal(cursorCannotGuard(true, "windows"), true);
+  assert.equal(cursorCannotGuard(true, "macos"), false);
+  assert.equal(cursorCannotGuard(false, "windows"), false);
+  assert.equal(cursorCannotGuard(false, "linux"), false);
+  assert.equal(cursorCannotGuard(true, undefined), false);
+});
+
+test("permission capabilities depend on the connected hub OS and distinguish Cursor guard from native MCP hints", () => {
+  assert.deepEqual(permissionCapabilities({ hostOs: "windows", cursorNative: true }), {
+    cursorNative: true, guardReason: CURSOR_GUARD_REFUSED,
+  });
+  assert.deepEqual(permissionCapabilities({ hostOs: "windows", cursorNative: false, cursorPlugin: true }), {
+    cursorNative: false, guardReason: CURSOR_GUARD_REFUSED,
+  });
+  for (const hostOs of ["macos", "linux", undefined] as const) {
+    assert.deepEqual(permissionCapabilities({ hostOs, cursorNative: true, cursorPlugin: true }), {
+      cursorNative: true, guardReason: undefined,
+    });
+  }
+  assert.deepEqual(permissionCapabilities({ hostOs: "windows", cursorNative: false }), {
+    cursorNative: false, guardReason: undefined,
+  });
 });
 
 test("Cursor MCP warnings distinguish explicit bypass, controlled and historical sessions", () => {

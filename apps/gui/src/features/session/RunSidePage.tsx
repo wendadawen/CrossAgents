@@ -9,8 +9,10 @@ import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import type { Work } from "@bindings/Work";
 import { ApiError, api, errorText } from "../../api";
-import { patchWorkInCache, upsertAgentInCache, usePlugins } from "../../state/hub";
+import { patchWorkInCache, upsertAgentInCache, useHubInfo, usePlugins } from "../../state/hub";
 import { failureText, resetBody } from "../../lib/continuation";
+import { useOperation } from "../../lib/features";
+import { permissionEditAccess } from "../../lib/permission";
 import { answerHumanItem, dismissHumanItem } from "../../state/humanItems";
 import { createTeammate } from "../../state/teamAgents";
 import { ContextQuestions } from "./RunSideNeeds";
@@ -35,10 +37,14 @@ export function TeamPanel({
   spend?: number | null;
 }) {
   const plugins = usePlugins();
+  const hubInfo = useHubInfo();
+  const settings = useOperation("work.team_permission");
   return (
     <TeamPanelView
       workId={work.id}
       teamPermission={work.team_permission}
+      hostOs={hubInfo.data?.machine?.os}
+      permissionAccess={permissionEditAccess(settings)}
       roundId={roundId}
       team={work.team}
       worker={worker}

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { permissionCapabilities, type PermissionChoice } from "../../lib/permission";
 import { useQuota } from "../../lib/quotaStore";
 import { useAgents } from "../../state/agents";
 import { useHubInfo, usePlugins } from "../../state/hub";
@@ -43,9 +44,8 @@ export function useHomeController(opts: {
   const { mode, setMode, chatPick, setChatPick, picked, chooseLead, effortPick, setEffort, speedPick, setSpeed, preset, setPreset, teamPick, setTeam, modelOpenSignal, openModelMenu } = prefs;
 
   const here = everyone.filter((a) => !cwd || sameWorkspacePath(a.cwd, cwd));
-  type Perm = Parameters<typeof useHomeMenus>[0]["chatPermission"];
-  const [chatPerm, setChatPerm] = useState<Perm>();
-  const [workPerm, setWorkPerm] = useState<Perm>();
+  const [chatPerm, setChatPerm] = useState<PermissionChoice>();
+  const [workPerm, setWorkPerm] = useState<PermissionChoice>();
   const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -75,13 +75,25 @@ export function useHomeController(opts: {
     effortPick,
     speedPick,
   });
-  const chatPermission: Perm = chatPerm ?? null;
+  const chatPermission = chatPerm ?? null;
   const { defaults, team } = resolveTeamSelection({
     teamPick,
     activeChoice,
     plugins: plugins.data,
     offered,
     quotaAccounts,
+  });
+  const chatPermissionCapabilities = permissionCapabilities({
+    hostOs: browseTargetOs,
+    cursorNative: plugins.data?.find((plugin) => plugin.name === chatModel?.plugin)?.driver === "cursor-native",
+    cursorPlugin: chatModel?.plugin === "cursor",
+  });
+  const workPermissionCapabilities = permissionCapabilities({
+    hostOs: browseTargetOs,
+    cursorNative: team.some((member) => plugins.data?.some(
+      (plugin) => plugin.name === member.plugin && plugin.driver === "cursor-native",
+    )),
+    cursorPlugin: team.some((member) => member.plugin === "cursor"),
   });
 
   const menus = useHomeMenus({
@@ -102,6 +114,7 @@ export function useHomeController(opts: {
     preset,
     setPreset,
     chatPermission,
+    chatPermissionCapabilities,
     setChatPerm,
     lead,
     chooseLead,
@@ -192,6 +205,7 @@ export function useHomeController(opts: {
     ready,
     submit,
     workPerm,
+    workPermissionCapabilities,
     setWorkPerm,
     team,
     defaults,

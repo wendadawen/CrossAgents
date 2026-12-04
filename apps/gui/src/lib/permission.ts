@@ -2,6 +2,7 @@
 // `POST /v1/agents/{key}/settings`): its own choice, or none — follow the run, else the default.
 
 import type { JsonValue } from "@bindings/serde_json/JsonValue";
+import type { DeviceOs } from "@bindings/DeviceOs";
 import type { Work } from "@bindings/Work";
 import type { PermissionPolicy } from "@bindings/PermissionPolicy";
 import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
@@ -62,13 +63,6 @@ export function permissionOf(agent: { config?: unknown }): PermissionChoice {
   return value === "guard" || value === "bypass" || value === "deny" ? value : null;
 }
 
-/** Whether this machine is Windows, which is where Cursor cannot ask before each action. */
-function onWindows(): boolean {
-  const nav = typeof navigator === "undefined" ? undefined : navigator;
-  if (!nav) return false;
-  return /^Win/i.test(nav.platform ?? "") || /Windows/i.test(nav.userAgent ?? "");
-}
-
 /**
  * Cursor has no permission prompt on Windows (crates/orchestrator/src/approval.rs
  * `unusable_on_platform`), so the hub refuses to set it to guard there. The GUI greys that
@@ -76,11 +70,36 @@ function onWindows(): boolean {
  */
 export const CURSOR_GUARD_REFUSED = "Cursor cannot ask before each action on Windows; set this agent's permission to 自动执行 (bypass)";
 
-/** True for Cursor on Windows, with the hub's OS supplied when the setting belongs to a work. */
-export function cursorCannotGuard(cursor: boolean, windows = onWindows()): boolean {
-  return cursor && windows;
+/** The host executes the agent, regardless of where the GUI is running. */
+export function cursorCannotGuard(cursor: boolean, hostOs: DeviceOs | undefined): boolean {
+  return cursor && hostOs === "windows";
 }
 
+export type PermissionCapabilities = {
+  cursorNative: boolean;
+  guardReason?: string;
+};
+
+/** The hub also validates the built-in Cursor plugin name when accepting guard. */
+export function permissionCapabilities({ hostOs, cursorNative, cursorPlugin = false }: {
+  hostOs: DeviceOs | undefined;
+  cursorNative: boolean;
+  cursorPlugin?: boolean;
+}): PermissionCapabilities {
+  return {
+    cursorNative,
+    guardReason: cursorCannotGuard(cursorNative || cursorPlugin, hostOs) ? CURSOR_GUARD_REFUSED : undefined,
+  };
+}
+
+export type PermissionEditAccess = { allowed: true } | { allowed: false; reason: string };
+
+/** An existing permission setting is an admin operation. */
+export function permissionEditAccess(settings: { refused: boolean; reason?: string }): PermissionEditAccess {
+  return settings.refused
+    ? { allowed: false, reason: `修改权限需要「管理」（admin）级别。${settings.reason ?? ""}` }
+    : { allowed: true };
+}
 
 /** The hub reports this only for the resolved native Cursor driver. */
 export type CursorMcpStatus = NonNullable<ListAgentsResponse["agents"][number]["cursor_mcp"]>;

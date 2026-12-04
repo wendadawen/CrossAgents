@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { Agent } from "@bindings/Agent";
+import type { DeviceOs } from "@bindings/DeviceOs";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { Work } from "@bindings/Work";
 import { Avatar } from "../../ui/Avatar";
 import { displayName, sessionHref } from "../../lib/text";
-import { cursorMcpWarning, teamPermissionChoice, type CursorMcpStatus, type PermissionChoice } from "../../lib/permission";
+import { cursorMcpWarning, permissionCapabilities, teamPermissionChoice, type CursorMcpStatus, type PermissionChoice, type PermissionEditAccess } from "../../lib/permission";
 import { nextMember, teamConcurrencyTip, teamLine, type Member } from "../../lib/team";
 import { PermissionPicks } from "../../ui/PermissionPicks";
 import { MemberRow, TeamFoot } from "../../ui/TeamEditor";
@@ -21,6 +22,8 @@ import workStyles from "./WorkSide.module.css";
 export function TeamPanelView({
   workId,
   teamPermission,
+  hostOs,
+  permissionAccess,
   roundId,
   team,
   worker,
@@ -39,6 +42,8 @@ export function TeamPanelView({
 }: {
   workId: string;
   teamPermission: Work["team_permission"];
+  hostOs: DeviceOs | undefined;
+  permissionAccess: PermissionEditAccess;
   roundId?: string;
   team: string[];
   worker?: string;
@@ -214,6 +219,11 @@ export function TeamPanelView({
   const cursorMembers = members.filter((agent) =>
     (agent.driver ?? plugins?.find((plugin) => plugin.name === agent.plugin)?.driver ?? (agent.plugin === "cursor" ? "cursor-native" : undefined)) === "cursor-native",
   );
+  const capabilities = permissionCapabilities({
+    hostOs,
+    cursorNative: cursorMembers.length > 0,
+    cursorPlugin: members.some((agent) => agent.plugin === "cursor"),
+  });
   const cursorWarning = [...new Set(cursorMembers.map((agent) =>
     cursorMcpWarning(agents?.find((entry) => entry.id === agent.id)?.cursor_mcp),
   ).filter(Boolean))].join("\n") || undefined;
@@ -258,9 +268,9 @@ export function TeamPanelView({
               value={shown}
               onChange={setPermission}
               disabled={permBusy}
-              cursorNative={cursorMembers.length > 0}
+              capabilities={capabilities}
+              access={permissionAccess}
               cursorWarning={cursorWarning}
-              scope="work"
             />
           </div>
           {members.map((a) => (
