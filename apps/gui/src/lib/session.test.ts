@@ -60,48 +60,31 @@ const { api } = await import("../api.ts");
 const { loadToolCallDetail } = await import("./toolDetail.ts");
 
 type Turn = ReturnType<typeof turnsOf>[number];
+type TurnFixture = Omit<Turn, "started_at"> & { started_at: string | null };
+const acceptedAt = "2026-12-01T00:00:00Z";
 
-function makeTranscript(turns: Turn[] = [], lastSeq = 10): Transcript {
-  return {
+function makeTranscript(turns: TurnFixture[] = [], lastSeq = 10): Transcript {
+  const t: Transcript = {
     agent: {
-      id: "agent-1",
-      name: "Nova",
-      name_source: "chosen",
-      plugin: "codex",
-      driver: null,
-      model: "gpt-5",
-      home: "/repo",
-      cwd: "/repo",
-      config: {},
-      status: "running",
-      created_at: "2026-12-01T00:00:00Z",
-      updated_at: "2026-12-01T00:00:00Z",
-      topic: null,
-      archived_at: null,
+      id: "agent-1", name: "Nova", name_source: "chosen", plugin: "codex", driver: null, model: "gpt-5",
+      home: "/repo", cwd: "/repo", config: {}, status: "running", created_at: acceptedAt, updated_at: acceptedAt, topic: null, archived_at: null,
     },
-    driver: "codex",
-    capabilities: null,
-    delivery: { state: "turn", queued: 0 },
-    entries: turns.map((turn, i) => ({ kind: "turn" as const, ...turn, seq: turn.seq || i + 1 })),
-    usage: null,
-    team: [],
-    last_seq: lastSeq,
-  } as unknown as Transcript;
+    driver: "codex-native", capabilities: null, delivery: { state: "turn", queued: 0 },
+    entries: [], messages: [], pending: [], active_turn: null, early_steer_reads: [], usage: null, team: [], last_seq: lastSeq,
+  };
+  let seq = 0;
+  for (const fixture of turns) {
+    const accepted_seq = ++seq;
+    const { message_id, started_at } = fixture;
+    t.entries.push({ kind: "receipt", seq, at: acceptedAt, message_id });
+    t.messages.push({ accepted_seq, accepted_at: acceptedAt, message_id, input: "hello", from: null, execution_seq: started_at ? seq + 1 : null });
+    if (started_at) t.entries.push({ ...fixture, kind: "turn", seq: ++seq, started_at });
+  }
+  return t;
 }
 
-function makeTurn(messageId: string, overrides: Partial<Turn> = {}): Turn {
-  return {
-    seq: 1,
-    message_id: messageId,
-    input: "hello",
-    from: null,
-    sent_at: "2026-12-01T00:00:00Z",
-    started_at: null,
-    completed_at: null,
-    stop_reason: null,
-    items: [],
-    ...overrides,
-  };
+function makeTurn(messageId: string, overrides: Partial<TurnFixture> = {}): TurnFixture {
+  return { seq: 1, message_id: messageId, started_at: null, completed_at: null, stop_reason: null, items: [], ...overrides };
 }
 
 function makeEvent(seq: number, tsStr: string, type: HubEvent["type"], data: Record<string, unknown>): HubEvent {
@@ -130,37 +113,26 @@ test("applyEvent advances turn.last_output_at across turn_started, output, and t
   assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:02:10Z");
 });
 
-test("out-of-order AgentOutput and AgentToolCall before AgentTurnStarted land on newest uncompleted turn", () => {
-  const completed = makeTurn("m0", {
-    seq: 1,
-    started_at: "2026-12-01T00:00:01Z",
-    completed_at: "2026-12-01T00:00:10Z",
-    stop_reason: "end_turn",
-  });
-  const pending = makeTurn("m1", { seq: 2 });
+test("output and tools before a new execution anchor belong only to the last started turn", () => {
+  const completed = makeTurn("m0", { started_at: "2026-12-01T00:00:01Z", completed_at: "2026-12-01T00:00:10Z", stop_reason: "end_turn" });
+  const pending = makeTurn("m1");
   let t = makeTranscript([completed, pending], 20);
-
-  // AgentOutput arrives before AgentTurnStarted on pending turn m1.
-  t = applyEvent(t, makeEvent(21, "2026-12-01T00:00:20Z", "agent.output", { id: "agent-1", stream: "text", text: "first reply" }));
-  assert.equal(turnsOf(t)[0].items.length, 0);
-  assert.equal(turnsOf(t)[1].items.length, 1);
-  assert.deepEqual(turnsOf(t)[1].items[0], { type: "output", stream: "text", text: "first reply" });
-  assert.equal(turnsOf(t)[1].started_at, "2026-12-01T00:00:20Z");
-  assert.equal(turnsOf(t)[1].last_output_at, "2026-12-01T00:00:20Z");
+  t = applyEvent(t, makeEvent(21, "2026-12-01T00:00:20Z", "agent.output", { id: "agent-1", stream: "text", text: "late reply" }));
+  assert.equal(turnsOf(t).length, 1);
+  assert.deepEqual(turnsOf(t)[0].items, [{ type: "output", stream: "text", text: "late reply" }]);
+  assert.equal(t.messages[1].execution_seq, null);
   assert.equal(t.last_seq, 21);
-
-  // AgentToolCall also works when only a single unstarted turn exists right after New Chat.
   let fresh = makeTranscript([makeTurn("m-new")], 30);
   fresh = applyEvent(fresh, makeEvent(31, "2026-12-01T00:01:00Z", "agent.tool_call", { id: "agent-1", tool_call_id: "tc-early", title: "Read", kind: "read", status: "in_progress" }));
-  assert.equal(turnsOf(fresh)[0].items.length, 1);
-  assert.equal(turnsOf(fresh)[0].last_output_at, "2026-12-01T00:01:00Z");
+  assert.equal(turnsOf(fresh).length, 0);
+  assert.equal(fresh.messages[0].execution_seq, null);
 });
 
-test("AgentOutput with no turn at all does not swallow output behind an advanced last_seq", () => {
+test("output with no execution anchor is ignored as in the Hub", () => {
   const t = makeTranscript([], 40);
   const next = applyEvent(t, makeEvent(41, "2026-12-01T00:02:00Z", "agent.output", { id: "agent-1", stream: "text", text: "orphan" }));
-  assert.equal(next, t);
-  assert.equal(next.last_seq, 40);
+  assert.deepEqual(next.entries, []);
+  assert.equal(next.last_seq, 41);
 });
 
 test("applyEvent folds work.updated team list when work_id matches", () => {
@@ -308,6 +280,7 @@ test("api.transcript defaults to slim=true and limit=30 when pagination is omitt
     await api.transcript("a1", { limit: 50 });
     await api.transcript("a1", { before: 42 });
     await api.transcript("a1", { limit: 10, slim: false });
+    await api.transcript("a1", { all: true, slim: false });
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -315,10 +288,11 @@ test("api.transcript defaults to slim=true and limit=30 when pagination is omitt
   assert.equal(urls[1], "/v1/agents/a1/transcript?limit=50&slim=true");
   assert.equal(urls[2], "/v1/agents/a1/transcript?before=42&slim=true");
   assert.equal(urls[3], "/v1/agents/a1/transcript?limit=10");
+  assert.equal(urls[4], "/v1/agents/a1/transcript");
 });
 
 test("command detail updates retain earlier command metadata, output and exit code", () => {
-  let t = makeTranscript([makeTurn("command-turn")]);
+  let t = makeTranscript([makeTurn("command-turn", { started_at: acceptedAt })]);
   const ts = "2026-12-01T00:01:00Z";
   const data = { id: "agent-1", tool_call_id: "command-1" };
   t = applyEvent(t, makeEvent(11, ts, "agent.tool_call", { ...data, title: "Run", kind: "execute", status: "in_progress" }));

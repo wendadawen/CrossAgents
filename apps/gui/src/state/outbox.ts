@@ -13,7 +13,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { AttachmentUpload } from "@bindings/AttachmentUpload";
 import type { QueuedReason } from "@bindings/QueuedReason";
-import type { TranscriptTurn } from "@bindings/TranscriptTurn";
+import type { Transcript } from "@bindings/Transcript";
+import { transcriptContainsMessage } from "../lib/sessionState.ts";
 import { api } from "../api.ts";
 import { deliveryFailure, deliveryHint } from "../lib/errors.ts";
 import { adoptUnscoped, getActiveHostScopeId, registerHostScoped } from "../lib/hostScope.ts";
@@ -185,27 +186,18 @@ export function dismiss(key: number) {
   set((xs) => xs.filter((x) => x.key !== key));
 }
 
-function isTurnArrived(turns: TranscriptTurn[] | undefined, x: Outgoing): boolean {
-  // Match on `clientId` directly (the hub uses `client_message_id` as `message_id`) as well as
-  // `x.id`, so SSE arrival reconciles immediately without double bubbles or `outcome_unknown` ghosts.
-  return !!turns?.some(
-    (t) =>
-      t.message_id === x.clientId ||
-      (!!x.id && t.message_id === x.id) ||
-      t.items.some(
-        (i) => i.type === "steer" && (i.message_id === x.clientId || (!!x.id && i.message_id === x.id)),
-      ),
-  );
+function isMessageArrived(transcript: Transcript | undefined, x: Outgoing): boolean {
+  return transcriptContainsMessage(transcript, x.clientId) || (!!x.id && transcriptContainsMessage(transcript, x.id));
 }
 
 /** What `agent`'s conversation shows from here: messages its transcript does not have yet. */
-export function useOutbox(agent: string | undefined, turns: TranscriptTurn[] | undefined): Outgoing[] {
+export function useOutbox(agent: string | undefined, transcript: Transcript | undefined): Outgoing[] {
   const all = useSyncExternalStore(subscribe, getItemsSnapshot);
   const hostId = getActiveHostScopeId();
   useEffect(() => {
-    if (all.some((x) => x.hostId === hostId && x.agent === agent && isTurnArrived(turns, x))) {
-      set((xs) => xs.filter((x) => !(x.hostId === hostId && x.agent === agent && isTurnArrived(turns, x))));
+    if (all.some((x) => x.hostId === hostId && x.agent === agent && isMessageArrived(transcript, x))) {
+      set((xs) => xs.filter((x) => !(x.hostId === hostId && x.agent === agent && isMessageArrived(transcript, x))));
     }
-  }, [all, hostId, agent, turns]);
-  return all.filter((x) => x.hostId === hostId && x.agent === agent && !isTurnArrived(turns, x));
+  }, [all, hostId, agent, transcript]);
+  return all.filter((x) => x.hostId === hostId && x.agent === agent && !isMessageArrived(transcript, x));
 }

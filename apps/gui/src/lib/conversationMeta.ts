@@ -26,9 +26,9 @@ export function agentStateWord(status: string): { word: string; tone: "act" | "b
   return undefined;
 }
 
-type EntryLike = { kind: "turn"; message_id: string; seq: number } | { kind: string; id: string; seq: number };
+type EntryLike = { seq: number };
 
-const keyOf = (entry: EntryLike) => (entry.kind === "turn" ? (entry as { message_id: string }).message_id : (entry as { id: string }).id);
+const keyOf = (entry: EntryLike) => entry.seq;
 
 /**
  * `entries` with the `earlier` page fetched before them in front. Entries already present are
@@ -38,7 +38,7 @@ export function withEarlier<T extends EntryLike>(entries: T[], earlier: readonly
   if (!Array.isArray(earlier) || !earlier.length) return entries;
   const have = new Set(entries.map(keyOf));
   const before = earlier.filter((entry) => !have.has(keyOf(entry)));
-  return before.length ? [...before, ...entries] : entries;
+  return before.length ? [...before, ...entries].sort((a, b) => a.seq - b.seq) : entries;
 }
 
 type Paged<T> = { entries: T[]; has_more?: boolean; total_entries?: number };

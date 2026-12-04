@@ -250,9 +250,9 @@ export const api = {
    * The agent's conversation. Defaults to `slim=true` and `limit=30` when no explicit pagination
    * is passed so large sessions open quickly and expand tool details lazily.
    */
-  transcript: (key: string, opts?: { limit?: number; before?: number; slim?: boolean }) => {
+  transcript: (key: string, opts?: { limit?: number; before?: number; slim?: boolean; all?: boolean }) => {
     const q = new URLSearchParams();
-    const limit = opts?.limit ?? (opts?.before !== undefined ? undefined : 30);
+    const limit = opts?.limit ?? (opts?.all || opts?.before !== undefined ? undefined : 30);
     const slim = opts?.slim ?? true;
     if (limit !== undefined) q.set("limit", String(limit));
     if (opts?.before !== undefined) q.set("before", String(opts.before));

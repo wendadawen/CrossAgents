@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { MessageReceipt } from "@bindings/MessageReceipt";
+import type { MessageSource } from "@bindings/MessageSource";
 import { answerOf, inConversation, inNextUp, inQueue, isNotice, isPerson, questionsFrom, sentByPerson, typedByPerson } from "./conversation.ts";
 import { agentStateWord, contextLevel, keepEarlier, tokenCount, withEarlier } from "./conversationMeta.ts";
 
-const turn = (id: string, from: { kind: string } | null, started = false) => ({
-  message_id: id,
-  from,
-  started_at: started ? "2026-11-29T10:00:00Z" : null,
-  completed_at: null,
+const receipt = (message_id: string, from: MessageSource | null): MessageReceipt => ({
+  message_id, from, accepted_seq: 1, accepted_at: "2026-11-29T10:00:00Z", execution_seq: null, input: "hi",
 });
 
 const answer = {
@@ -18,34 +17,22 @@ const answer = {
   answer: "已登录",
 };
 
-test("the person's own and answered messages stay in the conversation before they start", () => {
-  assert.equal(inConversation(turn("a", { kind: "human" })), true);
-  assert.equal(inConversation(turn("b", null)), true);
-  assert.equal(inConversation(turn("c", answer)), true);
-  assert.equal(inNextUp(turn("c", answer)), false);
+test("all canonical receipts stay in the chronological timeline", () => {
+  for (const from of [{ kind: "human" } as const, null, answer, { kind: "notice" } as const, { kind: "agent", agent_id: "peer" } as const]) {
+    assert.equal(inConversation(receipt("m", from)), true);
+  }
 });
 
-test("an orchestration message waits in 接下来 until it starts", () => {
-  const waiting = turn("a", { kind: "orchestrator" });
-  assert.equal(inConversation(waiting), false);
-  assert.equal(inNextUp(waiting), true);
-  assert.equal(inConversation({ ...waiting, started_at: "2026-11-29T10:00:00Z" }), true);
-  assert.equal(inNextUp({ ...waiting, started_at: "2026-11-29T10:00:00Z" }), false);
-  assert.equal(inQueue(waiting), true);
-});
-
-test("a system notice never waits in 排队: it is the conversation's once it starts", () => {
-  const notice = turn("n", { kind: "notice" });
+test("queue membership follows the supplied pending IDs, regardless of sender or execution", () => {
+  const human = receipt("human", { kind: "human" });
+  const notice = receipt("notice", { kind: "notice" });
+  const peer = receipt("peer", { kind: "agent", agent_id: "other" });
+  const pending = [notice.message_id, human.message_id];
+  assert.equal(inNextUp(human, pending), true);
+  assert.equal(inQueue(notice, pending), true);
+  assert.equal(inQueue(peer, pending), false);
   assert.equal(isNotice(notice.from), true);
-  assert.equal(inQueue(notice), false);
-  assert.equal(inConversation(notice), false);
-  const read = { ...notice, started_at: "2026-11-29T10:00:00Z" };
-  assert.equal(inQueue(read), false);
-  assert.equal(inConversation(read), true);
-  // The person's own messages are not notices, and neither is a teammate's.
-  assert.equal(isNotice({ kind: "human" }), false);
-  assert.equal(isNotice({ kind: "agent" }), false);
-  assert.equal(isNotice(null), false);
+  assert.equal(inConversation(peer), true);
 });
 
 test("an answer is the person's, but not words they typed", () => {
@@ -53,7 +40,7 @@ test("an answer is the person's, but not words they typed", () => {
   assert.equal(typedByPerson(answer), false);
   assert.equal(typedByPerson({ kind: "human" }), true);
   assert.equal(typedByPerson(undefined), true);
-  assert.equal(sentByPerson({ kind: "agent" }), false);
+  assert.equal(sentByPerson({ kind: "agent", agent_id: "peer" }), false);
 });
 
 test("an answer message reads as the question and the answer, not the text sent to the agent", () => {
@@ -102,12 +89,12 @@ test("isPerson: the person's words and their answers, and old messages without a
   assert.equal(isPerson(answer), true);
   assert.equal(isPerson(null), true);
   assert.equal(isPerson(undefined), true);
-  assert.equal(isPerson({ kind: "agent" }), false);
-  assert.equal(isPerson({ kind: "orchestrator" }), false);
+  assert.equal(isPerson({ kind: "agent", agent_id: "peer" }), false);
+  assert.equal(isPerson({ kind: "orchestrator", run_id: "run" }), false);
   assert.equal(isPerson({ kind: "notice" }), false);
 });
 
-type FakeEntry = { kind: "turn"; message_id: string; seq: number };
+type FakeEntry = { kind: "turn" | "receipt"; message_id: string; seq: number };
 const ids = (entries: FakeEntry[]) => entries.map((e) => e.message_id).join(",");
 const e = (message_id: string, seq: number): FakeEntry => ({ kind: "turn", message_id, seq });
 
@@ -146,4 +133,11 @@ test("keepEarlier tolerates legacy or malformed payloads without an entries arra
   const brokenCurrent = {} as unknown as { entries: FakeEntry[]; has_more?: boolean };
   const validIncoming = { entries: [e("b", 2)], has_more: false };
   assert.equal(keepEarlier(brokenCurrent, validIncoming), validIncoming);
+});
+
+
+test("receipt and execution of the same message have independent anchors", () => {
+  const accepted: FakeEntry = { kind: "receipt", message_id: "same", seq: 1 };
+  const started = e("same", 3);
+  assert.deepEqual(withEarlier([started], [accepted]), [accepted, started]);
 });

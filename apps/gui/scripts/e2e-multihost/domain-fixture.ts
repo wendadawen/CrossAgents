@@ -13,7 +13,7 @@ import type { Transcript } from "@bindings/Transcript";
 import type { Work } from "@bindings/Work";
 import type { WorkDetail } from "@bindings/WorkDetail";
 import type { WorkId } from "@bindings/WorkId";
-import { RENDERING_TURN, ROUND_STARTED } from "./transcript-fixture.ts";
+import { RENDERING_RECEIPT, RENDERING_TURN, ROUND_STARTED } from "./transcript-fixture.ts";
 
 type HostDomain = {
   roster: ListAgentsResponse;
@@ -59,13 +59,17 @@ function transcript(agent: Agent, capabilities: Capabilities, workId: WorkId | u
   return {
     agent, driver: "claude-native", capabilities,
     delivery: { state: "idle", queued: 0 },
-    entries, usage: null, work_id: workId, team, last_seq: RENDERING_TURN.seq,
+    entries: entries.flatMap((entry): Transcript["entries"] => entry.kind === "turn" ? [
+      { kind: "receipt", seq: RENDERING_RECEIPT.accepted_seq, at: RENDERING_RECEIPT.accepted_at, message_id: entry.message_id }, entry,
+    ] : [entry]),
+    messages: entries.flatMap((entry) => entry.kind === "turn" ? [{ ...RENDERING_RECEIPT, message_id: entry.message_id }] : []),
+    pending: [], active_turn: null, early_steer_reads: [], usage: null, work_id: workId, team, last_seq: RENDERING_TURN.seq,
   };
 }
 
 export function proDomain(capabilities: Capabilities, now = new Date().toISOString()): HostDomain {
   const repo = "/Users/dev/pro-repo";
-  const solo = makeAgent("a-pro-1", "Pro-Coder", "优化 MacBook Pro 构建链路", repo, now, RENDERING_TURN.sent_at);
+  const solo = makeAgent("a-pro-1", "Pro-Coder", "优化 MacBook Pro 构建链路", repo, now, RENDERING_RECEIPT.accepted_at);
   const title = "多端统一时间线与架构重构专项任务";
   const lead = makeAgent("a-lead-1", "Team-Lead", title, repo, now, ROUND_STARTED.at);
   const worker = makeAgent("a-pro-worker", "Pro-Team-Worker", null, repo, now, ROUND_STARTED.at);
@@ -102,7 +106,7 @@ export function proDomain(capabilities: Capabilities, now = new Date().toISOStri
     },
     transcripts: {
       [solo.id]: transcript(solo, capabilities, undefined, [], [
-        { kind: "notice", id: "n-startup-1", seq: 11, at: RENDERING_TURN.sent_at, level: "warning", message: "MCP server startup warning: demo-server timed out" },
+        { kind: "notice", id: "n-startup-1", seq: 11, at: RENDERING_RECEIPT.accepted_at, level: "warning", message: "MCP server startup warning: demo-server timed out" },
         RENDERING_TURN,
       ]),
       [lead.id]: transcript(lead, capabilities, work.id, [worker.id], [ROUND_STARTED, { ...RENDERING_TURN, message_id: "rendering-team-regression" }]),

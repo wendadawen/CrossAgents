@@ -1,4 +1,6 @@
 import type { Agent } from "@bindings/Agent";
+import type { MessageReceipt } from "@bindings/MessageReceipt";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { MessageSource } from "@bindings/MessageSource";
 import type { PlannedTask } from "@bindings/PlannedTask";
 import type { Run } from "@bindings/Run";
@@ -47,12 +49,15 @@ export const tool = (title: string, kind: string, status: ToolStatus = "complete
 export const say = (text: string): TranscriptItem => ({ type: "output", stream: "text", text });
 export const think = (text: string): TranscriptItem => ({ type: "output", stream: "thought", text });
 
-export function turn(init: { input: string; from?: MessageSource; minutesAgo: number; took?: number; items: TranscriptItem[]; diff?: string; source?: TurnDiffStat["source"]; running?: boolean; queued?: boolean }): { turn: TranscriptTurn; diff?: string } {
+type FixtureTurn = { receipt: MessageReceipt; turn: TranscriptTurn; queued: boolean; diff?: string };
+export function turn(init: { input: string; from?: MessageSource; minutesAgo: number; took?: number; items: TranscriptItem[]; diff?: string; source?: TurnDiffStat["source"]; running?: boolean; queued?: boolean }): FixtureTurn {
   const started = ago(init.minutesAgo);
   const stat = init.diff ? turnStat(init.diff, init.source ?? "driver") : undefined;
+  const message_id = uid();
   return {
-    turn: { seq: 0, message_id: uid(), input: init.input, from: init.from ?? { kind: "human" }, sent_at: started, started_at: init.queued ? null : started, completed_at: init.queued || init.running ? null : ago(Math.max(0, init.minutesAgo - (init.took ?? 2))), stop_reason: init.queued || init.running ? null : "end_turn", items: init.items, ...(stat ? { diff: stat } : {}) },
-    diff: init.diff,
+    receipt: { accepted_seq: 0, accepted_at: started, execution_seq: null, message_id, input: init.input, from: init.from ?? { kind: "human" }, ...(init.queued ? { queued_reason: "turn_running" } : {}) },
+    turn: { seq: 0, message_id, started_at: started, completed_at: init.queued || init.running ? null : ago(Math.max(0, init.minutesAgo - (init.took ?? 2))), stop_reason: init.queued || init.running ? null : "end_turn", items: init.items, ...(stat ? { diff: stat } : {}) },
+    queued: Boolean(init.queued), diff: init.diff,
   };
 }
 
@@ -69,16 +74,29 @@ export function contextParts(used: number, size: number) {
   ];
 }
 
-export function transcript(a: Agent, turns: { turn: TranscriptTurn }[], used = 38_000): Transcript {
-  const list = turns.map((t, i) => ({ ...t.turn, seq: t.turn.seq || i + 1 }));
-  const waiting = list.filter((t) => !t.started_at && !t.completed_at).length;
-  const running = list.some((t) => !!t.started_at && !t.completed_at);
+export function transcript(a: Agent, turns: FixtureTurn[], used = 38_000): Transcript {
+  const entries: TimelineEntry[] = [];
+  const messages: MessageReceipt[] = [];
+  const pending: string[] = [];
+  let seq = 0;
+  let running = false;
+  for (const fixture of turns) {
+    const receipt = { ...fixture.receipt, accepted_seq: ++seq };
+    entries.push({ kind: "receipt", seq, at: receipt.accepted_at, message_id: receipt.message_id });
+    if (fixture.queued) pending.push(receipt.message_id);
+    else {
+      receipt.execution_seq = ++seq;
+      entries.push({ kind: "turn", ...fixture.turn, seq });
+      running ||= !fixture.turn.completed_at;
+    }
+    messages.push(receipt);
+  }
   return {
     agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin),
-    delivery: { state: a.plugin === "external" ? "held" : running ? "turn" : waiting ? "starting" : "idle", queued: waiting },
-    entries: list.map((turn) => ({ kind: "turn" as const, ...turn })), team: [],
+    delivery: { state: a.plugin === "external" ? "held" : running ? "turn" : pending.length ? "starting" : "idle", queued: pending.length },
+    entries, messages, pending, active_turn: null, early_steer_reads: [], team: [],
     usage: { used, size: 200_000, cost_usd: a.plugin === "claude" ? 0.42 : null, tokens: { input: used * 2, cached_input: used, cache_write_input: 0, requests: null, output: Math.round(used / 4), reasoning_output: Math.round(used / 10), total: used * 2 }, ...(a.plugin === "claude" ? { parts: contextParts(used, 200_000) } : {}) },
-    last_seq: list.length,
+    last_seq: seq,
   };
 }
 
