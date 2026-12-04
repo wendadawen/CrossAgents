@@ -398,6 +398,7 @@ pub struct UpdateWorkTeamRequest {
 pub struct UpdateWorkPermissionRequest {
     /// Null explicitly chooses to follow the round policy. The field is required.
     #[serde(deserialize_with = "Option::deserialize")]
+    #[ts(type = "import('./PermissionPolicy').PermissionPolicy | null")]
     pub permission: Option<crossagents_core::PermissionPolicy>,
 }
 
