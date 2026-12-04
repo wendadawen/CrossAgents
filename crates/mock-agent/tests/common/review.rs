@@ -156,13 +156,24 @@ async fn review_failure(
     after: u64,
     hosts: &BTreeMap<String, HostRecord>,
 ) -> ! {
+    eprintln!("review task {task:#?}");
+    review_diagnostics(t, agent, after, hosts).await;
+    panic!("review attempt {} never completed its brief and reminder in its independent checkout; task {:?}, agent {:?} at {}", task.report.review_attempt, task.status, agent.status, agent.cwd.display());
+}
+
+async fn review_diagnostics(
+    t: &TestHub,
+    agent: &Agent,
+    after: u64,
+    hosts: &BTreeMap<String, HostRecord>,
+) {
     let events = t.hub.bus.store().agent_events(agent.id, after, 500).await;
     let mut hosts = hosts.clone();
     for record in host::records(&t.paths.runtimes()) {
         hosts.insert(record.id.clone(), record);
     }
     eprintln!(
-        "native reviewer {agent:#?}\nreview task {task:#?}\nstored reviewer events (including agent.error and driver stderr): {events:#?}"
+        "native reviewer {agent:#?}\nstored reviewer events (including agent.error and driver stderr): {events:#?}"
     );
     let sessions = t.paths.home.join("review-sessions");
     eprintln!(
@@ -200,27 +211,41 @@ async fn review_failure(
             Err(err) => eprintln!("could not open receipt journal: {err}"),
         }
     }
-    panic!("review attempt {} never completed its brief and reminder in its independent checkout; task {:?}, agent {:?} at {}", task.report.review_attempt, task.status, agent.status, agent.cwd.display());
 }
 
 pub async fn send_and_finish(t: &TestHub, agent: AgentId, text: &str) -> String {
-    let mut w = t.watch().await;
+    let after = t.hub.bus.store().latest_event_seq().await.unwrap();
+    let hosts = host::records(&t.paths.runtimes()).into_iter().map(|record| (record.id.clone(), record)).collect();
     let message: MessageId = t.send(agent, text).await["message_id"]
         .as_str()
         .unwrap()
         .parse()
         .unwrap();
-    let completed = w.until(&format!("fixture completed turn {message}: {text}"), |e| {
-        matches!(e.kind, EventKind::AgentTurnCompleted { id, message_id, .. }
-            if id == agent && message_id == message)
-            || matches!(e.kind, EventKind::AgentError { id, .. } if id == agent)
-    })
-    .await;
-    assert!(matches!(completed.kind, EventKind::AgentTurnCompleted { stop_reason: StopReason::EndTurn, .. }), "{completed:?}\nevents: {:#?}", w.seen);
-    w.seen.iter().filter_map(|event| match &event.kind {
-        EventKind::AgentOutput { id, text, .. } if *id == agent => Some(text.as_str()),
-        _ => None,
-    }).collect()
+    let completed = tokio::time::timeout(super::wait_limit(), async {
+        loop {
+            let events = t.hub.bus.store().agent_events(agent, after, 500).await.unwrap();
+            if events.iter().any(|event| matches!(event.kind, EventKind::AgentError { id, .. } if id == agent)) {
+                return None;
+            }
+            if let Some(stop) = events.iter().find_map(|event| match event.kind {
+                EventKind::AgentTurnCompleted { id, message_id, stop_reason } if id == agent && message_id == message => Some(stop_reason),
+                _ => None,
+            }) {
+                return (stop == StopReason::EndTurn).then_some(events);
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }).await;
+    match completed {
+        Ok(Some(events)) => events.iter().filter_map(|event| match &event.kind {
+            EventKind::AgentOutput { id, text, .. } if *id == agent => Some(text.as_str()),
+            _ => None,
+        }).collect(),
+        Ok(None) | Err(_) => {
+            review_diagnostics(t, &t.agent(agent).await, after, &hosts).await;
+            panic!("native fixture did not complete turn {message}: {text}");
+        }
+    }
 }
 
 pub fn verdict(task: &Task, attempt: u32, notes: &str) -> String {

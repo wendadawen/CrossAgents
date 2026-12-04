@@ -4,7 +4,7 @@ mod common;
 
 use common::{call, model_call, task_is, until_gone};
 use common::git::{assert_failure, text as git};
-use common::host::stop_hosted_hub;
+use common::host::{PanicHostCleanup, stop_hosted_hub};
 use common::review::{
     ReviewerDriver, request_review, restart_hub, review_ready, send_and_finish, task, team, verdict,
 };
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() {
     let (repo, mut t, boss, coder, reviewer, mut w) = team(ReviewerDriver::Native).await;
+    let _cleanup = PanicHostCleanup::new(t.paths.runtimes());
     let worker_goal = format!(
         "[write#mock-haiku worker.txt=delivered] {} [write#mock-native worker.txt=review only]",
         model_call(

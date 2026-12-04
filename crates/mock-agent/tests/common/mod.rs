@@ -314,6 +314,8 @@ impl TestHub {
         ]);
         adjust(&mut config);
         let managed = managed_plugins(&config);
+        let _cleanup = config.runtime_host.as_ref()
+            .map(|_| host::PanicHostCleanup::new(paths.runtimes()));
         let permit = hub_permit().await;
         let hub = crossagents_hub::start(config).await.unwrap();
         seed_accounts(&hub, home.path(), &managed).await;

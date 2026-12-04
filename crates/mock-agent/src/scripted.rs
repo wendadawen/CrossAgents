@@ -1,17 +1,74 @@
 //! Running a session's [`script`] directives: files are written in the session's cwd, tool
 //! calls go to the session's first MCP server. Shared by the ACP and stream-json mocks.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
+use crossagents_core::process::{git_program, spawn_tree};
 use crossagents_drivers::jsonrpc::{RpcError, RpcHandler, RpcPeer};
+use crossagents_drivers::process::stop_inheriting_std_handles;
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::sync::Mutex;
 
 use crate::script::{self, Action, Directive};
+
+/// Execute the fixture's real Git command without sharing its native protocol pipes
+/// or depending on a runner's global Git hooks, signing, credentials or console.
+async fn fixture_git(cwd: &Path, args: &[&str]) -> Result<(), String> {
+    stop_inheriting_std_handles();
+    let null_device = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let mut command = tokio::process::Command::new(git_program());
+    command
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            &format!("core.hooksPath={null_device}"),
+        ])
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", null_device)
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let description = format!("git {args:?} in {} ({:?})", cwd.display(), git_program());
+    let (mut child, mut tree) =
+        spawn_tree(&mut command).map_err(|err| format!("{description}: {err}"))?;
+    let mut stdout = child.stdout.take().expect("piped Git stdout");
+    let mut stderr = child.stderr.take().expect("piped Git stderr");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    // Include pipe drainage in the deadline: a Git descendant holding a handle open
+    // must not hang the native turn after Git's own process has already exited.
+    let result = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::try_join!(
+            child.wait(),
+            stdout.read_to_end(&mut out),
+            stderr.read_to_end(&mut err)
+        )
+    })
+    .await;
+    let status = match result {
+        Ok(Ok((status, _, _))) if status.success() => return Ok(()),
+        Ok(Ok((status, _, _))) => status.to_string(),
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => "timed out waiting for process and output pipes".to_owned(),
+    };
+    tree.end();
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+    Err(format!(
+        "{description}: {status}\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&err)
+    ))
+}
 
 /// How to start an MCP server.
 #[derive(Debug, Clone, Default)]
@@ -204,37 +261,19 @@ impl Scripted {
                             "-c",
                             "user.email=fixture@example.test",
                             "commit",
+                            "--no-gpg-sign",
                             "-m",
                             message,
                         ],
                     ];
-                    let mut committed = true;
+                    let mut failure = None;
                     for args in commands {
-                        match tokio::process::Command::new("git")
-                            .args(args)
-                            .current_dir(&cwd)
-                            .output()
-                            .await
-                        {
-                            Ok(output) if output.status.success() => {}
-                            Ok(output) => {
-                                log.push(format!(
-                                    "git {args:?}: {}",
-                                    String::from_utf8_lossy(&output.stderr)
-                                ));
-                                committed = false;
-                                break;
-                            }
-                            Err(err) => {
-                                log.push(format!("cannot run git: {err}"));
-                                committed = false;
-                                break;
-                            }
+                        if let Err(err) = fixture_git(&cwd, args).await {
+                            failure = Some(err);
+                            break;
                         }
                     }
-                    if committed {
-                        log.push(format!("committed {message}"));
-                    }
+                    log.push(failure.unwrap_or_else(|| format!("committed {message}")));
                 }
                 Action::Call { tool, args } => {
                     // Remembered directives were parsed for an earlier prompt; fill in this
