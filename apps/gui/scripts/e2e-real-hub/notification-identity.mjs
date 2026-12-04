@@ -6,15 +6,17 @@ import { DatabaseSync } from "node:sqlite";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import { activeDocumentStream, hubRequest, noSandbox, waitForEventWire, waitUntil } from "./harness.mjs";
 
-// Hub HTTP and SSE are real. Only the native OS notification sink and its tap callback are
-// captured in Chrome, which has no native Tauri window. The initial SSE connection is opened
-// by the production browser transport before installing this sink.
+// Hub HTTP and SSE are real. The native OS sink and tap callback are captured in Chrome.
+// Hold roster delivery to the app after draining the real HTTP body: holding responses at the
+// HTTP/1.1 proxy would tie up Chrome's per-origin connections during completion replay.
 async function captureNotices(page, documentId) {
   await page.send("Page.addScriptToEvaluateOnNewDocument", {
     source: `(() => {
       const fetch = window.fetch.bind(window);
       const notices = window.__NOTICE_CAPTURE__ = [];
       window.__NOTICE_PENDING_IDENTITY__ = 0;
+      const reads = window.__NOTICE_READS__ = [];
+      const rosterReleased = new Promise(resolve => { window.__NOTICE_RELEASE_ROSTER__ = resolve; });
       let open;
       let installed = false;
       window.__NOTICE_TAP__ = id => open(id);
@@ -45,6 +47,23 @@ async function captureNotices(page, documentId) {
             },
           };
         }
+        if ((init?.method ?? (input instanceof Request ? input.method : "GET")) === "GET" && ["/v1/agents", "/v1/works"].includes(url.pathname)) {
+          const read = { path: url.pathname };
+          reads.push(read);
+          return pending.then(async response => {
+            read.status = response.status;
+            if (response.status === 200) {
+              const body = await response.clone().json();
+              if (read.path === "/v1/agents") {
+                read.agents = body.agents.map(({ id, session_domain, team_work_id, last_activity_at, now }) => ({ id, session_domain, team_work_id, last_activity_at, now }));
+              } else {
+                read.works = body.works.map(({ id, title, lead }) => ({ id, title, lead }));
+              }
+            }
+            if (read.path === "/v1/agents") await rosterReleased;
+            return response;
+          });
+        }
         return pending;
       };
     })();`,
@@ -68,8 +87,8 @@ function seedTurns(hub, turns) {
         ["agent.output", { id, stream: "text", text: "private-reply-fixture" }],
         ["agent.turn_completed", { id, message_id, stop_reason }],
       ]) {
-        const seq = Number(insert.run(randomUUID(), ts, type, JSON.stringify(data), id, type === "agent.input" ? message_id : null).lastInsertRowid);
-        if (type === "agent.turn_completed") completed.push({ id, seq, ts, stop_reason });
+        const seq = Number(insert.run(randomUUID(), ts.replace("Z", "+00:00"), type, JSON.stringify(data), id, type === "agent.input" ? message_id : null).lastInsertRowid);
+        if (type === "agent.turn_completed") completed.push({ id, seq, ts, message_id, stop_reason });
       }
     }
     db.exec("COMMIT");
@@ -155,41 +174,52 @@ export async function verifyNotificationIdentity(hub, proxy) {
   const consoleErrors = [];
   const page = await launchCdpBrowser({ noSandbox, onConsoleError: error => consoleErrors.push(error) });
   const documentId = randomUUID();
-  let gate;
   try {
     await captureNotices(page, documentId);
-    gate = proxy.holdAgentRoster(documentId);
     await page.navigate(`${proxy.url}/#/work/${run.work_id}`);
     await waitUntil(page, "window.__NOTICE_LISTENING__ === true", "Shared app registered native tap listener", 10_000, consoleErrors);
     const live = await waitForEventWire(proxy, () => activeDocumentStream(proxy, documentId), "Notification browser connected to real Hub SSE");
-    await waitForEventWire(proxy, () => gate.responses.some(response => response.status === 200), "Initial real roster is held before browser receives it");
+    await waitUntil(page, 'window.__NOTICE_READS__.some(read => read.path === "/v1/agents" && read.status === 200 && read.agents)', "Initial real roster is held before the shared app receives it", 10_000, consoleErrors);
     await waitUntil(page, `document.querySelector('.topbar')?.innerText.includes(${JSON.stringify(originalTitle)})`, "Owning Work is rendered while the roster is still held", 10_000, consoleErrors);
     const teamTitle = `Renamed Work ${suffix}`;
     await call("POST", `/v1/works/${run.work_id}/title`, { title: teamTitle });
     await waitForEventWire(proxy, () => live.events.some(event => event.type === "work.updated"), "Live Work rename establishes the replay cursor");
     await waitUntil(page, `document.querySelector('.topbar')?.innerText.includes(${JSON.stringify(teamTitle)})`, "Browser applied the live Work rename before disconnect", 10_000, consoleErrors);
-    const rosterCalls = gate.calls;
+    const readsBeforeTurns = await page.evaluate("window.__NOTICE_READS__.length");
     proxy.disconnectEventStream(live);
     const completed = seedTurns(hub, [[member.id, "end_turn"], [reviewer.id, "end_turn"], [departed.id, "end_turn"], [solo.id, "end_turn"], [staged.id, "error"], [lead.id, "cancelled"], [lead.id, "end_turn"]]);
+    const roles = [[lead.id, "lead"], [member.id, "working"], [reviewer.id, "reviewing"]];
+    const persisted = (await call("GET", "/v1/agents")).agents;
+    for (const [id, kind] of roles) {
+      const agent = persisted.find(agent => agent.id === id);
+      assert.equal(agent?.now?.kind, kind, `Persisted ${kind} claim after turns`);
+      assert.equal(agent?.now?.run_id, activeRunId);
+      assert.equal(agent?.team_work_id, run.work_id);
+      assert.ok(Date.parse(agent.last_activity_at) >= Date.parse(completed.findLast(turn => turn.id === id).ts), `Persisted ${kind} activity after its turn: ${agent.last_activity_at}`);
+    }
     const resumed = await waitForEventWire(proxy, () => {
       const stream = activeDocumentStream(proxy, documentId);
       return stream && stream !== live && completed.every(turn => stream.events.some(event => event.seq === turn.seq)) && stream;
     }, "Actual Hub replays all persisted completion events");
     assert.ok(resumed.lastEventId, "Browser resumes from its own SSE cursor");
-    await waitForEventWire(proxy, () => gate.calls > rosterCalls && gate.responses.some(response => {
-      if (response.status !== 200) return false;
-      const agents = JSON.parse(response.body).agents;
-      return agents.some(agent => agent.id === lead.id && Date.parse(agent.last_activity_at) >= Date.parse(completed.at(-1).ts)) &&
-        agents.some(agent => agent.id === member.id && agent.now?.kind === "working") &&
-        agents.some(agent => agent.id === reviewer.id && agent.now?.kind === "reviewing");
-    }), "Turn completion reads actual Leader, worker and reviewer identities after the persisted turns");
+    assert.deepEqual(resumed.events.filter(event => completed.some(turn => turn.seq === event.seq)).map(event => [event.seq, event.type, event.agent, event.message, Date.parse(event.ts)]), completed.map(turn => [turn.seq, "agent.turn_completed", turn.id, turn.message_id, Date.parse(turn.ts)]), "Replay carries each persisted completion's actual identity and timestamp");
+    const expectedIdentities = roles.map(([id, kind]) => ({ id, kind, ts: completed.findLast(turn => turn.id === id).ts }));
+    await waitUntil(page, `window.__NOTICE_READS__.slice(${readsBeforeTurns}).some(read =>
+      read.path === "/v1/agents" && read.status === 200 && read.agents &&
+      ${JSON.stringify(expectedIdentities)}.every(expected => read.agents.some(agent =>
+        agent.id === expected.id && agent.session_domain === "team" &&
+        agent.team_work_id === ${JSON.stringify(run.work_id)} && agent.now?.kind === expected.kind &&
+        agent.now?.run_id === ${JSON.stringify(activeRunId)} && Date.parse(agent.last_activity_at) >= Date.parse(expected.ts))))`, "Turn completion reads actual Leader, worker and reviewer identities after the persisted turns", 10_000, consoleErrors);
     assert.deepEqual(await page.evaluate(`window.__NOTICE_CAPTURE__.filter(notice => ${JSON.stringify(completed.map(turn => turn.id))}.includes(notice.agentId))`), [], "No guessed identity while the actual roster response is held");
-    gate.release();
-    gate = undefined;
+    const readsBeforeRelease = await page.evaluate("window.__NOTICE_READS__.length");
+    await page.evaluate("window.__NOTICE_RELEASE_ROSTER__()");
 
     const expected = [{ title: `${teamTitle} · ${lead.name}`, body: "回复完了", agentId: lead.id }];
     await waitUntil(page, `window.__NOTICE_CAPTURE__.some(notice => notice.agentId === ${JSON.stringify(lead.id)})`, "Resolved Leader notice emitted", 10_000, consoleErrors);
     await waitUntil(page, `window.__NOTICE_PENDING_IDENTITY__ === 0`, "All identity lookups have settled before asserting negative cases", 10_000, consoleErrors);
+    assert.ok(await page.evaluate(`window.__NOTICE_READS__.slice(${readsBeforeRelease}).some(read =>
+      read.path === "/v1/works" && read.status === 200 && read.works?.some(work =>
+        work.id === ${JSON.stringify(run.work_id)} && work.lead === ${JSON.stringify(lead.id)} && work.title === ${JSON.stringify(teamTitle)}))`), "Notice resolution read actual renamed Work leadership after the persisted turns and roster release");
     await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     const notices = await page.evaluate(`window.__NOTICE_CAPTURE__.filter(notice => ${JSON.stringify(completed.map(turn => turn.id))}.includes(notice.agentId))`);
     assert.deepEqual(notices, expected, "Only the owning Work Leader's non-cancelled turn produces a notice; worker, reviewer, departed, solo and staging turns are silent");
@@ -200,8 +230,11 @@ export async function verifyNotificationIdentity(hub, proxy) {
     await waitUntil(page, `location.hash === ${JSON.stringify(`#/work/${run.work_id}`)} && document.querySelector('.ca-chat-head')?.innerText.includes(${JSON.stringify(teamTitle)})`, "Leader notice opens the actual owning Work conversation", 10_000, consoleErrors);
     assert.deepEqual(consoleErrors, []);
     console.log("[PASS] Real-Hub notification identity — only owning Work Leader, cold roster, live work rename, persisted worker/reviewer/solo/Leader turns and tap routing");
+  } catch (error) {
+    console.error("[Notification identity HTTP evidence]", await page.evaluate("JSON.stringify(window.__NOTICE_READS__)").catch(() => "unavailable"));
+    throw error;
   } finally {
-    gate?.release();
+    await page.evaluate("window.__NOTICE_RELEASE_ROSTER__?.()").catch(() => {});
     await page.close();
   }
 }
