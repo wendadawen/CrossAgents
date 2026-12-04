@@ -9,8 +9,113 @@ use crossagents_core::tool_lifecycle::{
     ApprovalCancellationReason, ApprovalDenialReason, ApprovalGrantReason, ApprovalResolution,
     ApprovalScope, DeliveryEvidence, ToolLifecycle, ToolOutcome,
 };
-use crossagents_core::{HumanItem, HumanItemStatus, PermissionDecision, Store};
+use crossagents_core::{
+    Agent, HumanAction, HumanItem, HumanItemStatus, MessageId, PermissionDecision, Store,
+};
 use serde_json::{Value, json};
+
+#[tokio::test]
+async fn real_solo_approval_admission_requires_a_managed_account() {
+    let t = start().await;
+    // The native harness normally seeds this account implicitly. The standalone
+    // CLI Hub starts with account detection disabled, so exercise that boundary.
+    assert_eq!(t.delete("/v1/accounts/test-codex").await.status(), 204);
+    let unbound = common::approval::guarded(&t, json!({})).await;
+    let mut w = t.watch().await;
+    t.send(unbound.id, "[tool-marker]").await;
+    let failure = w
+        .until("unbound Codex startup refused", |event| {
+            matches!(&event.kind, EventKind::AgentError { id, .. } if *id == unbound.id)
+        })
+        .await;
+    let EventKind::AgentError { message, .. } = failure.kind else {
+        unreachable!()
+    };
+    assert!(message.contains("Codex 账号"), "{message}");
+    assert!(
+        t.get_json("/v1/questions").await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        t.hub.bus.store().pending_approvals().await.unwrap().is_empty()
+    );
+    assert!(!marker_exists(&t));
+
+    // The browser fixture uses the actual account and agent creation endpoints.
+    let account = t
+        .post_json_expect(
+            "/v1/accounts",
+            json!({"id": "approval-fixture", "provider": "codex"}),
+            201,
+        )
+        .await;
+    let agent: Agent = t
+        .post_expect(
+            "/v1/agents",
+            json!({
+                "name": "guarded-with-account", "topic": "Approval with account",
+                "plugin": "codex", "model": "mock-codex", "cwd": t.home.path(),
+                "config": { "account": account["id"], "permission": "guard",
+                    "policy": { "human_ask": "timeout", "ask_timeout_minutes": 3 } }
+            }),
+            201,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    let sent = t.send(agent.id, "[tool-marker]").await;
+    let message_id: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
+    let asked = w.until("first real approval with explicit account", |event| {
+        matches!(&event.kind, EventKind::HumanAsked { item } if item.from == agent.id)
+            || matches!(&event.kind, EventKind::AgentError { id, .. } if *id == agent.id)
+            || matches!(&event.kind, EventKind::AgentTurnCompleted { id, message_id: id_of_turn, .. }
+                if *id == agent.id && *id_of_turn == message_id)
+    }).await;
+    let item = match asked.kind {
+        EventKind::HumanAsked { item } => item,
+        kind => panic!("expected native approval, observed {kind:?}; output: {}", w.output()),
+    };
+    assert_eq!(item.action, Some(HumanAction::Approval));
+    let open = t.get_json("/v1/questions").await;
+    assert_eq!(open["items"], json!([&item]));
+    let record = receipt(&t, &item.id).await;
+    assert_eq!(record.receipt.key().agent_id, agent.id);
+    assert_eq!(record.receipt.resolution(), None);
+    assert_eq!(record.receipt.delivery(), None);
+    assert!(
+        record.vendor_request.as_ref().is_some_and(|(_, turn)| turn.is_some())
+    );
+    assert!(!marker_exists(&t));
+
+    assert_eq!(answer(&t, &item, "拒绝").await.status(), 200);
+    w.find("turn finished after denial", |event| {
+        matches!(&event.kind, EventKind::AgentTurnCompleted { id, message_id: turn, .. }
+            if *id == agent.id && *turn == message_id)
+    }).await;
+    let delivered = w.find("exact approval response written", |event| {
+        matches!(&event.kind, EventKind::AgentApprovalDelivered { key, delivery, link: Some(link), .. }
+            if key == record.receipt.key() && delivery.action == PermissionDecision::Deny
+                && delivery.evidence == DeliveryEvidence::Written && link.call().message_id == message_id)
+    }).await;
+    let EventKind::AgentApprovalDelivered { key, link: Some(link), .. } = delivered.kind else {
+        unreachable!()
+    };
+    assert_eq!(
+        link.related(),
+        &crossagents_core::tool_lifecycle::RelatedRequest::Approval(key)
+    );
+    assert_eq!(
+        receipt(&t, &item.id).await.receipt.resolution(),
+        Some(ApprovalResolution::Denied {
+            reason: ApprovalDenialReason::Human,
+        })
+    );
+    assert_eq!(answer(&t, &item, "允许").await.status(), 409);
+    assert!(!marker_exists(&t));
+}
 
 #[tokio::test]
 async fn real_deadline_expires_without_a_sweep_and_late_allow_never_executes() {
