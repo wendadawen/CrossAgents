@@ -56,12 +56,12 @@ test("team context is a route-scoped tab of the single tool column", () => {
   assert.match(panel, /<RoundSettings/);
   assert.equal(exists("features/session/InlineNeeds.tsx"), false);
   assert.doesNotMatch(read("styles/session.css"), /\.(inline-needs|in-head)\b/);
-  assert.doesNotMatch(work + read("views/WorkRoundEnding.tsx"), /place="top"|bottom=\{bottom\}/);
+  assert.doesNotMatch(work + read("features/team/WorkRoundEnding.tsx"), /place="top"|bottom=\{bottom\}/);
   assert.doesNotMatch(read("features/session/WorkSide.module.css"), /\.dock\b|\.convo\b/);
 });
 
 test("the commit graph is the one tool entry, with no duplicate menu or transcript link", () => {
-  for (const file of ["features/session/SessionMoreMenu.tsx", "features/session/LiveStatus.tsx", "features/session/TaskCardBody.tsx", "ui/TaskChanges.tsx", "views/Run.tsx"]) {
+  for (const file of ["features/session/SessionMoreMenu.tsx", "features/session/LiveStatus.tsx", "features/session/TaskCardBody.tsx", "ui/TaskChanges.tsx", "features/team/RunEnding.tsx"]) {
     assert.doesNotMatch(read(file), /查看改动|看改动|openTool\("(?:graph|changes)"\)/, file);
   }
   const graph = read("views/widgets/commitgraph.tsx");
@@ -72,7 +72,7 @@ test("the commit graph is the one tool entry, with no duplicate menu or transcri
   assert.doesNotMatch(graph, /GraphView\s*=|TurnDiffs?|RunChanges|viewPicker|对话轮次|本轮差异|>提交<|差异范围/);
   assert.doesNotMatch(read("shell/ToolPaneBody.tsx"), /<CommitGraphView[^>]*conversation=/);
   assert.doesNotMatch(read("views/widgets/CommitGraph.module.css"), /\.(?:viewPicker|turnPicker)\b/);
-  assert.doesNotMatch(read("views/useRunEnding.ts"), /useRunChangesDiff/);
+  assert.doesNotMatch(read("features/team/useRunEnding.ts"), /useRunChangesDiff/);
   assert.equal(exists("views/widgets/review.tsx"), false);
   assert.doesNotMatch(read("ui/RunWidgets.module.css"), /\.(?:reviewFiles?|runChanges|review)\b/);
   assert.doesNotMatch(read("lib/diff.ts"), /activeTurnDiffState|turnDiffKey|TurnDiffState/);
@@ -113,4 +113,22 @@ test("obsolete rail presentation code and gesture hooks are absent", () => {
   assert.doesNotMatch(read("features/session/ContextUsage.module.css"), /ctxPopRail|ctxRailBtn/);
   assert.doesNotMatch(read("app/useSwipeBack.ts"), /rail-drawer/);
   assert.doesNotMatch(read("ui/RunWidgets.module.css"), /:global\(\.rail\)/);
+});
+
+test("round ending presentation and actions live in the shared team feature", () => {
+  const pane = read("features/team/WorkTeamPane.tsx");
+  const ending = read("features/team/RunEnding.tsx");
+  const round = read("features/team/WorkRoundEnding.tsx");
+  const actions = read("features/team/useRunEnding.ts");
+  assert.doesNotMatch(pane + ending + round + actions, /from ["'].*views\//);
+  assert.match(pane, /import \{ WorkRoundEnding \} from "\.\/WorkRoundEnding"/);
+  assert.match(pane, /<WorkRoundEnding\b/);
+  assert.doesNotMatch(read("app/useAppRouteState.ts"), /RoundEnding/);
+  for (const file of ["views/Run.tsx", "views/WorkRoundEnding.tsx", "views/useRunEnding.ts"]) {
+    assert.equal(exists(file), false, file);
+  }
+  assert.match(ending, /awaitsLanding\(run\)/);
+  assert.match(round, /awaitsLanding\(run\)/);
+  assert.match(read("features/wait/model.ts"), /awaitsLanding\(run\)/);
+  assert.doesNotMatch(ending + round + read("features/wait/model.ts"), /nothing_to_land/);
 });

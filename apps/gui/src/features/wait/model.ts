@@ -12,7 +12,7 @@ import type { Task } from "@bindings/Task";
 import type { Work } from "@bindings/Work";
 import { planWaitsForPerson } from "../../lib/policy.ts";
 import { runState } from "../../lib/taskState.ts";
-import { worksInCheckout } from "../../lib/runMode.ts";
+import { awaitsLanding, deliveryTarget } from "../session/runModel.ts";
 
 /** question 回答；confirm 允许 / 不允许等确认；plan 批准计划；merge 合并一轮。 */
 export type WaitKind = "question" | "confirm" | "plan" | "merge";
@@ -39,7 +39,7 @@ export type WaitItem = {
   /** 比一句话更多的内容（提案的请求等）。 */
   detail: string | null;
   /** 开始等的时间（ISO）；无效时间排在最后。 */
-  since: string;
+  since: string | null;
   /** 处理后显示的结果词：已回答 / 已允许 / 已批准 / 已合并到 <分支>。 */
   doneWord: string;
   /** 问题到点按默认选项的时间；没有则 null。 */
@@ -47,7 +47,7 @@ export type WaitItem = {
 };
 
 export type WaitRun = {
-  run: Run & { pending_since?: string | null };
+  run: Run;
   tasks: readonly Task[];
   round?: number;
 };
@@ -86,16 +86,10 @@ function humanText(item: HumanItem, agentWho: string): { kind: WaitKind; text: s
   return { kind: "question", text: `${who} 问：${item.text.trim()}`, doneWord: "已回答", who };
 }
 
-/** 一轮做完了，还没合并：与 features/session/runModel.ts 的 awaitsLanding 一致（在原目录里做的没有合并这回事）。 */
-export function awaitsMerge(run: Run): boolean {
-  return run.status === "completed" && !run.landed && worksInCheckout(run) && !run.nothing_to_land;
-}
-
 /**
- * 当下需要人处理的事：每条来源只出一次，最久的在前。无效时间用 now 兜底，
- * 不会因为时间坏了就把等着的事藏起来。
+ * 当下需要人处理的事：每条来源只出一次，最久的在前。未知时间排在最后。
  */
-export function toWaitItems({ items, runs, agents, works, now }: WaitInput): WaitItem[] {
+export function toWaitItems({ items, runs, agents, works }: WaitInput): WaitItem[] {
   const out = new Map<string, WaitItem>();
   const byAgent = new Map(agents.map((a) => [a.id, a]));
   const workById = new Map(works.map((w) => [w.id, w]));
@@ -161,16 +155,16 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
         defaultOption: null,
         canWrite: false,
         detail: run.title || null,
-        since: run.pending_since ?? run.created_at,
+        since: run.pending_since ?? null,
         doneWord: "已批准",
         timeoutAt: null,
       });
-    } else if (awaitsMerge(run)) {
-      const base = run.base_branch || "main";
+    } else if (awaitsLanding(run)) {
+      const base = deliveryTarget(run);
       add(`run:${run.id}`, {
         id: run.id,
         kind: "merge",
-        text: `${roundLabel}做完了，等你合并`,
+        text: run.status === "failed" ? `${roundLabel}失败，仍有改动待合并` : `${roundLabel}做完了，等你合并`,
         conversation,
         route: roundRoute(run, conversation),
         who,
@@ -178,15 +172,18 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
         defaultOption: null,
         canWrite: false,
         detail: run.summary,
-        since: run.pending_since ?? run.updated_at ?? run.created_at,
+        since: run.pending_since ?? null,
         doneWord: `已合并到 ${base}`,
         timeoutAt: null,
       });
     }
   }
 
-  const time = (item: WaitItem) => (Number.isFinite(Date.parse(item.since)) ? Date.parse(item.since) : now);
-  return [...out.values()].sort((a, b) => time(a) - time(b));
+  const time = (item: WaitItem) => {
+    const parsed = item.since === null ? NaN : Date.parse(item.since);
+    return Number.isFinite(parsed) ? parsed : Infinity;
+  };
+  return [...out.values()].sort((a, b) => time(a) - time(b) || a.id.localeCompare(b.id));
 }
 
 /** 「等你 3」里的 3。 */
@@ -203,7 +200,7 @@ export function visibleWaits<T>(items: readonly T[], { cap = 3, expanded = false
 
 /** 一条处理完了的结果：「已回答：5 分钟」——结果词加上等了多久；等了不到一分钟只写结果词。 */
 export function waitResult(item: Pick<WaitItem, "doneWord" | "since">, now: number): string {
-  const since = Date.parse(item.since);
+  const since = item.since === null ? NaN : Date.parse(item.since);
   const word = item.doneWord;
   if (!Number.isFinite(since) || now - since < 60_000) return word;
   const minutes = Math.floor((now - since) / 60_000);

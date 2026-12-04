@@ -9,7 +9,7 @@ export function useDeleteRun(detail: RunDetail, onClose: () => void) {
   const { run } = detail;
   const agents = useAgents();
   const live = ACTIVE_RUN.includes(run.status);
-  const landed = !!run.landed;
+  const landed = run.delivery?.state === "merged" || run.delivery?.state === "squashed";
   const [branches, setBranches] = useState(landed);
   const [cancelled, setCancelled] = useState(false);
   const [files, setFiles] = useState<string[]>([]);

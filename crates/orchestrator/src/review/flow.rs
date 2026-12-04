@@ -22,15 +22,19 @@ impl Orchestrator {
     /// diff never stages an intent to add (`crate::inplace::diff`).
     pub async fn run_changes(&self, run: RunId) -> Result<Changes, CoreError> {
         let run = self.store.get_run(run).await?;
-        let diff = if run.leads_in_place() && run.versioned() {
-            crate::inplace::diff(&run.repo, &run.base_branch).await?
+        let target = self.round_base(&run).await?.0;
+        let checkout = self.integration_path(&run);
+        let current = run.versioned() && checkout.exists()
+            && (run.leads_in_place() || self.ws_for(&run).current_branch(&checkout).await? == run.branch);
+        let diff = if current {
+            crate::inplace::diff(&checkout, &target).await?
         } else {
             self.ws_for(&run)
-                .branch_diff(&run.repo, &run.base_branch, &run.branch)
+                .branch_diff(&run.repo, &target, &run.branch)
                 .await?
         };
         Ok(Changes::new(
-            run.base_branch.clone(),
+            target,
             run.branch.clone(),
             diff,
         ))

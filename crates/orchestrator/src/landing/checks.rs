@@ -1,6 +1,6 @@
 use chrono::Utc;
-use crossagents_core::exec::{Completion, ExecutionOutcome, NotStartedReason, TreeDisposition};
-use crossagents_core::{Agent, CheckResult, ChecksState, CoreError, Run, RunId};
+use crossagents_core::exec::{Completion, ExecutionOutcome, NotStartedReason, RootExit, TreeDisposition};
+use crossagents_core::{Agent, CheckResult, ChecksState, CoreError, LandMode, Run, RunDelivery, RunDeliveryState, RunId, RunVerification};
 
 use crate::engine::Orchestrator;
 use crate::{brief, project};
@@ -22,9 +22,7 @@ impl Orchestrator {
     /// person is not held to them: they land or end the run from the run page.
     pub(super) async fn require_run_checks(&self, run: &Run, tool: &str) -> Result<(), CoreError> {
         let mut checked_run = run.clone();
-        if tool == "run_land" {
-            checked_run.base_branch = self.round_base(run).await?.0;
-        }
+        checked_run.base_branch = self.round_base(run).await?.0;
         let run = &checked_run;
         // Where the workers' results are, when there are any: checks about a run whose lead
         // works in the person's directory are about the integration workspace it gathered
@@ -36,15 +34,15 @@ impl Orchestrator {
         if run.landed.is_some() || !tokio::fs::try_exists(&dir).await.unwrap_or(false) {
             return Ok(());
         }
-        let tasks = self.store.list_tasks(run.id).await?;
-        if !self.has_changes(run, &tasks).await? {
+        if !self.has_changes(run).await? {
             // Nothing to check, so nothing for a result to be about: an older result must not
             // stand for what is here now.
-            return self.bound_checks_to(run.id, None).await;
+            return Ok(());
         }
         // What the checks are about, taken before they run: for a lead in the person's
         // directory that is the content, since there is no commit to bind them to.
-        let snapshot = self.checks_snapshot_of(run).await;
+        let snapshot = self.checks_snapshot_of(run, &dir).await;
+        let commit = if snapshot.is_none() { self.clean_commit(run, &dir).await } else { None };
         let check_dir = dir.clone();
         let checks = tokio::task::spawn_blocking(move || project::run_checks(&check_dir))
             .await
@@ -57,8 +55,9 @@ impl Orchestrator {
                     run.id,
                     ChecksState::NotConfigured,
                     Vec::new(),
+                    Vec::new(),
                     snapshot,
-                    None,
+                    commit,
                 )
                 .await;
         }
@@ -81,19 +80,15 @@ impl Orchestrator {
                     run.id,
                     ChecksState::NotApplicable { declared },
                     Vec::new(),
+                    Vec::new(),
                     snapshot,
-                    None,
+                    commit,
                 )
                 .await;
         }
         // The same commit passed these checks already (run_land checked it, and run_finish
         // comes after; or the lead called again with nothing changed): what they would say
         // is what they said, so they do not run again.
-        let commit = if snapshot.is_none() {
-            self.clean_commit(run, &dir).await
-        } else {
-            None
-        };
         if let Some(commit) = commit.as_deref()
             && passed_on(run, commit, &commands)
         {
@@ -109,7 +104,7 @@ impl Orchestrator {
             .verifier
             .check_with(&dir, &commands, checks.timeout, &env)
             .await;
-        self.record_checks(run.id, ChecksState::Ran, results.clone(), snapshot, commit)
+        self.record_checks(run.id, ChecksState::Ran, results.clone(), commands.clone(), snapshot, commit)
             .await?;
         if CheckResult::matches_commands(&results, &commands) {
             return Ok(());
@@ -208,12 +203,14 @@ impl Orchestrator {
         id: RunId,
         state: ChecksState,
         results: Vec<CheckResult>,
+        expected: Vec<String>,
         snapshot: Option<String>,
         commit: Option<String>,
     ) -> Result<(), CoreError> {
         let _guard = self.lock(id).await;
         let mut stored = self.store.get_run(id).await?;
         stored.checks = results;
+        stored.checks_expected = Some(expected);
         stored.checks_state = Some(state);
         stored.checks_snapshot = snapshot;
         stored.checks_commit = commit;
@@ -221,34 +218,17 @@ impl Orchestrator {
         self.store.update_run(&stored).await
     }
 
-    /// Unbinds the checks on record: nothing they found is about what is there now.
-    async fn bound_checks_to(&self, id: RunId, snapshot: Option<String>) -> Result<(), CoreError> {
-        let _guard = self.lock(id).await;
-        let mut stored = self.store.get_run(id).await?;
-        if stored.checks_snapshot == snapshot {
-            return Ok(());
-        }
-        stored.checks_snapshot = snapshot;
-        stored.updated_at = Utc::now();
-        self.store.update_run(&stored).await
-    }
-
-    /// What a run's checks are about: the content of the person's directory for a lead that
-    /// works there, since no commit stands for it. `None` when a commit does (a checkout of
-    /// the run's own), when the directory is not versioned (nothing binds a result), or when
-    /// the content cannot be read (said, not turned into a pass).
-    async fn checks_snapshot_of(&self, run: &Run) -> Option<String> {
-        if !(run.leads_in_place() && run.versioned()) {
+    /// A content fingerprint stands for the person's working directory or a dirty checkout.
+    /// A clean integration checkout instead uses its exact commit.
+    async fn checks_snapshot_of(&self, run: &Run, dir: &std::path::Path) -> Option<String> {
+        if !run.versioned() {
             return None;
         }
-        // With an integration workspace the checks ran on a commit there, which binds them
-        // as any checkout does; only checks run in the person's directory need a content
-        // fingerprint.
-        if self.inplace_checks_dir(run).await.is_some() {
+        let person_dir = run.leads_in_place() && dir == self.integration_path(run).as_path();
+        if !person_dir && self.clean_commit(run, dir).await.is_some() {
             return None;
         }
-        let dir = self.integration_path(run);
-        match crate::inplace::snapshot(&dir).await {
+        match crate::inplace::snapshot(dir).await {
             Ok(snapshot) => Some(snapshot),
             Err(err) => {
                 tracing::warn!(run = %run.id, error = %err, "cannot fingerprint the directory the checks ran on");
@@ -257,27 +237,115 @@ impl Orchestrator {
         }
     }
 
-    /// Refuses to close a run whose lead works in the person's directory when the content
-    /// moved since its checks ran: the result on record is about other content, so it counts
-    /// neither as passed nor as failed — the checks run again.
-    pub(super) async fn require_checks_current(&self, run: &Run) -> Result<(), CoreError> {
-        if !(run.leads_in_place() && run.versioned()) || run.checks_state != Some(ChecksState::Ran)
-        {
-            return Ok(());
+    /// Current version in this round's own checkout or, for a historical round, its branch.
+    async fn current_run_version(&self, run: &Run) -> Option<String> {
+        if !run.versioned() {
+            return None;
         }
-        let Some(recorded) = run.checks_snapshot.as_deref() else {
-            return Ok(());
+        if run.leads_in_place() && run.status.is_terminal() {
+            return crate::inplace::snapshot(&run.repo).await.ok();
+        }
+        let ws = self.ws_for(run);
+        let dir = self.inplace_checks_dir(run).await.unwrap_or_else(|| self.integration_path(run));
+        if run.leads_in_place() || (dir.exists() && ws.current_branch(&dir).await.ok().as_deref() == Some(run.branch.as_str())) {
+            if let Some(snapshot) = self.checks_snapshot_of(run, &dir).await {
+                return Some(snapshot);
+            }
+            return self.clean_commit(run, &dir).await;
+        }
+        ws.branch_head(&run.repo, &run.branch).await.ok().filter(|head| !head.is_empty())
+    }
+
+    /// Recompute the current delivery observation from the actual branch/checkout or immutable landing receipt.
+    /// A missing historical branch cannot supply evidence of a current version.
+    pub async fn project_delivery(&self, run: &Run) -> RunDelivery {
+        use RunDeliveryState::*;
+        let target = if run.landed.is_some() {
+            run.delivery.as_ref().and_then(|delivery| delivery.target.clone())
+        } else {
+            None
         };
-        let dir = self.integration_path(run);
-        let now = crate::inplace::snapshot(&dir).await?;
-        if now == recorded {
+        let target = match target {
+            Some(target) => Some(target),
+            None => self.round_base(run).await.ok().map(|(base, _)| base),
+        };
+        let (state, reference, version) = if let Some(landing) = &run.landed {
+            let version = match landing.mode {
+                LandMode::Merge | LandMode::Squash => {
+                    let reference = landing.reference.as_str();
+                    if matches!(reference.len(), 40 | 64) && reference.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                        Some(reference.to_owned())
+                    } else {
+                        self.ws_for(run).resolve_commit(&run.repo, reference).await.ok()
+                    }
+                },
+                LandMode::Pr => run.delivery.as_ref()
+                    .filter(|delivery| delivery.state == PrOpened && delivery.reference.as_deref() == Some(landing.reference.as_str()))
+                    .and_then(|delivery| delivery.version.clone()),
+            };
+            (landing.mode.delivery_state(), Some(landing.reference.clone()), version)
+        } else if run.leads_in_place() {
+            let version = self.current_run_version(run).await;
+            match self.has_changes(run).await {
+                Ok(false) if run.versioned() => (NoChanges, None, version),
+                _ => (InPlace, Some(run.repo.display().to_string()), version),
+            }
+        } else {
+            let version = self.current_run_version(run).await;
+            match self.has_changes(run).await {
+                Ok(true) => (Pending, Some(run.branch.clone()), version),
+                Ok(false) => (NoChanges, None, version),
+                Err(_) if run.delivery.as_ref().is_some_and(|d| d.state == NoChanges) => (NoChanges, None, None),
+                Err(_) => (Unknown, None, None),
+            }
+        };
+        let verification = Self::verification_for(run, version.as_deref());
+        RunDelivery { state, reference, target, version, verification }
+    }
+
+    fn verification_for(run: &Run, version: Option<&str>) -> RunVerification {
+        use RunVerification::*;
+        if run.checks_state != Some(ChecksState::Ran) || run.checks.is_empty() {
+            return Unverified;
+        }
+        let Some(checked) = run.checks_snapshot.as_deref().or(run.checks_commit.as_deref()) else {
+            return Unverified;
+        };
+        if version != Some(checked) {
+            return if version.is_some() { Stale } else { Unverified };
+        }
+        if run.checks_expected.as_ref().is_some_and(|commands| CheckResult::matches_commands(&run.checks, commands)) {
+            Verified
+        } else if run.checks.iter().any(|check| matches!(check.outcome,
+            ExecutionOutcome::Started {
+                root: RootExit::Exited { code },
+                completion: Completion::Finished,
+                tree: TreeDisposition::Empty | TreeDisposition::Terminated,
+                ..
+            } if code != 0)) {
+            Failed
+        } else {
+            Unverified
+        }
+    }
+
+    /// The lead must check the content which it is about to close. A person may end a
+    /// round explicitly even if the current version is unverified or stale.
+    pub(super) async fn require_checks_current(&self, run: &Run) -> Result<(), CoreError> {
+        if run.landed.is_some() || !self.has_changes(run).await? {
             return Ok(());
         }
-        Err(CoreError::Conflict(format!(
-            "the content of {} changed after the checks ran, so their result is about other \
-             content and counts neither way. Run them again (run_finish does) and then close the \
-             run",
-            dir.display()
-        )))
+        let current = self.current_run_version(run).await;
+        let checked = run.checks_snapshot.as_ref().or(run.checks_commit.as_ref());
+        let same_version = current.as_ref().is_some_and(|current| Some(current) == checked);
+        let settled = match run.checks_state {
+            Some(ChecksState::NotConfigured | ChecksState::NotApplicable { .. }) => true,
+            Some(ChecksState::Ran) => Self::verification_for(run, current.as_deref()) == RunVerification::Verified,
+            None => false,
+        };
+        if same_version && settled {
+            return Ok(());
+        }
+        Err(CoreError::Conflict("the run content changed or checks did not verify the current version; check again before closing".into()))
     }
 }

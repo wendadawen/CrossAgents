@@ -140,8 +140,10 @@ test("团队对话是一行普通对话，路由仍指向工作组页；Leader �
   v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "completed", "2026-11-29T08:00:00"), run("r2", "failed", "2026-11-30T08:00:00")] }));
   assert.equal(v.groups[0].rows[0].dot, "failed");
   v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "failed", "2026-11-30T08:00:00", { mode: "merge", by: "human", reference: "main", at: iso("2026-11-30T09:00:00") })] }));
-  assert.equal(v.groups[0].rows[0].dot, "none");
-  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "completed", "2026-11-30T08:00:00")], waits: [{ kind: "merge", who: { id: "lead", name: "lead" }, conversation: { title: "做登录页", route: "#/work/w1" } }] }));
+  assert.equal(v.groups[0].rows[0].dot, "failed");
+  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "failed", "2026-11-30T08:00:00", { mode: "pr", by: "human", reference: "https://example.test/pull/1", at: iso("2026-11-30T09:00:00") })] }));
+  assert.equal(v.groups[0].rows[0].dot, "failed");
+  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "failed", "2026-11-30T08:00:00")], waits: [{ kind: "merge", who: { id: "lead", name: "lead" }, conversation: { title: "做登录页", route: "#/work/w1" } }] }));
   assert.equal(v.groups[0].rows[0].dot, "wait");
   v = toConversationListView(base({ agents: [lead], works: [{ ...works[0], title: " ", repo: "" }] }));
   assert.equal(v.groups[0].rows[0].title, "对话");

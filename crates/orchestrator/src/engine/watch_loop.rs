@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crossagents_core::{
-    AgentId, AgentStatus, CoreError, EventKind, MessageId, NoticeClass, Run, RunStatus,
+    AgentId, AgentStatus, CoreError, EventKind, MessageId, NoticeClass, Run, RunStatus, RunVerification,
     StopReason, Task, TaskId, TaskRunOutcome, TaskStatus,
 };
 
@@ -29,7 +29,7 @@ impl Orchestrator {
             .iter()
             .filter(|t| t.status == TaskStatus::Cancelled)
             .count();
-        let checks_failed = run.checks.iter().any(|check| !check.passed());
+        let checks_failed = run.delivery.as_ref().is_some_and(|delivery| delivery.verification == RunVerification::Failed);
         let status = if failed > 0 || checks_failed {
             RunStatus::Failed
         } else if !changed && cancelled > 0 && cancelled == tasks.len() {
@@ -74,31 +74,23 @@ impl Orchestrator {
         self.ws_for(run).commit_all(&dir, message).await
     }
 
-    /// Whether the run brings anything into its base: a merged task, or the lead's own
-    /// commits — or, for a lead working in the person's directory, what differs there.
-    pub(crate) async fn has_changes(&self, run: &Run, tasks: &[Task]) -> Result<bool, CoreError> {
-        if tasks.iter().any(|t| t.status == TaskStatus::Merged) {
-            return Ok(true);
+    /// Whether the actual run content differs from its landing target. Task outcomes are
+    /// independent: a later commit may revert every accepted task.
+    pub(crate) async fn has_changes(&self, run: &Run) -> Result<bool, CoreError> {
+        if !run.versioned() {
+            return Ok(false);
         }
+        let ws = self.ws_for(run);
+        let base = self.round_base(run).await?.0;
         if run.leads_in_place() {
-            if !run.versioned() {
-                return Ok(false);
-            }
-            let dir = self.integration_path(run);
-            if !dir.exists() {
-                return Ok(false);
-            }
-            return Ok(!self
-                .ws_for(run)
-                .changed_files(&dir, &run.base_branch)
-                .await?
-                .is_empty());
+            let dir = self.inplace_checks_dir(run).await.unwrap_or_else(|| self.integration_path(run));
+            return Ok(!ws.changed_files(&dir, &base).await?.is_empty());
         }
-        let diff = self
-            .ws_for(run)
-            .branch_diff(&run.repo, &run.base_branch, &run.branch)
-            .await?;
-        Ok(!diff.trim().is_empty())
+        let dir = self.integration_path(run);
+        if dir.exists() && ws.current_branch(&dir).await? == run.branch {
+            return Ok(!ws.changed_files(&dir, &base).await?.is_empty());
+        }
+        Ok(!ws.branch_diff(&run.repo, &base, &run.branch).await?.trim().is_empty())
     }
 
     // -----------------------------------------------------------------------------------
@@ -671,6 +663,9 @@ mod tests {
             checks_snapshot: None,
             checks_commit: None,
             nothing_to_land: false,
+            checks_expected: None,
+            delivery: None,
+            pending_since: None,
             created_at: now,
             updated_at: now,
         };

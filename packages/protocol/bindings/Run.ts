@@ -6,6 +6,7 @@ import type { ContinuationState } from "./ContinuationState";
 import type { Landing } from "./Landing";
 import type { PlannedTask } from "./PlannedTask";
 import type { RunConfig } from "./RunConfig";
+import type { RunDelivery } from "./RunDelivery";
 import type { RunId } from "./RunId";
 import type { RunMode } from "./RunMode";
 import type { RunStatus } from "./RunStatus";
@@ -52,7 +53,7 @@ plan: Array<PlannedTask>,
  */
 lead_note: string | null, 
 /**
- * How the run's result reached the base branch, once it did.
+ * Receipt of a local merge/squash or creation of a pull request.
  */
 landed: Landing | null, 
 /**
@@ -64,6 +65,10 @@ summary: string | null,
  * landed or finished the run.
  */
 checks: Array<CheckResult>, 
+/**
+ * Effective check commands recorded when the checks started. Legacy absence is unknown.
+ */
+checks_expected?: Array<string> | null, 
 /**
  * Whether those checks verified the run; none yet when nothing called for them.
  */
@@ -82,7 +87,14 @@ checks_snapshot?: string | null,
  */
 checks_commit?: string | null, 
 /**
- * The round ended with nothing to merge: no task merged and the run branch does not
- * differ from its base. Not a round waiting for the person to merge.
+ * The round ended with no net Git changes awaiting landing.
  */
-nothing_to_land: boolean, created_at: string, updated_at: string, };
+nothing_to_land: boolean, 
+/**
+ * Durable delivery observation, refreshed by the Hub when projecting this run.
+ */
+delivery?: RunDelivery | null, 
+/**
+ * When the round entered its current human decision. Missing on older rows is unknown.
+ */
+pending_since: string | null, created_at: string, updated_at: string, };

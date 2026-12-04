@@ -153,7 +153,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
     const own = runs.filter(({ run }) => run.work_id === w.id).sort((a, b) => Date.parse(b.run.created_at) - Date.parse(a.run.created_at));
     const latest = own[0]?.run;
     const activity = own.find(({run}) => run.status === "running" || run.status === "planning" || run.status === "paused" || run.status === "awaiting_approval")?.activity;
-    const failed = !!latest && latest.status === "failed" && latest.landed == null;
+    const failed = !!latest && latest.status === "failed";
     const project = w.repo ? wsName(w.repo) : "";
     const activityAt = teamActivity.get(w.id) ?? w.created_at;
     const titleTarget = workSessionTitle(w);

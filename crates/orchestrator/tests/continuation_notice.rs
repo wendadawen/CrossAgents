@@ -196,6 +196,9 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
         checks_snapshot: None,
         checks_commit: None,
         nothing_to_land: false,
+        checks_expected: None,
+        delivery: None,
+        pending_since: None,
         created_at: Utc::now(),
         updated_at: Utc::now(),
     };

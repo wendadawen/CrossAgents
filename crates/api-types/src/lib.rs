@@ -11,7 +11,7 @@ pub use crossagents_core::{
     Capabilities, CheckResult, ClaimRole, ContinuationPolicy, DataSource, DeliveryState,
     DeliveryStatus, Device, DeviceLevel, DeviceOs, DiffSource, DriverKind, Event,
     EventKind, FindingAnswer, FindingStatus, Handoff, HandoffKind, HistoryTask, LeadPlace,
-    MessageId, MessageSource, ModelInfo, OutputStream, PlannedTask, QueuedReason, Run, RunHistory,
+    MessageId, MessageSource, ModelInfo, OutputStream, PlannedTask, QueuedReason, Run, RunDelivery, RunDeliveryState, RunVerification, RunHistory,
     RunId, RunPolicy, RunStatus, StopReason, Task, TaskId, TaskStatus, TokenTotals, ToolInfo,
     ToolStatus,
 };

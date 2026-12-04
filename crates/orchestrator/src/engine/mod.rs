@@ -550,6 +550,14 @@ impl Orchestrator {
             state.next_step = "Run ended; no further wakeups.".into();
             state.next_at = None;
         }
+        if from != to {
+            // Only actual lifecycle transitions establish a pending clock. Metadata writes
+            // and repeated status observations keep the first timestamp, including unknown.
+            let waits_for_plan = to == RunStatus::AwaitingApproval && !run.config.auto_approves();
+            let waits_for_landing = matches!(to, RunStatus::Completed | RunStatus::Failed)
+                && run.delivery.as_ref().is_some_and(|delivery| delivery.awaits_landing());
+            run.pending_since = (waits_for_plan || waits_for_landing).then(Utc::now);
+        }
         run.status = to;
         if note.is_some() {
             run.note = note.clone();

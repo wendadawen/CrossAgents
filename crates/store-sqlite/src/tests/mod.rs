@@ -67,6 +67,9 @@ pub(super) fn finished_run() -> Run {
         checks_snapshot: None,
         checks_commit: None,
         nothing_to_land: false,
+        checks_expected: None,
+        delivery: None,
+        pending_since: None,
         created_at: now,
         updated_at: now,
     }

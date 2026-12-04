@@ -30,6 +30,8 @@ export function run(init: { title: string; request: string; planner: Agent; work
     repo: REPO, base_branch: "main", branch: "crossagents/oauth-login",
     mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" }, continuation: null, lead_note: null, note: null,
     plan: init.plan, landed: null, nothing_to_land: false, summary: null, checks: [], checks_state: null,
+    delivery: { state: init.status === "completed" ? "pending" : "unknown", target: "main", reference: init.status === "completed" ? "crossagents/oauth-login" : null, version: null, verification: "unverified" },
+    pending_since: init.status === "completed" || init.status === "awaiting_approval" ? ago(Math.max(0, init.minutesAgo - 30)) : null,
     created_at: ago(init.minutesAgo), updated_at: ago(Math.max(0, init.minutesAgo - 30)),
   };
 }

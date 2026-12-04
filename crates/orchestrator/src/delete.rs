@@ -437,7 +437,7 @@ impl Orchestrator {
 
         // e. The branches, when they are the person's to lose: a landed run's carry nothing
         // that is not on the base branch, an unlanded one's carry everything.
-        if delete && (opts.branches || run.landed.is_some()) {
+        if delete && (opts.branches || run.merged_into_base()) {
             for branch in self.run_branches(&run, &tasks) {
                 match self.ws_for(&run).delete_branch(&run.repo, &branch).await {
                     Ok(()) => done.branches.push(branch),
@@ -814,6 +814,9 @@ mod tests {
             checks_snapshot: None,
             checks_commit: None,
             nothing_to_land: false,
+            checks_expected: None,
+            delivery: None,
+            pending_since: None,
             created_at: now,
             updated_at: now,
         };
@@ -913,6 +916,9 @@ mod tests {
             checks_snapshot: None,
             checks_commit: None,
             nothing_to_land: false,
+            checks_expected: None,
+            delivery: None,
+            pending_since: None,
             created_at: now,
             updated_at: now,
         };

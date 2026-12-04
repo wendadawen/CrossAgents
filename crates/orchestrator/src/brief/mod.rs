@@ -6,7 +6,7 @@
 use std::fmt::Write;
 
 use crossagents_core::{
-    Agent, AgentId, CheckResult, ChecksState, Handoff, HandoffKind, LandPolicy, Run, RunStatus,
+    Agent, AgentId, CheckResult, ChecksState, Handoff, HandoffKind, LandPolicy, Run,
     Task,
 };
 
@@ -44,10 +44,10 @@ pub(crate) fn previous_rounds(rounds: &[Run]) -> String {
             "\n- {} · {:?} · {} · {}",
             run.title,
             run.status,
-            if run.landed.is_some() {
-                "landed"
-            } else {
-                "not landed"
+            match run.landed.as_ref().map(|landing| landing.mode) {
+                Some(crossagents_core::LandMode::Pr) => "PR opened",
+                Some(_) => "merged into base",
+                None => "not landed",
             },
             run.summary
                 .as_deref()
@@ -91,7 +91,8 @@ pub(crate) fn handoff(request: &str, carry: &Carryover) -> String {
         _ => out.push_str("none: the team note `constraints` is not set"),
     }
     let landing = match &prev.landed {
-        Some(landed) => format!("landed on {} ({})", prev.base_branch, landed.reference),
+        Some(landed) if landed.mode == crossagents_core::LandMode::Pr => format!("PR opened ({})", landed.reference),
+        Some(landed) => format!("merged into {} ({})", prev.base_branch, landed.reference),
         None => format!("not landed; run branch: {}", prev.branch),
     };
     let _ = write!(
@@ -115,7 +116,7 @@ pub(crate) fn handoff(request: &str, carry: &Carryover) -> String {
         );
     }
     // A round that failed may still have left changes on its run branch: say where they are.
-    if prev.landed.is_none() && matches!(prev.status, RunStatus::Completed | RunStatus::Failed) {
+    if prev.awaits_landing() {
         let _ = write!(
             out,
             "\n- changes not landed: the previous round's run branch {} still holds them",
@@ -342,7 +343,11 @@ pub(crate) fn verification(run: &Run) -> Option<String> {
             "none of the {declared} declared in {} applies to this change: nothing was verified",
             project::FILE
         ),
-        ChecksState::Ran => checks(&run.checks),
+        ChecksState::Ran => match run.delivery.as_ref().map(|d| d.verification) {
+            Some(crossagents_core::RunVerification::Verified | crossagents_core::RunVerification::Failed) => checks(&run.checks),
+            Some(crossagents_core::RunVerification::Stale) => String::from("checks ran on another version; current version unverified"),
+            _ => String::from("current version unverified"),
+        },
     })
 }
 

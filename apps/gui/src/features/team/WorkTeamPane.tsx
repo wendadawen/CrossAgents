@@ -1,20 +1,17 @@
-import type { ComponentType } from "react";
-import type { Run } from "@bindings/Run";
-import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import { RoundPicker, RunSide, TeamPanel, TeamQuestions } from "../session";
 import { ErrorBox } from "../../ui";
 import { FileScopeProvider } from "../../ui/Prose";
+import { WorkRoundEnding } from "./WorkRoundEnding";
 import { useWorkPageData, type WorkContext } from "./useWorkPageData";
 
-/** The route and app-composed round finalization controls available to the team tool pane. */
+/** The route context available to the team tool pane. */
 export type TeamPaneTarget = {
   context: WorkContext;
   selectedTask?: string;
-  RoundEnding: ComponentType<{ run: Run; activity?: ExecutionActivity; allEnded: boolean; roundNo: number; onDone: () => void }>;
 };
 
 /** The team tool tab owns the round picker, task route, approvals and team management. */
-export function WorkTeamPane({ context, selectedTask, RoundEnding }: TeamPaneTarget) {
+export function WorkTeamPane({ context, selectedTask }: TeamPaneTarget) {
   const questionId = context.target.questionId;
   const {
     detail, agents, rounds, selected, runDetail, currentRun, activity, taskActivity, tasks,
@@ -26,7 +23,7 @@ export function WorkTeamPane({ context, selectedTask, RoundEnding }: TeamPaneTar
   const workId = work.id;
   const roundId = context.requestedRound;
   const ending = currentRun ? (
-    <RoundEnding run={currentRun} activity={activity} allEnded={allEnded} roundNo={roundNo} onDone={reloadAll} />
+    <WorkRoundEnding run={currentRun} activity={activity} allEnded={allEnded} roundNo={roundNo} onDone={reloadAll} />
   ) : undefined;
 
   const picker = <RoundPicker workId={workId} agentId={context.target.agentId} rounds={rounds} places={places} selected={selected} deleted={deleted} />;

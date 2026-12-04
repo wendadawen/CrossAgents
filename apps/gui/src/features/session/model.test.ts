@@ -20,7 +20,7 @@ import {
   summarizeProcessSteps,
   turnStopNote,
 } from "./model.ts";
-import { awaitsLanding, headWord, linesOf, runWord, terminalRunNote } from "./runModel.ts";
+import { awaitsLanding, deliveryWord, headWord, linesOf, runWord, terminalRunNote, verificationWord } from "./runModel.ts";
 import type { Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
@@ -169,7 +169,7 @@ test("turnStopNote returns null on end_turn and danger metadata on failure stops
 });
 
 test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => {
-  const awaitingLand = makeRun({ status: "completed", landed: null, nothing_to_land: false });
+  const awaitingLand = makeRun({ status: "completed", delivery: { state: "pending", target: "main", reference: "round", version: "sha", verification: "unverified" } });
   assert.equal(awaitsLanding(awaitingLand), true);
   assert.equal(runWord(awaitingLand).word, "等你");
   assert.equal(headWord(awaitingLand)?.word, "等你");
@@ -177,10 +177,22 @@ test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => 
   const doneLanded = makeRun({
     status: "completed",
     landed: { mode: "merge", by: "person", reference: "abc123", at: "2026-12-01T00:00:00Z" },
+    delivery: { state: "merged", target: "main", reference: "abc123", version: "abc123", verification: "stale" },
   });
   assert.equal(awaitsLanding(doneLanded), false);
   assert.equal(runWord(doneLanded).word, "完成");
   assert.equal(headWord(doneLanded), undefined);
+
+  const failed = makeRun({ ...awaitingLand, status: "failed" });
+  assert.equal(awaitsLanding(failed), true);
+  assert.equal(runWord(failed).word, "失败");
+  assert.match(runWord(failed).detail ?? "", /待合并/);
+  const pr = makeRun({ ...doneLanded, delivery: { state: "pr_opened", target: "main", reference: "https://example.test/pull/1", version: "sha", verification: "stale" } });
+  assert.equal(awaitsLanding(pr), false);
+  assert.equal(deliveryWord(pr), "已创建 PR");
+  assert.equal(runWord(pr).detail, "已创建 PR");
+  assert.equal(verificationWord(pr), "旧版本有检查记录，当前版本未验证");
+  assert.equal(awaitsLanding(makeRun({ status: "completed" })), false);
 
   const cancelled = makeRun({ status: "cancelled" });
   assert.equal(runWord(cancelled).word, "取消");

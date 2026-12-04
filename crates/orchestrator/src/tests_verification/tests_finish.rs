@@ -80,11 +80,15 @@ async fn round_outcomes_keep_delivery_task_and_check_states_distinct() {
             run.landed = Some(Landing {
                 mode: LandMode::Merge,
                 by: "person".into(),
-                reference: "landed-sha".into(),
+                reference: "0123456789abcdef0123456789abcdef01234567".into(),
                 at: chrono::Utc::now(),
             });
         }
         run.checks_state = checks_state;
+        if passed.is_some() {
+            run.checks_commit = Some(if landed { "0123456789abcdef0123456789abcdef01234567" } else { "fake-head" }.into());
+            run.checks_expected = Some(vec!["check".into()]);
+        }
         run.checks = passed
             .into_iter()
             .map(|passed| {
@@ -242,4 +246,36 @@ async fn explicit_wait_survives_idle_and_clock_ticks_until_resumed() {
     assert_eq!(state.phase, "automation_paused");
     assert!(state.health.is_paused());
     assert_eq!(state.next_at, None);
+}
+
+#[tokio::test]
+async fn an_open_pr_receipt_is_not_a_local_merge_or_a_current_verified_version() {
+    use crossagents_core::{RunDeliveryState, RunVerification};
+    let f = Fixture::new(&[]).await;
+    let mut run = f.run().await;
+    run.landed = Some(Landing {
+        mode: LandMode::Pr,
+        reference: "https://example.test/pull/1".into(),
+        by: "person".into(),
+        at: chrono::Utc::now(),
+    });
+    run.checks_state = Some(ChecksState::Ran);
+    run.checks_commit = Some("old-sha".into());
+    run.checks_expected = Some(vec!["check".into()]);
+    run.checks = vec![crate::verify::test_check("check".into(), 0, String::new())];
+    let mut task = f.task().await;
+    task.status = TaskStatus::Merged;
+    f.store.update_task(&task).await.unwrap();
+    f.store.update_run(&run).await.unwrap();
+    let finished = f.orchestrator.finish(run.id, None, false).await.unwrap();
+    let delivery = finished.delivery.as_ref().unwrap();
+    assert_eq!(delivery.state, RunDeliveryState::PrOpened);
+    assert_eq!(delivery.reference.as_deref(), Some("https://example.test/pull/1"));
+    assert_eq!(delivery.verification, RunVerification::Unverified);
+    assert!(!finished.merged_into_base());
+    assert!(!finished.awaits_landing());
+    assert!(finished.pending_since.is_none());
+    let notes = f.store.list_human_items(true).await.unwrap();
+    assert!(notes.iter().any(|item| item.text.contains("已创建 PR")));
+    assert!(!notes.iter().any(|item| item.text.contains("已合并到")));
 }
