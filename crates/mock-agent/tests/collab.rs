@@ -400,7 +400,61 @@ async fn an_answer_only_written_reaches_the_teammate_who_asked() {
 
 #[tokio::test]
 async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
-    use crossagents_core::{MessageId, driver::StopReason};
+    use crossagents_core::{AgentId, HumanAction, MessageId, PermissionDecision, driver::StopReason};
+
+    // Race any approval against the completion of this very turn. An unexpected
+    // answer from the policy is an assertion failure, not a timeout waiting for a question.
+    async fn permission_turn(
+        t: &TestHub,
+        w: &mut common::Watcher,
+        id: AgentId,
+        prompt: &str,
+        question: Option<(&str, &str)>,
+        expected: &str,
+    ) {
+        let start = w.seen.len();
+        let sent = t.send(id, prompt).await;
+        let message: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
+        let question_or_completion = |e: &crossagents_core::Event| {
+            matches!(&e.kind, EventKind::HumanAsked { item } if item.from == id)
+                || matches!(e.kind, EventKind::AgentTurnCompleted { id: agent, message_id, .. }
+                    if agent == id && message_id == message)
+        };
+        let mut event = w.until(prompt, question_or_completion).await;
+        if let Some((reason, title)) = question {
+            let EventKind::HumanAsked { item } = event.kind else {
+                panic!("{prompt}: completed without required human approval: {}", w.output());
+            };
+            assert_eq!(item.action, Some(HumanAction::Approval));
+            assert!(item.text.contains(reason), "{}", item.text);
+            assert!(item.text.contains(title), "{}", item.text);
+            assert_eq!(item.options, vec!["允许".to_owned(), "拒绝".to_owned()]);
+            assert_eq!(item.default.as_deref(), Some("拒绝"));
+            t.post(
+                &format!("/v1/questions/{}/answer", item.id),
+                serde_json::json!({"answer":"拒绝"}),
+            )
+            .await
+            .error_for_status()
+            .unwrap();
+            event = w.until("turn after human refusal", question_or_completion).await;
+        }
+        assert!(
+            matches!(event.kind, EventKind::AgentTurnCompleted { stop_reason: StopReason::EndTurn, .. }),
+            "{prompt}: expected turn completion, got {:?}", event.kind
+        );
+        let output: String = w.seen[start..]
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EventKind::AgentOutput { id: agent, text, .. } if *agent == id => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            output.contains(&format!("permission={expected} ")),
+            "{prompt}: {output}"
+        );
+    }
 
     let t = TestHub::start().await;
     let lead = t.add_team_agent("permission-lead", Some("mock-haiku")).await;
@@ -440,39 +494,50 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
     assert!(t.hub.bus.store().get_work(work_id).await.unwrap().team.contains(&recruited.id));
     assert_eq!(t.hub.bus.store().team_work(recruited.id).await.unwrap(), Some(work_id));
     assert!(t.hub.bus.store().get_run(run.id).await.unwrap().config.team.contains(&recruited.id));
-    let sent = t.send(recruited.id, "ready").await;
-    let ready_turn: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
-    w.until("worker session started", |e| matches!(e.kind,
-        EventKind::AgentTurnCompleted { id, message_id, stop_reason: StopReason::EndTurn }
-            if id == recruited.id && message_id == ready_turn)).await;
+    // Establish that the original live process actually bypasses the dangerous request.
+    permission_turn(&t, &mut w, recruited.id, "[tool]", None, "yes").await;
     // Change the live worker's choice before its next turn. The old process must not
     // keep bypassing the newly selected guard.
     let response = t.client.put(format!("{}/v1/works/{work_id}/team-permission", t.base))
         .bearer_auth(&t.hub.token).json(&serde_json::json!({"permission":"guard"}))
         .send().await.unwrap();
     assert_eq!(response.status(), 200);
-    // The mock ACP process issues a real protocol permission request without executing anything.
-    let sent = t.send(recruited.id, "[tool]").await;
-    let guard_turn: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
-    let event = w.until("recruit is guarded", |e| matches!(&e.kind,
-        EventKind::HumanAsked { item } if item.from == recruited.id)).await;
-    let EventKind::HumanAsked { item } = event.kind else { unreachable!() };
-    t.post(&format!("/v1/questions/{}/answer", item.id), serde_json::json!({"answer":"拒绝"})).await.error_for_status().unwrap();
-    w.until("guarded turn completed", |e| matches!(e.kind,
-        EventKind::AgentTurnCompleted { id, message_id, .. } if id == recruited.id && message_id == guard_turn)).await;
-    assert!(w.output().contains("permission=no"));
+    // The subprocess only sends ACP messages. Guard asks for dangerous changes and
+    // opaque execution, but permits ordinary reads and unclassified ID-only requests.
+    for (prompt, expected_kind, title, reason) in [
+        (
+            "[tool]", "edit", "Edit .github/workflows/ci.yml",
+            Some("changes CI configuration"),
+        ),
+        (
+            "[tool-execute]", "execute", "git status",
+            Some("cannot verify command details"),
+        ),
+        ("[tool-read]", "read", "Read src/main.rs", None),
+        ("[tool-unknown]", "tool", "tool", None),
+    ] {
+        let start = w.seen.len();
+        let (decision, expected) = if reason.is_some() {
+            (PermissionDecision::Deny, "no")
+        } else {
+            (PermissionDecision::Allow, "yes")
+        };
+        permission_turn(
+            &t, &mut w, recruited.id, prompt, reason.map(|why| (why, title)), expected,
+        ).await;
+        assert!(w.seen[start..].iter().any(|e| matches!(&e.kind,
+            EventKind::AgentPermission { id, kind, title: actual, decision: chosen }
+                if *id == recruited.id && kind == expected_kind && actual == title && *chosen == decision)),
+            "{prompt}: expected guard decision {decision:?} for {expected_kind} {title}");
+    }
     // The existing process was guarded. The next turn must use the stricter shared choice.
     let response = t.client.put(format!("{}/v1/works/{work_id}/team-permission", t.base))
         .bearer_auth(&t.hub.token).json(&serde_json::json!({"permission":"deny"}))
         .send().await.unwrap();
     assert_eq!(response.status(), 200);
-    let sent = t.send(recruited.id, "[tool]").await;
-    let deny_turn: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
-    let event = w.until("new permission decides without asking", |e| matches!(&e.kind,
-        EventKind::HumanAsked { item } if item.from == recruited.id) || matches!(e.kind,
-        EventKind::AgentTurnCompleted { id, message_id, .. } if id == recruited.id && message_id == deny_turn)).await;
-    assert!(matches!(event.kind, EventKind::AgentTurnCompleted { .. }));
-    assert_eq!(w.output().matches("permission=no").count(), 2);
+    for prompt in ["[tool]", "[tool-execute]", "[tool-read]", "[tool-unknown]"] {
+        permission_turn(&t, &mut w, recruited.id, prompt, None, "no").await;
+    }
 }
 
 #[tokio::test]

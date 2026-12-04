@@ -1,7 +1,9 @@
 //! A scriptable ACP agent for tests. Each prompt is answered with `echo(model=<m>): <text>`
 //! after acting on any of these markers:
 //!
-//! - `[tool]`  report a tool call, ask for permission, then echo the chosen option
+//! - `[tool]`  request permission to edit CI configuration, then echo the chosen option
+//! - `[tool-read]` / `[tool-execute]` / `[tool-unknown]` request permission for a read,
+//!   an opaque command or an ID-only request respectively; no fixture performs the action
 //! - `[slow]`  keep the turn running until cancelled
 //! - `[crash]` exit the process immediately
 //! - `[fail]`  fail the turn with an error, as a model the account cannot run does;
@@ -127,15 +129,38 @@ impl MockAgent {
                 _ = tokio::time::sleep(Duration::from_secs(600)) => {}
             }
         }
-        if text.contains("[tool]") {
-            self.update(
-                &session_id,
-                json!({
-                    "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run mock tool",
-                    "kind": "execute", "status": "pending"
-                }),
-            )
-            .await;
+        let tool = if text.contains("[tool]") {
+            Some(json!({
+                "kind": "edit", "title": "Edit .github/workflows/ci.yml",
+                "rawInput": { "path": ".github/workflows/ci.yml" }
+            }))
+        } else if text.contains("[tool-read]") {
+            Some(json!({
+                "kind": "read", "title": "Read src/main.rs",
+                "rawInput": { "path": "src/main.rs" }
+            }))
+        } else if text.contains("[tool-execute]") {
+            Some(json!({
+                "kind": "execute", "title": "git status",
+                "rawInput": { "command": "git status" }
+            }))
+        } else if text.contains("[tool-unknown]") {
+            Some(json!({ "kind": "execute", "title": "Run mock tool" }))
+        } else {
+            None
+        };
+        if let Some(mut tool_call) = tool {
+            let tool_id = format!("t{}", *self.turns.lock().await + 1);
+            tool_call["toolCallId"] = json!(tool_id);
+            tool_call["status"] = json!("pending");
+            let mut update = tool_call.clone();
+            update["sessionUpdate"] = json!("tool_call");
+            self.update(&session_id, update).await;
+            // Exercise an ID-only permission request explicitly, independent of the
+            // earlier tool notification. Typed requests carry their own kind and title.
+            if text.contains("[tool-unknown]") {
+                tool_call = json!({ "toolCallId": tool_id });
+            }
             let answer: Value = self
                 .peer()
                 .await
@@ -143,7 +168,7 @@ impl MockAgent {
                     "session/request_permission",
                     json!({
                         "sessionId": session_id,
-                        "toolCall": { "toolCallId": "t1" },
+                        "toolCall": tool_call,
                         "options": [
                             { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
                             { "optionId": "no", "name": "Reject", "kind": "reject_once" }
@@ -154,10 +179,11 @@ impl MockAgent {
             let chosen = answer["outcome"]["optionId"]
                 .as_str()
                 .unwrap_or("cancelled");
+            let status = if chosen == "yes" { "completed" } else { "failed" };
             self.update(
                 &session_id,
                 json!({
-                    "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"
+                    "sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": status
                 }),
             )
             .await;

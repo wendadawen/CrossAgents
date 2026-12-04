@@ -122,6 +122,11 @@ async fn permissions_follow_policy() {
     assert!(text.starts_with("permission=yes"), "{text}");
     assert!(others.iter().any(|e| matches!(
         e,
+        SessionEventKind::ToolCall { kind: Some(kind), title, status: ToolStatus::Pending, .. }
+            if kind == "edit" && title == "Edit .github/workflows/ci.yml"
+    )));
+    assert!(others.iter().any(|e| matches!(
+        e,
         SessionEventKind::ToolCallUpdated {
             status: Some(ToolStatus::Completed),
             ..
@@ -131,8 +136,15 @@ async fn permissions_follow_policy() {
 
     let (session, mut rx) = start(PermissionPolicy::Deny, None, None).await;
     session.prompt("[tool] go").await.unwrap();
-    let (text, _) = drain_text(&mut rx);
+    let (text, others) = drain_text(&mut rx);
     assert!(text.starts_with("permission=no"), "{text}");
+    assert!(others.iter().any(|e| matches!(
+        e,
+        SessionEventKind::ToolCallUpdated {
+            status: Some(ToolStatus::Failed),
+            ..
+        }
+    )));
     session.shutdown().await;
 }
 
