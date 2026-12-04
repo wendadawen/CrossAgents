@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { useOverlay, useOverlayViewport } from "./overlayStack";
+import { useOverlay } from "./overlayStack";
+import { useVisualViewport } from "./useVisualViewport";
 import { usePlatform } from "../platform";
 import s from "./AdaptiveSheet.module.css";
 
@@ -41,7 +42,7 @@ export function AdaptiveSheet({
   const [rendered, setRendered] = useState(open);
   const [closing, setClosing] = useState(false);
   const region = useRef<HTMLDivElement>(null);
-  const viewport = useOverlayViewport(rendered);
+  useVisualViewport(region, rendered);
 
   useEffect(() => {
     if (open) {
@@ -73,7 +74,6 @@ export function AdaptiveSheet({
       ref={region}
       tabIndex={-1}
       inert={!open}
-      style={{ top: viewport.offsetTop, left: viewport.offsetLeft, width: viewport.width, height: viewport.height }}
       className={`${s.backdrop} ca-sheet-backdrop ${closing ? s.closing : ""}`.trim()}
       data-narrow={narrow ? "true" : undefined}
       role="dialog"
