@@ -7,6 +7,7 @@ import { createKeyboardScrollFixture, keyboardScrollReplayHook, verifyKeyboardSc
 import { createMessageTimestampFixture, verifyMessageTimestamps } from "./message-timestamp.mjs";
 import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";
 import { verifyCommitGraph } from "./commit-graph.mjs";
+import { verifyWorkspaceLabel } from "./workspace-label.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import {
   activeDocumentStream,
@@ -683,6 +684,7 @@ export async function runWideChromeDom(hub, initialInfo, agent) {
       await verifyConversationActivity(page, workContext, agent, uiSrv, consoleErrors);
       await verifyWorkContext(page, workContext, agent, false, consoleErrors);
       await verifyCommitGraph(page, hub, consoleErrors);
+      await verifyWorkspaceLabel(page, hub, consoleErrors);
       const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
       assert.deepEqual(pageErrors, [], `Unexpected uncaught page errors: ${pageErrors.join(" | ")}`);
       assert.equal(
@@ -800,6 +802,7 @@ export async function runNarrowChromeDom(hub, agent) {
       const workContext = await createWorkContext(hub);
       await verifyWorkContext(phone, workContext, agent, true, mobileErrors);
       await verifyCommitGraph(phone, hub, mobileErrors);
+      await verifyWorkspaceLabel(phone, hub, mobileErrors);
       const uncaught = await phone.evaluate("window.__REAL_HUB_MOBILE_ERRORS__ || []");
       assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);
       assert.deepEqual(mobileErrors, [], `Unexpected mobile console errors: ${mobileErrors.join(" | ")}`);

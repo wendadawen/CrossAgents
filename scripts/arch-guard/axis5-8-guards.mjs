@@ -596,6 +596,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/scripts/e2e-multihost/domain-fixture.ts",
     "apps/gui/scripts/e2e-multihost/transcript-fixture.ts",
     "apps/gui/scripts/e2e-real-hub.mjs",
+    "apps/gui/scripts/e2e-real-hub/workspace-label.mjs",
     "scripts/arch-guard.test.mjs",
   ];
   let presentTests = 0;
@@ -604,6 +605,20 @@ export function checkAxis8(root = DEFAULT_ROOT) {
       presentTests++;
     } else {
       failures.push(`Baseline test pyramid: required test file missing '${rel}'`);
+    }
+  }
+
+  // Each required Real-Hub browser entry must actually exercise workspace identity.
+  for (const [file, entry, args] of [
+    ["chrome-tests.mjs", "runWideChromeDom", "page, hub, consoleErrors"],
+    ["chrome-tests.mjs", "runNarrowChromeDom", "phone, hub, mobileErrors"],
+    ["web-tests.mjs", "verifyWebClient", "page, hub, consoleErrors"],
+  ]) {
+    const path = resolve(root, "apps/gui/scripts/e2e-real-hub", file);
+    const source = existsSync(path) ? stripComments(readFileSync(path, "utf8"), { backticks: true }) : "";
+    const body = source.match(new RegExp(`^export async function ${entry}\\b[\\s\\S]*?^}`, "m"))?.[0] ?? "";
+    if (!body.split("\n").some(line => line.trim() === `await verifyWorkspaceLabel(${args});`)) {
+      failures.push(`Workspace label E2E: ${entry} must await verifyWorkspaceLabel`);
     }
   }
 
