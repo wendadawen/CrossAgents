@@ -177,19 +177,11 @@ export function resolveHubBinary() {
   );
 }
 
-export function ensureBuiltGui() {
-  const indexHtml = join(distDir, "index.html");
-  if (!existsSync(indexHtml)) {
-    throw new Error(
-      `Missing built GUI bundle at ${indexHtml}.\n` +
-        `Build it first with:\n  npm --prefix apps/gui run build`,
-    );
-  }
-  assert.ok(existsSync(join(webDistDir, "index.html")), "Build the Web/PWA bundle with npm --prefix apps/web run build first");
+export function ensureBuiltBundle(kind) {
+  const dir = kind === "web" ? webDistDir : distDir;
+  assert.ok(existsSync(join(dir, "index.html")), `Missing built ${kind} bundle at ${dir}; build it first`);
   const notices = readFileSync(join(repoRoot, "NOTICE"));
-  for (const dir of [distDir, webDistDir]) {
-    assert.ok(readFileSync(join(dir, "third-party-notices.txt")).equals(notices), `Third-party licenses should accompany ${dir}`);
-  }
+  assert.ok(readFileSync(join(dir, "third-party-notices.txt")).equals(notices), `Third-party licenses should accompany ${dir}`);
 }
 
 /** Direct loopback HTTP client to the real Hub (never uses HTTP_PROXY / keep-alive leaks). */
@@ -308,16 +300,16 @@ export async function startRealHub(binPath) {
   let port = 0;
   let pid = child.pid;
   let token = "";
-  let stopped = false;
+  let stopPromise;
+  let spawnError;
+  child.on("error", err => { spawnError = err; });
 
   const formatLogs = () =>
     `\n--- real crossagents hub stdout ---\n${stdout || "(empty)"}\n--- real crossagents hub stderr ---\n${stderr || "(empty)"}\n`;
 
-  const stop = async () => {
-    if (stopped) return;
-    stopped = true;
+  const stop = () => stopPromise ??= (async () => {
     try {
-      if (child.exitCode === null && child.signalCode === null) {
+      if (child.pid && child.exitCode === null && child.signalCode === null) {
         if (port > 0 && token) {
           await hubRequest(port, "POST", "/v1/shutdown?stop_agents=true", {
             token,
@@ -336,7 +328,7 @@ export async function startRealHub(binPath) {
             } catch {
               // Already exited.
             }
-            await waitForExit(child, 1_000);
+            assert.ok(await waitForExit(child, 1_000), "Real Hub did not exit after SIGKILL");
           }
         }
       }
@@ -345,12 +337,13 @@ export async function startRealHub(binPath) {
         try {
           rmSync(home, { recursive: true, force: true });
           break;
-        } catch {
+        } catch (err) {
+          if (i === 5) throw err;
           await sleep(100);
         }
       }
     }
-  };
+  })();
 
   try {
     const deadline = Date.now() + 15_000;
@@ -358,6 +351,7 @@ export async function startRealHub(binPath) {
     const tokenPath = join(home, "token");
 
     while (Date.now() < deadline) {
+      if (spawnError) throw spawnError;
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new Error(
           `Real crossagents hub exited prematurely (code=${child.exitCode}, signal=${child.signalCode})${formatLogs()}`,

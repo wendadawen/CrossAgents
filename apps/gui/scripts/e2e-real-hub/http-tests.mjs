@@ -7,6 +7,19 @@ import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { hubRequest, SAMPLE_PYTHON_SOURCE, sleep } from "./harness.mjs";
 
+export async function createSoloFixture(hub, name = "AlphaRenamed") {
+  const agentDir = join(hub.home, "agent-ws");
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, "sample.py"), SAMPLE_PYTHON_SOURCE, "utf8");
+  const createAgentRes = await hubRequest(hub.port, "POST", "/v1/agents", {
+    token: hub.token,
+    body: { name, plugin: "claude", cwd: agentDir, topic: "Real-Hub 回归对话" },
+  });
+  assert.equal(createAgentRes.status, 201, `POST /v1/agents failed: ${createAgentRes.status} ${createAgentRes.text}`);
+  const createdAgent = createAgentRes.json();
+  return createdAgent;
+}
+
 /** Test 1 — Real SQLite + HTTP SSOT & Purified Routes */
 export async function runTest1RealSqliteAndRoutes(hub) {
   // Unauthenticated request MUST be rejected with 401.
@@ -79,15 +92,7 @@ export async function runTest1RealSqliteAndRoutes(hub) {
   await hubRequest(hub.port, "DELETE", `/v1/devices/${encodeURIComponent(adminDev.device.id)}`, { token: hub.token });
 
   // Create real agent, verify purged legacy fields, rename, and fetch unified transcript by immutable ID (0 404s).
-  const agentDir = join(hub.home, "agent-ws");
-  mkdirSync(agentDir, { recursive: true });
-  writeFileSync(join(agentDir, "sample.py"), SAMPLE_PYTHON_SOURCE, "utf8");
-  const createAgentRes = await hubRequest(hub.port, "POST", "/v1/agents", {
-    token: hub.token,
-    body: { name: "Alpha", plugin: "claude", cwd: agentDir, topic: "Real-Hub 回归对话" },
-  });
-  assert.equal(createAgentRes.status, 201, `POST /v1/agents failed: ${createAgentRes.status} ${createAgentRes.text}`);
-  const createdAgent = createAgentRes.json();
+  const createdAgent = await createSoloFixture(hub, "Alpha");
   assert.equal("profile" in createdAgent, false, "Agent JSON must omit deleted profile");
   assert.equal("role" in createdAgent, false, "Agent JSON must omit deleted role");
   assert.equal("node" in createdAgent, false, "Agent JSON must omit deleted node");
@@ -140,9 +145,6 @@ export async function runTest1RealSqliteAndRoutes(hub) {
     `Expected real subdirectories [alpha-dir, beta-dir], got ${JSON.stringify(dirNames)}`,
   );
 
-  await verifyCommandLogPersistence(hub, createdAgent);
-  await verifyPdfMedia(hub, createdAgent);
-
   console.log(
     `[PASS] Real-Hub Test 1 — SQLite /v1/info SSOT (hub_id=${info.hub_id}, hostname=${info.machine.hostname}), 404 deleted routes, self-rename, 403 device shutdown, agent ID-keyed transcript`,
   );
@@ -153,7 +155,7 @@ export async function runTest1RealSqliteAndRoutes(hub) {
  * This deliberately starts at the persistence boundary; the Hub coalescer has its own live
  * publication regression. No HTTP response or SSE event is replaced by this fixture.
  */
-export async function verifyCommandLogPersistence(hub, agent) {
+export function createCommandLogFixture(hub, agent) {
   const script = `console.log('COMMAND_LOG_E2E_START'); for (let i = 0; i < 450; i++) console.log(i + ' ' + 'x'.repeat(150)); console.log('COMMAND_LOG_E2E_END'); process.exit(7);`;
   const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`;
   const run = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", cwd: agent.cwd });
@@ -178,29 +180,18 @@ export async function verifyCommandLogPersistence(hub, agent) {
       db.close();
     }
   };
-  const initial = await hubRequest(hub.port, "GET", path, auth);
-  assert.equal(initial.status, 200);
-  const cutoff = initial.json().last_seq;
   const prefixLength = Math.floor(run.stdout.length / 2);
   const prefix = run.stdout.slice(0, prefixLength);
   const suffix = run.stdout.slice(prefixLength);
-  append([
+  const begin = () => append([
     ["agent.input", { id, message_id, text: "Command log persistence regression", queued: false }],
     ["agent.turn_started", { id, message_id }],
     ["agent.tool_call", { ...call, title: "Run", kind: "execute", status: "in_progress" }],
     ["agent.tool_detail", { ...call, detail: { command, cwd: agent.cwd, changes: [] } }],
     ["agent.tool_output", { ...call, text: prefix }],
   ]);
-  const snapshot = await hubRequest(hub.port, "GET", `${path}?limit=1&slim=true`, auth);
-  assert.equal(snapshot.status, 200);
-  const running = snapshot.json().entries[0].items[0];
-  assert.equal(running.title, command);
-  assert.equal(running.status, "in_progress");
-  assert.equal(running.output, prefix);
-  assert.equal(running.detail.command, command);
-
   const laterMessage = randomUUID();
-  append([
+  const finish = () => append([
     ["agent.tool_call", { ...call, title: "Repeated start", kind: null, status: "in_progress" }],
     ["agent.tool_output", { ...call, text: suffix }],
     ["agent.tool_detail", { ...call, detail: { exit_code: run.status, output: "COMMAND_LOG_E2E_FINAL_REPORT\n", changes: [] } }],
@@ -213,6 +204,24 @@ export async function verifyCommandLogPersistence(hub, agent) {
     ["agent.tool_detail", { ...call, detail: { command: "echo later", changes: [] } }],
     ["agent.turn_completed", { id, message_id: laterMessage, stop_reason: "end_turn" }],
   ]);
+  return { begin, finish, run, command, message_id, tool_call_id, laterMessage, id, prefix, auth, path };
+}
+
+export async function verifyCommandLogPersistence(hub, agent) {
+  const { begin, finish, run, command, message_id, tool_call_id, laterMessage, id, prefix, auth, path } = createCommandLogFixture(hub, agent);
+  const initial = await hubRequest(hub.port, "GET", path, auth);
+  assert.equal(initial.status, 200);
+  const cutoff = initial.json().last_seq;
+  begin();
+  const snapshot = await hubRequest(hub.port, "GET", `${path}?limit=1&slim=true`, auth);
+  assert.equal(snapshot.status, 200);
+  const running = snapshot.json().entries[0].items[0];
+  assert.equal(running.title, command);
+  assert.equal(running.status, "in_progress");
+  assert.equal(running.output, prefix);
+  assert.equal(running.detail.command, command);
+
+  finish();
   const newest = await hubRequest(hub.port, "GET", `${path}?limit=1`, auth);
   assert.equal(newest.status, 200);
   assert.equal(newest.json().has_more, true);
@@ -272,12 +281,35 @@ function multiPagePdf() {
   return Buffer.concat(blocks);
 }
 
-export async function verifyPdfMedia(hub, agent) {
+export function seedPdfFixture(hub, agent) {
   const fileName = "large-multipage-report.pdf";
   const pdf = multiPagePdf();
   assert.ok(pdf.length > 14 * 1024 * 1024 && pdf.length < 16 * 1024 * 1024);
   writeFileSync(join(agent.cwd, fileName), pdf);
   writeFileSync(join(agent.cwd, "corrupt-report.pdf"), "%PDF-1.4\ninvalid document");
+  const db = new DatabaseSync(join(hub.home, "state.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    const id = agent.id;
+    const message_id = randomUUID();
+    const insert = db.prepare("INSERT INTO events (id, ts, schema, type, data, agent_id, message_id) VALUES (?, ?, 1, ?, ?, ?, ?)");
+    for (const [type, data] of [
+      ["agent.input", { id, message_id, text: "PDF preview regression", queued: false }],
+      ["agent.turn_started", { id, message_id }],
+      ["agent.output", { id, stream: "text", text: `![${fileName}](${fileName})\n\n![corrupt-report.pdf](corrupt-report.pdf)` }],
+      ["agent.turn_completed", { id, message_id, stop_reason: "end_turn" }],
+    ]) {
+      insert.run(randomUUID(), new Date().toISOString(), type, JSON.stringify(data), id, type === "agent.input" ? message_id : null);
+    }
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+  return { fileName, pdf };
+}
+
+export async function verifyPdfMedia(hub, agent) {
+  const { fileName, pdf } = seedPdfFixture(hub, agent);
   const path = `/v1/agents/${agent.id}/files/media?path=${encodeURIComponent(fileName)}`;
   assert.equal((await hubRequest(hub.port, "GET", path)).status, 401);
   const device = await hubRequest(hub.port, "POST", "/v1/devices", {
@@ -309,24 +341,6 @@ export async function verifyPdfMedia(hub, agent) {
     assert.equal(digest.digest("hex"), createHash("sha256").update(pdf).digest("hex"));
   } finally {
     await hubRequest(hub.port, "DELETE", `/v1/devices/${paired.device.id}`, { token: hub.token });
-  }
-  const db = new DatabaseSync(join(hub.home, "state.db"));
-  try {
-    db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
-    const id = agent.id;
-    const message_id = randomUUID();
-    const insert = db.prepare("INSERT INTO events (id, ts, schema, type, data, agent_id, message_id) VALUES (?, ?, 1, ?, ?, ?, ?)");
-    for (const [type, data] of [
-      ["agent.input", { id, message_id, text: "PDF preview regression", queued: false }],
-      ["agent.turn_started", { id, message_id }],
-      ["agent.output", { id, stream: "text", text: `![${fileName}](${fileName})\n\n![corrupt-report.pdf](corrupt-report.pdf)` }],
-      ["agent.turn_completed", { id, message_id, stop_reason: "end_turn" }],
-    ]) {
-      insert.run(randomUUID(), new Date().toISOString(), type, JSON.stringify(data), id, type === "agent.input" ? message_id : null);
-    }
-    db.exec("COMMIT");
-  } finally {
-    db.close();
   }
   console.log(`[PASS] Real-Hub ${pdf.length} byte 3-page PDF — authenticated chunk sizes, offsets, EOF and SHA-256`);
 }

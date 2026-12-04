@@ -1,74 +1,99 @@
-// Real-Hub E2E regression for CrossAgents:
-// Spawns a REAL compiled `crossagents` Hub server binary (real SQLite + real HTTP + real SSE)
-// in an isolated temp CROSSAGENTS_HOME and drives BOTH direct HTTP/SSE contract checks AND
-// real Headless Chrome (CDP) against built `apps/gui/dist` and `apps/web/dist` — ZERO mocked Hub replies.
-//
-// Build both frontend bundles and the Web WASM package first. Usage:
-//   CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub
-//   E2E_AUTO_BUILD=1 npm --prefix apps/gui run test:e2e:real-hub
-
+// Real Hub scenarios run in separate processes with fresh SQLite, identities and browser profiles.
+// Usage: npm --prefix apps/gui run test:e2e:real-hub [-- --scenario=wide]
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { verifyMobileResume } from "./e2e-multihost/mobile-resume.test.mjs";
-import { runTest3RealChromeDom, verifyApiVersionMismatchRecovery } from "./e2e-real-hub/chrome-tests.mjs";
-import {
-  ensureBuiltGui,
-  resolveHubBinary,
-  startGuiProxyServer,
-  startRealHub,
-} from "./e2e-real-hub/harness.mjs";
-import { runTest1RealSqliteAndRoutes, runTest2LiveSseRevocation } from "./e2e-real-hub/http-tests.mjs";
+import { closeActiveCdpBrowsers, formatCdpBrowserLogs } from "./cdp-browser.mjs";
+import { runWideChromeDom, runNarrowChromeDom, verifyApiVersionMismatchRecovery } from "./e2e-real-hub/chrome-tests.mjs";
+import { ensureBuiltBundle, hubRequest, resolveHubBinary, startGuiProxyServer, startRealHub } from "./e2e-real-hub/harness.mjs";
+import { createSoloFixture, createCommandLogFixture, seedPdfFixture, runTest1RealSqliteAndRoutes, runTest2LiveSseRevocation, verifyCommandLogPersistence, verifyPdfMedia } from "./e2e-real-hub/http-tests.mjs";
+import { seedMarkdownOverflow } from "./e2e-real-hub/markdown-overflow.mjs";
 import { verifyWebClient } from "./e2e-real-hub/web-tests.mjs";
 
-let activeHub = null;
-let cleaningUp = false;
-
-async function handleSignal(signal) {
-  if (cleaningUp) return;
-  cleaningUp = true;
-  console.error(`Received ${signal}; stopping real Hub...`);
-  await activeHub?.stop().catch(() => {});
-  process.exit(128 + (signal === "SIGINT" ? 2 : 15));
+async function browserFixture(hub) {
+  const agent = await createSoloFixture(hub);
+  const command = createCommandLogFixture(hub, agent);
+  command.begin();
+  command.finish();
+  seedPdfFixture(hub, agent);
+  return agent;
 }
 
-process.on("SIGINT", () => void handleSignal("SIGINT"));
-process.on("SIGTERM", () => void handleSignal("SIGTERM"));
+const scenarios = {
+  "http-routes": { run: runTest1RealSqliteAndRoutes },
+  "command-log": { run: async hub => verifyCommandLogPersistence(hub, await createSoloFixture(hub)) },
+  "pdf": { run: async hub => verifyPdfMedia(hub, await createSoloFixture(hub)) },
+  "sse-revocation": { run: runTest2LiveSseRevocation },
+  wide: { bundle: "gui", run: async hub => {
+    const info = await hubRequest(hub.port, "GET", "/v1/info", { token: hub.token });
+    assert.equal(info.status, 200);
+    await runWideChromeDom(hub, info.json(), await browserFixture(hub));
+  } },
+  narrow: { bundle: "gui", run: async hub => runNarrowChromeDom(hub, await browserFixture(hub)) },
+  web: { bundle: "web", run: async hub => {
+    const agent = await browserFixture(hub);
+    seedMarkdownOverflow(hub, agent);
+    await verifyWebClient(hub, agent);
+  } },
+  mismatch: { bundle: "gui", run: async hub => {
+    const proxy = await startGuiProxyServer(hub.port, hub.token, { overrideApiVersion: "v999" });
+    try { await verifyApiVersionMismatchRecovery(proxy.url); }
+    finally { await proxy.close(); }
+  } },
+  "mobile-resume": { run: verifyMobileResume },
+};
 
-const deadline = setTimeout(() => {
-  console.error("Real-Hub E2E timed out after 90s");
-  void activeHub?.stop().finally(() => process.exit(2));
-}, 90_000);
-deadline.unref();
-
-try {
-  ensureBuiltGui();
-  const binPath = resolveHubBinary();
-  console.log(`Real-Hub binary: ${binPath}`);
-  activeHub = await startRealHub(binPath);
-  console.log(`Real-Hub started: http://127.0.0.1:${activeHub.port} (pid=${activeHub.pid})`);
-
-  const { info: initialInfo, agent } = await runTest1RealSqliteAndRoutes(activeHub);
-  await runTest2LiveSseRevocation(activeHub);
-  await runTest3RealChromeDom(activeHub, initialInfo, agent);
-  await verifyWebClient(activeHub, agent);
-  const mismatchSrv = await startGuiProxyServer(activeHub.port, activeHub.token, { overrideApiVersion: "v999" });
+const requested = process.argv.find(arg => arg.startsWith("--scenario="))?.slice("--scenario=".length);
+if (requested === undefined) {
+  for (const scenario of Object.keys(scenarios)) {
+    const result = spawnSync(process.execPath, [process.argv[1], `--scenario=${scenario}`], { stdio: "inherit" });
+    if (result.status !== 0) {
+      console.error(`[FAIL] Real-Hub ${scenario}: ${result.error || result.signal || result.status}`);
+      process.exitCode = 1;
+    }
+  }
+} else {
+  assert.ok(Object.hasOwn(scenarios, requested), `Unknown scenario: ${requested}`);
+  const scenario = scenarios[requested];
+  let hub;
+  let startingHub;
+  let ending = false;
+  let cleanupPromise;
+  const cleanup = () => cleanupPromise ??= (async () => {
+    await startingHub?.catch(() => {});
+    const results = await Promise.allSettled([closeActiveCdpBrowsers(), hub?.stop()]);
+    const errors = results.filter(result => result.status === "rejected").map(result => result.reason);
+    if (errors.length) throw new AggregateError(errors, "Real-Hub scenario cleanup failed");
+  })();
+  const abort = async (reason, code) => {
+    if (ending) return;
+    ending = true;
+    console.error(`[FAIL] Real-Hub ${requested}: ${reason}`);
+    if (hub) console.error(hub.formatLogs());
+    console.error(formatCdpBrowserLogs());
+    try { await cleanup(); }
+    finally { process.exit(code); }
+  };
+  process.on("SIGINT", () => void abort("SIGINT", 130));
+  process.on("SIGTERM", () => void abort("SIGTERM", 143));
+  const deadline = setTimeout(() => void abort("timed out after 90s", 2), 90_000);
+  deadline.unref();
   try {
-    await verifyApiVersionMismatchRecovery(mismatchSrv.url);
+    if (scenario.bundle) ensureBuiltBundle(scenario.bundle);
+    startingHub = startRealHub(resolveHubBinary()).then(started => hub = started);
+    await startingHub;
+    if (!ending) {
+      console.log(`Real-Hub ${requested} at 127.0.0.1:${hub.port} (pid=${hub.pid})`);
+      await scenario.run(hub);
+    }
+    await cleanup();
+    if (!ending) console.log(`[PASS] Real-Hub ${requested}`);
+  } catch (err) {
+    console.error(`[FAIL] Real-Hub ${requested}:`, err);
+    if (hub) console.error(hub.formatLogs());
+    console.error(formatCdpBrowserLogs());
+    process.exitCode = 1;
   } finally {
-    await mismatchSrv.close();
-  }
-
-  await verifyMobileResume(activeHub);
-  console.log("[PASS] Mobile lifecycle — short/long background, dropped network, event replay and unknown POST outcome");
-  console.log("All 7 Real-Hub E2E tests PASS (real crossagents binary + SQLite + HTTP + SSE + Wide & Mobile Chrome + Web/PWA + Mismatch Recovery).");
-} catch (err) {
-  console.error("REAL-HUB E2E FAILED:", err);
-  if (activeHub) {
-    console.error(activeHub.formatLogs());
-  }
-  process.exitCode = 1;
-} finally {
-  clearTimeout(deadline);
-  if (activeHub) {
-    await activeHub.stop();
-    activeHub = null;
+    await cleanup();
   }
 }

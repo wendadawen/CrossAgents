@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rust:
-    name: Rust Check, Clippy, Full Workspace & WASM Tests
+  guard:
+    name: Architecture & Version Guards
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -31,32 +31,45 @@ jobs:
           node-version: 24
 
       - name: Version parity check
+        if: ${{ !cancelled() }}
         run: node scripts/bump-version.mjs --check
-
-      - name: 8-Axis Architecture & Anti-Rot Guard
+      - name: 8-Axis Architecture & Anti-Rot Guard (fast)
+        if: ${{ !cancelled() }}
+        run: node scripts/arch-guard.mjs
+      - name: 8-Axis Architecture & Anti-Rot Guard (with cargo)
+        if: ${{ !cancelled() }}
         run: node scripts/arch-guard.mjs --require-cargo
-
       - name: Arch-Guard self-tests
+        if: ${{ !cancelled() }}
         run: node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/session-domain-guard.test.mjs
+
+  rust:
+    name: Rust Check, Clippy, Crate Tests & Generated Bindings
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
 
+      # Each result is required even if an earlier independent check failed.
       - name: Workspace compile check
+        if: ${{ !cancelled() }}
         run: cargo check --workspace --tests --locked
 
       - name: Clippy check (all targets, warnings as errors)
+        if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Verify ts-rs bindings are up to date
-        run: |
-          rm -rf packages/protocol/bindings/*
-          cargo test -p crossagents-api-types --locked -- --nocapture
-          git diff --exit-code packages/protocol/bindings/
-          test -z "$(git status --porcelain packages/protocol/bindings/)"
-
       - name: Full workspace crate tests
+        if: ${{ !cancelled() }}
         run: |
           failed=()
           cargo test -p crossagents-core --locked --no-fail-fast || failed+=(crossagents-core)
@@ -74,10 +87,36 @@ jobs:
             exit 1
           fi
 
-      - name: WASM Clippy & protocol tests
+      - name: Verify ts-rs bindings are up to date
+        if: ${{ !cancelled() }}
         run: |
-          cargo clippy --manifest-path crates/link-wasm/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path crates/link-wasm/Cargo.toml --locked
+          rm -rf packages/protocol/bindings/*
+          cargo test -p crossagents-api-types --locked -- --nocapture
+          git diff --exit-code packages/protocol/bindings/
+          test -z "$(git status --porcelain packages/protocol/bindings/)"
+
+  wasm:
+    name: WASM Clippy & Protocol Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/link-wasm
+
+      - name: WASM Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --manifest-path crates/link-wasm/Cargo.toml --all-targets --locked -- -D warnings
+      - name: WASM protocol tests
+        if: ${{ !cancelled() }}
+        run: cargo test --manifest-path crates/link-wasm/Cargo.toml --locked
 
   tauri-desktop:
     name: Desktop & Android Tauri Check & Pool Tests
@@ -114,18 +153,21 @@ jobs:
           mkdir -p apps/desktop/dist apps/mobile/dist
           touch apps/desktop/dist/index.html apps/mobile/dist/index.html
 
-      - name: Desktop Tauri clippy & check
-        run: |
-          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
-          cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked
-
+      - name: Desktop Tauri Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
+      - name: Desktop Tauri check
+        if: ${{ !cancelled() }}
+        run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked
       - name: Desktop Tauri multi-host pool tests
+        if: ${{ !cancelled() }}
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked
-
-      - name: Android native clippy & multi-session pool tests
-        run: |
-          cargo clippy --manifest-path apps/mobile/src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml
+      - name: Android native Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --manifest-path apps/mobile/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Android native multi-session pool tests
+        if: ${{ !cancelled() }}
+        run: cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml
 
   tauri-desktop-native:
     name: Desktop Tauri Native (${{ matrix.os }})
@@ -156,24 +198,42 @@ jobs:
           mkdir -p apps/desktop/dist
           touch apps/desktop/dist/index.html
 
-      - name: Workspace native check & Desktop Tauri clippy/tests
+      - name: Workspace native check
+        if: ${{ !cancelled() }}
         shell: bash
-        run: |
-          cargo check --workspace --tests --locked
-          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
-          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked
-
-      - name: Native session identity, Cursor ACP & collaboration process tests
+        run: cargo check --workspace --tests --locked
+      - name: Desktop native Clippy
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
+      - name: Desktop native pool tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked
+      - name: Native Cursor ACP tests
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::
-          cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion
-          cargo test -p crossagents-mock-agent --test work_start --locked
-          cargo test -p crossagents-cli --test exec --locked exec_project_contract_uses_absolute_argv_and_the_declared_locks
-          cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources
+      - name: Native session identity migration tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion
+      - name: Native work start process tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test work_start --locked
+      - name: Native executor process tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-cli --test exec --locked exec_project_contract_uses_absolute_argv_and_the_declared_locks
+      - name: Native collaboration process tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources
 
   gui:
-    name: GUI Typecheck, Unit/Remote Tests, Builds & E2E
+    name: GUI Typecheck, Unit & Remote Tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -185,41 +245,122 @@ jobs:
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
 
-      - name: Version parity check
-        run: node scripts/bump-version.mjs --check
+      - name: Install GUI dependencies
+        id: npm
+        run: npm --prefix apps/gui ci
+      - name: GUI typecheck
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: npm --prefix apps/gui run typecheck
+      - name: GUI unit and remote tests
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: npm --prefix apps/gui test
+      - name: Host and Android manifest tests
+        if: ${{ !cancelled() }}
+        run: node --test packages/core/src/host.test.ts apps/mobile/scripts/patch-android-manifest.test.mjs
 
-      - name: 8-Axis Architecture & Anti-Rot Guard (fast fail)
-        run: node scripts/arch-guard.mjs
+  browser:
+    name: GUI Browser Unit & Page Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
 
-      - name: Arch-Guard self-tests
-        run: node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/session-domain-guard.test.mjs
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
 
-      - run: npm --prefix apps/gui ci
-      - run: npm --prefix apps/gui run typecheck
-      - run: npm --prefix apps/gui test
-      - run: node --test packages/core/src/host.test.ts apps/mobile/scripts/patch-android-manifest.test.mjs
-      - run: npm --prefix apps/gui run test:browser-ui
-      - run: npm --prefix apps/gui run test:browser-page
-      - run: npm --prefix apps/gui run build
-      - run: npm --prefix apps/desktop run build:frontend
-      - run: npm --prefix apps/mobile run build
+      - name: Install GUI dependencies
+        id: npm
+        run: npm --prefix apps/gui ci
+      - name: Browser component tests
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: npm --prefix apps/gui run test:browser-ui
+      - name: Browser page tests
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: npm --prefix apps/gui run test:browser-page
+
+  bundles:
+    name: Shared Frontend & WASM Bundle Builds
+    # Consumers can use any successfully published bundle even when a different build fails.
+    outputs:
+      gui: ${{ steps.upload-gui.outcome }}
+      desktop: ${{ steps.upload-desktop.outcome }}
+      android: ${{ steps.upload-android.outcome }}
+      web: ${{ steps.upload-web.outcome }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+
+      - name: Install GUI dependencies
+        id: npm
+        run: npm --prefix apps/gui ci
+      - name: Build gui frontend
+        id: build-gui
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: npm --prefix apps/gui run build
+      - name: Upload gui bundle
+        id: upload-gui
+        if: ${{ !cancelled() && steps.build-gui.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-gui-bundle
+          path: apps/gui/dist
+          if-no-files-found: error
+
+      - name: Build desktop frontend
+        id: build-desktop
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: npm --prefix apps/desktop run build:frontend
+      - name: Upload desktop bundle
+        id: upload-desktop
+        if: ${{ !cancelled() && steps.build-desktop.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-desktop-bundle
+          path: apps/desktop/dist
+          if-no-files-found: error
+
+      - name: Build android frontend
+        id: build-android
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: npm --prefix apps/mobile run build
+      - name: Upload android bundle
+        id: upload-android
+        if: ${{ !cancelled() && steps.build-android.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-android-bundle
+          path: apps/mobile/dist
+          if-no-files-found: error
 
       - name: Cache built crossagents-link-wasm package
         id: wasm-pkg-cache
+        if: ${{ !cancelled() }}
         uses: actions/cache@v6
         with:
           path: packages/link-wasm/pkg
           key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('crates/link-wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/**', 'Cargo.lock') }}
 
       - name: Install Rust toolchain (wasm32)
-        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        id: wasm-toolchain
+        if: ${{ !cancelled() && steps.wasm-pkg-cache.outcome == 'success' && steps.wasm-pkg-cache.outputs.cache-hit != 'true' }}
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add wasm32-unknown-unknown
           rustc --version
 
       - name: Cache Rust wasm32 dependencies
-        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        id: wasm-rust-cache
+        if: ${{ !cancelled() && steps.wasm-toolchain.outcome == 'success' }}
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/link-wasm
@@ -227,26 +368,28 @@ jobs:
           cache-on-failure: true
 
       - name: Install clang and binaryen (wasm-opt) for wasm32 build
-        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        id: wasm-system
+        if: ${{ !cancelled() && steps.wasm-rust-cache.outcome == 'success' }}
         run: sudo apt-get update && sudo apt-get install -y clang binaryen
 
       - name: Resolve wasm-bindgen version
         id: wb-ver
-        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.wasm-system.outcome == 'success' }}
         run: |
           WB_VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,""); print $3; exit}' crates/link-wasm/Cargo.lock)
           echo "version=${WB_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Cache wasm-bindgen-cli
         id: wb-cache
-        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.wb-ver.outcome == 'success' }}
         uses: actions/cache@v6
         with:
           path: ~/.cache/wasm-bindgen
           key: ${{ runner.os }}-wasm-bindgen-${{ steps.wb-ver.outputs.version }}
 
       - name: Install wasm-bindgen-cli matching Cargo.lock
-        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        id: wb-install
+        if: ${{ !cancelled() && steps.wb-cache.outcome == 'success' }}
         run: |
           WB_VER="${{ steps.wb-ver.outputs.version }}"
           WB_DIR="$HOME/.cache/wasm-bindgen"
@@ -258,7 +401,8 @@ jobs:
           "$WB_DIR/wasm-bindgen" --version
 
       - name: Build crossagents-link-wasm
-        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        id: wasm-build
+        if: ${{ !cancelled() && steps.wb-install.outcome == 'success' }}
         working-directory: crates/link-wasm
         run: |
           cargo build --release --target wasm32-unknown-unknown --locked
@@ -283,18 +427,92 @@ jobs:
             rm -f "${WASM_OUT}.opt"
           fi
 
-      - run: npm --prefix apps/web run build
-      - run: npm --prefix apps/gui run test:e2e
-      - uses: actions/upload-artifact@v7
+      - name: Build Web/PWA frontend
+        id: build-web
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' && (steps.wasm-pkg-cache.outputs.cache-hit == 'true' || steps.wasm-build.outcome == 'success') }}
+        run: npm --prefix apps/web run build
+      - name: Upload web bundle
+        id: upload-web
+        if: ${{ !cancelled() && steps.build-web.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
         with:
-          name: browser-e2e-bundles
-          path: |
-            apps/gui/dist
-            apps/web/dist
+          name: e2e-web-bundle
+          path: apps/web/dist
+          if-no-files-found: error
+
+  multi-host-e2e:
+    name: Multi-host Desktop & Android Chrome E2E
+    needs: bundles
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Download desktop bundle
+        id: download-desktop
+        if: ${{ !cancelled() && needs.bundles.outputs.desktop == 'success' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-desktop-bundle
+          path: apps/desktop/dist
+
+      - name: Download android bundle
+        id: download-android
+        if: ${{ !cancelled() && needs.bundles.outputs.android == 'success' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-android-bundle
+          path: apps/mobile/dist
+
+      - name: Multi-host desktop Chrome
+        id: desktop
+        if: ${{ !cancelled() && steps.download-desktop.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          npm --prefix apps/gui run test:e2e -- --scenario=desktop 2>&1 | tee e2e-logs/desktop.log
+      - name: Multi-host android Chrome
+        id: android
+        if: ${{ !cancelled() && steps.download-android.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          npm --prefix apps/gui run test:e2e -- --scenario=android 2>&1 | tee e2e-logs/android.log
+      - name: Report required E2E scenarios
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from "node:fs";
+          const steps = JSON.parse(process.env.STEPS);
+          const required = ["desktop", "android"];
+          for (const id of required) {
+            const outcome = steps[id]?.outcome;
+            const state = outcome === "success" ? "PASS" : outcome === "failure" ? "FAIL" : "BLOCKED";
+            const line = `[${state}] ${id} (${process.env.GITHUB_SHA}, ${process.env.RUNNER_OS})`;
+            console.log(line);
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + "\n\n");
+            if (state !== "PASS") process.exitCode = 1;
+          }
+          JS
+      - name: Upload scenario logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: multi-host-e2e-logs
+          path: e2e-logs
+          if-no-files-found: ignore
 
   real-hub-e2e:
-    name: Real-Hub Process & Headless Chrome E2E
-    needs: gui
+    name: Real-Hub Process & Chrome E2E
+    needs: bundles
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -313,13 +531,125 @@ jobs:
         with:
           workspaces: .
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: browser-e2e-bundles
-          path: apps
-
       - name: Build crossagents Hub binary
+        id: hub-build
         run: cargo build -p crossagents-cli --bin crossagents --locked
+      - name: Download gui bundle
+        id: download-gui
+        if: ${{ !cancelled() && needs.bundles.outputs.gui == 'success' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-gui-bundle
+          path: apps/gui/dist
 
-      - name: Real-Hub E2E (real SQLite + HTTP + SSE + Headless Chrome & Web/PWA)
-        run: CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub
+      - name: Download web bundle
+        id: download-web
+        if: ${{ !cancelled() && needs.bundles.outputs.web == 'success' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-web-bundle
+          path: apps/web/dist
+
+      # Separate processes, serial on one runner, sharing only the compiled binary and bundles.
+      - name: Real-Hub http-routes
+        id: http-routes
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=http-routes 2>&1 | tee e2e-logs/http-routes.log
+      - name: Real-Hub command-log
+        id: command-log
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=command-log 2>&1 | tee e2e-logs/command-log.log
+      - name: Real-Hub pdf
+        id: pdf
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=pdf 2>&1 | tee e2e-logs/pdf.log
+      - name: Real-Hub sse-revocation
+        id: sse-revocation
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=sse-revocation 2>&1 | tee e2e-logs/sse-revocation.log
+      - name: Real-Hub wide
+        id: wide
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=wide 2>&1 | tee e2e-logs/wide.log
+      - name: Real-Hub narrow
+        id: narrow
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=narrow 2>&1 | tee e2e-logs/narrow.log
+      - name: Real-Hub web
+        id: web
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-web.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=web 2>&1 | tee e2e-logs/web.log
+      - name: Real-Hub mismatch
+        id: mismatch
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=mismatch 2>&1 | tee e2e-logs/mismatch.log
+      - name: Real-Hub mobile-resume
+        id: mobile-resume
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=mobile-resume 2>&1 | tee e2e-logs/mobile-resume.log
+      - name: Report required E2E scenarios
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from "node:fs";
+          const steps = JSON.parse(process.env.STEPS);
+          const required = ["http-routes", "command-log", "pdf", "sse-revocation", "wide", "narrow", "web", "mismatch", "mobile-resume"];
+          for (const id of required) {
+            const outcome = steps[id]?.outcome;
+            const state = outcome === "success" ? "PASS" : outcome === "failure" ? "FAIL" : "BLOCKED";
+            const line = `[${state}] ${id} (${process.env.GITHUB_SHA}, ${process.env.RUNNER_OS})`;
+            console.log(line);
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + "\n\n");
+            if (state !== "PASS") process.exitCode = 1;
+          }
+          JS
+      - name: Upload scenario logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: real-hub-e2e-logs
+          path: e2e-logs
+          if-no-files-found: ignore
+
+  ci-gate:
+    name: CI Required Results
+    needs: [guard, rust, wasm, tauri-desktop, tauri-desktop-native, gui, browser, bundles, multi-host-e2e, real-hub-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reject failed, skipped or cancelled required jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          jq -e 'length == 10 and all(.[]; .result == "success")' <<< "$RESULTS"
