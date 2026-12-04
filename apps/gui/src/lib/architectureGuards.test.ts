@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { assertEventWireParity } from "../../../../scripts/arch-guard/event-wire.mjs";
 import { catalogEvent } from "./catalogEvents.ts";
 
 const srcDir = fileURLToPath(new URL("..", import.meta.url));
@@ -133,27 +134,11 @@ test("Guard 3: all 5 plugin providers use ProxyAwareTtlCache and implement forge
 });
 
 test("Guard 4: Rust EventKind and packages/protocol/bindings/Event.ts share exact bidirectional wire event types", () => {
-  const eventRs = readRepo("crates/core/src/event/kind.rs");
-  const start = eventRs.indexOf("pub enum EventKind");
-  const end = eventRs.indexOf("\n}\n", start);
-  assert.ok(start !== -1 && end > start, "cannot locate pub enum EventKind");
-  const enumBlock = eventRs.slice(start, end);
-  const rsTypes = new Set(
-    [...enumBlock.matchAll(/#\[serde\(rename\s*=\s*"([^"]+)"\)\]/g)].map((m) => m[1]),
+  assertEventWireParity(
+    readRepo("crates/core/src/event/kind.rs"),
+    readRepo("crates/core/src/event/kind/work.rs"),
+    readRepo("packages/protocol/bindings/Event.ts"),
   );
-
-  const eventTs = readRepo("packages/protocol/bindings/Event.ts");
-  const tsTypes = new Set(
-    [...eventTs.matchAll(/"type":\s*"([^"]+)"/g)].map((m) => m[1]),
-  );
-
-  const onlyInRust = [...rsTypes].filter((t) => !tsTypes.has(t));
-  const onlyInTs = [...tsTypes].filter((t) => !rsTypes.has(t));
-  assert.deepEqual(onlyInRust, [], "Rust EventKind variants missing from packages/protocol/bindings/Event.ts");
-  assert.deepEqual(onlyInTs, [], "packages/protocol/bindings/Event.ts variants missing from Rust EventKind");
-  assert.ok(rsTypes.size >= 80);
-  assert.equal(rsTypes.has("account.updated"), true);
-  assert.equal(rsTypes.has("network.changed"), true);
 });
 
 test("Guard 5: GUI shared stores, catalog events, and extracted modules stay intact", () => {
