@@ -12,7 +12,7 @@ import {
   shouldAcceptTranscriptResponse,
   transcriptContainsMessage,
 } from "./sessionState.ts";
-import { applyEvent, applyTranscriptEvent, turnsOf } from "./transcriptFold.ts";
+import { applyEvent, applyTranscriptEvent, receiptOf, pendingReceipts, turnsOf } from "./transcriptFold.ts";
 
 const makeTranscript = (lastSeq: number, messageIds: string[] = []): Transcript =>
   ({
@@ -20,24 +20,27 @@ const makeTranscript = (lastSeq: number, messageIds: string[] = []): Transcript 
     driver: "codex",
     capabilities: null,
     delivery: { state: "idle", queued: 0 },
-    entries: messageIds.map(
-      (message_id, i): TimelineEntry => ({
-        kind: "turn",
-        seq: i + 1,
-        message_id,
-        input: "hi",
-        from: null,
-        sent_at: "2026-11-28T00:00:00Z",
-        started_at: null,
-        completed_at: null,
-        stop_reason: null,
-        items: [],
-      }),
-    ),
+    entries: messageIds.map((message_id, i): TimelineEntry => ({
+      kind: "receipt", seq: i + 1, at: "2026-11-28T00:00:00Z", message_id,
+    })),
+    messages: messageIds.map((message_id, i) => ({ accepted_seq: i + 1, accepted_at: "2026-11-28T00:00:00Z", execution_seq: null, message_id, input: "hi", from: null })),
+    pending: [], active_turn: null, early_steer_reads: [],
     usage: null,
     team: [],
     last_seq: lastSeq,
   }) as unknown as Transcript;
+
+const timestamp = "2026-11-28T00:00:00Z";
+function seedTurn(t: Transcript) {
+  const receipt = t.messages[0];
+  receipt.execution_seq = receipt.accepted_seq + 1;
+  const turn: Extract<TimelineEntry, { kind: "turn" }> = {
+    kind: "turn", seq: receipt.execution_seq, message_id: receipt.message_id, started_at: timestamp,
+    completed_at: null, stop_reason: null, items: [],
+  };
+  t.entries.push(turn);
+  return turn;
+}
 
 const inputEvent = (seq: number, messageId: string, agentId = "agent-1"): HubEvent =>
   ({
@@ -55,7 +58,7 @@ test("reconcileTranscriptWithBuffer replays only this agent's newer in-flight SS
   const buffered = [inputEvent(9, "m-old"), ...noise, inputEvent(702, "m-2"), inputEvent(701, "m-1")];
   const next = reconcileTranscriptWithBuffer(snapshot, buffered, applyEvent);
   assert.deepEqual(
-    turnsOf(next).map((x) => x.message_id),
+    next.messages.map((x) => x.message_id),
     ["m-1", "m-2"],
   );
   assert.equal(next.last_seq, 702);
@@ -105,7 +108,7 @@ test("shouldAcceptTranscriptResponse enforces strict monotonicity and never roll
 
 test("transcriptContainsMessage detects turns and steered messages", () => {
   const t = makeTranscript(5, ["m1"]);
-  turnsOf(t)[0].items.push({ type: "steer", message_id: "m-steer", text: "now", read: false });
+  seedTurn(t).items.push({ type: "steer", message_id: "m-steer", text: "now", parent_message_id: "m1", from: null, seq: 3, accepted_at: timestamp, read_at: null });
   assert.equal(transcriptContainsMessage(t, "m1"), true);
   assert.equal(transcriptContainsMessage(t, "m-steer"), true);
   assert.equal(transcriptContainsMessage(t, "missing"), false);
@@ -130,10 +133,11 @@ test("pre-turn and idle warnings become first-class timeline notices, and duplic
   // Duplicate input with identical message_id does not add a second turn.
   t = applyEvent(t, inputEvent(2, "A"));
   t = applyEvent(t, inputEvent(3, "A"));
-  assert.equal(turnsOf(t).length, 1);
+  assert.equal(t.messages.length, 1);
   assert.equal(t.last_seq, 3);
 
-  // Orphan turn_started for unknown turn reports gap instead of silently advancing last_seq.
+  // A missing receipt on a partial page needs a recovery snapshot.
+  t = { ...t, has_more: true };
   const orphan = applyTranscriptEvent(t, {
     seq: 4,
     id: "ts4",
@@ -189,6 +193,8 @@ test("API_VERSION matches v3 across Rust api-types and GUI hubEvents", () => {
 
 test("applyEarlierPage prepends older entries only onto the conversation the request started from", () => {
   const asked = makeTranscript(5, ["m3", "m4", "m5"]);
+  asked.entries = asked.entries.map((entry) => ({ ...entry, seq: entry.seq + 2 }));
+  asked.messages = asked.messages.map((receipt) => ({ ...receipt, accepted_seq: receipt.accepted_seq + 2 }));
   const older = { ...makeTranscript(5, ["m1", "m2"]), has_more: false };
   const merged = applyEarlierPage(asked, asked, older);
   assert.equal(merged?.has_more, false);
@@ -211,11 +217,10 @@ test("isSessionEventRelevant rejects unrelated agents even before first transcri
 
 test("recovery snapshot and buffered SSE preserve the complete command log", () => {
   const snapshot = makeTranscript(10, ["running"]);
-  const turn = turnsOf(snapshot)[0];
-  turn.started_at = turn.sent_at;
+  const turn = seedTurn(snapshot);
   turn.items = [{ type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "in_progress", output: "prefix\n", detail: { command: "printf log", changes: [] } }];
   const call = { id: "agent-1", tool_call_id: "cmd" };
-  const event = (seq: number, type: HubEvent["type"], data: object) => ({ seq, type, data, ts: turn.sent_at }) as HubEvent;
+  const event = (seq: number, type: HubEvent["type"], data: object) => ({ seq, type, data, ts: timestamp }) as HubEvent;
   const result = reconcileTranscriptWithBuffer(snapshot, [
     event(12, "agent.tool_detail", { ...call, detail: { exit_code: 7, changes: [] } }),
     event(11, "agent.tool_output", { ...call, text: "suffix\n" }),
@@ -232,11 +237,10 @@ test("duplicate tool starts in the audited sequences preserve one row across sna
   // Reproduce the two-start/one-completion ordering using representative payloads.
   for (const [first, repeated, completed] of [[14519, 14551, 14659], [14641, 14865, 15094]]) {
     const initial = makeTranscript(first - 1, ["first"]);
-    const turn = turnsOf(initial)[0];
-    turn.started_at = turn.sent_at;
+    const turn = seedTurn(initial);
     const call = { id: "agent-1", tool_call_id: "reused-call" };
     const event = (seq: number, type: HubEvent["type"], data: object): HubEvent =>
-      ({ seq, id: `ev-${seq}`, type, data, ts: turn.sent_at, schema: 1 }) as HubEvent;
+      ({ seq, id: `ev-${seq}`, type, data, ts: timestamp, schema: 1 }) as HubEvent;
 
     const prefix = [
       event(first, "agent.tool_call", { ...call, title: "Run", kind: "execute", status: "in_progress" }),
@@ -257,9 +261,8 @@ test("duplicate tool starts in the audited sequences preserve one row across sna
     const live = [...prefix, ...suffix].reduce(applyEvent, initial);
     // The HTTP response is already partway through the tool call, with later events buffered.
     const snapshot = makeTranscript(first + 3, ["first"]);
-    const snapshotTurn = turnsOf(snapshot)[0];
-    snapshotTurn.started_at = snapshotTurn.sent_at;
-    snapshotTurn.last_output_at = snapshotTurn.sent_at;
+    const snapshotTurn = seedTurn(snapshot);
+    snapshotTurn.last_output_at = timestamp;
     snapshotTurn.items = [
       { type: "tool_call", tool_call_id: call.tool_call_id, title: "printf log", kind: "execute", status: "in_progress", output: "prefix\n", detail: { command: "printf log", cwd: "/repo", changes: [] } },
       { type: "output", stream: "text", text: "interleaved" },
@@ -279,7 +282,8 @@ test("duplicate tool starts in the audited sequences preserve one row across sna
       inputEvent(completed + 7, "next"),
       event(completed + 8, "agent.tool_call", { ...call, title: "Late start after turn", kind: null, status: "in_progress" }),
     ].reduce(applyEvent, recovered);
-    assert.deepEqual(turnsOf(next)[1].items, []);
+    assert.equal(turnsOf(next).length, 1);
+    assert.equal(receiptOf(next, "next")?.execution_seq, null);
     assert.deepEqual(turnsOf(next)[0].items, [{ ...expected[0], output: "prefix\nsuffix\nlate\n" }, expected[1]]);
     const reused = [
       event(completed + 9, "agent.turn_started", { id: call.id, message_id: "next" }),
@@ -304,12 +308,11 @@ test("duplicate tool starts in the audited sequences preserve one row across sna
 
 test("late tool events on slim history request a full prefix instead of presenting partial detail", () => {
   const slim = makeTranscript(20, ["completed"]);
-  const turn = turnsOf(slim)[0];
-  turn.started_at = turn.sent_at;
-  turn.completed_at = turn.sent_at;
+  const turn = seedTurn(slim);
+  turn.completed_at = timestamp;
   const call = { id: "agent-1", tool_call_id: "cmd" };
   turn.items = [{ type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "completed", has_detail: true }];
-  const event = (seq: number, type: HubEvent["type"], data: object) => ({ seq, type, data, ts: turn.sent_at }) as HubEvent;
+  const event = (seq: number, type: HubEvent["type"], data: object) => ({ seq, type, data, ts: timestamp }) as HubEvent;
   const suffix = [
     event(21, "agent.tool_call", { ...call, title: "Late start", kind: null, status: "in_progress" }),
     event(22, "agent.tool_output", { ...call, text: "suffix\n" }),
@@ -321,13 +324,88 @@ test("late tool events on slim history request a full prefix instead of presenti
     assert.equal(result.transcript, slim);
   }
   const full = makeTranscript(20, ["completed"]);
-  const fullTurn = turnsOf(full)[0];
-  fullTurn.started_at = turn.sent_at;
-  fullTurn.completed_at = turn.sent_at;
+  const fullTurn = seedTurn(full);
+  fullTurn.completed_at = timestamp;
   fullTurn.items = [{ type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "completed", output: "prefix\n", detail: { command: "printf log", changes: [] } }];
   const recovered = reconcileTranscriptWithBuffer(full, suffix, applyEvent);
   assert.deepEqual(turnsOf(recovered)[0].items, [{
     type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "completed", output: "prefix\nsuffix\n",
     detail: { command: "printf log", exit_code: 0, changes: [] },
   }]);
+});
+
+
+test("Rust shared queue trace: incremental, replay and serialized reload preserve canonical anchors", () => {
+  const trace = JSON.parse(readFileSync(new URL("../../../../crates/hub/src/runtime/transcript/tests/queue_trace.json", import.meta.url), "utf8")) as {
+    agent_id: string; events: HubEvent[]; entry_seqs: number[]; receipt_seqs: number[]; execution_seqs: number[]; queue_at_seq: Record<string, string[]>;
+  };
+  const baseline = makeTranscript(0);
+  baseline.agent.id = trace.agent_id;
+  let live = baseline;
+  let reloaded = baseline;
+  for (const [index, event] of trace.events.entries()) {
+    const result = applyTranscriptEvent(live, event);
+    assert.equal(result.gap, false, `event ${event.seq}`);
+    live = result.transcript;
+    reloaded = applyEvent(assertValidTranscript(JSON.parse(JSON.stringify(reloaded))), event);
+    assert.deepEqual(JSON.parse(JSON.stringify(live)), JSON.parse(JSON.stringify(reloaded)));
+    assert.deepEqual(live, trace.events.slice(0, index + 1).reduce(applyEvent, baseline));
+    const pending = trace.queue_at_seq[event.seq];
+    if (pending) {
+      assert.deepEqual(live.pending, pending);
+      assert.deepEqual(pendingReceipts(live).map((m) => m.message_id), pending);
+      // The Rust trace checks a one-entry page as well, with active execution and all inbox
+      // receipts hydrated outside that page. This projection follows the Hub page contract.
+      const entries = live.entries.slice(-1);
+      const active_turn = turnsOf(live).find((turn) => !turn.completed_at && !entries.some((entry) => entry.seq === turn.seq)) ?? null;
+      const referenced = new Set([...pending, ...entries.flatMap((entry) => entry.kind === "receipt" || entry.kind === "turn" ? [entry.message_id] : []), ...(active_turn ? [active_turn.message_id] : [])]);
+      const page = assertValidTranscript(JSON.parse(JSON.stringify({ ...live, entries, active_turn, messages: live.messages.filter((receipt) => referenced.has(receipt.message_id)), has_more: live.entries.length > 1 })));
+      assert.deepEqual(pendingReceipts(page).map((receipt) => receipt.message_id), pending);
+      assert.equal(turnsOf(page).find((turn) => !turn.completed_at)?.message_id, turnsOf(live).find((turn) => !turn.completed_at)?.message_id);
+    }
+  }
+  assert.deepEqual(live.messages.map((m) => m.accepted_seq), trace.receipt_seqs);
+  assert.deepEqual(live.entries.map((e) => e.seq), trace.entry_seqs);
+  assert.deepEqual(turnsOf(live).map((turn) => turn.seq), trace.execution_seqs);
+  const turns = turnsOf(live);
+  const late = turns[0].items[0];
+  assert.equal(late.type, "steer");
+  if (late.type === "steer") {
+    assert.equal(late.parent_message_id, turns[0].message_id);
+    assert.equal(late.accepted_at, trace.events[13].ts);
+    assert.equal(late.read_at, trace.events[12].ts);
+    assert.equal(late.from?.kind, "agent");
+  }
+  const old = turns[1].items[0];
+  assert.equal(old.type, "steer");
+  if (old.type === "steer") assert.equal(old.parent_message_id, null);
+  assert.equal(live.messages[3].withdrawn, true);
+  assert.equal(live.entries[6].kind, "input_refused");
+  assert.equal(live.messages[1].execution_seq, 18);
+});
+
+test("active execution outside a page receives deltas without replacing the paging cursor", () => {
+  const t = makeTranscript(4, ["active", "queued"]);
+  const active = seedTurn(t);
+  t.active_turn = active;
+  t.entries = [{ ...t.entries[1], seq: 3 }];
+  t.messages[1].accepted_seq = 3;
+  t.has_more = true;
+  const event = { seq: 5, ts: timestamp, type: "agent.output", id: "out", schema: 1, data: { id: t.agent.id, stream: "text", text: "delta" } } satisfies HubEvent;
+  const next = applyEvent(t, event);
+  assert.equal(next.entries[0].seq, t.entries[0].seq);
+  assert.deepEqual(next.active_turn?.items, [{ type: "output", stream: "text", text: "delta" }]);
+});
+
+test("live GET delivery outranks conflicting replay; historical missing pending requires recovery", () => {
+  const snapshot = makeTranscript(5, ["m1", "m2"]);
+  snapshot.pending = ["m2"];
+  snapshot.delivery = { state: "turn", queued: 1 };
+  const older = { seq: 6, id: "delivery", schema: 1, ts: timestamp, type: "agent.delivery_changed", data: { id: snapshot.agent.id, delivery: { state: "turn", queued: 2 }, pending: ["m1", "m2"] } } satisfies HubEvent;
+  const legacy = { ...older, seq: 7, data: { id: snapshot.agent.id, delivery: { state: "idle", queued: 0 } } } satisfies HubEvent;
+  assert.equal(applyTranscriptEvent(snapshot, legacy).gap, true);
+  const reconciled = reconcileTranscriptWithBuffer(snapshot, [older, legacy], applyEvent, true);
+  assert.deepEqual(reconciled.pending, ["m2"]);
+  assert.deepEqual(reconciled.delivery, snapshot.delivery);
+  assert.equal(reconciled.last_seq, 7);
 });

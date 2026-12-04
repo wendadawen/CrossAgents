@@ -1,3 +1,4 @@
+import type { MessageReceipt } from "@bindings/MessageReceipt";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 
 const longLine = "0123456789".repeat(100);
@@ -13,13 +14,19 @@ export const ROUND_STARTED = {
   title: "多端统一时间线与架构重构专项任务",
 } satisfies TimelineEntry;
 
-export const RENDERING_TURN = {
-  kind: "turn",
-  seq: 12,
+export const RENDERING_RECEIPT = {
+  accepted_seq: 12,
+  execution_seq: 13,
   message_id: "rendering-regression",
   input: "检查命令输出和表格",
   from: null,
-  sent_at: "2026-01-01T00:00:00Z",
+  accepted_at: "2026-01-01T00:00:00Z",
+} satisfies MessageReceipt;
+
+export const RENDERING_TURN = {
+  kind: "turn",
+  seq: 13,
+  message_id: RENDERING_RECEIPT.message_id,
   started_at: "2026-01-01T00:00:00Z",
   completed_at: "2026-01-01T00:00:01Z",
   stop_reason: "end_turn",

@@ -13,7 +13,9 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import type { RosterEntry } from "@bindings/RosterEntry";
 import type { UpdateWorkPermissionRequest } from "@bindings/UpdateWorkPermissionRequest";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
+import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { Transcript } from "@bindings/Transcript";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { CrossAgentsBridge, HubResponse, LocalHubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import { FEATURES, operationOf } from "../lib/featureModel";
@@ -188,9 +190,7 @@ export class MockBridge implements CrossAgentsBridge {
     else if (e.type === "task.status_changed") { const t = s.runs.flatMap((d) => d.tasks).find((x) => x.id === e.data.id); if (t) { t.status = e.data.to; t.updated_at = e.ts; } }
     else if (e.type === "run.status_changed") { const r = s.runs.find((d) => d.run.id === e.data.id); if (r) { r.run.status = e.data.to; r.run.updated_at = e.ts; } }
     else if (e.type === "human.asked") s.questions.push(e.data.item);
-    if (e.type.startsWith("agent.")) {
-      for (const [id, t] of s.transcripts) { const next = applyEvent(t, e); if (next !== t) s.transcripts.set(id, next); }
-    }
+    for (const [id, t] of s.transcripts) { const next = applyEvent(t, e); if (next !== t) s.transcripts.set(id, next); }
   }
 
   private agent = (key: string) => { const k = decodeURIComponent(key); return this.state.agents.find((a) => a.id === k || a.name.toLowerCase() === k.toLowerCase()); };
@@ -244,7 +244,7 @@ export class MockBridge implements CrossAgentsBridge {
             ? (permission === "bypass" ? "acp_eligible" : permission === null ? "explicit_bypass_required" : "controlled")
             : undefined;
           const transcript = s.transcripts.get(a.id);
-          const activity = turnsOf(transcript).flatMap(t => [t.sent_at, t.started_at, t.last_output_at, t.completed_at]);
+          const activity = [...(transcript?.messages.map(m => m.accepted_at) ?? []), ...turnsOf(transcript).flatMap(t => [t.started_at, t.last_output_at, t.completed_at])];
           const last_activity_at = [...activity, a.last_activity_at, this.activityClocks.get(a.id)]
             .filter((ts): ts is string => !!ts).sort(compareInstants).at(-1) ?? null;
           const config = policy == null ? a.config : configWithPermission(a.config, permission);
@@ -259,9 +259,21 @@ export class MockBridge implements CrossAgentsBridge {
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/transcript$/))) {
         const a = this.agent(m[1]);
         if (!a) return notFound("agent");
-        const base: Transcript = s.transcripts.get(a.id) ?? { agent: agentData(a), driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: "idle", queued: 0 }, entries: [], usage: null, team: [], last_seq: 0 };
+        const base: Transcript = s.transcripts.get(a.id) ?? { agent: agentData(a), driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: "idle", queued: 0 }, entries: [], messages: [], pending: [], active_turn: null, early_steer_reads: [], usage: null, team: [], last_seq: 0 };
         const work = (s.works ?? []).find((w) => w.lead === a.id);
-        return json(200, { ...base, agent: agentData(a), work_id: work?.id, team: work?.team ?? [], last_seq: this.seq });
+        const before = url.searchParams.get("before");
+        const limit = url.searchParams.get("limit");
+        const eligible = before === null ? base.entries : base.entries.filter((entry) => entry.seq < Number(before));
+        const entries = limit === null ? eligible : eligible.slice(Math.max(0, eligible.length - Number(limit)));
+        const active = base.entries.find((entry): entry is Extract<TimelineEntry, { kind: "turn" }> => entry.kind === "turn" && !entry.completed_at && !entries.some((row) => row.seq === entry.seq));
+        let active_turn: Transcript["active_turn"] = null;
+        if (active) {
+          const { kind, ...turn } = active;
+          active_turn = turn;
+        }
+        const referenced = new Set([...base.pending, ...entries.flatMap((entry) => entry.kind === "receipt" || entry.kind === "turn" ? [entry.message_id] : []), ...(active_turn ? [active_turn.message_id] : [])]);
+        return json(200, { ...base, entries, active_turn, messages: base.messages.filter((receipt) => referenced.has(receipt.message_id)),
+          total_entries: base.entries.length, has_more: eligible.length > entries.length, agent: agentData(a), work_id: work?.id, team: work?.team ?? [], last_seq: this.seq });
       }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/turns\/([^/]+)\/diff$/))) {
         const a = this.agent(m[1]); const mid = decodeURIComponent(m[2]);
@@ -340,13 +352,20 @@ export class MockBridge implements CrossAgentsBridge {
         return json(201, created);
       }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/messages$/))) return this.send(m[1], body as SendMessageRequest);
+      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/messages\/([^/]+)\/send-now$/))) {
+        const a = this.agent(m[1]); const t = a && s.transcripts.get(a.id); const message_id = decodeURIComponent(m[2]);
+        if (!a || !t?.pending.includes(message_id)) return notFound("message");
+        this.announceDelivery(a.id, t.delivery.state, [message_id, ...t.pending.filter((id) => id !== message_id)]);
+        this.interruptAndStart(a.id);
+        return json(202, { message_id, queued: true, steered: false });
+      }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/name$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.name = (body as { name: string }).name.trim(); a.name_source = "chosen"; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/topic$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.topic = (body as { topic: string | null }).topic; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/model$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); const req = body as { model: string | null; effort?: string }; a.model = req.model; if (req.effort !== undefined) a.config = { ...((a.config as Record<string, unknown>) ?? {}), ...(req.effort ? { effort: req.effort } : {}) } as Agent["config"]; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/settings$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); const req = body as AgentSettingsRequest; a.config = { ...((a.config as Record<string, unknown>) ?? {}), setting_sources: req.setting_sources } as Agent["config"]; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/archive$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.archived_at = (body as { archived: boolean }).archived ? new Date().toISOString() : null; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/compact$/))) return this.compact(m[1]);
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/cancel$/))) { const a = this.agent(m[1]); const live = a && turnsOf(s.transcripts.get(a.id)).find((x) => x.started_at && !x.completed_at); if (!a || !live) return json(409, { error: { code: "conflict", message: "not running" } }); this.emit({ type: "agent.turn_completed", data: { id: a.id, message_id: live.message_id, stop_reason: "cancelled" } }); this.emit({ type: "agent.status_changed", data: { id: a.id, from: "running", to: "idle" } }); return json(204); }
+      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/cancel$/))) { const a = this.agent(m[1]); const live = a && turnsOf(s.transcripts.get(a.id)).find((x) => x.started_at && !x.completed_at); if (!a || !live) return json(409, { error: { code: "conflict", message: "not running" } }); this.emit({ type: "agent.turn_completed", data: { id: a.id, message_id: live.message_id, stop_reason: "cancelled" } }); this.emit({ type: "agent.status_changed", data: { id: a.id, from: "running", to: "idle" } }); this.startNext(a.id); return json(204); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/(approve|reject|cancel)$/))) { const d = s.runs.find((x) => x.run.id === m![1]); if (!d) return notFound("run"); const to = m[2] === "approve" ? "running" : m[2] === "reject" ? "planning" : "cancelled"; this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to, note: null } }); return json(200, d); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/land$/))) { const d = s.runs.find((x) => x.run.id === m![1]); if (!d) return notFound("run"); d.run.landed = { mode: (body as { mode: LandMode }).mode, by: "person", reference: "7c1e9d2", at: new Date().toISOString() }; this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to: d.run.status, note: null } }); return json(200, d); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/apply$/))) { this.appliedRuns.add(m[1]); return json(200, { outcome: "applied", files: ["src/example.ts"], own_changes: ["src/example.ts"] }); }
@@ -394,6 +413,13 @@ export class MockBridge implements CrossAgentsBridge {
     }
 
     if (method === "DELETE") {
+      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/messages\/([^/]+)$/))) {
+        const a = this.agent(m[1]); const t = a && s.transcripts.get(a.id); const message_id = decodeURIComponent(m[2]);
+        if (!a || !t?.pending.includes(message_id)) return notFound("message");
+        this.emit({ type: "agent.input_withdrawn", data: { id: a.id, message_id } });
+        this.announceDelivery(a.id, t.delivery.state, t.pending.filter((id) => id !== message_id));
+        return json(204);
+      }
       if ((m = p.match(/^\/v1\/devices\/([^/]+)$/))) {
         const idx = (s.devices ?? []).findIndex((x) => x.id === decodeURIComponent(m![1]));
         if (idx < 0) return notFound("device");
@@ -433,22 +459,60 @@ export class MockBridge implements CrossAgentsBridge {
     return json(204);
   }
 
+  private announceDelivery(id: string, state: DeliveryStatus["state"], pending: string[]) {
+    this.emit({ type: "agent.delivery_changed", data: { id, delivery: { state, queued: pending.length }, pending } });
+  }
+
+  private interruptAndStart(id: string) {
+    const running = turnsOf(this.state.transcripts.get(id)).find((turn) => !turn.completed_at);
+    if (running) {
+      this.emit({ type: "agent.turn_completed", data: { id, message_id: running.message_id, stop_reason: "cancelled" } });
+      this.emit({ type: "agent.status_changed", data: { id, from: "running", to: "idle" } });
+    }
+    this.startNext(id);
+  }
+
+  private startNext(id: string) {
+    const t = this.state.transcripts.get(id);
+    if (!t) return;
+    const [message_id, ...pending] = t.pending;
+    if (!message_id) { this.announceDelivery(id, "idle", []); return; }
+    const receipt = t.messages.find((m) => m.message_id === message_id);
+    if (!receipt) return;
+    this.emit({ type: "agent.status_changed", data: { id, from: t.agent.status, to: "running" } });
+    this.emit({ type: "agent.turn_started", data: { id, message_id } });
+    this.announceDelivery(id, "turn", pending);
+    this.timers.push(setTimeout(() => {
+      if (!turnsOf(this.state.transcripts.get(id)).some((turn) => turn.message_id === message_id && !turn.completed_at)) return;
+      this.emit({ type: "agent.output", data: { id, stream: "text", text: `（mock）收到：「${receipt.input.slice(0, 40)}」。` } });
+      this.emit({ type: "agent.turn_completed", data: { id, message_id, stop_reason: "end_turn" } });
+      this.emit({ type: "agent.status_changed", data: { id, from: "running", to: "idle" } });
+      this.startNext(id);
+    }, 600));
+  }
+
   private send(key: string, req: SendMessageRequest): HubResponse {
     const a = this.agent(key); if (!a) return notFound("agent");
-    const message_id = uid(); const busy = a.status === "running";
-    this.emit({ type: "agent.input", data: { id: a.id, message_id, text: req.text, queued: busy, from: { kind: "human" } } });
-    if (!busy) {
-      const reply = `（mock）收到：「${req.text.slice(0, 40)}」。`;
-      const payloads: Payload[] = [
-        { type: "agent.status_changed", data: { id: a.id, from: a.status, to: "running" } },
-        { type: "agent.turn_started", data: { id: a.id, message_id } },
-        { type: "agent.output", data: { id: a.id, stream: "text", text: reply } },
-        { type: "agent.turn_completed", data: { id: a.id, message_id, stop_reason: "end_turn" } },
-        { type: "agent.status_changed", data: { id: a.id, from: "running", to: "idle" } },
-      ];
-      payloads.forEach((pl, i) => this.timers.push(setTimeout(() => this.emit(pl), (i + 1) * 200)));
+    const t = this.state.transcripts.get(a.id) ?? transcript(agentData(a), [], 0);
+    this.state.transcripts.set(a.id, t);
+    const message_id = req.client_message_id ?? uid();
+    const existing = t.messages.find((receipt) => receipt.message_id === message_id);
+    if (existing) return json(202, { message_id, queued: t.pending.includes(message_id), steered: false, queued_reason: existing.queued_reason });
+    const previousSteer = turnsOf(t).some((turn) => turn.items.some((item) => item.type === "steer" && item.message_id === message_id));
+    if (previousSteer) return json(202, { message_id, queued: false, steered: true });
+    const active = turnsOf(t).find((turn) => !turn.completed_at);
+    if (req.steer && active && t.capabilities?.steer) {
+      this.emit({ type: "agent.steered", data: { id: a.id, message_id, parent_message_id: active.message_id, text: req.text, from: { kind: "human" } } });
+      this.emit({ type: "agent.steer_read", data: { id: a.id, message_id } });
+      return json(202, { message_id, queued: false, steered: true });
     }
-    return json(202, { message_id, queued: busy, steered: false });
+    const busy = t.delivery.state !== "idle";
+    const queued_reason = busy ? "turn_running" : undefined;
+    this.emit({ type: "agent.input", data: { id: a.id, message_id, text: req.text, queued: busy, from: { kind: "human" }, queued_reason } });
+    this.announceDelivery(a.id, busy ? t.delivery.state : "starting", req.now ? [message_id, ...t.pending] : [...t.pending, message_id]);
+    if (!busy) this.startNext(a.id);
+    else if (req.now) this.interruptAndStart(a.id);
+    return json(202, { message_id, queued: busy, steered: false, queued_reason });
   }
 
   private mockNetworkOverview(): NetworkOverview {

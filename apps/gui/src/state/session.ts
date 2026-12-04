@@ -2,20 +2,20 @@
 // folded through the strictly monotonic reducer (`lib/transcriptFold.ts`).
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { QueuedReason } from "@bindings/QueuedReason";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { Transcript } from "@bindings/Transcript";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
-import { noteDelivery } from "./activity";
+import { noteDelivery, noteTranscriptReceipts } from "./activity";
 import { api, errorText } from "../api";
 import { onHubReset } from "./hubCacheStore";
 import { onHubEvent, useConnectionStatus, type HubEvent } from "../hubEvents";
-import { keepEarlier } from "../lib/conversationMeta";
 import {
   applyEarlierPage,
   assertValidTranscript,
   isSessionEventRelevant,
+  keepTranscriptHistory,
+  matchesDelivery,
   reconcileTranscriptWithBuffer,
   shouldAcceptTranscriptResponse,
   transcriptContainsMessage,
@@ -26,12 +26,6 @@ import { onOutboxDelivered } from "./outbox";
 
 export type { TimelineEntry, Transcript, TranscriptItem, TranscriptTurn };
 export { applyEvent, toolCallNeedsDetail, useToolCallDetail };
-
-export type TurnExtras = {
-  queued_reason?: QueuedReason;
-};
-
-export const turnExtras = (turn: TranscriptTurn): TurnExtras => turn as TranscriptTurn & TurnExtras;
 
 export type SessionState = {
   transcript?: Transcript;
@@ -55,6 +49,8 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
   const reconcileTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const gapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flushRaf = useRef<number | null>(null);
+  const needsFullHistory = useRef(false);
+  const blocked = useRef(false);
   const status = useConnectionStatus();
   const prevStatus = useRef(status);
 
@@ -82,13 +78,16 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     const mine = ++generation.current;
     // The reducer needs the complete tool payload as its baseline for subsequent SSE deltas.
     // Keep the already loaded history in the snapshot window when recovering a connection.
-    const limit = page ? Math.max(page, current.current?.entries.length ?? 0) : undefined;
+    const limit = page && !needsFullHistory.current ? Math.max(page, current.current?.entries.length ?? 0) : undefined;
+    needsFullHistory.current = false;
     api
-      .transcript(key, { limit, slim: false })
+      .transcript(key, { limit, slim: false, all: limit === undefined })
       .then((raw) => {
+        if (mine !== generation.current) return;
         const fetched = assertValidTranscript(raw);
-        const merged = page ? keepEarlier(current.current, fetched) : fetched;
-        const reconciled = reconcileTranscriptWithBuffer(merged, pending.current, applyEvent);
+        const merged = page ? keepTranscriptHistory(current.current, fetched) : fetched;
+        const outstandingDelivery = pending.current.findLast((e) => e.type === "agent.delivery_changed" && e.seq > fetched.last_seq);
+        const reconciled = reconcileTranscriptWithBuffer(merged, pending.current, applyEvent, true);
         if (
           !shouldAcceptTranscriptResponse({
             mine,
@@ -109,37 +108,47 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
           pending.current = pending.current.filter((e) => e.seq > reconciled.last_seq);
         }
         applied.current = mine;
+        blocked.current = pending.current.some((event) => event.seq > reconciled.last_seq);
+        if (blocked.current) { needsFullHistory.current = Boolean(reconciled.has_more); scheduleGapCatchup(); }
         cancelScheduledFlush();
         current.current = reconciled;
+        noteDelivery(reconciled.agent.id, reconciled.delivery, fetched.last_seq);
+        noteTranscriptReceipts(reconciled);
         errorRef.current = undefined;
         setTranscript(reconciled);
         setError(undefined);
+        // Buffered delivery snapshots beyond the durable ceiling can predate the live GET.
+        // Only a new GET, started after observing the conflicting event, can settle the overlap.
+        if (outstandingDelivery?.type === "agent.delivery_changed" && !matchesDelivery(fetched, outstandingDelivery)) scheduleGapCatchup();
       })
       .catch((err) => {
-        if (mine === generation.current) {
-          applied.current = mine;
-        }
-        if (mine >= applied.current) {
-          const msg = errorText(err);
-          errorRef.current = msg;
-          setError(msg);
-        }
+        if (mine !== generation.current) return;
+        applied.current = mine;
+        const msg = errorText(err);
+        errorRef.current = msg;
+        setError(msg);
       });
   }, [key, page]);
 
   const scheduleGapCatchup = () => {
-    clearTimeout(gapTimer.current);
-    gapTimer.current = setTimeout(() => reload(), 150);
+    if (gapTimer.current !== undefined) return;
+    gapTimer.current = setTimeout(() => {
+      gapTimer.current = undefined;
+      reload();
+    }, 150);
   };
 
   useEffect(() => {
     applied.current = generation.current;
     current.current = undefined;
+    blocked.current = false;
+    needsFullHistory.current = false;
     errorRef.current = undefined;
     pending.current = [];
     earlier.current = undefined;
     clearTimeout(reconcileTimer.current);
     clearTimeout(gapTimer.current);
+    gapTimer.current = undefined;
     cancelScheduledFlush();
     setTranscript(undefined);
     setError(undefined);
@@ -149,7 +158,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
       // Filter buffered events strictly to this session (by known agent/work id, or requested `key` before first snapshot).
       if (!isSessionEventRelevant(event, t, key)) return;
 
-      if (!t || generation.current > applied.current) {
+      if (!t || blocked.current || generation.current > applied.current) {
         if (!t || event.seq > t.last_seq) {
           if (!pending.current.some((e) => e.seq === event.seq)) {
             pending.current.push(event);
@@ -161,9 +170,18 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
           }
         }
       }
-      if (!t || event.seq <= t.last_seq) return;
-      const { transcript: next, gap } = applyTranscriptEvent(t, event);
+      if (!t || event.seq <= t.last_seq || blocked.current) return;
+      // Delivery has no snapshot sequence of its own. Preserve the GET's real inbox
+      // through conflicting replay and query only on a delivery disagreement, never on output.
+      const delivery = event.type === "agent.delivery_changed";
+      if (event.type === "run.created" && (t.work_id || event.data.run.work_id) ||
+        event.type === "work.updated" && event.data.work.lead === t.agent.id) scheduleGapCatchup();
+      if (delivery && !matchesDelivery(t, event)) scheduleGapCatchup();
+      const { transcript: next, gap } = applyTranscriptEvent(t, event, delivery);
       if (gap) {
+        blocked.current = true;
+        if (!pending.current.some((e) => e.seq === event.seq)) pending.current.push(event);
+        needsFullHistory.current = Boolean(t.has_more);
         scheduleGapCatchup();
         return;
       }
@@ -180,9 +198,13 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     const offReset = onHubReset(() => {
       clearTimeout(reconcileTimer.current);
       clearTimeout(gapTimer.current);
+      gapTimer.current = undefined;
       cancelScheduledFlush();
       pending.current = [];
+      earlier.current = undefined;
       current.current = undefined;
+      blocked.current = false;
+      needsFullHistory.current = false;
       errorRef.current = undefined;
       setTranscript(undefined);
       setError(undefined);
@@ -201,6 +223,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     return () => {
       clearTimeout(reconcileTimer.current);
       clearTimeout(gapTimer.current);
+      gapTimer.current = undefined;
       cancelScheduledFlush();
       offEvent();
       offReset();
@@ -218,17 +241,14 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     }
   }, [status, reload]);
 
-  useEffect(() => {
-    if (transcript) noteDelivery(transcript.agent.id, transcript.delivery, transcript.last_seq);
-  }, [transcript]);
-
   const loadEarlier = (all = false): Promise<TimelineEntry[]> => {
     const t = current.current;
     const firstSeq = t?.entries[0]?.seq;
     if (!page || !t?.has_more || firstSeq === undefined) return Promise.resolve([]);
     if (earlier.current) return earlier.current;
-    const asked = api.transcript(key, { limit: all ? undefined : page, before: firstSeq, slim: false }).then(
+    const asked: Promise<TimelineEntry[]> = api.transcript(key, { limit: all ? undefined : page, before: firstSeq, slim: false }).then(
       (rawOlder) => {
+        if (earlier.current !== asked) return [];
         const older = assertValidTranscript(rawOlder);
         const next = applyEarlierPage(t, current.current, older);
         if (!next) return [];

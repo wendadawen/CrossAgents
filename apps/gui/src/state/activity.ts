@@ -15,11 +15,14 @@
 
 import { useSyncExternalStore } from "react";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
+import type { Transcript } from "@bindings/Transcript";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import { onAgentsLoaded } from "./hub.ts";
+import { api } from "../api.ts";
 import { onHubEvent } from "../hubEvents.ts";
 import { onHubReset } from "./hubCacheStore.ts";
 import { isPerson } from "../lib/conversation.ts";
+import { turnsOf } from "../lib/transcriptFold.ts";
 import { turnNeedsAttention } from "../lib/delivery.ts";
 import { registerHostScoped, scopedStorageKey } from "../lib/hostScope.ts";
 import { stepLine } from "../lib/workGroups.ts";
@@ -58,6 +61,29 @@ const rates = new Map<string, RateSample[]>();
  */
 let deliveries = new Map<string, DeliveryStatus>();
 const deliverySequence = new Map<string, number>();
+// Roster and transcript GETs are live and do not expose an inbox event watermark.
+// A conflicting replay on an unseen session requires one coalesced roster refresh.
+const pendingDelivery = new Map<string, number>();
+let deliveryRefresh: ReturnType<typeof setTimeout> | undefined;
+let deliveryEpoch = 0;
+
+function refreshDelivery() {
+  if (deliveryRefresh !== undefined) return;
+  const epoch = deliveryEpoch;
+  deliveryRefresh = setTimeout(() => {
+    deliveryRefresh = undefined;
+    const requested = new Map(pendingDelivery);
+    void api.listAgents().then(({ agents }) => {
+      if (epoch !== deliveryEpoch) return;
+      for (const agent of agents) {
+        const seq = requested.get(agent.id);
+        if (seq === undefined || pendingDelivery.get(agent.id) !== seq) continue;
+        pendingDelivery.delete(agent.id);
+        if (!viewing.includes(agent.id)) noteDelivery(agent.id, agent.delivery, seq);
+      }
+    }).catch(() => {});
+  }, 150);
+}
 const fromHuman = new Set<string>(); // message ids of messages a person sent
 let unread: Record<string, Unread> = load();
 let viewing: string[] = [];
@@ -91,6 +117,10 @@ function clearLiveActivity() {
   rates.clear();
   deliveries = new Map();
   deliverySequence.clear();
+  pendingDelivery.clear();
+  clearTimeout(deliveryRefresh);
+  deliveryRefresh = undefined;
+  deliveryEpoch++;
   fromHuman.clear();
 }
 
@@ -114,11 +144,22 @@ export function noteDelivery(id: string, delivery: DeliveryStatus, seq?: number)
   if (seq !== undefined) {
     if (seq < (deliverySequence.get(id) ?? 0)) return;
     deliverySequence.set(id, seq);
+    if ((pendingDelivery.get(id) ?? Infinity) <= seq) pendingDelivery.delete(id);
   }
   const had = deliveries.get(id);
   if (had && had.state === delivery.state && had.queued === delivery.queued) return;
   deliveries = new Map(deliveries).set(id, delivery);
   changed();
+}
+
+/** Source of pending and active messages also survives a cold connection or paged reload. */
+export function noteTranscriptReceipts(t: Transcript) {
+  const active = turnsOf(t).find((turn) => !turn.completed_at);
+  for (const receipt of t.messages) {
+    if (isPerson(receipt.from) && !receipt.withdrawn && (t.pending.includes(receipt.message_id) || active?.message_id === receipt.message_id)) {
+      fromHuman.add(receipt.message_id);
+    }
+  }
 }
 
 /** Immutable delivery snapshot, shared by all conversation rows. */
@@ -185,9 +226,25 @@ export function startActivity() {
       case "agent.input":
         if (isPerson(e.data.from)) fromHuman.add(e.data.message_id);
         return;
-      case "agent.delivery_changed":
-        noteDelivery(e.data.id, e.data.delivery, e.seq);
+      case "agent.delivery_changed": {
+        const { id, delivery } = e.data;
+        if (e.seq <= (deliverySequence.get(id) ?? 0)) return;
+        if (!e.data.pending) {
+          pendingDelivery.set(id, e.seq);
+          if (!viewing.includes(id)) refreshDelivery();
+          return;
+        }
+        const had = deliveries.get(id);
+        if (!had) { noteDelivery(id, delivery, e.seq); return; }
+        if (had.state === delivery.state && had.queued === delivery.queued) {
+          pendingDelivery.delete(id);
+          noteDelivery(id, delivery, e.seq);
+          return;
+        }
+        pendingDelivery.set(id, e.seq);
+        if (!viewing.includes(id)) refreshDelivery();
         return;
+      }
       case "agent.tool_call":
         activity.set(e.data.id, stepLine({ type: "tool_call", ...e.data }));
         push(e.data.id, Date.parse(e.ts), { type: "tool_call", tool_call_id: e.data.tool_call_id, title: e.data.title, kind: e.data.kind, status: e.data.status });
@@ -236,22 +293,9 @@ export function startActivity() {
         rates.set(e.data.id, addSample(rates.get(e.data.id) ?? [], Date.parse(e.ts), tokens.output));
         return changed();
       }
-      case "agent.status_changed": {
-        const id = e.data.id;
-        const p = pulses.get(id);
-        if (e.data.to === "running" && (!p || p.over)) {
-          pulses.set(id, { since: Date.parse(e.ts), at: Date.parse(e.ts), items: [], over: false });
-          rates.delete(id);
-          return changed();
-        }
-        // Idle, stopped or in error: the row has nothing live left to say.
-        if (e.data.to !== "running" && p && !p.over) {
-          pulses.set(id, { ...p, over: true });
-          rates.delete(id);
-          return changed();
-        }
+      case "agent.input_withdrawn":
+        fromHuman.delete(e.data.message_id);
         return;
-      }
       case "agent.turn_completed": {
         const { id, message_id, stop_reason } = e.data;
         const p = pulses.get(id);
@@ -278,6 +322,7 @@ export function startActivity() {
           deliveries.delete(e.data.id);
         }
         deliverySequence.delete(e.data.id);
+        pendingDelivery.delete(e.data.id);
         if (unread[e.data.id]) {
           markSeen(e.data.id);
         } else if (hadActivity || hadPulse || hadRates || hadDelivery) {
@@ -305,6 +350,7 @@ export function view(agentId: string): () => void {
   return () => {
     const i = viewing.indexOf(agentId);
     if (i >= 0) viewing = [...viewing.slice(0, i), ...viewing.slice(i + 1)];
+    if (!viewing.includes(agentId) && pendingDelivery.has(agentId)) refreshDelivery();
     changed();
   };
 }
