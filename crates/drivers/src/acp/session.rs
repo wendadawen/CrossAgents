@@ -409,14 +409,14 @@ impl DriverSession for AcpSession {
 
     async fn suspend(&self) -> Result<(), CoreError> {
         if !self.reloadable {
-            return Err(CoreError::Agent(
-                "this ACP session cannot be suspended".into(),
+            return Err(CoreError::Unsupported(
+                "suspend is not supported by this ACP driver".into(),
             ));
         }
         let _turn = self
             .turn
             .try_lock()
-            .map_err(|_| CoreError::Agent("a turn is running".into()))?;
+            .map_err(|_| CoreError::Busy("a turn is running".into()))?;
         self.shutdown().await;
         Ok(())
     }

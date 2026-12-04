@@ -173,14 +173,14 @@ impl AcpSession {
         effort: Option<&str>,
     ) -> Result<(), CoreError> {
         if !self.reloadable {
-            return Err(CoreError::Agent(
-                "this ACP session cannot switch models".into(),
+            return Err(CoreError::Unsupported(
+                "set_model is not supported by this ACP driver".into(),
             ));
         }
         let _turn = self
             .turn
             .try_lock()
-            .map_err(|_| CoreError::Agent("a turn is running".into()))?;
+            .map_err(|_| CoreError::Busy("a turn is running".into()))?;
         let mut options = self.model_options.lock().await;
         let Some(model) = model else {
             return Ok(());
