@@ -12,7 +12,7 @@ use crossagents_core::tool_lifecycle::{
 };
 use crossagents_core::{Agent, PermissionDecision, PermissionHandler, PermissionRequest, Store};
 use crossagents_orchestrator::Orchestrator;
-use crossagents_orchestrator::approval::{permission_action, policy_resolution};
+use crossagents_orchestrator::approval::policy_resolution;
 
 pub(crate) struct Guard {
     /// Known once the hub has started: sessions taken over at startup get their guard
@@ -108,7 +108,7 @@ impl PermissionHandler for Guard {
             recovery()
         };
         PermissionAnswer {
-            decision: permission_action(resolution),
+            decision: resolution.permission_action(),
             resolution,
         }
     }

@@ -349,7 +349,7 @@ async fn set_work_team_returns_immediately_even_when_run_lock_is_held() {
     let (_home, store, _ws, orchestrator, work, run, task, ann, bob) =
         setup_team_fixture(false).await;
 
-    let guard = orchestrator.lock_run(run.id).await;
+    let guard = orchestrator.lock(run.id).await;
     let started = std::time::Instant::now();
     let updated = orchestrator
         .set_work_team(work.id, vec![ann.id, bob.id], Some(bob.id))

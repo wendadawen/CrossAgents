@@ -958,7 +958,7 @@ mod tests {
         store.insert_task(&task).await.unwrap();
 
         // Populate every per-run/task/agent map.
-        drop(orchestrator.lock_run(run.id).await);
+        drop(orchestrator.lock(run.id).await);
         orchestrator.record_context(worker, 42_000);
         crate::engine::lock_unpoisoned(&orchestrator.stage_wakeups)
             .entry(run.id)

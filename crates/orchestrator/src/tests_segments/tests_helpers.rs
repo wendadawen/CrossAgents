@@ -38,12 +38,12 @@ pub(super) struct RecordingHost {
     /// A driver that cannot resume a session in another directory (`move_cwd: false`).
     pub(super) pinned: std::sync::atomic::AtomicBool,
     /// What routing says to every dispatch (quota): as planned unless a test says otherwise.
-    pub(super) route: std::sync::Mutex<crate::host::RouteDecision>,
+    pub(super) route: std::sync::Mutex<crossagents_core::model::RouteDecision>,
 }
 
 impl RecordingHost {
-    pub(super) fn route_to(&self, route: crate::host::Route) {
-        *self.route.lock().unwrap() = crate::host::RouteDecision {
+    pub(super) fn route_to(&self, route: crossagents_core::model::Route) {
+        *self.route.lock().unwrap() = crossagents_core::model::RouteDecision {
             route,
             ..Default::default()
         };
@@ -152,8 +152,8 @@ impl AgentHost for RecordingHost {
         _: AgentId,
         _: &[AgentId],
         _: Option<AgentId>,
-        _: crate::host::RouteMode,
-    ) -> crate::host::RouteDecision {
+        _: crossagents_core::model::RouteMode,
+    ) -> crossagents_core::model::RouteDecision {
         self.route.lock().unwrap().clone()
     }
 }

@@ -2,15 +2,14 @@
 //! Never replay commands, accept work, answer questions or bypass landing checks here.
 
 use chrono::{Duration, Utc};
+use crossagents_core::notify::ContinuationIntent;
+use crossagents_core::policy::{ContinuationPolicyUpdate, RunPolicyUpdate};
 use crossagents_core::{
-    Agent, AgentId, AgentStatus, ContinuationState, CoreError, EventKind, HumanItem,
-    HumanItemKind, HumanItemStatus, Run, RunId, RunStatus, TaskStatus,
+    Agent, AgentId, AgentStatus, ContinuationState, CoreError, EventKind, HumanItem, HumanItemKind,
+    HumanItemStatus, Run, RunId, RunStatus, TaskStatus,
 };
 
-use crate::{
-    Orchestrator,
-    host::{ContinuationDecision, ContinuationIntent},
-};
+use crate::{Orchestrator, host::ContinuationDecision};
 
 mod wait;
 
@@ -24,10 +23,105 @@ struct Step {
 
 impl Orchestrator {
     /// Commits a caller's explicit continuation decision under its existing run lock.
-    pub async fn commit_continuation(&self, run: &Run) -> Result<(), CoreError> {
+    async fn commit_continuation(&self, run: &Run) -> Result<(), CoreError> {
         self.host
             .commit_continuation(ContinuationDecision::new(self.store.as_ref(), run))
             .await
+    }
+
+    /// Apply the person's policy change, serialized with continuation and turn admission.
+    pub async fn update_run_policy(
+        &self,
+        id: RunId,
+        update: RunPolicyUpdate,
+    ) -> Result<(), CoreError> {
+        // Under the run's lock, as the continuation clock reads and writes the same record: a
+        // pass that read the run before this write wrote its copy back after it, and the person's
+        // change (a new cap) was silently gone.
+        let _guard = self.lock(id).await;
+        let mut run = self.store.get_run(id).await?;
+        if let Some(plan_approval) = update.plan_approval {
+            // As approving a plan settles it (the GUI's plan card did the same): a run that starts
+            // by itself does not leave questions waiting on a person who said not to wait.
+            run.config.policy.plan_approval = plan_approval;
+            run.config.policy.human_ask = match plan_approval {
+                crossagents_core::PlanApproval::Auto => crossagents_core::AskPolicy::Timeout,
+                crossagents_core::PlanApproval::Required => crossagents_core::AskPolicy::Allow,
+            };
+        }
+        if let Some(land) = update.land {
+            run.config.policy.land = land;
+        }
+        if let Some(continuation) = update.continuation {
+            match continuation {
+                ContinuationPolicyUpdate::Enabled {
+                    max_attempts,
+                    interval_seconds,
+                } => {
+                    // Kept as a value and edited field by field: a limit the request does not
+                    // mention keeps what the run had (or the default when it had no policy), and a
+                    // limit added to the policy later does not have to be named here.
+                    let mut policy = run.config.policy.continuation.take().unwrap_or_default();
+                    if let Some(max_attempts) = max_attempts {
+                        policy.max_attempts = max_attempts;
+                    }
+                    if let Some(interval_seconds) = interval_seconds {
+                        policy.interval_seconds = interval_seconds;
+                    }
+                    run.config.policy.continuation = Some(policy);
+                    if let Some(state) = run.continuation.as_mut()
+                        && !state.is_waiting_for_user()
+                        && state.health.is_paused()
+                    {
+                        state.phase = "automation_paused".into();
+                        state.next_step = state.health.pause_reason.clone().unwrap_or_default();
+                    }
+                }
+                ContinuationPolicyUpdate::Disabled => {
+                    // Turning off wakeups withdraws their reservation, but keeps the wait and
+                    // breaker history. Only an explicit reset_attempts re-arms a tripped breaker.
+                    run.config.policy.continuation = None;
+                    if let Some(state) = run.continuation.as_mut() {
+                        state.next_at = None;
+                        state.last_attempt_at = None;
+                        if !state.is_waiting_for_user() {
+                            state.phase = "disabled".into();
+                            state.next_step.clear();
+                        }
+                    }
+                }
+            }
+        }
+        if update.reset_attempts
+            && let Some(mut continuation) = run.continuation.take()
+        {
+            // A fresh allowance: the cap is counted from zero, and the fact that the person
+            // was told the old one ran out is forgotten, so the next exhaustion tells again.
+            continuation.attempts = 0;
+            continuation.exhausted_notified = false;
+            // Re-arming also lifts a pause the automation breaker set: the person has looked at
+            // the failing stretch and asked for it to run again, so the counts start over.
+            continuation.health = Default::default();
+            // The clock arms the next wakeup from the interval it reads; it does not fire
+            // one immediately.
+            continuation.next_at = None;
+            continuation.last_attempt_at = None;
+            run.continuation = Some(continuation);
+        }
+        run.updated_at = Utc::now();
+        self.commit_continuation(&run).await?;
+        if let Some(continuation) = run.continuation.as_deref()
+            && let Err(error) = self
+                .bus
+                .publish(EventKind::RunContinuationChanged {
+                    id,
+                    state: continuation.clone(),
+                })
+                .await
+        {
+            tracing::error!(%error, run = %id, "cannot publish a policy change");
+        }
+        Ok(())
     }
 
     /// Called every few ticks by the hub clock. Each run is isolated: an error

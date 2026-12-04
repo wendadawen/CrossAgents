@@ -2,9 +2,7 @@
 
 use crossagents_core::driver::CommandInvocation;
 use crossagents_core::tool_lifecycle::{ApprovalGrantReason, ApprovalResolution, ApprovalScope};
-use crossagents_core::{
-    Agent, ApprovalPolicy, PermissionDecision, PermissionPolicy, PermissionRequest, RunPolicy,
-};
+use crossagents_core::{Agent, ApprovalPolicy, PermissionPolicy, PermissionRequest, RunPolicy};
 
 /// Checks the permission Cursor will receive before a session is handed work.
 pub async fn unusable_for(
@@ -264,25 +262,12 @@ pub(super) fn policy_grant() -> ApprovalResolution {
     }
 }
 
-pub fn permission_action(resolution: ApprovalResolution) -> PermissionDecision {
-    match resolution {
-        ApprovalResolution::Allowed {
-            scope: ApprovalScope::Once,
-            ..
-        } => PermissionDecision::Allow,
-        ApprovalResolution::Allowed {
-            scope: ApprovalScope::Session,
-            ..
-        } => PermissionDecision::AllowForSession,
-        _ => PermissionDecision::Deny,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::denied;
     use super::*;
     use chrono::Utc;
+    use crossagents_core::PermissionDecision;
     use crossagents_core::tool_lifecycle::ApprovalDenialReason;
 
     fn request(kind: &str, title: &str, command: Option<CommandInvocation>) -> PermissionRequest {
@@ -395,14 +380,15 @@ mod tests {
         // changes to bypass. Without the orchestrator, only safe requests can proceed.
         agent.config = serde_json::json!({"permission": "bypass"});
         assert_eq!(
-            permission_action(policy_resolution(&shell_request("command", "git status")).unwrap()),
+            policy_resolution(&shell_request("command", "git status"))
+                .unwrap()
+                .permission_action(),
             PermissionDecision::Allow
         );
         assert_eq!(
-            permission_action(
-                policy_resolution(&shell_request("command", "git push"))
-                    .unwrap_or_else(|| denied(ApprovalDenialReason::RecoveryUnavailable))
-            ),
+            policy_resolution(&shell_request("command", "git push"))
+                .unwrap_or_else(|| denied(ApprovalDenialReason::RecoveryUnavailable))
+                .permission_action(),
             PermissionDecision::Deny
         );
     }

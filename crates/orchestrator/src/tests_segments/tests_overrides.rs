@@ -223,7 +223,7 @@ async fn approving_with_someone_outside_the_team_is_refused_and_nobody_is_create
 #[tokio::test]
 async fn a_spent_account_gives_the_segment_another_login_of_the_same_vendor() {
     let f = Fixture::new().await;
-    f.host.route_to(crate::host::Route::Account {
+    f.host.route_to(crossagents_core::model::Route::Account {
         account: "second".into(),
         reason: "runs on account second instead: account first is spent".into(),
     });
@@ -250,7 +250,7 @@ async fn a_spent_account_gives_the_segment_another_login_of_the_same_vendor() {
 #[tokio::test]
 async fn with_no_account_left_the_task_goes_to_another_teammate_with_a_card() {
     let f = Fixture::new().await;
-    f.host.route_to(crate::host::Route::Teammate {
+    f.host.route_to(crossagents_core::model::Route::Teammate {
         agent: f.max.id,
         reason: "given to Max instead: Rex's account is out of quota".into(),
     });
@@ -286,7 +286,7 @@ async fn with_no_account_left_the_task_goes_to_another_teammate_with_a_card() {
 #[tokio::test]
 async fn with_nothing_left_anywhere_the_task_waits_and_says_why() {
     let f = Fixture::new().await;
-    f.host.route_to(crate::host::Route::Exhausted {
+    f.host.route_to(crossagents_core::model::Route::Exhausted {
         reason: "account first is spent; no other account or teammate has quota left".into(),
     });
     let before = f.agents().await;
@@ -323,7 +323,7 @@ async fn a_worker_that_hits_its_limit_goes_on_in_a_new_session_on_the_other_acco
     f.orchestrator
         .note_session(f.rex.id, "session-a".into())
         .await;
-    f.host.route_to(crate::host::Route::Account {
+    f.host.route_to(crossagents_core::model::Route::Account {
         account: "second".into(),
         reason: "runs on account second instead: account first hit its limit".into(),
     });
@@ -417,7 +417,7 @@ async fn quota_routing_cannot_seat_a_removed_teammate() {
     let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
     work.team.retain(|id| *id != f.max.id);
     f.store.update_work(&work).await.unwrap();
-    f.host.route_to(crate::host::Route::Teammate {
+    f.host.route_to(crossagents_core::model::Route::Teammate {
         agent: f.max.id,
         reason: "quota decision from an obsolete roster".into(),
     });

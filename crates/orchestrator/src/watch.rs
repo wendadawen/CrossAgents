@@ -22,11 +22,10 @@ use crossagents_core::{
     Watch, WatchOn, WatchTarget,
 };
 
+use crossagents_core::notify::WAIT_MAX_DAYS;
+
 use crate::engine::Orchestrator;
 
-/// A waiting rule lasts at most this long before it is woken once and closed ("the thing you
-/// waited for did not happen").
-pub const WAIT_MAX_DAYS: i64 = 7;
 /// A chain that passes the same rule this many times with nobody in between pauses it.
 pub(crate) const CHAIN_LIMIT: u32 = 3;
 /// More triggers than this within an hour pause the rule as well.

@@ -32,7 +32,6 @@ mod quota;
 pub mod relations;
 mod review;
 mod rework;
-pub mod risk;
 mod running;
 mod screenshot;
 mod segments;
@@ -44,7 +43,7 @@ mod tasks;
 mod team;
 mod tools;
 mod verify;
-pub mod watch;
+mod watch;
 mod work;
 pub mod workspace;
 
@@ -57,10 +56,7 @@ pub use engine::{
 pub use files::{FileError, FilesScope};
 pub use gitview::GitError;
 pub use graph::{Graph, RefEntry, RefKind};
-pub use host::{
-    AgentHost, ContinuationDecision, ContinuationIntent, ExpiringQuota, Route, RouteDecision,
-    RouteMode,
-};
+pub use host::{AgentHost, ContinuationDecision};
 pub use inplace::{ApplyInPlaceResult, ApplyRerun, InplaceChanges};
 pub use protocol::agent_guide;
 pub use review::Changes;

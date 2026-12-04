@@ -16,7 +16,7 @@ use crossagents_core::tool_lifecycle::{
 use crate::engine::{Orchestrator, lock_unpoisoned};
 
 mod policy;
-pub use policy::{effective_permission, permission_action, policy_resolution, unguarded, unusable_for};
+pub use policy::{effective_permission, policy_resolution, unguarded, unusable_for};
 pub(crate) use policy::validate_team_permission;
 
 use policy::{danger, policy_grant};

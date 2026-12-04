@@ -1,7 +1,7 @@
 //! Reminders that come due and watches that match. Both end up as a line in the owner's notification digest (`Runtime::notify`); the hub
 //! says nothing else.
 //!
-//! A watch is bounded by [`crossagents_orchestrator::watch`]: it never wakes its owner about the
+//! A watch is bounded by the orchestrator: it never wakes its owner about the
 //! owner's own turn or change, a chain with nobody in between (or a burst within an hour) pauses
 //! it with a notice to the person, and its wait runs out after seven days.
 
@@ -12,7 +12,7 @@ use chrono::Utc;
 use crossagents_core::{
     AgentId, CoreError, EventBus, EventKind, NoticeClass, TaskStatus,
 };
-use crossagents_orchestrator::watch::WAIT_MAX_DAYS;
+use crossagents_core::notify::WAIT_MAX_DAYS;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 

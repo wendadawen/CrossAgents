@@ -6,7 +6,8 @@ use chrono::{DateTime, Utc};
 use crossagents_core::{
     AgentId, CarriedNotice, CoreError, EventKind, MessageId, PendingNotice, Prompt, Store,
 };
-use crossagents_orchestrator::{ContinuationDecision, ContinuationIntent};
+use crossagents_core::notify::ContinuationIntent;
+use crossagents_orchestrator::ContinuationDecision;
 use tokio::sync::Mutex;
 
 use super::inbox::Inbox;
@@ -22,9 +23,7 @@ impl Runtime {
         decision: ContinuationDecision<'_>,
     ) -> Result<(), CoreError> {
         let _gate = self.inner.notice_state.gate.lock().await;
-        let run = decision.run_id();
-        let owner = decision.owner();
-        decision.commit().await?;
+        let (run, owner) = decision.commit().await?;
         if let Err(err) = self.reconcile_continuation(owner).await {
             // The decision already committed. Both the clock and the turn claim recheck
             // the durable version, so a failed cleanup may safely be retried.

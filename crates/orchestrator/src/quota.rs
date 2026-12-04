@@ -5,6 +5,7 @@
 //! said in the run. Nothing is cloned: the teammate itself does the work, in a segment of
 //! its own life on the task.
 
+use crossagents_core::model::{Route, RouteMode};
 use crossagents_core::{
     Agent, AgentId, ClaimRole, CoreError, EventKind, HandoffKind, Run, RunStatus, SegmentPlan,
     SegmentSession, Task, TaskStatus,
@@ -12,7 +13,6 @@ use crossagents_core::{
 
 use crate::brief;
 use crate::engine::Orchestrator;
-use crate::host::{Route, RouteMode};
 
 pub(crate) struct RouteSeat {
     pub(crate) template: AgentId,
@@ -308,6 +308,7 @@ mod tests {
 
     use async_trait::async_trait;
     use chrono::Utc;
+    use crossagents_core::model::{Route, RouteDecision, RouteMode};
     use crossagents_core::{
         Agent, AgentId, AgentStatus, CoreError, Envelope, EventBus, LandMode, MessageId,
         MessageSource, Run, RunConfig, RunId, RunMode, RunPolicy, RunStatus, Store, Task, TaskId,
@@ -318,7 +319,7 @@ mod tests {
     use tokio::sync::Notify;
 
     use crate::engine::{Orchestrator, OrchestratorConfig};
-    use crate::host::{AgentHost, Route, RouteDecision, RouteMode};
+    use crate::host::AgentHost;
     use crate::verify::Verifier;
     use crate::workspace::{Synced, WorkspaceProvider};
 
