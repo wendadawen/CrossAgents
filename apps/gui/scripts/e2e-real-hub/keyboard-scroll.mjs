@@ -195,12 +195,17 @@ export async function verifyKeyboardScroll(page, hub, fixture, mobile, errors) {
     await assertFrames(page, "real composer wrapping at the bottom");
 
     if (mobile) {
-      // Get a real live event cursor before appending the unsent persisted output deltas.
-      const renamed = await hubRequest(hub.port, "POST", `/v1/agents/${fixture.id}/name`, {
-        token: hub.token, body: { name: "Keyboard scroll replay" },
+      // A solo session displays its topic. Get a real live event cursor by changing that
+      // topic before appending the unsent persisted output deltas.
+      const topic = "Keyboard scroll replay";
+      const renamed = await hubRequest(hub.port, "POST", `/v1/agents/${fixture.id}/topic`, {
+        token: hub.token, body: { topic },
       });
       assert.equal(renamed.status, 200, renamed.text);
-      await waitUntil(page, 'document.querySelector(".ca-chat-head")?.innerText.includes("Keyboard scroll replay")', "live agent title event", 5_000, errors);
+      assert.equal(renamed.json().id, fixture.id);
+      assert.equal(renamed.json().topic, topic);
+      await waitUntil(page, `document.querySelector(".ca-chat-head .ca-chat-title")?.textContent === ${JSON.stringify(topic)}`,
+        "live solo conversation topic event", 5_000, errors);
       const before = await read(page);
       append(hub, fixture.id, [
         ["agent.output", { stream: "text", text: "\n\n" + "More streamed text in the conversation.\n\n".repeat(12) }],
