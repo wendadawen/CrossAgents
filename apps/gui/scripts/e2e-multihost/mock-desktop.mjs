@@ -250,7 +250,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       hub_id: host.hubId,
       version: "0.6.0",
       debug: false,
-      api: "v3",
+      api: "v4",
       pid: 4242,
       home: "/Users/dev/.crossagents",
       started_at: nowIso(),

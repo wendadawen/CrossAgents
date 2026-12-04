@@ -150,7 +150,7 @@ test("pre-turn and idle warnings become first-class timeline notices, and duplic
   assert.equal(orphan.transcript.last_seq, 3);
 });
 
-test("assertValidTranscript accepts valid v3 transcripts and rejects legacy/malformed payloads", () => {
+test("assertValidTranscript accepts valid v4 transcripts and rejects legacy/malformed payloads", () => {
   const valid = makeTranscript(7, ["m1"]);
   assert.equal(assertValidTranscript(valid), valid);
 
@@ -180,14 +180,14 @@ test("assertValidTranscript accepts valid v3 transcripts and rejects legacy/malf
   }
 });
 
-test("API_VERSION matches v3 across Rust api-types and GUI hubEvents", () => {
+test("API_VERSION matches v4 across Rust api-types and GUI hubEvents", () => {
   const rustSrc = readFileSync(new URL("../../../../crates/api-types/src/devices.rs", import.meta.url), "utf8");
   const guiSrc = readFileSync(new URL("../hubEvents.ts", import.meta.url), "utf8");
   const rustMatch = rustSrc.match(/pub const API_VERSION:\s*&str\s*=\s*"([^"]+)";/);
   const guiMatch = guiSrc.match(/export const API_VERSION\s*=\s*"([^"]+)";/);
   assert.ok(rustMatch, "crates/api-types/src/devices.rs must declare API_VERSION");
   assert.ok(guiMatch, "apps/gui/src/hubEvents.ts must declare API_VERSION");
-  assert.equal(rustMatch[1], "v3");
+  assert.equal(rustMatch[1], "v4");
   assert.equal(guiMatch[1], rustMatch[1]);
 });
 

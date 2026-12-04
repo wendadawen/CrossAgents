@@ -30,7 +30,7 @@ export async function runTest1RealSqliteAndRoutes(hub) {
   const infoRes = await hubRequest(hub.port, "GET", "/v1/info", { token: hub.token });
   assert.equal(infoRes.status, 200, `GET /v1/info failed: ${infoRes.status} ${infoRes.text}`);
   const info = infoRes.json();
-  assert.equal(info.api, "v3", `Expected api='v3', got ${JSON.stringify(info)}`);
+  assert.equal(info.api, "v4", `Expected api='v4', got ${JSON.stringify(info)}`);
   assert.equal(info.pid, hub.pid, `Expected info.pid=${hub.pid}, got ${info.pid}`);
   assert.ok(
     typeof info.hub_id === "string" && info.hub_id.trim().length > 0,
