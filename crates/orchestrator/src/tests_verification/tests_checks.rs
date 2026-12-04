@@ -331,11 +331,15 @@ async fn an_agent_that_will_not_go_home_keeps_its_checkout_and_build_directory()
 #[tokio::test]
 async fn an_agent_that_cannot_be_archived_keeps_its_checkout() {
     let f = Fixture::new(&["cargo test"]).await;
-    let dir = f.task().await.worktree.unwrap();
-    // An execution session (fresh), which is archived rather than sent home.
-    let session = agent("Rex-a", &f.run.repo);
-    f.store.insert_team_agent(&session).await.unwrap();
     let mut task = f.task().await;
+    let dir = task.worktree.clone().unwrap();
+    // An execution session (fresh), which is archived rather than sent home.
+    let mut session = agent("Rex-a", &f.run.repo);
+    session.cwd = dir.clone();
+    f.store.insert_team_agent(&session).await.unwrap();
+    let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    work.team.push(session.id);
+    f.store.update_work(&work).await.unwrap();
     task.assignee = Some(session.id);
     f.store.update_task(&task).await.unwrap();
     f.store.release_agent(f.worker.id, f.run.id).await.unwrap();
@@ -349,15 +353,12 @@ async fn an_agent_that_cannot_be_archived_keeps_its_checkout() {
         ))
         .await
         .unwrap();
-    assert!(
-        f.store.claim_of(session.id).await.unwrap().is_some(),
-        "the session holds the task"
-    );
+    assert!(f.store.claim_of(session.id).await.unwrap().is_some());
     f.host.will_not_archive.store(true, Ordering::SeqCst);
 
-    let mut task = f.task().await;
     let problems = f.orchestrator.release_agents(&mut task).await;
     assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("cannot be archived"), "{problems:?}");
     f.orchestrator
         .cleanup_worktree(&f.run().await, &task, true, problems.is_empty())
         .await;

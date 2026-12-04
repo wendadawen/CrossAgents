@@ -270,10 +270,9 @@ impl Orchestrator {
                         denied(ApprovalDenialReason::StoreFailed),
                     )
                     .await
+                    && let Err(error) = self.publish_approval_card(&failed).await
                 {
-                    if let Err(error) = self.publish_approval_card(&failed).await {
-                        tracing::warn!(%error, "cannot publish failed approval settlement");
-                    }
+                    tracing::warn!(%error, "cannot publish failed approval settlement");
                 }
                 return Err(error);
             }
@@ -287,10 +286,10 @@ impl Orchestrator {
                 return Err(error);
             }
         };
-        if let Some(id) = id {
-            if let Some(tx) = lock_unpoisoned(&self.approvals).remove(id) {
-                let _ = tx.send(committed);
-            }
+        if let Some(id) = id
+            && let Some(tx) = lock_unpoisoned(&self.approvals).remove(id)
+        {
+            let _ = tx.send(committed);
         }
         Ok(Some(settlement))
     }
@@ -447,7 +446,7 @@ impl Orchestrator {
                     items.push(item);
                 }
             }
-            items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            items.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         }
         Ok(items)
     }

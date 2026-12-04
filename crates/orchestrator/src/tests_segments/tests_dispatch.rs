@@ -382,6 +382,98 @@ async fn a_review_is_done_by_the_reviewer_itself_in_a_new_session() {
 }
 
 #[tokio::test]
+async fn a_reviewer_without_a_verdict_is_reminded_once() {
+    let f = Fixture::with_git().await;
+    f.claim_lead().await;
+    f.create(json!([{
+        "key": "a", "title": "a", "assignee": f.rex.id, "reviewer": f.ivy.id,
+        "spec": spec("do a", &["a/"])
+    }]))
+    .await;
+    let task = f.task_by_key("a").await;
+    f.orchestrator
+        .complete(&f.rex, task.id, "done".into())
+        .await
+        .unwrap();
+    let task = f.until("a", TaskStatus::Reviewing).await;
+    drop(f.orchestrator.lock(f.run.id).await);
+    f.orchestrator.drain_relays().await;
+    let reviewer = f.ivy.id;
+    let issuer = f.lead.id;
+    assert_eq!(task.reviewer, Some(reviewer));
+    assert_eq!(task.report.review_attempt, 1);
+    let sha = task.report.reviewed_sha.as_deref().unwrap();
+
+    // The first empty turn: reminded, the lead does not hear of it.
+    let sent = f.host.sent.lock().await.len();
+    assert!(
+        f.orchestrator
+            .review_turn_ended(&task, reviewer, issuer, false)
+            .await
+    );
+    f.orchestrator.drain_relays().await;
+    {
+        let messages = f.host.sent.lock().await;
+        assert_eq!(messages.len(), sent + 1);
+        let last = messages.last().unwrap();
+        assert_eq!(last.0, reviewer);
+        assert!(
+            last.1.contains("review_submit")
+                && last.1.contains("cannot wake a turn")
+                && last.1.contains(&format!("reviewed_sha: {sha}"))
+                && last.1.contains("review_attempt: 1"),
+            "{}", last.1
+        );
+    }
+    // The second: the lead is told (no second reminder).
+    let sent = f.host.sent.lock().await.len();
+    assert!(
+        !f.orchestrator
+            .review_turn_ended(&task, reviewer, issuer, false)
+            .await
+    );
+    f.orchestrator.drain_relays().await;
+    assert_eq!(f.host.sent.lock().await.len(), sent);
+
+    // A new, durably opened review round gets its own reminder.
+    f.orchestrator.interrupt_execution(reviewer).await.unwrap();
+    f.orchestrator
+        .review_request(&f.lead, json!({"task": "a"}))
+        .await
+        .unwrap();
+    let task = f.until("a", TaskStatus::Reviewing).await;
+    f.orchestrator.drain_relays().await;
+    assert_eq!(task.report.review_attempt, 2);
+    let sent = f.host.sent.lock().await.len();
+    assert!(
+        f.orchestrator
+            .review_turn_ended(&task, reviewer, issuer, false)
+            .await
+    );
+    f.orchestrator.drain_relays().await;
+    {
+        let messages = f.host.sent.lock().await;
+        assert_eq!(messages.len(), sent + 1);
+        let last = messages.last().unwrap();
+        assert_eq!(last.0, reviewer);
+        assert!(last.1.contains("review_attempt: 2"), "{}", last.1);
+    }
+    // A cancelled turn: quiet only when a message waits for the reviewer.
+    assert!(
+        !f.orchestrator
+            .review_turn_ended(&task, reviewer, issuer, true)
+            .await
+    );
+    f.host.queued.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        f.orchestrator
+            .review_turn_ended(&task, reviewer, issuer, true)
+            .await
+    );
+    assert_eq!(f.host.sent.lock().await.len(), sent + 1);
+}
+
+#[tokio::test]
 async fn a_review_waits_for_a_reviewer_that_is_busy_and_opens_when_it_is_free() {
     let f = Fixture::new().await;
     // Ivy is busy with a task of another run.

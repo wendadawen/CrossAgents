@@ -524,7 +524,7 @@ async fn a_multi_recipient_message_with_an_outsider_sends_nothing() {
 
 #[tokio::test]
 async fn stale_roster_cannot_start_pending_tasks_for_a_removed_member() {
-    let f = Fixture::new().await;
+    let f = Fixture::with_git().await;
     f.claim_lead().await;
     f.create(json!([
         {"key": "a", "title": "a", "assignee": f.rex.id, "spec": spec("hold", &["a/"])},
@@ -532,6 +532,9 @@ async fn stale_roster_cannot_start_pending_tasks_for_a_removed_member() {
         {"key": "c", "title": "c", "depends_on": ["a"], "spec": spec("automatic", &["c/"])}
     ])).await;
     let a = f.task_by_key("a").await;
+    let dir = a.worktree.as_ref().unwrap().join("a");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("result"), "done").unwrap();
     let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
     work.team.retain(|id| *id != f.rex.id);
     f.store.update_work(&work).await.unwrap();
@@ -540,9 +543,11 @@ async fn stale_roster_cannot_start_pending_tasks_for_a_removed_member() {
     // The in-flight worker may report after removal.
     f.orchestrator.complete(&f.rex, a.id, "done".into()).await.unwrap();
     f.until("a", TaskStatus::Passed).await;
-    f.orchestrator.call_tool(&f.lead, "task_accept", json!({
+    let accepted = f.orchestrator.call_tool(&f.lead, "task_accept", json!({
         "task": "a", "force": true, "reason": "no checks"
     })).await.unwrap();
+    assert_eq!(accepted["merged"], true, "{accepted}");
+    assert!(f.orchestrator.integration_path(&f.run).join("a/result").is_file());
     let mut stale = f.store.get_run(f.run.id).await.unwrap();
     assert_eq!(stale.config.worker, f.rex.id);
     assert!(stale.config.team.contains(&f.rex.id));
