@@ -1,7 +1,9 @@
-//! Reusable native review checkout fixture, recovery and verdict helpers.
+//! Reusable review team, native checkout fixture, recovery and verdict helpers.
 use super::git::remove_released_worktree;
-use super::{TestHub, call, crossagents_bin, host::stop_hosted_hub};
-use crossagents_core::{AgentId, AgentStatus, EventKind, MessageId, RunId, StopReason, Store, Task, TaskStatus};
+use super::{TestHub, Watcher, add_team, call, crossagents_bin, git_repo, host::stop_hosted_hub};
+use crossagents_core::{
+    Agent, AgentId, AgentStatus, EventKind, MessageId, RunId, StopReason, Store, Task, TaskStatus,
+};
 use crossagents_hub::HubConfig;
 use crossagents_store_sqlite::SqliteStore;
 use serde_json::json;
@@ -16,6 +18,50 @@ pub fn reviewer_fixture(config: &mut HubConfig) {
     std::fs::create_dir_all(&sessions).unwrap();
     super::native::claude_with(&["--mock-sessions", sessions.to_str().unwrap()])(config);
     config.runtime_host = Some(vec![crossagents_bin().display().to_string(), "runtime-host".into()]);
+}
+
+#[derive(Clone, Copy)]
+pub enum ReviewerDriver {
+    Mock,
+    Native,
+}
+
+/// Start the real Hub with the usual planner, worker and a separate reviewer.
+pub async fn team(
+    driver: ReviewerDriver,
+) -> (tempfile::TempDir, TestHub, AgentId, AgentId, AgentId, Watcher) {
+    let repo = git_repo();
+    let t = if matches!(driver, ReviewerDriver::Native) {
+        TestHub::start_with(reviewer_fixture).await
+    } else {
+        TestHub::start().await
+    };
+    let (boss, coder) = add_team(&t, repo.path()).await;
+    let reviewer = if matches!(driver, ReviewerDriver::Native) {
+        let response = t.post_expect("/v1/team-agents", json!({
+            "name": "critic", "plugin": "native", "model": "mock-native", "cwd": repo.path()
+        }), 201).await;
+        response.json::<Agent>().await.unwrap()
+    } else {
+        t.add_team_agent_in("critic", Some("opus"), repo.path()).await
+    };
+    let watch = t.watch().await;
+    (repo, t, boss, coder, reviewer.id, watch)
+}
+
+/// Start a review through the issuer's real MCP tool.
+pub async fn request_review(
+    t: &TestHub,
+    lead: &Agent,
+    key: &str,
+    reviewer: AgentId,
+    fresh: Option<bool>,
+) {
+    let mut args = json!({"task": key, "reviewer": reviewer});
+    if let Some(fresh) = fresh {
+        args["fresh"] = json!(fresh);
+    }
+    t.execute_tool(lead, "review_request", args).await.unwrap();
 }
 
 pub async fn task(t: &TestHub, run: RunId) -> Task {

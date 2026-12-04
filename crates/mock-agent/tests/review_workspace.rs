@@ -2,44 +2,24 @@
 //! a Hub restart. All writes, commits and verdicts below come from the real mock agent process.
 mod common;
 
-use common::{
-    TestHub, call, git_repo, task_is, until_gone,
-};
-use common::git::{output as git_output, text as git};
+use common::{call, model_call, task_is, until_gone};
+use common::git::{assert_failure, text as git};
 use common::host::stop_hosted_hub;
-use common::review::{task, review_ready, reviewer_fixture, send_and_finish, verdict, restart_hub};
-use crossagents_core::{
-    Agent, RunId, TaskStatus,
+use common::review::{
+    ReviewerDriver, request_review, restart_hub, review_ready, send_and_finish, task, team, verdict,
 };
+use crossagents_core::{RunId, TaskStatus};
 use serde_json::{Value, json};
 
 #[tokio::test]
 async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() {
-    let repo = git_repo();
-    let mut t = TestHub::start_with(reviewer_fixture).await;
-    let boss = t
-        .add_team_agent_in("boss", Some("opus"), repo.path())
-        .await
-        .id;
-    let coder = t
-        .add_team_agent_in("coder", Some("haiku"), repo.path())
-        .await
-        .id;
-    let response = t.post_expect(
-            "/v1/team-agents",
-            json!({
-                "name": "critic", "plugin": "native", "model": "mock-native", "cwd": repo.path()
-            }), 201).await;
-    let reviewer: Agent = response.json().await.unwrap();
-    let reviewer = reviewer.id;
-    let mut w = t.watch().await;
+    let (repo, mut t, boss, coder, reviewer, mut w) = team(ReviewerDriver::Native).await;
     let worker_goal = format!(
         "[write#mock-haiku worker.txt=delivered] {} [write#mock-native worker.txt=review only]",
-        call(
-            "task_complete",
-            json!({"task_id": "{task_id}", "summary": "done"})
+        model_call(
+            "mock-haiku", "task_complete",
+            json!({"task_id": "{task_id}", "summary": "done"}),
         )
-        .replacen("[call ", "[call#mock-haiku ", 1)
     );
     let request = call(
         "plan_submit",
@@ -72,11 +52,7 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     assert_eq!(first.report.reviewed_sha.as_deref(), Some(verified));
     assert_eq!(git(&review, &["rev-parse", "HEAD"]), verified);
     assert_eq!(git(&worker, &["rev-parse", "HEAD"]), verified);
-    assert!(
-        !git_output(&review, &["symbolic-ref", "-q", "HEAD"])
-            .status
-            .success()
-    );
+    assert_failure(&review, &["symbolic-ref", "-q", "HEAD"]);
     assert_eq!(
         std::fs::read_to_string(worker.join("worker.txt")).unwrap(),
         "delivered"
@@ -128,15 +104,7 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     // verdict from the first round cannot affect this round even while its reviewer is active.
     let lead = t.agent(boss).await;
     let after = t.hub.bus.store().latest_event_seq().await.unwrap();
-    t.execute_tool(
-        &lead,
-        "review_request",
-        json!({
-            "task": "a", "reviewer": reviewer
-        }),
-    )
-    .await
-    .unwrap();
+    request_review(&t, &lead, "a", reviewer, None).await;
     let (second, second_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only", after).await;
     assert_ne!(second_dir, resumed_dir);
     assert_eq!(second.report.review_attempt, 2);
@@ -168,15 +136,7 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     assert_eq!(task(&t, run).await.status, TaskStatus::Passed);
     let lead = t.agent(boss).await;
     let after = t.hub.bus.store().latest_event_seq().await.unwrap();
-    t.execute_tool(
-        &lead,
-        "review_request",
-        json!({
-            "task": "a", "reviewer": reviewer
-        }),
-    )
-    .await
-    .unwrap();
+    request_review(&t, &lead, "a", reviewer, None).await;
     let (third, third_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only", after).await;
     assert_eq!(third.report.review_attempt, 3);
     assert_ne!(third_dir, second_dir);
@@ -206,34 +166,13 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
         git(repo.path(), &["merge-base", &branch, verified]),
         verified
     );
-    assert!(
-        !git_output(
-            repo.path(),
-            &["merge-base", "--is-ancestor", &scratch, &branch]
-        )
-        .status
-        .success()
-    );
+    assert_failure(repo.path(), &["merge-base", "--is-ancestor", &scratch, &branch]);
     assert_eq!(
         git(repo.path(), &["show", &format!("{branch}:worker.txt")]),
         "delivered"
     );
-    assert!(
-        !git_output(
-            repo.path(),
-            &["cat-file", "-e", &format!("{branch}:review-only.txt")]
-        )
-        .status
-        .success()
-    );
-    assert!(
-        !git_output(
-            repo.path(),
-            &["cat-file", "-e", &format!("{branch}:review-dirty.txt")]
-        )
-        .status
-        .success()
-    );
+    assert_failure(repo.path(), &["cat-file", "-e", &format!("{branch}:review-only.txt")]);
+    assert_failure(repo.path(), &["cat-file", "-e", &format!("{branch}:review-dirty.txt")]);
     until_gone(&worker).await;
     stop_hosted_hub(t).await;
 }

@@ -244,3 +244,18 @@ pub async fn assert_dispatch(t: &TestHub, run: &Run, key: &str, who: AgentId) {
         .collect();
     assert_eq!(seats, [who], "{key} worker segments");
 }
+
+/// Stop the real reported worker before removing its checkout, preserving its claim
+/// while modeling the externally missing worktree of an interrupted acceptance.
+pub async fn remove_claimed_worktree(
+    t: &TestHub,
+    repo: &std::path::Path,
+    worker: AgentId,
+    tree: &std::path::Path,
+) {
+    let claim = t.hub.bus.store().claim_of(worker).await.unwrap().unwrap();
+    t.stop_agent(worker).await;
+    assert_eq!(t.hub.bus.store().claim_of(worker).await.unwrap(), Some(claim));
+    super::git::remove_released_worktree(repo, tree).await;
+    assert!(!tree.exists());
+}

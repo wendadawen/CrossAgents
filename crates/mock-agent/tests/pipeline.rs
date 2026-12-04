@@ -9,9 +9,10 @@ mod common;
 
 use std::path::Path;
 
-use common::{TestHub, call, git_repo, run_status_is, setup_lead, setup_team, task_is, types, until_gone};
+use common::{TestHub, call, git_repo, model_call, run_status_is, setup_lead, task_is, types, until_gone};
 use common::work::{accept, accept_last, goal, has, request, start_run, task};
-use common::git::{text as git_out, text_allow_error};
+use common::git::{checked_with_identity as git_ok, text as git_out, text_allow_error};
+use common::review::{ReviewerDriver, request_review as open_review, team};
 use crossagents_api_types::{EventKind, RunStatus, TaskStatus};
 use crossagents_core::tool_lifecycle::{RefusalEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome};
 use serde_json::{Value, json};
@@ -208,38 +209,31 @@ async fn questions_go_to_the_issuer_and_answers_come_back() {
 
 #[tokio::test]
 async fn a_reviewer_judges_and_the_issuer_decides() {
-    let repo = git_repo();
-    let (t, boss, coder) = setup_team(repo.path()).await;
-    let critic = t
-        .add_team_agent_in("critic", Some("opus"), repo.path())
-        .await;
-    let mut w = t.watch().await;
+    let (_repo, t, boss, coder, critic, mut w) = team(ReviewerDriver::Mock).await;
 
     // Haiku directives are the worker's, opus ones the reviewer's (the planner only ever
     // sees the goal inside its plan, where directives are not run).
     let request_review = call(
         "review_request",
-        json!({ "task": "g", "reviewer": critic.id }),
+        json!({ "task": "g", "reviewer": critic }),
     );
-    let verdict = call(
-        "review_submit",
-        json!({ "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}", "review_attempt": "{review_attempt}", "approve": true, "notes": "lgtm" }),
-    )
-    .replacen("[call ", "[call#mock-opus ", 1);
+    let verdict = model_call("mock-opus", "review_submit", json!({
+        "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
+        "review_attempt": "{review_attempt}", "approve": true, "notes": "lgtm"
+    }));
     let worker = format!(
         "[write#mock-haiku g.txt=v1] {} {verdict}",
-        call(
-            "task_complete",
-            json!({ "task_id": "{task_id}", "summary": "wrote g" })
-        )
-        .replacen("[call ", "[call#mock-haiku ", 1),
+        model_call(
+            "mock-haiku", "task_complete",
+            json!({ "task_id": "{task_id}", "summary": "wrote g" }),
+        ),
     );
     let id = start_run(
         &t,
         boss,
         coder,
         request(json!([task("g", worker, &[])])),
-        json!({ "auto_approve": true, "team": [coder, critic.id] }),
+        json!({ "auto_approve": true, "team": [coder, critic] }),
     )
     .await;
     // The lead is not handed the report: it asks for the review once the task waits, then
@@ -268,27 +262,17 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
 }
 #[tokio::test]
 async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
-    let repo = git_repo();
-    let (t, boss, coder) = setup_team(repo.path()).await;
-    let critic = t
-        .add_team_agent_in("critic", Some("opus"), repo.path())
-        .await;
-    let mut w = t.watch().await;
-    let first_verdict = call(
-        "review_submit",
-        json!({
-            "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
-            "review_attempt": "{review_attempt}", "approve": true, "notes": "first approval"
-        }),
-    )
-    .replacen("[call ", "[call#mock-opus ", 1);
+    let (_repo, t, boss, coder, critic, mut w) = team(ReviewerDriver::Mock).await;
+    let first_verdict = model_call("mock-opus", "review_submit", json!({
+        "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
+        "review_attempt": "{review_attempt}", "approve": true, "notes": "first approval"
+    }));
     let worker_goal = format!(
         "[write#mock-haiku g.txt=v1] {} {first_verdict}",
-        call(
-            "task_complete",
-            json!({ "task_id": "{task_id}", "summary": "done" })
+        model_call(
+            "mock-haiku", "task_complete",
+            json!({ "task_id": "{task_id}", "summary": "done" }),
         )
-        .replacen("[call ", "[call#mock-haiku ", 1)
     );
     let mut planned = task("g", worker_goal, &[]);
     planned["spec"]["acceptance"] = json!([has("g.txt", "v1")]);
@@ -297,12 +281,12 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
         boss,
         coder,
         request(json!([planned])),
-        json!({ "auto_approve": true, "team": [coder, critic.id] }),
+        json!({ "auto_approve": true, "team": [coder, critic] }),
     )
     .await;
     let request_review = call(
         "review_request",
-        json!({ "task": "g", "reviewer": critic.id, "fresh": true }),
+        json!({ "task": "g", "reviewer": critic, "fresh": true }),
     );
     common::lead_accepts_when_waiting(&t, &mut w, boss, "g", &request_review).await;
     w.until("first review opened", task_is("g", TaskStatus::Reviewing))
@@ -312,7 +296,7 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     let first = detail(&t, &id).await["tasks"][0].clone();
     assert_eq!(first["report"]["review_attempt"], 1);
     assert_eq!(first["report"]["review"], "first approval");
-    w.find("first reviewer turn ended", common::agent_completed(critic.id)).await;
+    w.find("first reviewer turn ended", common::agent_completed(critic)).await;
     let first_checkout = Path::new(first["report"]["review_workspace"].as_str().unwrap());
     let worker_checkout = Path::new(first["worktree"].as_str().unwrap());
     let verified = first["report"]["verified_sha"].as_str().unwrap();
@@ -324,7 +308,7 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     let first_session = w.seen.iter().find_map(|e| match &e.kind {
         EventKind::AgentMcpExecution { key, tool, lifecycle: ToolLifecycle::Terminal {
             outcome: ToolOutcome::Succeeded { evidence: SuccessEvidence::McpResult }
-        } } if key.request.agent_id == critic.id && tool == "review_submit" => key.request.session_instance_id,
+        } } if key.request.agent_id == critic && tool == "review_submit" => key.request.session_instance_id,
         _ => None,
     }).expect("the first verdict came from a real reviewer session");
     until_gone(first_checkout).await;
@@ -332,30 +316,18 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     // Change the contract without changing the code. On round 2 the same reviewer
     // sends a verdict missing its round, then the previous round's verdict on the same
     // SHA, then its valid verdict. Only the final call may take effect.
-    let missing = call(
-        "review_submit",
-        json!({
-            "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
-            "approve": true, "notes": "missing attempt"
-        }),
-    )
-    .replacen("[call ", "[call#mock-opus ", 1);
-    let stale = call(
-        "review_submit",
-        json!({
-            "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
-            "review_attempt": 1, "approve": true, "notes": "stale approval"
-        }),
-    )
-    .replacen("[call ", "[call#mock-opus ", 1);
-    let current = call(
-        "review_submit",
-        json!({
-            "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
-            "review_attempt": "{review_attempt}", "approve": true, "notes": "current approval"
-        }),
-    )
-    .replacen("[call ", "[call#mock-opus ", 1);
+    let missing = model_call("mock-opus", "review_submit", json!({
+        "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
+        "approve": true, "notes": "missing attempt"
+    }));
+    let stale = model_call("mock-opus", "review_submit", json!({
+        "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
+        "review_attempt": 1, "approve": true, "notes": "stale approval"
+    }));
+    let current = model_call("mock-opus", "review_submit", json!({
+        "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
+        "review_attempt": "{review_attempt}", "approve": true, "notes": "current approval"
+    }));
     let mut spec = first["spec"].clone();
     spec["goal"] = json!(format!("{missing} {stale} {current}"));
     spec["acceptance"] = json!([has("g.txt", "v1"), has("g.txt", "v")]);
@@ -375,21 +347,15 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     )
     .await;
     let second_review_start = w.seen.len();
-    t.execute_tool(
-        &lead,
-        "review_request",
-        json!({ "task": "g", "reviewer": critic.id, "fresh": true }),
-    )
-    .await
-    .unwrap();
+    open_review(&t, &lead, "g", critic, Some(true)).await;
     w.until("second review opened", task_is("g", TaskStatus::Reviewing))
         .await;
     w.until("current verdict reported", task_is("g", TaskStatus::Passed))
         .await;
-    w.until("second reviewer turn ended", common::agent_completed(critic.id)).await;
+    w.until("second reviewer turn ended", common::agent_completed(critic)).await;
     let verdicts: Vec<_> = w.seen[second_review_start..].iter().filter_map(|e| match &e.kind {
         EventKind::AgentMcpExecution { key, tool, lifecycle: ToolLifecycle::Terminal { outcome } }
-            if key.request.agent_id == critic.id && tool == "review_submit" => Some((key.request.session_instance_id, *outcome)),
+            if key.request.agent_id == critic && tool == "review_submit" => Some((key.request.session_instance_id, *outcome)),
         _ => None,
     }).collect();
     let outcomes: Vec<_> = verdicts.iter().map(|(_, outcome)| *outcome).collect();
@@ -640,17 +606,8 @@ assets = { path = "{checkout}/out" }
         serde_json::to_string(&common::crossagents_bin()).unwrap()
     );
     std::fs::write(repo.path().join("nested.cjs"), script).unwrap();
-    let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .current_dir(repo.path())
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-    };
-    git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "checks"]);
+    git_ok(repo.path(), &["add", "-A"]);
+    git_ok(repo.path(), &["commit", "-q", "-m", "checks"]);
     let (t, boss) = setup_lead(repo.path()).await;
     let mut w = t.watch().await;
 

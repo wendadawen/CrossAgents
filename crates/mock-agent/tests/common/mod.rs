@@ -635,6 +635,11 @@ pub fn call(tool: &str, args: Value) -> String {
     format!("[call {tool} {args}]")
 }
 
+/// Route a mock directive to only the chosen agent model.
+pub fn model_call(model: &str, tool: &str, args: Value) -> String {
+    call(tool, args).replacen("[call ", &format!("[call#{model} "), 1)
+}
+
 pub fn pid_in(output: &str) -> String {
     output
         .split("pid=")
@@ -650,6 +655,13 @@ pub async fn setup_lead(repo: &std::path::Path) -> (TestHub, crossagents_core::A
     (t, boss.id)
 }
 
+/// Add the usual planner and worker to an already configured Hub.
+pub async fn add_team(t: &TestHub, repo: &std::path::Path) -> (AgentId, AgentId) {
+    let boss = t.add_team_agent_in("boss", Some("opus"), repo).await;
+    let coder = t.add_team_agent_in("coder", Some("haiku"), repo).await;
+    (boss.id, coder.id)
+}
+
 pub async fn setup_team(
     repo: &std::path::Path,
 ) -> (
@@ -657,9 +669,9 @@ pub async fn setup_team(
     crossagents_core::AgentId,
     crossagents_core::AgentId,
 ) {
-    let (t, boss) = setup_lead(repo).await;
-    let coder = t.add_team_agent_in("coder", Some("haiku"), repo).await;
-    (t, boss, coder.id)
+    let t = TestHub::start().await;
+    let (boss, coder) = add_team(&t, repo).await;
+    (t, boss, coder)
 }
 
 pub async fn until_gone(dir: &std::path::Path) {
