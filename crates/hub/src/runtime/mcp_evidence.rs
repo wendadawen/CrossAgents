@@ -209,7 +209,7 @@ impl McpEvidence {
 
     async fn disconnect(&self, key: &McpRequestKey) -> Result<(), CoreError> {
         let mut receipts = self.receipts.lock().await;
-        let receipt = &receipts[&identity(key)];
+        let receipt = receipt_for(&receipts, key)?;
         if receipt.disconnected {
             return Ok(());
         }
@@ -222,7 +222,7 @@ impl McpEvidence {
 
     async fn finish(&self, key: &McpRequestKey, outcome: ToolOutcome) -> Result<(), CoreError> {
         let mut receipts = self.receipts.lock().await;
-        let receipt = &receipts[&identity(key)];
+        let receipt = receipt_for(&receipts, key)?;
         if let Some(record) = receipt
             .execution
             .as_ref()
@@ -230,16 +230,13 @@ impl McpEvidence {
         {
             let event = EventKind::AgentMcpExecution {
                 key: record.key().clone(),
-                tool: receipt
-                    .tool
-                    .clone()
-                    .expect("execution has a registered tool"),
+                tool: receipt.tool.clone().ok_or_else(invalid)?,
                 lifecycle: ToolLifecycle::Terminal { outcome },
             };
             self.bus.publish(event.clone()).await?;
             apply(&mut receipts, &event)?;
         }
-        let receipt = &receipts[&identity(key)];
+        let receipt = receipt_for(&receipts, key)?;
         if !is_terminal(receipt.request.lifecycle()) {
             let outcome = if receipt.disconnected {
                 unknown(UnknownEvidence::McpTransportLost)
@@ -260,6 +257,13 @@ impl McpEvidence {
 
 fn identity(key: &McpRequestKey) -> (AgentId, McpRequestId) {
     (key.agent_id, key.request_id)
+}
+
+fn receipt_for<'a>(receipts: &'a Receipts, key: &McpRequestKey) -> Result<&'a Receipt, CoreError> {
+    receipts
+        .get(&identity(key))
+        .filter(|receipt| receipt.request.key() == key)
+        .ok_or_else(invalid)
 }
 
 fn is_terminal(lifecycle: &ToolLifecycle) -> bool {
@@ -352,4 +356,56 @@ fn apply(receipts: &mut Receipts, event: &EventKind) -> Result<(), CoreError> {
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crossagents_store_sqlite::SqliteStore;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn inconsistent_registry_cannot_append_a_terminal_receipt() {
+        let bus = Arc::new(EventBus::new(Arc::new(
+            SqliteStore::open_in_memory().await.unwrap(),
+        )));
+        let evidence = McpEvidence::open(bus.clone(), CancellationToken::new())
+            .await
+            .unwrap();
+        let key = McpRequestKey {
+            agent_id: AgentId::new(),
+            session_instance_id: None,
+            request_id: McpRequestId::new(),
+        };
+        let outcome = unknown(UnknownEvidence::HubRestart);
+        assert!(matches!(
+            evidence.disconnect(&key).await,
+            Err(CoreError::Storage(_))
+        ));
+        assert!(matches!(
+            evidence.finish(&key, outcome).await,
+            Err(CoreError::Storage(_))
+        ));
+
+        evidence.receipts.lock().await.insert(
+            identity(&key),
+            Receipt {
+                request: LifecycleRecord::new(key.clone(), ToolLifecycle::Pending),
+                tool: None,
+                execution: Some(LifecycleRecord::new(
+                    McpExecutionKey {
+                        request: key.clone(),
+                        execution_id: ExecutionId::new(),
+                    },
+                    ToolLifecycle::Running,
+                )),
+                disconnected: false,
+            },
+        );
+        assert!(matches!(
+            evidence.finish(&key, outcome).await,
+            Err(CoreError::Storage(_))
+        ));
+        assert!(bus.store().mcp_events(0, 10).await.unwrap().is_empty());
+    }
 }

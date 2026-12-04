@@ -201,12 +201,12 @@ impl ToolEvidence {
                 }
             };
         let first_start = !self.calls.contains_key(&key);
-        let mut record = match self.calls.get(&key) {
-            Some(record) => record.clone(),
-            None if started => {
-                LifecycleRecord::new(key.clone(), lifecycle.expect("start lifecycle"))
+        let mut record = match (self.calls.get(&key), &observation.event) {
+            (Some(record), _) => record.clone(),
+            (None, DriverToolEvent::Started { lifecycle, .. }) => {
+                LifecycleRecord::new(key.clone(), *lifecycle)
             }
-            None => {
+            (None, _) => {
                 self.orphan(bus, observation, ToolOrphanReason::MissingStart)
                     .await?;
                 return Ok(None);
