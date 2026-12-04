@@ -39,8 +39,14 @@ export async function createDetailInteractionFixture(hub, cwd) {
 }
 
 async function key(page, key, code) {
-  await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: key, windowsVirtualKeyCode: code });
-  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: code });
+  const params = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code };
+  const text = key === "Enter" ? "\r" : key === " " ? " " : "";
+  // Native summary activation in Chromium handles Enter on keypress (CR).
+  // CDP rawKeyDown deliberately omits that character event.
+  await page.send("Input.dispatchKeyEvent", text
+    ? { ...params, type: "keyDown", text, unmodifiedText: text }
+    : { ...params, type: "rawKeyDown" });
+  await page.send("Input.dispatchKeyEvent", { ...params, type: "keyUp" });
 }
 
 async function point(page, expression) {
@@ -145,6 +151,8 @@ export async function verifyDetailInteraction(page, fixture, mobile, errors = []
 
     await page.evaluate(`location.hash = ${JSON.stringify("#/s/" + fixture.id)}`);
     await ready(`${notice} && document.body.innerText.includes(${JSON.stringify(normal)})`, "real persisted normal and refused notices");
+    await ready(`!${tip} && !document.querySelector('[aria-modal="true"], .ca-round-menu') &&
+      history.state?.crossagentsOverlay !== location.hash && !${summary}.closest('[inert]')`, "previous tip and overlay dismissed on detail route");
     assert.equal(await page.evaluate(`${notice}.querySelector('details').open`), false);
     assert.ok((await page.evaluate(`${notice}.innerText`)).includes("发生错误"));
     assert.ok(!(await page.evaluate(`${notice}.innerText`)).includes(rawPlugin));
@@ -152,10 +160,19 @@ export async function verifyDetailInteraction(page, fixture, mobile, errors = []
 
     if (mobile) await press(page, summary, true);
     else {
+      await page.send("Page.bringToFront", {});
       await page.evaluate(`${summary}.focus()`);
+      await ready(`document.hasFocus() && document.activeElement === ${summary}`, "native detail summary receives keyboard focus");
       await key(page, "Enter", 13);
     }
     await ready(`${notice}.querySelector('details').open`, "detail opens by keyboard or touch");
+    if (!mobile) {
+      await ready(`document.activeElement === ${summary}`, "keyboard activation retains summary focus");
+      await key(page, " ", 32);
+      await ready(`!${notice}.querySelector('details').open`, "Space closes the native detail");
+      await key(page, " ", 32);
+      await ready(`${notice}.querySelector('details').open`, "Space reopens the native detail");
+    }
     const layout = await page.evaluate(`(() => {
       const el = ${rawText}, rect = el.getBoundingClientRect();
       return { text: el.textContent, scrollable: el.scrollHeight > el.clientHeight,
@@ -171,8 +188,8 @@ export async function verifyDetailInteraction(page, fixture, mobile, errors = []
       for (let i = 1; i <= 6; i++) await page.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + 40 - i * 14 }] });
       await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     } else {
-      await page.evaluate(`${rawText}.focus()`);
-      await ready(`document.activeElement === ${rawText}`, "raw detail receives keyboard focus");
+      await key(page, "Tab", 9);
+      await ready(`document.activeElement === ${rawText}`, "Tab moves from summary to raw detail");
       await key(page, "PageDown", 34);
     }
     await ready(`${rawText}.scrollTop > 0`, "opened raw detail can be scrolled by real input");
