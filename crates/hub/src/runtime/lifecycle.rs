@@ -297,8 +297,17 @@ impl Runtime {
         Ok(agent)
     }
 
-    /// Starts a session in the background for messages already queued in [`RuntimeInner::carried`].
-    pub(super) async fn ensure_started(&self, id: AgentId, token: u64) {
+    /// Schedules startup for messages already queued in `RuntimeInner::carried`.
+    /// Keep this boundary synchronous: the new session can deliver more messages from
+    /// its event pump, and exposing its future to delivery would make Send inference cyclic.
+    pub(super) fn spawn_pending_start(&self, id: AgentId, token: u64) {
+        let runtime = self.clone_handle();
+        tokio::spawn(async move {
+            runtime.ensure_started(id, token).await;
+        });
+    }
+
+    async fn ensure_started(&self, id: AgentId, token: u64) {
         let _starting = StartingGuard {
             inner: Arc::clone(&self.inner),
             id,

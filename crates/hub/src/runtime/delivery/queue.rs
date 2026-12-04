@@ -332,11 +332,7 @@ impl Runtime {
             drop(admission);
             drop(_human_gate);
             if let Some(token) = spawn_token {
-                let runtime = self.clone_handle();
-                let id = stored.id;
-                tokio::spawn(async move {
-                    runtime.ensure_started(id, token).await;
-                });
+                self.spawn_pending_start(stored.id, token);
             } else if let (Some(parent), DeliveryTarget::Live(live)) = (interrupt, active_target) {
                 self.interrupt_delivery_turn(stored.id, &live, parent).await;
             }
