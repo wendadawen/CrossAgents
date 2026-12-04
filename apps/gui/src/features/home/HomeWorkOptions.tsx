@@ -1,5 +1,6 @@
 import type { PluginInfo } from "@bindings/PluginInfo";
-import type { PermissionCapabilities, PermissionChoice } from "../../lib/permission";
+import type { PermissionChoice } from "../../lib/permission";
+import type { PermissionCapabilities } from "../../lib/permissionCapabilities";
 import type { Member } from "../../lib/team";
 import { PermissionPicks } from "../../ui/PermissionPicks";
 import { TeamDraftEditor } from "../../ui/TeamEditor";

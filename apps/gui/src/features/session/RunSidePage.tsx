@@ -12,7 +12,7 @@ import { ApiError, api, errorText } from "../../api";
 import { patchWorkInCache, upsertAgentInCache, useHubInfo, usePlugins } from "../../state/hub";
 import { failureText, resetBody } from "../../lib/continuation";
 import { useOperation } from "../../lib/features";
-import { permissionEditAccess } from "../../lib/permission";
+import { permissionEditAccess } from "../../lib/permissionCapabilities";
 import { answerHumanItem, dismissHumanItem } from "../../state/humanItems";
 import { createTeammate } from "../../state/teamAgents";
 import { ContextQuestions } from "./RunSideNeeds";

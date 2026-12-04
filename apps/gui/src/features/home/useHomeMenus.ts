@@ -1,12 +1,13 @@
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import type { Agent } from "@bindings/Agent";
+import type { DeviceOs } from "@bindings/DeviceOs";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { t } from "../../lib/i18n";
-import { PERMISSION_OPTIONS, type PermissionCapabilities, type PermissionChoice } from "../../lib/permission";
+import { PERMISSION_OPTIONS, type PermissionChoice } from "../../lib/permission";
+import { permissionCapabilities } from "../../lib/permissionCapabilities";
 import { PRESETS, type Preset } from "../../lib/policy";
 import { reasoningChoices, reasoningText } from "../../lib/reasoning";
-import type { Choice } from "../../lib/team";
-import { selectWorkspace } from "../../state/workspace";
+import type { Choice, Member } from "../../lib/team";
 import type { MenuItem } from "../../ui/Menu";
 import { mentionsFor, useMention } from "../../ui/MentionMenu";
 import { permissionMenuItems } from "../../ui/PermissionPicks";
@@ -21,7 +22,7 @@ export function useHomeMenus(opts: {
   sameChoice: (a: Choice | undefined, b: Choice) => boolean;
   list: WorkspaceOption[];
   folder: string | undefined;
-  setFolder: (v: string | undefined) => void;
+  onSelectWorkspace: (key: string) => void;
   current: WorkspaceOption | undefined;
   fallbackScopePath: string | undefined;
   cwd: string | undefined;
@@ -31,9 +32,9 @@ export function useHomeMenus(opts: {
   setPathEntry: (v: boolean) => void;
   preset: Preset;
   setPreset: (p: Preset) => void;
-  chatPermission: PermissionChoice;
-  chatPermissionCapabilities: PermissionCapabilities;
-  setChatPerm: (p: PermissionChoice) => void;
+  hostOs: DeviceOs | undefined;
+  plugins: readonly PluginInfo[] | undefined;
+  team: readonly Member[];
   lead: Lead | undefined;
   chooseLead: (c: Choice) => void;
   chatModel: Choice | undefined;
@@ -54,7 +55,7 @@ export function useHomeMenus(opts: {
     sameChoice,
     list,
     folder,
-    setFolder,
+    onSelectWorkspace,
     current,
     fallbackScopePath,
     browseTargetLabel,
@@ -62,9 +63,9 @@ export function useHomeMenus(opts: {
     setPathEntry,
     preset,
     setPreset,
-    chatPermission,
-    chatPermissionCapabilities,
-    setChatPerm,
+    hostOs,
+    plugins,
+    team,
     lead,
     chooseLead,
     chatModel,
@@ -85,24 +86,33 @@ export function useHomeMenus(opts: {
     folder,
     currentKey: current?.key,
     browseTargetLabel,
-    onClearWorkspace: () => {
-      setFolder(undefined);
-      selectWorkspace("");
-    },
-    onSelectWorkspaceKey: (key) => {
-      setFolder(undefined);
-      selectWorkspace(key);
-    },
+    onClearWorkspace: () => onSelectWorkspace(""),
+    onSelectWorkspaceKey: onSelectWorkspace,
     onOpenDirPicker: () => setDirPickerOpen(true),
     onOpenPathEntry: () => setPathEntry(true),
   });
 
   const presetNow = PRESETS.find((p) => p.key === preset) ?? PRESETS[0];
   const presetItems = buildPresetMenuItems(preset, setPreset);
+
+  const [chatPermission, setChatPermission] = useState<PermissionChoice>(null);
+  const [workPermission, setWorkPermission] = useState<PermissionChoice>(null);
+  const chatPermissionCapabilities = permissionCapabilities({
+    hostOs,
+    cursorNative: plugins?.find((plugin) => plugin.name === chatModel?.plugin)?.driver === "cursor-native",
+    cursorPlugin: chatModel?.plugin === "cursor",
+  });
+  const workPermissionCapabilities = permissionCapabilities({
+    hostOs,
+    cursorNative: team.some((member) => plugins?.some(
+      (plugin) => plugin.name === member.plugin && plugin.driver === "cursor-native",
+    )),
+    cursorPlugin: team.some((member) => member.plugin === "cursor"),
+  });
   const chatPermNow = PERMISSION_OPTIONS.find((o) => o.value === chatPermission) ?? PERMISSION_OPTIONS[0];
   const chatPermItems = permissionMenuItems({
     value: chatPermission,
-    onChange: setChatPerm,
+    onChange: setChatPermission,
     capabilities: chatPermissionCapabilities,
     header: t("home.permission"),
   });
@@ -137,8 +147,12 @@ export function useHomeMenus(opts: {
     wsDot: wsDotClass(folder ?? current?.path ?? fallbackScopePath ?? ""),
     presetNow,
     presetItems,
+    chatPermission,
     chatPermNow,
     chatPermItems,
+    workPermission,
+    workPermissionCapabilities,
+    setWorkPermission,
     leadItems,
     chatItems,
     reasoning,

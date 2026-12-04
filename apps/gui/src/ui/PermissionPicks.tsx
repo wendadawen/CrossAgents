@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
-import { PERMISSION_OPTIONS, cursorMcpPermissionHint, permissionHint, type PermissionCapabilities, type PermissionChoice, type PermissionEditAccess } from "../lib/permission";
+import { PERMISSION_OPTIONS, type PermissionChoice } from "../lib/permission";
+import { cursorMcpPermissionHint, permissionHint, type PermissionCapabilities, type PermissionEditAccess } from "../lib/permissionCapabilities";
 import { InfoTip } from "./InfoTip";
 import type { MenuItem } from "./Menu";
 import styles from "./PermissionPicks.module.css";

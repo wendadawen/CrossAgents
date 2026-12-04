@@ -77,7 +77,11 @@ test("the conversation and creation menus use the same model row presentation", 
 test("permission pickers render resolved capabilities and access without reading hub or client state", () => {
   const picks = read("ui/PermissionPicks.tsx");
   assert.doesNotMatch(picks, /from ["']\.\.\/(?:state\/|lib\/features|api)|\b(?:useHubInfo|useOperation|navigator|cursorCannotGuard|scope|plugin)\b/);
-  assert.doesNotMatch(read("lib/permission.ts"), /\bnavigator\b/);
+  const permission = read("lib/permission.ts");
+  const capabilities = read("lib/permissionCapabilities.ts");
+  assert.doesNotMatch(permission, /\b(?:navigator|permissionCapabilities|permissionEditAccess|cursorCannotGuard)\b/);
+  assert.doesNotMatch(capabilities, /\b(?:navigator|window|useHubInfo|useOperation)\b/);
+  assert.match(capabilities, /hostOs: DeviceOs \| undefined/);
   assert.match(picks, /capabilities: PermissionCapabilities/);
   assert.match(picks, /access: PermissionEditAccess/);
   assert.match(picks, /disabledReason: cursorOff \? guardReason : undefined/);
@@ -85,12 +89,21 @@ test("permission pickers render resolved capabilities and access without reading
 
   const controller = read("features/home/useHomeController.ts");
   assert.match(controller, /browseTargetOs = hubInfo\.data\?\.machine\?\.os/);
-  assert.match(controller, /chatPermissionCapabilities = permissionCapabilities\(\{\s*hostOs: browseTargetOs,/);
-  assert.match(controller, /workPermissionCapabilities = permissionCapabilities\(\{\s*hostOs: browseTargetOs,/);
-  assert.match(controller, /cursorPlugin: chatModel\?\.plugin === "cursor"/);
-  assert.match(controller, /cursorPlugin: team\.some\(\(member\) => member\.plugin === "cursor"\)/);
+  assert.match(controller, /useHomeMenus\(\{[\s\S]*?hostOs: browseTargetOs,\s*plugins: plugins\.data,\s*team,/);
+  assert.match(controller, /useHomeSubmit\(\{[\s\S]*?chatPermission: menus\.chatPermission,[\s\S]*?workPermission: menus\.workPermission,/);
+  assert.doesNotMatch(controller, /\bpermissionCapabilities\b/);
   assert.doesNotMatch(controller, /useOperation\("agent\.settings"\)/);
-  assert.match(read("features/home/useHomeMenus.ts"), /capabilities: chatPermissionCapabilities/);
-  assert.match(read("features/home/HomePage.tsx"), /capabilities=\{ctrl\.workPermissionCapabilities\}/);
+  const menus = read("features/home/useHomeMenus.ts");
+  assert.match(menus, /chatPermissionCapabilities = permissionCapabilities\(\{\s*hostOs,/);
+  assert.match(menus, /workPermissionCapabilities = permissionCapabilities\(\{\s*hostOs,/);
+  assert.match(menus, /cursorNative: plugins\?\.find\(\(plugin\) => plugin\.name === chatModel\?\.plugin\)\?\.driver === "cursor-native"/);
+  assert.match(menus, /cursorNative: team\.some\(\(member\) => plugins\?\.some\(\s*\(plugin\) => plugin\.name === member\.plugin && plugin\.driver === "cursor-native"/);
+  assert.match(menus, /cursorPlugin: chatModel\?\.plugin === "cursor"/);
+  assert.match(menus, /cursorPlugin: team\.some\(\(member\) => member\.plugin === "cursor"\)/);
+  assert.match(menus, /capabilities: chatPermissionCapabilities/);
+  const home = read("features/home/HomePage.tsx");
+  assert.match(home, /permission=\{ctrl\.workPermission\}/);
+  assert.match(home, /capabilities=\{ctrl\.workPermissionCapabilities\}/);
+  assert.match(home, /onPermission=\{ctrl\.setWorkPermission\}/);
   assert.match(read("features/home/HomeWorkOptions.tsx"), /capabilities=\{capabilities\} access=\{\{ allowed: true \}\}/);
 });

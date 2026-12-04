@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { operationOf, operationSupport, type FeatureState } from "./featureModel.ts";
-import { permissionEditAccess, teamPermissionChoice, teamPermissionValue } from "./permission.ts";
+import { teamPermissionChoice, teamPermissionValue } from "./permission.ts";
+import { permissionEditAccess } from "./permissionCapabilities.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 

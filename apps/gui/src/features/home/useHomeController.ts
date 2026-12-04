@@ -1,9 +1,8 @@
 import { useRef, useState } from "react";
-import { permissionCapabilities, type PermissionChoice } from "../../lib/permission";
 import { useQuota } from "../../lib/quotaStore";
 import { useAgents } from "../../state/agents";
 import { useHubInfo, usePlugins } from "../../state/hub";
-import { useSelectedWorkspace, useWorkspaces } from "../../state/workspace";
+import { selectWorkspace, useSelectedWorkspace, useWorkspaces } from "../../state/workspace";
 import { sameChoice, useModelChoices } from "../../ui/ModelChoices";
 import {
   firstUsableChoice,
@@ -44,8 +43,6 @@ export function useHomeController(opts: {
   const { mode, setMode, chatPick, setChatPick, picked, chooseLead, effortPick, setEffort, speedPick, setSpeed, preset, setPreset, teamPick, setTeam, modelOpenSignal, openModelMenu } = prefs;
 
   const here = everyone.filter((a) => !cwd || sameWorkspacePath(a.cwd, cwd));
-  const [chatPerm, setChatPerm] = useState<PermissionChoice>();
-  const [workPerm, setWorkPerm] = useState<PermissionChoice>();
   const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -75,7 +72,6 @@ export function useHomeController(opts: {
     effortPick,
     speedPick,
   });
-  const chatPermission = chatPerm ?? null;
   const { defaults, team } = resolveTeamSelection({
     teamPick,
     activeChoice,
@@ -83,19 +79,6 @@ export function useHomeController(opts: {
     offered,
     quotaAccounts,
   });
-  const chatPermissionCapabilities = permissionCapabilities({
-    hostOs: browseTargetOs,
-    cursorNative: plugins.data?.find((plugin) => plugin.name === chatModel?.plugin)?.driver === "cursor-native",
-    cursorPlugin: chatModel?.plugin === "cursor",
-  });
-  const workPermissionCapabilities = permissionCapabilities({
-    hostOs: browseTargetOs,
-    cursorNative: team.some((member) => plugins.data?.some(
-      (plugin) => plugin.name === member.plugin && plugin.driver === "cursor-native",
-    )),
-    cursorPlugin: team.some((member) => member.plugin === "cursor"),
-  });
-
   const menus = useHomeMenus({
     mode,
     offered,
@@ -103,7 +86,10 @@ export function useHomeController(opts: {
     sameChoice,
     list,
     folder,
-    setFolder,
+    onSelectWorkspace: (key) => {
+      setFolder(undefined);
+      selectWorkspace(key);
+    },
     current,
     fallbackScopePath,
     cwd,
@@ -113,9 +99,9 @@ export function useHomeController(opts: {
     setPathEntry,
     preset,
     setPreset,
-    chatPermission,
-    chatPermissionCapabilities,
-    setChatPerm,
+    hostOs: browseTargetOs,
+    plugins: plugins.data,
+    team,
     lead,
     chooseLead,
     chatModel,
@@ -143,9 +129,9 @@ export function useHomeController(opts: {
     cwd,
     effort,
     speed,
-    chatPermission,
+    chatPermission: menus.chatPermission,
     chatWorktree,
-    workPermission: workPerm ?? null,
+    workPermission: menus.workPermission,
     preset,
     uploads,
     clearDraft,
@@ -204,9 +190,6 @@ export function useHomeController(opts: {
     setOptions,
     ready,
     submit,
-    workPerm,
-    workPermissionCapabilities,
-    setWorkPerm,
     team,
     defaults,
     setTeam,
