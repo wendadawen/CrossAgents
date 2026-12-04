@@ -413,6 +413,12 @@ test("session prose supports KaTeX math blocks/inline and smooth streaming witho
   assert.match(streamTsx, /ref=\{ref\}/);
   assert.match(streamTsx, /ref=\{innerRef\}/);
   assert.match(streamTsx, /onScroll=\{onScroll\}/);
+  assert.match(streamTsx, /onScrollEnd=\{onScrollEnd\}/);
+  assert.match(streamTsx, /onWheel=\{onWheel\}/);
+  assert.match(streamTsx, /onTouchMove=\{onTouchMove\}/);
+  assert.match(streamTsx, /onKeyDown=\{onKeyDown\}/);
+  assert.match(streamTsx, /onPointerDownCapture=\{onPointerDown\}/);
+  assert.match(readGui("features/session/StreamLayout.module.css"), /\.convo\[data-following\]\s*\{\s*overflow-anchor:\s*none;/);
   assert.doesNotMatch(streamTsx, /ResizeObserver|scrollTop|ScrollAnchor|sessionScroll/);
   assert.doesNotMatch(readGui("lib/autoHeight.ts"), /\.convo|scrollTop|keepScroll/);
   assert.equal(liveStatusTsx.includes("useLayoutEffect"), false);
