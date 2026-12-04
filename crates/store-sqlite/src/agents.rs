@@ -11,10 +11,15 @@ use crate::{SqlEnum, SqliteStore, enum_from, not_found, storage, time_from};
 
 // Current workers (including an execution that finishes after a roster removal) are governed
 // by the selected Work policy. The lead's permission and solo sessions remain independent.
-const WORK_PERMISSION_JOIN: &str = "LEFT JOIN works w ON w.id = a.team_work_id
-    AND json_extract(w.data, '$.lead') != a.id
-    AND (EXISTS (SELECT 1 FROM json_each(w.data, '$.team') WHERE value = a.id)
-         OR EXISTS (SELECT 1 FROM agent_claims c WHERE c.agent_id = a.id AND c.role != 'lead'))";
+// Expand the shared join into a SQL literal at compile time for both reads and writes.
+macro_rules! work_permission_join {
+    () => {
+        "LEFT JOIN works w ON w.id = a.team_work_id
+         AND json_extract(w.data, '$.lead') != a.id
+         AND (EXISTS (SELECT 1 FROM json_each(w.data, '$.team') WHERE value = a.id)
+              OR EXISTS (SELECT 1 FROM agent_claims c WHERE c.agent_id = a.id AND c.role != 'lead'))"
+    };
+}
 
 fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
     let get = |col: &str| row.try_get::<String, _>(col).map_err(storage);
@@ -153,28 +158,32 @@ impl SqliteStore {
     }
 
     pub(super) async fn get_agent_impl(&self, id: AgentId) -> Result<Agent, CoreError> {
-        let query = format!("SELECT a.*, json_extract(w.data, '$.team_permission') AS team_permission
-            FROM agents a {WORK_PERMISSION_JOIN} WHERE a.id = ?");
-        let row = sqlx::query(&query)
-            .bind(id.to_string())
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
+        let row = sqlx::query(concat!(
+            "SELECT a.*, json_extract(w.data, '$.team_permission') AS team_permission FROM agents a ",
+            work_permission_join!(),
+            " WHERE a.id = ?",
+        ))
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage)?;
         row.as_ref()
             .map(agent_from_row)
             .unwrap_or_else(|| Err(not_found(id)))
     }
 
     pub(super) async fn list_agents_impl(&self) -> Result<Vec<Agent>, CoreError> {
-        let query = format!("SELECT a.*, json_extract(w.data, '$.team_permission') AS team_permission
-            FROM agents a {WORK_PERMISSION_JOIN} ORDER BY a.name");
-        sqlx::query(&query)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?
-            .iter()
-            .map(agent_from_row)
-            .collect()
+        sqlx::query(concat!(
+            "SELECT a.*, json_extract(w.data, '$.team_permission') AS team_permission FROM agents a ",
+            work_permission_join!(),
+            " ORDER BY a.name",
+        ))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?
+        .iter()
+        .map(agent_from_row)
+        .collect()
     }
 
     pub(super) async fn delete_agent_impl(&self, id: AgentId) -> Result<(), CoreError> {
@@ -398,17 +407,18 @@ impl SqliteStore {
     ) -> Result<(), CoreError> {
         // A snapshot read may contain the projected Work choice. Never persist that copy,
         // even when an unrelated settings update races the user's shared selection.
-        let query = format!("UPDATE agents SET config = CASE WHEN EXISTS (
-            SELECT 1 FROM agents a {WORK_PERMISSION_JOIN} WHERE a.id = ?3
-                AND json_extract(w.data, '$.team_permission') IS NOT NULL
-            ) THEN json_remove(?1, '$.permission') ELSE ?1 END, updated_at = ?2 WHERE id = ?3");
-        let result = sqlx::query(&query)
-            .bind(serde_json::to_string(config).map_err(storage)?)
-            .bind(Utc::now().to_rfc3339())
-            .bind(id.to_string())
-            .execute(&self.pool)
-            .await
-            .map_err(storage)?;
+        let result = sqlx::query(concat!(
+            "UPDATE agents SET config = CASE WHEN EXISTS (SELECT 1 FROM agents a ",
+            work_permission_join!(),
+            " WHERE a.id = ?3 AND json_extract(w.data, '$.team_permission') IS NOT NULL
+            ) THEN json_remove(?1, '$.permission') ELSE ?1 END, updated_at = ?2 WHERE id = ?3",
+        ))
+        .bind(serde_json::to_string(config).map_err(storage)?)
+        .bind(Utc::now().to_rfc3339())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
         if result.rows_affected() == 0 {
             return Err(not_found(id));
         }
