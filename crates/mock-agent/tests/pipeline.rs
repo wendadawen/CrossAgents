@@ -13,6 +13,7 @@ use common::{TestHub, call, git_repo, run_status_is, setup_lead, setup_team, tas
 use common::work::{accept, accept_last, goal, has, request, start_run, task};
 use common::git::{text as git_out, text_allow_error};
 use crossagents_api_types::{EventKind, RunStatus, TaskStatus};
+use crossagents_core::tool_lifecycle::{RefusalEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome};
 use serde_json::{Value, json};
 
 fn git_show(repo: &Path, spec: &str) -> String {
@@ -301,7 +302,7 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     .await;
     let request_review = call(
         "review_request",
-        json!({ "task": "g", "reviewer": critic.id, "fresh": false }),
+        json!({ "task": "g", "reviewer": critic.id, "fresh": true }),
     );
     common::lead_accepts_when_waiting(&t, &mut w, boss, "g", &request_review).await;
     w.until("first review opened", task_is("g", TaskStatus::Reviewing))
@@ -312,6 +313,21 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     assert_eq!(first["report"]["review_attempt"], 1);
     assert_eq!(first["report"]["review"], "first approval");
     w.find("first reviewer turn ended", common::agent_completed(critic.id)).await;
+    let first_checkout = Path::new(first["report"]["review_workspace"].as_str().unwrap());
+    let worker_checkout = Path::new(first["worktree"].as_str().unwrap());
+    let verified = first["report"]["verified_sha"].as_str().unwrap();
+    assert_ne!(first_checkout, worker_checkout);
+    assert_eq!(first["report"]["reviewed_sha"], verified);
+    assert_eq!(first["report"]["receipt"]["sha"], verified);
+    assert_eq!(first["report"]["receipt"]["spec"], first["spec"]);
+    assert_eq!(git_out(worker_checkout, &["rev-parse", "HEAD"]), verified);
+    let first_session = w.seen.iter().find_map(|e| match &e.kind {
+        EventKind::AgentMcpExecution { key, tool, lifecycle: ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Succeeded { evidence: SuccessEvidence::McpResult }
+        } } if key.request.agent_id == critic.id && tool == "review_submit" => key.request.session_instance_id,
+        _ => None,
+    }).expect("the first verdict came from a real reviewer session");
+    until_gone(first_checkout).await;
 
     // Change the contract without changing the code. On round 2 the same reviewer
     // sends a verdict missing its round, then the previous round's verdict on the same
@@ -347,6 +363,9 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     t.execute_tool(&lead, "task_update", json!({ "task": "g", "spec": spec }))
         .await
         .unwrap();
+    let changed = detail(&t, &id).await["tasks"][0].clone();
+    assert!(changed["report"]["receipt"].is_null());
+    assert!(changed["report"]["review"].is_null());
     t.execute_tool(&lead, "task_verify", json!({ "task": "g" }))
         .await
         .unwrap();
@@ -355,10 +374,11 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
         task_is("g", TaskStatus::Passed),
     )
     .await;
+    let second_review_start = w.seen.len();
     t.execute_tool(
         &lead,
         "review_request",
-        json!({ "task": "g", "reviewer": critic.id, "fresh": false }),
+        json!({ "task": "g", "reviewer": critic.id, "fresh": true }),
     )
     .await
     .unwrap();
@@ -366,6 +386,23 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
         .await;
     w.until("current verdict reported", task_is("g", TaskStatus::Passed))
         .await;
+    w.until("second reviewer turn ended", common::agent_completed(critic.id)).await;
+    let verdicts: Vec<_> = w.seen[second_review_start..].iter().filter_map(|e| match &e.kind {
+        EventKind::AgentMcpExecution { key, tool, lifecycle: ToolLifecycle::Terminal { outcome } }
+            if key.request.agent_id == critic.id && tool == "review_submit" => Some((key.request.session_instance_id, *outcome)),
+        _ => None,
+    }).collect();
+    let outcomes: Vec<_> = verdicts.iter().map(|(_, outcome)| *outcome).collect();
+    assert_eq!(outcomes, [
+        ToolOutcome::Refused { evidence: RefusalEvidence::McpBusinessRefused },
+        ToolOutcome::Refused { evidence: RefusalEvidence::McpBusinessRefused },
+        ToolOutcome::Succeeded { evidence: SuccessEvidence::McpResult },
+    ]);
+    // The mock ACP driver uses a fixed vendor session id. The Hub's physical session
+    // identity proves that all second-round calls came from a new session of this reviewer.
+    let second_session = verdicts[0].0.expect("second-round reviewer session");
+    assert_ne!(second_session, first_session);
+    assert!(verdicts.iter().all(|(session, _)| *session == Some(second_session)));
     let second = detail(&t, &id).await["tasks"][0].clone();
     assert_eq!(second["report"]["review_attempt"], 2);
     assert_eq!(
@@ -374,11 +411,19 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     );
     assert_eq!(second["report"]["review"], "current approval");
     assert_eq!(second["report"]["checks"].as_array().unwrap().len(), 2);
+    assert_eq!(second["report"]["receipt"]["sha"], verified);
+    assert_eq!(second["report"]["receipt"]["spec"], second["spec"]);
+    let second_checkout = Path::new(second["report"]["review_workspace"].as_str().unwrap());
+    assert_ne!(second_checkout, first_checkout);
+    assert_ne!(second_checkout, worker_checkout);
+    assert_eq!(git_out(worker_checkout, &["rev-parse", "HEAD"]), verified);
+    until_gone(second_checkout).await;
     let accept = t
         .execute_tool(&lead, "task_accept", json!({ "task": "g" }))
         .await
         .unwrap();
     assert_eq!(accept["as"], "verified", "{accept}");
+    assert_eq!(accept["merged_sha"], verified);
 }
 
 #[tokio::test]
@@ -453,6 +498,16 @@ async fn a_hands_off_run_lands_on_main_and_reports_to_the_person() {
     );
     let detail = detail(&t, &id).await;
     assert_eq!(detail["run"]["landed"]["mode"], "merge");
+    let landed_sha = git_out(repo.path(), &["rev-parse", "refs/heads/main"]);
+    assert_eq!(detail["run"]["landed"]["reference"], landed_sha);
+    assert_eq!(detail["run"]["delivery"], json!({
+        "state": "merged", "target": "main", "reference": landed_sha,
+        "version": landed_sha, "verification": "unverified"
+    }));
+    assert!(w.seen.iter().any(|e| matches!(&e.kind,
+        EventKind::RunLanded { id: run_id, landing }
+            if run_id.to_string() == id && landing.reference == landed_sha
+    )));
     let log = std::process::Command::new("git")
         .args(["log", "--format=%s", "main"])
         .current_dir(repo.path())
@@ -467,16 +522,22 @@ async fn a_hands_off_run_lands_on_main_and_reports_to_the_person() {
     );
     assert_eq!(detail["run"]["summary"], "Added z.txt.");
     // The person gets the lead's summary with the facts.
+    w.find("closing note stored", |e| matches!(&e.kind,
+        EventKind::HumanAsked { item } if item.run_id.is_some_and(|run_id| run_id.to_string() == id)
+            && item.kind == crossagents_core::HumanItemKind::Notice
+    )).await;
     let questions: Value = t.get_json("/v1/questions").await;
     let note = questions["items"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|i| i["kind"] == "notice")
+        .find(|i| i["kind"] == "notice" && i["run_id"] == id)
         .expect("closing note");
     let text = note["text"].as_str().unwrap();
     assert!(
-        text.starts_with("Added z.txt.") && text.contains("已落地到 main"),
+        text.starts_with("Added z.txt.")
+            && text.contains(&format!("已合并到 main（{landed_sha}）"))
+            && text.contains("验收：未执行验证"),
         "{text}"
     );
 }

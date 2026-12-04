@@ -6,8 +6,8 @@ use common::{
     TestHub, call, git_repo, task_is, until_gone,
 };
 use common::git::{output as git_output, text as git};
-use common::native::claude as reviewer_plugin;
-use common::review::{task, review_ready, send_and_finish, verdict, restart_hub};
+use common::host::stop_hosted_hub;
+use common::review::{task, review_ready, reviewer_fixture, send_and_finish, verdict, restart_hub};
 use crossagents_core::{
     Agent, RunId, TaskStatus,
 };
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() {
     let repo = git_repo();
-    let mut t = TestHub::start_with(reviewer_plugin).await;
+    let mut t = TestHub::start_with(reviewer_fixture).await;
     let boss = t
         .add_team_agent_in("boss", Some("opus"), repo.path())
         .await
@@ -61,9 +61,10 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
         .await;
     let branch = t.run(run).await.branch;
     let before = git(repo.path(), &["rev-parse", &branch]);
+    let after = t.hub.bus.store().latest_event_seq().await.unwrap();
     let ask = call("review_request", json!({"task": "a", "reviewer": reviewer}));
     common::lead_accepts_when_waiting(&t, &mut w, boss, "a", &ask).await;
-    let (first, review) = review_ready(&t, run, reviewer, "worker.txt", "review only").await;
+    let (first, review) = review_ready(&t, run, reviewer, "worker.txt", "review only", after).await;
     let worker = first.worktree.clone().unwrap();
     let verified = first.report.verified_sha.as_deref().unwrap();
     assert_ne!(review, worker);
@@ -81,7 +82,10 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
         "delivered"
     );
 
-    send_and_finish(&t, reviewer, "[write review-only.txt=scratch] [commit review scratch] [write review-dirty.txt=uncommitted]").await;
+    send_and_finish(&t, reviewer, "[write review-only.txt=scratch]").await;
+    let output = send_and_finish(&t, reviewer, "[pid] [commit review scratch]").await;
+    assert!(output.contains("committed review scratch"), "{output}");
+    send_and_finish(&t, reviewer, "[write review-dirty.txt=uncommitted]").await;
     let scratch = git(&review, &["rev-parse", "HEAD"]);
     assert_ne!(scratch, verified);
     assert_eq!(git(&review, &["rev-parse", "HEAD^"]), verified);
@@ -93,8 +97,9 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
 
     // Simulate a durable placement out of sync with its recorded segment when the Hub
     // comes back. The real resumed reviewer must rejoin the same checkout and session.
+    let after = t.hub.bus.store().latest_event_seq().await.unwrap();
     t = restart_hub(t, reviewer, repo.path(), None).await;
-    let (resumed, resumed_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only").await;
+    let (resumed, resumed_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only", after).await;
     assert_eq!(resumed_dir, review);
     assert_eq!(resumed.reviewer_session, first.reviewer_session);
     assert_eq!(resumed.report.review_attempt, 1);
@@ -102,7 +107,8 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     assert!(review.join("review-dirty.txt").exists());
     assert_eq!(git(&worker, &["rev-parse", "HEAD"]), verified);
     assert_eq!(git(repo.path(), &["rev-parse", &branch]), before);
-    send_and_finish(&t, reviewer, "[write after-restart.txt=private]").await;
+    let output = send_and_finish(&t, reviewer, "[session] [write after-restart.txt=private]").await;
+    assert!(output.contains(&format!("session={} (resumed)", first.reviewer_session.as_deref().unwrap())), "{output}");
     assert!(review.join("after-restart.txt").exists());
     assert!(!worker.join("after-restart.txt").exists());
     assert!(!repo.path().join("after-restart.txt").exists());
@@ -121,6 +127,7 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     // An explicit second review of the same verified SHA gets a fresh checkout. A late
     // verdict from the first round cannot affect this round even while its reviewer is active.
     let lead = t.agent(boss).await;
+    let after = t.hub.bus.store().latest_event_seq().await.unwrap();
     t.execute_tool(
         &lead,
         "review_request",
@@ -130,7 +137,7 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     )
     .await
     .unwrap();
-    let (second, second_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only").await;
+    let (second, second_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only", after).await;
     assert_ne!(second_dir, resumed_dir);
     assert_eq!(second.report.review_attempt, 2);
     assert_eq!(git(&second_dir, &["rev-parse", "HEAD"]), verified);
@@ -138,12 +145,14 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
 
     // Even when the checkout is lost during a shutdown, recovery recreates the
     // exact verified commit for the same attempt before sending the brief.
+    let after = t.hub.bus.store().latest_event_seq().await.unwrap();
     t = restart_hub(t, reviewer, repo.path(), Some(&second_dir)).await;
-    let (second, recovered_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only").await;
+    let (recovered, recovered_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only", after).await;
     assert_eq!(recovered_dir, second_dir);
-    assert_eq!(second.report.review_attempt, 2);
+    assert_eq!(recovered.report.review_attempt, 2);
+    assert_eq!(recovered.reviewer_session, second.reviewer_session);
     assert_eq!(git(&second_dir, &["rev-parse", "HEAD"]), verified);
-    send_and_finish(&t, reviewer, &verdict(&second, 1, "stale approval")).await;
+    send_and_finish(&t, reviewer, &verdict(&recovered, 1, "stale approval")).await;
     let pending = task(&t, run).await;
     assert_eq!(pending.status, TaskStatus::Reviewing);
     assert!(pending.report.verdict.is_none());
@@ -158,6 +167,7 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     assert_eq!(git(&worker, &["rev-parse", "HEAD"]), verified);
     assert_eq!(task(&t, run).await.status, TaskStatus::Passed);
     let lead = t.agent(boss).await;
+    let after = t.hub.bus.store().latest_event_seq().await.unwrap();
     t.execute_tool(
         &lead,
         "review_request",
@@ -167,7 +177,7 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     )
     .await
     .unwrap();
-    let (third, third_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only").await;
+    let (third, third_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only", after).await;
     assert_eq!(third.report.review_attempt, 3);
     assert_ne!(third_dir, second_dir);
     send_and_finish(&t, reviewer, &verdict(&third, 2, "interrupted round")).await;
@@ -225,4 +235,5 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
         .success()
     );
     until_gone(&worker).await;
+    stop_hosted_hub(t).await;
 }

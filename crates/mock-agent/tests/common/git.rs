@@ -50,6 +50,27 @@ pub fn checked_with_identity(dir: &Path, args: &[&str]) {
     checked(with_identity(dir, args), args);
 }
 
+/// Removes a real worktree after its owning session has been stopped. Windows may
+/// still be releasing handles from the exiting process tree after the stop completes.
+pub async fn remove_released_worktree(repo: &Path, tree: &Path) {
+    let args = ["worktree", "remove", "--force", tree.to_str().unwrap()];
+    let deadline = tokio::time::Instant::now() + super::wait_limit();
+    loop {
+        let result = output(repo, &args);
+        if cfg!(windows)
+            && !result.status.success()
+            && String::from_utf8_lossy(&result.stderr).contains("Permission denied")
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            continue;
+        }
+        checked(result, &args);
+        assert!(!tree.exists(), "{} was not removed", tree.display());
+        return;
+    }
+}
+
 /// Waits for a restored lead's checkout to be made again and to hold `file`: restoring
 /// publishes the agent, and the checkout is built from that event.
 pub async fn until_back(repo: &Path, dir: &Path, file: &str) {
