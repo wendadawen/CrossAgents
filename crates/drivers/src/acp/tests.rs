@@ -6,12 +6,14 @@ use crossagents_core::{
     DriverSession, OutputStream, PermissionDecision, PermissionHandler, PermissionRequest,
     SessionEventKind, ToolStatus,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::events::{ClientHandler, choose_permission, parse_detail, parse_update};
 use super::session::bypass_mode;
-use super::wire::{PermissionOption, PermissionOutcome, SessionMode, is_effort_option, method};
+use super::wire::{
+    PermissionOption, PermissionOutcome, ProtocolSessionId, SessionMode, is_effort_option, method,
+};
 use super::*;
 use crate::jsonrpc::RpcHandler;
 
@@ -148,7 +150,7 @@ async fn guard_rejects_without_handler_and_delegates_with_handler() {
         permission: PermissionPolicy::Guard,
         permissions: Some(Arc::new(FixedHandler(PermissionDecision::Allow))),
         once_only: false,
-        session_id: Default::default(),
+        protocol_session_id: Default::default(),
     };
     let res = handler
         .request(
@@ -184,21 +186,35 @@ async fn ephemeral_authorizations_never_select_global_permissions() {
         permission: PermissionPolicy::Bypass,
         permissions: None,
         once_only: true,
-        session_id: std::sync::OnceLock::from("fixture-chat".to_owned()),
+        protocol_session_id: std::sync::OnceLock::from(ProtocolSessionId::new("fixture-chat")),
     };
-    let wrong_session = handler
-        .request(
-            method::SESSION_REQUEST_PERMISSION,
-            json!({
-                "sessionId": "other-chat",
-                "toolCall": { "toolCallId": "fixture", "title": "Read-only fixture" },
-                "options": [{ "optionId": "allow", "kind": "allow_once" }]
-            }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(wrong_session, json!({"outcome":{"outcome":"cancelled"}}));
-    assert!(rx.try_recv().is_err());
+    for wrong_id in ["other-chat", "cursor-acp:fixture-chat"] {
+        let wrong_session = handler
+            .request(
+                method::SESSION_REQUEST_PERMISSION,
+                json!({
+                    "sessionId": wrong_id,
+                    "toolCall": { "toolCallId": "fixture", "title": "Read-only fixture" },
+                    "options": [{ "optionId": "allow", "kind": "allow_once" }]
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wrong_session, json!({"outcome":{"outcome":"cancelled"}}));
+        handler
+            .notification(
+                method::SESSION_UPDATE,
+                json!({
+                    "sessionId": wrong_id,
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "wrong session"}
+                    }
+                }),
+            )
+            .await;
+        assert!(rx.try_recv().is_err());
+    }
     let reply = handler
         .request(
             method::SESSION_REQUEST_PERMISSION,
@@ -305,7 +321,7 @@ async fn shutdown_sends_session_close_when_supported_and_awaits_reader_task() {
         .unwrap();
         ("sh".to_owned(), vec![script.display().to_string()])
     };
-    let (events, _rx) = mpsc::unbounded_channel();
+    let (events, mut rx) = mpsc::unbounded_channel();
     let session = AcpSession::start(AcpOptions {
         launch: AcpLaunch {
             program,
@@ -322,14 +338,21 @@ async fn shutdown_sends_session_close_when_supported_and_awaits_reader_task() {
     .await
     .unwrap();
 
+    assert_eq!(session.session_id(), "s-close");
+    assert!(matches!(
+        rx.try_recv().unwrap().kind,
+        SessionEventKind::Started { session_id } if session_id == "s-close"
+    ));
     tokio::time::timeout(Duration::from_secs(5), session.shutdown())
         .await
         .expect("shutdown must complete within bounded timeout");
     let recorded = std::fs::read_to_string(&log).unwrap();
-    assert!(
-        recorded.contains("\"method\":\"session/close\""),
-        "expected session/close in {recorded:?}"
-    );
+    let close = recorded
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line.trim_start_matches('\u{feff}')).unwrap())
+        .find(|message| message["method"] == "session/close")
+        .expect("expected session/close");
+    assert_eq!(close["params"]["sessionId"], "s-close");
 }
 
 #[test]

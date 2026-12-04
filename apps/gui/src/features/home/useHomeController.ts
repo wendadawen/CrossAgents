@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useQuota } from "../../lib/quotaStore";
 import { useAgents } from "../../state/agents";
 import { useHubInfo, usePlugins } from "../../state/hub";
-import { useSelectedWorkspace, useWorkspaces } from "../../state/workspace";
+import { selectWorkspace, useSelectedWorkspace, useWorkspaces } from "../../state/workspace";
 import { sameChoice, useModelChoices } from "../../ui/ModelChoices";
 import {
   firstUsableChoice,
@@ -43,9 +43,6 @@ export function useHomeController(opts: {
   const { mode, setMode, chatPick, setChatPick, picked, chooseLead, effortPick, setEffort, speedPick, setSpeed, preset, setPreset, teamPick, setTeam, modelOpenSignal, openModelMenu } = prefs;
 
   const here = everyone.filter((a) => !cwd || sameWorkspacePath(a.cwd, cwd));
-  type Perm = Parameters<typeof useHomeMenus>[0]["chatPermission"];
-  const [chatPerm, setChatPerm] = useState<Perm>();
-  const [workPerm, setWorkPerm] = useState<Perm>();
   const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -75,7 +72,6 @@ export function useHomeController(opts: {
     effortPick,
     speedPick,
   });
-  const chatPermission: Perm = chatPerm ?? null;
   const { defaults, team } = resolveTeamSelection({
     teamPick,
     activeChoice,
@@ -83,7 +79,6 @@ export function useHomeController(opts: {
     offered,
     quotaAccounts,
   });
-
   const menus = useHomeMenus({
     mode,
     offered,
@@ -91,7 +86,10 @@ export function useHomeController(opts: {
     sameChoice,
     list,
     folder,
-    setFolder,
+    onSelectWorkspace: (key) => {
+      setFolder(undefined);
+      selectWorkspace(key);
+    },
     current,
     fallbackScopePath,
     cwd,
@@ -101,8 +99,9 @@ export function useHomeController(opts: {
     setPathEntry,
     preset,
     setPreset,
-    chatPermission,
-    setChatPerm,
+    hostOs: browseTargetOs,
+    plugins: plugins.data,
+    team,
     lead,
     chooseLead,
     chatModel,
@@ -130,9 +129,9 @@ export function useHomeController(opts: {
     cwd,
     effort,
     speed,
-    chatPermission,
+    chatPermission: menus.chatPermission,
     chatWorktree,
-    workPermission: workPerm ?? null,
+    workPermission: menus.workPermission,
     preset,
     uploads,
     clearDraft,
@@ -191,8 +190,6 @@ export function useHomeController(opts: {
     setOptions,
     ready,
     submit,
-    workPerm,
-    setWorkPerm,
     team,
     defaults,
     setTeam,

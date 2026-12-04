@@ -389,9 +389,12 @@ fn exec_project_contract_uses_absolute_argv_and_the_declared_locks() {
     let prefix = executor.project_argv();
     let assets = home.path().join("asset output");
     let cache = home.path().join("cache output");
+    // The Hub resolves existing checkout directories before filling resource paths.
+    // Keep the output directories absent and declare them through the canonical parent.
+    let canonical_home = std::fs::canonicalize(home.path()).unwrap();
     let declared = serde_json::json!([
-        {"name": "assets", "path": assets, "access": "exclusive"},
-        {"name": "cache", "path": cache, "access": "shared"},
+        {"name": "assets", "path": canonical_home.join("asset output"), "access": "exclusive"},
+        {"name": "cache", "path": canonical_home.join("cache output"), "access": "shared"},
     ]);
     let run = |resources: &str| {
         let mut command = Command::new(prefix[0]);
@@ -463,7 +466,8 @@ fn exec_project_contract_uses_absolute_argv_and_the_declared_locks() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(String::from_utf8_lossy(&out.stdout).contains("crossagents"));
 
-    // The supplied argv competes for the same lock as an explicitly named resource.
+    // The supplied argv competes for the same lock as an explicitly named resource
+    // even through the original spelling of the home directory.
     let _first = Running::spawn(
         home.path(),
         &exec_args(&[format!("different-name={}", assets.display())], "60s", &sleeper(6)),

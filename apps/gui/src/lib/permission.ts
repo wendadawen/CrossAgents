@@ -28,21 +28,6 @@ export const PERMISSION_OPTIONS: { value: PermissionChoice; label: string; short
   { value: "deny", label: "拒绝", short: "拒绝", hint: "危险操作一律拒绝，它只能做安全的" },
 ];
 
-/** The one line for a choice, for a tooltip. */
-export function permissionHint(choice: PermissionChoice, cursorNative = false): string | undefined {
-  const hint = PERMISSION_OPTIONS.find((option) => option.value === choice)?.hint;
-  if (!cursorNative || !hint) return hint;
-  return `${hint}。 ${cursorMcpPermissionHint(choice)}`;
-}
-
-/** Applies to a prospective Cursor permission choice, independent of any login or MCP probe. */
-export function cursorMcpPermissionHint(choice: PermissionChoice): string {
-  if (choice === "bypass") {
-    return "新 Cursor 会话在挂载 MCP 时可用 ACP，ACP 无同等沙箱，旧 headless 会话仍受限。";
-  }
-  return "Cursor ACP MCP 需要明确选择自动执行，当前选择下调用受限。";
-}
-
 /**
  * The `config` of a createAgent body with this choice stored: the same field the settings
  * form writes. 跟随 stores nothing, so a template's own permission is dropped rather than
@@ -62,54 +47,5 @@ export function permissionOf(agent: { config?: unknown }): PermissionChoice {
   return value === "guard" || value === "bypass" || value === "deny" ? value : null;
 }
 
-/** Whether this machine is Windows, which is where Cursor cannot ask before each action. */
-function onWindows(): boolean {
-  const nav = typeof navigator === "undefined" ? undefined : navigator;
-  if (!nav) return false;
-  return /^Win/i.test(nav.platform ?? "") || /Windows/i.test(nav.userAgent ?? "");
-}
-
-/**
- * Cursor has no permission prompt on Windows (crates/orchestrator/src/approval.rs
- * `unusable_on_platform`), so the hub refuses to set it to guard there. The GUI greys that
- * choice out with the hub's own sentence instead of letting the save fail.
- */
-export const CURSOR_GUARD_REFUSED = "Cursor cannot ask before each action on Windows; set this agent's permission to 自动执行 (bypass)";
-
-/** True for Cursor on Windows, with the hub's OS supplied when the setting belongs to a work. */
-export function cursorCannotGuard(cursor: boolean, windows = onWindows()): boolean {
-  return cursor && windows;
-}
-
-
-/** The hub reports this only for the resolved native Cursor driver. */
+/** The wire value in the hub's agent list, reported only for the resolved native Cursor driver. */
 export type CursorMcpStatus = NonNullable<ListAgentsResponse["agents"][number]["cursor_mcp"]>;
-
-export function cursorMcpWarning(
-  status: CursorMcpStatus | undefined,
-  choice?: PermissionChoice,
-  fresh = false,
-): string | undefined {
-  if (!status) return undefined;
-  // A task may start a new conversation and the permission picker is a pending choice.
-  // Persisted identities still constrain the next launch unless the task starts fresh.
-  const identityRestricted = status === "headless_history" || status === "invalid_acp_id"
-    || (status === "acp_resume_restricted" && choice !== "bypass");
-  if (choice !== undefined && (fresh || !identityRestricted)) {
-    status = choice === "bypass" ? "acp_eligible" : choice === null ? "explicit_bypass_required" : "controlled";
-  }
-  switch (status) {
-    case "controlled":
-      return "Cursor 当前受控权限不支持 ACP MCP，headless 沙箱下工具发现后仍可能无法调用。";
-    case "explicit_bypass_required":
-      return "Cursor ACP MCP 需要明确选择「自动执行」，缺省权限下调用受限。";
-    case "headless_history":
-      return "Cursor 旧会话仍使用 headless，MCP 调用受限。新会话需明确选择自动执行才可使用 ACP。";
-    case "invalid_acp_id":
-      return "Cursor ACP 会话 ID 无效，无法按原会话恢复。";
-    case "acp_resume_restricted":
-      return "已有 Cursor ACP 会话需明确选择自动执行才可恢复。";
-    default:
-      return undefined;
-  }
-}

@@ -42,8 +42,9 @@ export function HomePage() {
         {ctrl.options && ctrl.mode === "run" && (
           <HomeWorkOptions
             plugins={ctrl.pluginsData}
-            permission={ctrl.workPerm ?? null}
-            onPermission={ctrl.setWorkPerm}
+            permission={ctrl.workPermission}
+            capabilities={ctrl.workPermissionCapabilities}
+            onPermission={ctrl.setWorkPermission}
             team={ctrl.team}
             fallback={ctrl.defaults[0]}
             onTeam={ctrl.setTeam}

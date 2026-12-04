@@ -104,7 +104,7 @@ impl CursorNativeDriver {
 
     async fn open_acp(
         &self,
-        session_id: Option<&str>,
+        protocol_session_id: Option<&str>,
         spec: SessionSpec,
     ) -> Result<Box<dyn DriverSession>, CoreError> {
         if !explicitly_unrestricted(&spec.agent, spec.permission) {
@@ -133,7 +133,7 @@ impl CursorNativeDriver {
                 events: spec.events,
             },
             spec.permissions,
-            session_id,
+            protocol_session_id,
             ACP_ID_PREFIX,
         )
         .await?;
@@ -302,11 +302,11 @@ impl Driver for CursorNativeDriver {
         spec: SessionSpec,
     ) -> Result<Box<dyn DriverSession>, CoreError> {
         validate_mcp_servers(&spec)?;
-        if let Some(id) = session_id.strip_prefix(ACP_ID_PREFIX) {
-            if id.is_empty() {
+        if let Some(protocol_session_id) = session_id.strip_prefix(ACP_ID_PREFIX) {
+            if protocol_session_id.is_empty() {
                 return Err(CoreError::Agent("invalid Cursor ACP session id".into()));
             }
-            return self.open_acp(Some(id), spec).await;
+            return self.open_acp(Some(protocol_session_id), spec).await;
         }
         validate_platform_permission(cfg!(windows), spec.permission)?;
         let command = self.command(&spec)?;
