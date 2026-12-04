@@ -4,10 +4,11 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { AgentId } from "@bindings/AgentId";
 import type { MessageId } from "@bindings/MessageId";
 import type { ToolCallDetailResponse } from "@bindings/ToolCallDetailResponse";
+import type { ToolDetailTarget } from "@bindings/ToolDetailTarget";
 import { sameToolKey, sameToolLifecycle, toolLifecycleString, toolKeyString, toolCallNeedsDetail, type ToolCall } from "./toolcall.ts";
-import { api, errorText } from "../api";
-import { onHubReset } from "../state/hubCacheStore";
-import { onHubEvent } from "../hubEvents";
+import { api, errorText } from "../api.ts";
+import { onHubReset } from "../state/hubCacheStore.ts";
+import { onHubEvent } from "../hubEvents.ts";
 export { toolCallNeedsDetail } from "./toolcall.ts";
 
 const toolDetailCache = new Map<string, ToolCallDetailResponse>();
@@ -22,6 +23,14 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 onHubEvent(event => {
+  if (event.type === "agent.tool_call" || event.type === "agent.tool_call_updated" ||
+      event.type === "agent.tool_output" || event.type === "agent.tool_detail") {
+    // Historical events have no turn identity, so a cached legacy payload may
+    // have become ambiguous. Invalidate legacy reads without guessing its turn.
+    revision++;
+    for (const listener of listeners) listener();
+    return;
+  }
   if (event.type !== "agent.tool_observed" || event.data.id !== event.data.key.agent_id) return;
   const identity = toolKeyString(event.data.key);
   if (!versions.has(identity)) return;
@@ -37,15 +46,23 @@ onHubReset(() => {
 });
 
 function detailCacheKey(agentId: AgentId, messageId: MessageId, call: ToolCall): string {
-  const identity = call.key ? toolKeyString(call.key) : undefined;
-  const version = identity ? versions.get(identity) ?? revision : revision;
-  return JSON.stringify([identity ?? [agentId, messageId, call.tool_call_id], toolLifecycleString(call.lifecycle), version]);
+  const identity = call.key ? toolKeyString(call.key) : call.key === null ? "legacy" : "missing";
+  const version = call.key ? versions.get(identity) ?? revision : revision;
+  return JSON.stringify([agentId, messageId, call.tool_call_id, identity, toolLifecycleString(call.lifecycle), version]);
+}
+
+function detailTarget(agentId: AgentId, messageId: MessageId, call: ToolCall): ToolDetailTarget | undefined {
+  if (call.key === null) return { kind: "legacy", agent_id: agentId, message_id: messageId, tool_call_id: call.tool_call_id };
+  if (!call.key || call.key.agent_id !== agentId || call.key.message_id !== messageId ||
+      call.key.vendor_call_id !== call.tool_call_id) return;
+  return { kind: "key", key: call.key };
 }
 
 /** Loads one turn's tool payload, sharing only requests for the same identity. */
 export function loadToolCallDetail(agentId: AgentId, messageId: MessageId, call: ToolCall): Promise<ToolCallDetailResponse> {
   const toolCallId = call.tool_call_id;
-  if (call.key && (call.key.agent_id !== agentId || call.key.message_id !== messageId)) {
+  const target = detailTarget(agentId, messageId, call);
+  if (!target) {
     return Promise.reject(new Error("工具详情与当前调用不匹配"));
   }
   if (call.key) {
@@ -64,13 +81,13 @@ export function loadToolCallDetail(agentId: AgentId, messageId: MessageId, call:
   if (cached) return Promise.resolve(cached);
   const inflight = toolDetailInflight.get(cacheKey);
   if (inflight) return inflight;
-  const req: Promise<ToolCallDetailResponse> = api.toolCallDetail(agentId, messageId, toolCallId).then(
+  const req: Promise<ToolCallDetailResponse> = api.toolCallDetail(target).then(
     (res) => {
       if (toolDetailInflight.get(cacheKey) !== req) throw new Error("工具详情请求已失效");
       toolDetailInflight.delete(cacheKey);
       if (cacheKey !== detailCacheKey(agentId, messageId, call)) throw new Error("工具详情请求已失效");
       if (res.message_id !== messageId || res.tool_call_id !== toolCallId ||
-          (call.key ? !sameToolKey(call.key, res.key) : res.key !== null) ||
+          (target.kind === "key" ? !sameToolKey(target.key, res.key) : res.key !== null) ||
           !sameToolLifecycle(call.lifecycle, res.lifecycle)) {
         throw new Error("工具详情与当前调用不匹配");
       }

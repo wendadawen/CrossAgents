@@ -48,6 +48,7 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import type { ModelSelection } from "@bindings/ModelSelection";
 import type { MessageId } from "@bindings/MessageId";
 import type { ToolCallDetailResponse } from "@bindings/ToolCallDetailResponse";
+import type { ToolDetailTarget } from "@bindings/ToolDetailTarget";
 import type { ListRunsResponse } from "@bindings/ListRunsResponse";
 import type { ListWorksResponse } from "@bindings/ListWorksResponse";
 import type { Work } from "@bindings/Work";
@@ -107,6 +108,15 @@ export const terminalRelay = {
 export { ApiError, errorText, refuseRequests, scopeKey, scopePath, type ApplyReport, type FileScope, type IntegrationStatus };
 
 const enc = encodeURIComponent;
+
+function toolCallDetail(target: ToolDetailTarget): Promise<ToolCallDetailResponse> {
+  const identity = target.kind === "key" ? target.key : target;
+  const toolCallId = target.kind === "key" ? target.key.vendor_call_id : target.tool_call_id;
+  const selector = target.kind === "key"
+    ? `target=key&session_instance_id=${enc(target.key.session_instance_id)}`
+    : "target=legacy";
+  return request<ToolCallDetailResponse>("GET", `/v1/agents/${enc(identity.agent_id)}/turns/${enc(identity.message_id)}/tools/${enc(toolCallId)}?${selector}`);
+}
 
 function treeQuery(path: string, all: boolean, ref?: string): string {
   return `path=${enc(path)}${all ? "&all=true" : ""}${ref ? `&ref=${enc(ref)}` : ""}`;
@@ -276,8 +286,7 @@ export const api = {
   refreshPlugins: (name?: string) =>
     request<void>("POST", `/v1/plugins/refresh${name ? `?plugin=${enc(name)}` : ""}`),
   setPluginModels: (name: string, selection: ModelSelection) => request<PluginInfo>("POST", `/v1/plugins/${enc(name)}/models`, { selection }),
-  toolCallDetail: (key: string, messageId: MessageId, toolCallId: string) =>
-    request<ToolCallDetailResponse>("GET", `/v1/agents/${enc(key)}/turns/${enc(messageId)}/tools/${enc(toolCallId)}`),
+  toolCallDetail,
   /** Runs the description's install command on this machine; progress comes on the event stream. */
   installPlugin: (name: string) => request<CliInstallAccepted>("POST", `/v1/plugins/${enc(name)}/install`),
   /** The same for its upgrade command. */

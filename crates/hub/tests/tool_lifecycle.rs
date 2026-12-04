@@ -208,6 +208,8 @@ async fn assert_projections(
             &format!("/v1/agents/{}/turns/{message}/tools/reused", agent.id),
         ))
         .bearer_auth(&hub.token)
+        .query(&[("target", "key")])
+        .query(&[("session_instance_id", key.as_ref().unwrap().session_instance_id)])
         .send()
         .await
         .unwrap()
