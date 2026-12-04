@@ -1,4 +1,6 @@
-import { proDomain } from "./domain-fixture.mjs";
+import { claudeCapabilities, proDomain } from "./domain-fixture.ts";
+
+const capabilities = claudeCapabilities(false);
 
 /**
  * Init script for Mobile Test 6 (Android shell: real `installRemoteBridge("android")` +
@@ -6,7 +8,7 @@ import { proDomain } from "./domain-fixture.mjs";
  */
 export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
   const nowIso = () => new Date().toISOString();
-  const domain = ${JSON.stringify(proDomain())};
+  const domain = ${JSON.stringify(proDomain(capabilities))};
   const HUBS_KEY_V2 = "crossagents.mobile.hubs.v2";
 
   // Pre-seed 1 paired Mac host into mobile v2 storage.
@@ -40,13 +42,7 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
       selection: { mode: "all" },
       models_pinned: false,
       driver: "claude-native",
-      capabilities: {
-        streaming: true, interrupt: true, steer: true, mcp: true, multi_session: false,
-        resume: true, move_cwd: true, fork: true, rollback: false, revert_files: false,
-        set_model: true, structured_diff: false, usage: true, rate_limits: true,
-        permission_callback: true, compaction: true,
-        attachments: { image: true, pdf: false, text: true },
-      },
+      capabilities: ${JSON.stringify(capabilities)},
       multi_account: true,
       efforts: ["low", "medium", "high"],
       efforts_by_model: {},
@@ -155,34 +151,21 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
               summary: { waiting_count: 0, running_count: 0 },
             });
           }
-          if (args.method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: domain.agents });
-          if (args.method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/execution")) return jsonReply(200, { execution: null });
+          if (args.method === "GET" && path === "/v1/agents") return jsonReply(200, domain.roster);
+          if (args.method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/execution")) return jsonReply(200, domain.execution);
           if (args.method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/transcript")) {
             const aid = decodeURIComponent(path.split("/")[3]);
             const transcript = domain.transcripts[aid];
             if (!transcript) return jsonReply(404, { error: { code: "not_found", message: "agent not found" } });
-            return jsonReply(200, {
-              ...transcript,
-              driver: "claude-native",
-              capabilities: PLUGINS[0].capabilities,
-              delivery: { state: "idle", queued: 0 },
-              usage: null,
-              conversation_cost_usd: null,
-              last_seq: 12,
-            });
+            return jsonReply(200, transcript);
           }
-          if (args.method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: domain.runs });
-          if (args.method === "GET" && path === "/v1/works") return jsonReply(200, { works: domain.works });
+          if (args.method === "GET" && path === "/v1/runs") return jsonReply(200, domain.runs);
+          if (args.method === "GET" && path === "/v1/works") return jsonReply(200, domain.works);
           if (args.method === "GET" && path === "/v1/works/w-pro-1") {
-            return jsonReply(200, {
-              work: domain.works[0],
-              runs: domain.runs,
-              history: [],
-              rounds: [{ run_id: "r-pro-1", round: 1, deleted: false, activity: "stalled" }],
-            });
+            return jsonReply(200, domain.workDetails["w-pro-1"]);
           }
           if (args.method === "GET" && path === "/v1/runs/r-pro-1") {
-            return jsonReply(200, { run: domain.runs[0], tasks: [], round: 1, activity: "stalled" });
+            return jsonReply(200, domain.runDetails["r-pro-1"]);
           }
           if (args.method === "GET" && path === "/v1/questions") return jsonReply(200, { items: [] });
           if (args.method === "GET" && path === "/v1/plugins") return jsonReply(200, { plugins: PLUGINS });

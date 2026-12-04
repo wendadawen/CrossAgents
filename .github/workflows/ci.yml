@@ -186,6 +186,11 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc --version
 
+      - uses: actions/setup-node@v7
+        id: native-node
+        with:
+          node-version: 24
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -226,7 +231,23 @@ jobs:
       - name: Native executor process tests
         if: ${{ !cancelled() }}
         shell: bash
-        run: cargo test -p crossagents-cli --test exec --locked exec_project_contract_uses_absolute_argv_and_the_declared_locks
+        run: cargo test -p crossagents-cli --test exec --locked exec_
+      - name: Native executor tree tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-core --test exec_tree --locked
+      - name: Native executor lock tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-core --test exec_locks --locked
+      - name: Native executor kill regression
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-core --test exec_kill_regression --locked
+      - name: Native lock kill race tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-core --test lock_kill_race --locked
       - name: Native collaboration process tests
         if: ${{ !cancelled() }}
         shell: bash
@@ -534,6 +555,10 @@ jobs:
       - name: Build crossagents Hub binary
         id: hub-build
         run: cargo build -p crossagents-cli --bin crossagents --locked
+      - name: Build crossagents mock agent binary
+        id: mock-agent-build
+        if: ${{ !cancelled() }}
+        run: cargo build -p crossagents-mock-agent --locked
       - name: Download gui bundle
         id: download-gui
         if: ${{ !cancelled() && needs.bundles.outputs.gui == 'success' }}
@@ -614,6 +639,13 @@ jobs:
         run: |
           mkdir -p e2e-logs
           CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=mobile-resume 2>&1 | tee e2e-logs/mobile-resume.log
+      - name: Real-Hub browser-isolation
+        id: browser-isolation
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1 | tee e2e-logs/browser-isolation.log
       - name: Report required E2E scenarios
         if: always()
         env:
@@ -622,7 +654,7 @@ jobs:
           node --input-type=module <<'JS'
           import { appendFileSync } from "node:fs";
           const steps = JSON.parse(process.env.STEPS);
-          const required = ["http-routes", "command-log", "pdf", "sse-revocation", "wide", "narrow", "web", "mismatch", "mobile-resume"];
+          const required = ["http-routes", "command-log", "pdf", "sse-revocation", "wide", "narrow", "web", "mismatch", "mobile-resume", "browser-isolation"];
           for (const id of required) {
             const outcome = steps[id]?.outcome;
             const state = outcome === "success" ? "PASS" : outcome === "failure" ? "FAIL" : "BLOCKED";

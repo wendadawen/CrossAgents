@@ -477,6 +477,36 @@ test("checkAxis8 passes on real repo and catches stale mobile-pwa cache key or m
   }
 });
 
+test("checkAxis8 rejects disabling multihost fixture typechecking", () => {
+  const read = file => readFileSync(join(DEFAULT_ROOT, file), "utf8");
+  const configPath = "apps/gui/tsconfig.json";
+  const pkgPath = "apps/gui/package.json";
+  const config = JSON.parse(read(configPath));
+  const pkg = JSON.parse(read(pkgPath));
+  const variants = [
+    [configPath, { ...config, include: config.include.filter(path => path !== "scripts/e2e-multihost/*.ts") }],
+    [configPath, { ...config, exclude: ["scripts/e2e-multihost"] }],
+    [configPath, { ...config, compilerOptions: { ...config.compilerOptions, strict: false } }],
+    [configPath, { ...config, compilerOptions: { ...config.compilerOptions, noCheck: true } }],
+    [configPath, { ...config, compilerOptions: { ...config.compilerOptions, noImplicitAny: false } }],
+    [configPath, { ...config, compilerOptions: { ...config.compilerOptions, strictNullChecks: false } }],
+    [pkgPath, { ...pkg, scripts: { ...pkg.scripts, typecheck: "tsc --noEmit --noCheck" } }],
+  ];
+  for (const [path, value] of variants) {
+    const root = makeTempRepo({
+      [configPath]: read(configPath),
+      [pkgPath]: read(pkgPath),
+    });
+    try {
+      writeFileSync(join(root, path), JSON.stringify(value));
+      const result = checkAxis8(root);
+      assert.ok(result.failures.some(failure => failure.includes("Multihost fixture typecheck")), result.failures.join("\n"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test("runArchGuard passes all 8 axes with cargo metadata on the real repository", () => {
   const res = runArchGuard({ requireCargo: true, quiet: true });
   assert.equal(res.results.length, 8, "expected 8 axes");

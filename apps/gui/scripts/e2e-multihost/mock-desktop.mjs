@@ -1,4 +1,6 @@
-import { airDomain, proDomain } from "./domain-fixture.mjs";
+import { airDomain, claudeCapabilities, proDomain } from "./domain-fixture.ts";
+
+const capabilities = claudeCapabilities(true);
 
 /**
  * Shared init script injected before page boot for Desktop Tests 1-5.
@@ -19,13 +21,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       selection: { mode: "all" },
       models_pinned: false,
       driver: "claude-native",
-      capabilities: {
-        streaming: true, interrupt: true, steer: true, mcp: true, multi_session: false,
-        resume: true, move_cwd: true, fork: true, rollback: false, revert_files: false,
-        set_model: true, structured_diff: false, usage: true, rate_limits: true,
-        permission_callback: true, compaction: true,
-        attachments: { image: true, pdf: true, text: true },
-      },
+      capabilities: ${JSON.stringify(capabilities)},
       multi_account: true,
       efforts: ["low", "medium", "high"],
       efforts_by_model: {},
@@ -139,7 +135,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       status: "connected",
       waitingCount: 0,
       runningCount: 0,
-      ...${JSON.stringify(proDomain())},
+      domain: ${JSON.stringify(proDomain(capabilities))},
       // Open kind="notice" question must NOT inflate waitingCount.
       questions: [
         {
@@ -185,7 +181,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       rttMs: 12,
       waitingCount: 0,
       runningCount: 0,
-      ...${JSON.stringify(airDomain())},
+      domain: ${JSON.stringify(airDomain(capabilities))},
       questions: [],
       devices: [
         {
@@ -277,36 +273,25 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       pushHubEvent({ type: "hub.changed", data: { id: host.hubId } });
       return jsonReply(200, infoPayload(host));
     }
-    if (method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: host.agents });
-    if (method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/execution")) return jsonReply(200, { execution: null });
+    if (method === "GET" && path === "/v1/agents") return jsonReply(200, host.domain.roster);
+    if (method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/execution")) return jsonReply(200, host.domain.execution);
     if (method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/transcript")) {
       const aid = decodeURIComponent(path.split("/")[3]);
-      const transcript = host.transcripts[aid];
+      const transcript = host.domain.transcripts[aid];
       if (!transcript) return jsonReply(404, { error: { code: "not_found", message: "agent not found" } });
-      return jsonReply(200, {
-        ...transcript,
-        driver: "claude-native",
-        capabilities: PLUGINS[0].capabilities,
-        delivery: { state: "idle", queued: 0 },
-        usage: null,
-        conversation_cost_usd: null,
-        last_seq: 12,
-      });
+      return jsonReply(200, transcript);
     }
-    if (method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: host.runs });
-    if (method === "GET" && path === "/v1/works") return jsonReply(200, { works: host.works });
+    if (method === "GET" && path === "/v1/runs") return jsonReply(200, host.domain.runs);
+    if (method === "GET" && path === "/v1/works") return jsonReply(200, host.domain.works);
     if (method === "GET" && path.startsWith("/v1/works/") && path.split("/").length === 4) {
       const wid = decodeURIComponent(path.split("/")[3]);
-      const work = host.works.find((w) => w.id === wid);
-      if (!work) return jsonReply(404, { error: { code: "not_found", message: "work not found" } });
-      const runs = host.runs.filter((r) => r.work_id === wid);
-      return jsonReply(200, { work, runs, history: [], rounds: runs.map((run, index) => ({ run_id: run.id, round: index + 1, deleted: false, activity: "stalled" })) });
+      if (!Object.hasOwn(host.domain.workDetails, wid)) return jsonReply(404, { error: { code: "not_found", message: "work not found" } });
+      return jsonReply(200, host.domain.workDetails[wid]);
     }
     if (method === "GET" && path.startsWith("/v1/runs/") && path.split("/").length === 4) {
       const rid = decodeURIComponent(path.split("/")[3]);
-      const run = host.runs.find((r) => r.id === rid);
-      if (!run) return jsonReply(404, { error: { code: "not_found", message: "run not found" } });
-      return jsonReply(200, { run, round: 1, tasks: [], activity: "stalled" });
+      if (!Object.hasOwn(host.domain.runDetails, rid)) return jsonReply(404, { error: { code: "not_found", message: "run not found" } });
+      return jsonReply(200, host.domain.runDetails[rid]);
     }
     if (method === "GET" && path === "/v1/questions") return jsonReply(200, { items: host.questions });
     if (method === "GET" && path === "/v1/plugins") return jsonReply(200, { plugins: PLUGINS });

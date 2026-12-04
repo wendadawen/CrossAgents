@@ -347,6 +347,9 @@ function checkRequiredCiLanes(ci) {
   }
   const nativeHeader = jobs.get("tauri-desktop-native")?.header;
   requireLines(nativeHeader, ["fail-fast: false", "os: [macos-15-intel, windows-latest]", "runs-on: ${{ matrix.os }}"], "native desktop matrix");
+  const nativeNode = byId("tauri-desktop-native", "native-node");
+  requireLines(nativeNode, ["uses: actions/setup-node@v7", "node-version: 24"], "native executor Node runtime");
+  if (/^\s*if:/m.test(nativeNode ?? "")) fail("native executor Node runtime must not be conditionally skipped");
 
   for (const cmd of [
     "node scripts/bump-version.mjs --check",
@@ -388,7 +391,11 @@ function checkRequiredCiLanes(ci) {
     "cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::",
     "cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion",
     "cargo test -p crossagents-mock-agent --test work_start --locked",
-    "cargo test -p crossagents-cli --test exec --locked exec_project_contract_uses_absolute_argv_and_the_declared_locks",
+    "cargo test -p crossagents-cli --test exec --locked exec_",
+    "cargo test -p crossagents-core --test exec_tree --locked",
+    "cargo test -p crossagents-core --test exec_locks --locked",
+    "cargo test -p crossagents-core --test exec_kill_regression --locked",
+    "cargo test -p crossagents-core --test lock_kill_race --locked",
     "cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources",
   ]) requireStep("tauri-desktop-native", cmd);
 
@@ -443,17 +450,24 @@ function checkRequiredCiLanes(ci) {
   ], "WASM bundle build");
 
   requireLines(byId("real-hub-e2e", "hub-build"), ["run: cargo build -p crossagents-cli --bin crossagents --locked"], "Shared Hub binary");
+  requireLines(byId("real-hub-e2e", "mock-agent-build"), [
+    `if: ${independent}`, "run: cargo build -p crossagents-mock-agent --locked",
+  ], "Real-Hub mock agent binary");
   const realScenarios = {
     "http-routes": null, "command-log": null, pdf: null, "sse-revocation": null,
-    wide: "gui", narrow: "gui", web: "web", mismatch: "gui", "mobile-resume": null,
+    wide: "gui", narrow: "gui", web: "web", mismatch: "gui", "mobile-resume": null, "browser-isolation": "gui",
   };
   for (const [job, scenarios] of Object.entries({ "multi-host-e2e": { desktop: "desktop", android: "android" }, "real-hub-e2e": realScenarios })) {
     for (const [id, bundle] of Object.entries(scenarios)) {
       const real = job === "real-hub-e2e";
+      const mockAgent = id === "browser-isolation" ? " && steps.mock-agent-build.outcome == 'success'" : "";
       const condition = real
-        ? `\${{ !cancelled() && steps.hub-build.outcome == 'success'${bundle ? ` && steps.download-${bundle}.outcome == 'success'` : ""} }}`
+        ? `\${{ !cancelled() && steps.hub-build.outcome == 'success'${bundle ? ` && steps.download-${bundle}.outcome == 'success'` : ""}${mockAgent} }}`
         : after(`download-${bundle}`);
-      const cmd = `${real ? "CROSSAGENTS_BIN=./target/debug/crossagents " : ""}npm --prefix apps/gui run test:e2e${real ? ":real-hub" : ""} -- --scenario=${id} 2>&1 | tee e2e-logs/${id}.log`;
+      const runner = id === "browser-isolation"
+        ? "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs"
+        : `npm --prefix apps/gui run test:e2e${real ? ":real-hub" : ""} -- --scenario=${id}`;
+      const cmd = `${real ? "CROSSAGENTS_BIN=./target/debug/crossagents " : ""}${runner} 2>&1 | tee e2e-logs/${id}.log`;
       requireLines(byId(job, id), [`if: ${condition}`, "shell: bash", cmd], `${job} scenario ${id}`);
     }
     const summary = jobs.get(job)?.steps.find(step => step.startsWith("name: Report required E2E scenarios\n"));
@@ -569,6 +583,8 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/src/remote/slotMachine.test.ts",
     "apps/gui/src/remote/remoteBridge.test.ts",
     "apps/gui/scripts/e2e-multihost.mjs",
+    "apps/gui/scripts/e2e-multihost/domain-fixture.ts",
+    "apps/gui/scripts/e2e-multihost/transcript-fixture.ts",
     "apps/gui/scripts/e2e-real-hub.mjs",
     "scripts/arch-guard.test.mjs",
   ];
@@ -587,6 +603,9 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     failures.push("Baseline test pyramid: missing apps/gui/package.json");
   } else {
     const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    if (pkg.scripts?.typecheck !== "tsc --noEmit") {
+      failures.push("Multihost fixture typecheck: GUI typecheck must run tsc --noEmit with its full project config");
+    }
     const testScript = String(pkg.scripts?.test ?? "");
     if (!testScript.includes("src/remote/*.test.ts")) {
       failures.push("Baseline test pyramid: apps/gui/package.json scripts.test must include 'src/remote/*.test.ts'");
@@ -600,6 +619,18 @@ export function checkAxis8(root = DEFAULT_ROOT) {
       if (pkg.scripts?.[name] !== command) {
         failures.push(`Baseline test pyramid: apps/gui/package.json scripts['${name}'] must run ${command}`);
       }
+    }
+  }
+
+  const tsConfigPath = resolve(root, "apps/gui/tsconfig.json");
+  if (!existsSync(tsConfigPath)) {
+    failures.push("Multihost fixture typecheck: missing GUI tsconfig.json");
+  } else {
+    const config = JSON.parse(readFileSync(tsConfigPath, "utf8"));
+    const options = config.compilerOptions;
+    if (!config.include?.includes("scripts/e2e-multihost/*.ts") || config.exclude?.length ||
+        options?.strict !== true || options.noImplicitAny === false || options.strictNullChecks === false || options.noCheck === true) {
+      failures.push("Multihost fixture typecheck: GUI tsconfig must include the fixture sources in strict typechecking");
     }
   }
 

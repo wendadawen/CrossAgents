@@ -1,3 +1,5 @@
+import type { TimelineEntry } from "@bindings/TimelineEntry";
+
 const longLine = "0123456789".repeat(100);
 
 export const ROUND_STARTED = {
@@ -9,7 +11,7 @@ export const ROUND_STARTED = {
   work_id: "w-pro-1",
   round: 1,
   title: "多端统一时间线与架构重构专项任务",
-};
+} satisfies TimelineEntry;
 
 export const RENDERING_TURN = {
   kind: "turn",
@@ -30,7 +32,7 @@ export const RENDERING_TURN = {
       status: "completed",
       detail: {
         command: `printf '%s' '${longLine}'`,
-        output: Array(60).fill(longLine).join("\n"),
+        output: Array.from({ length: 60 }, () => longLine).join("\n"),
         exit_code: 0,
         changes: [],
       },
@@ -41,4 +43,4 @@ export const RENDERING_TURN = {
       text: "| Name | Code | Filter | Value | Result |\n| --- | --- | --- | --- | --- |\n| row | `a\\|b` | x\\|y | value | done |",
     },
   ],
-};
+} satisfies TimelineEntry;
