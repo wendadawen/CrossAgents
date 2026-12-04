@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import type { PermissionPolicy } from "@bindings/PermissionPolicy";
 import { useHubInfo } from "../state/hub";
 import { useOperation } from "../lib/features";
-import { CURSOR_GUARD_REFUSED, PERMISSION_OPTIONS, cursorCannotGuard, cursorMcpPermissionHint, onWindows, permissionHint, type PermissionChoice } from "../lib/permission";
+import { CURSOR_GUARD_REFUSED, PERMISSION_OPTIONS, cursorCannotGuard, cursorMcpPermissionHint, permissionHint, type PermissionChoice } from "../lib/permission";
 import { InfoTip } from "./InfoTip";
 import type { MenuItem } from "./Menu";
 import styles from "./PermissionPicks.module.css";
@@ -21,7 +21,7 @@ export function permissionMenuItems({
   cursorNative?: boolean;
   header?: string;
 }): MenuItem[] {
-  const blocked = cursorNative ? onWindows() : cursorCannotGuard({ plugin });
+  const blocked = cursorCannotGuard(cursorNative || plugin === "cursor");
   return [
     { kind: "header", key: "permission", label: header },
     ...PERMISSION_OPTIONS.map((option): MenuItem => {
@@ -78,7 +78,7 @@ export function PermissionPicks({
 }) {
   const cursor = cursorNative ?? plugin === "cursor";
   const hubInfo = useHubInfo();
-  const blocked = cursor && (scope === "agent" ? onWindows() : hubInfo.data?.machine?.os === "windows");
+  const blocked = cursorCannotGuard(cursor, scope === "agent" ? undefined : hubInfo.data?.machine?.os === "windows");
   // Since #retier the setting is admin (access.rs): a write device's 403 greys the picker and
   // says which level is missing, instead of failing when the form is saved.
   const settings = useOperation(scope === "work" ? "work.team_permission" : "agent.settings");

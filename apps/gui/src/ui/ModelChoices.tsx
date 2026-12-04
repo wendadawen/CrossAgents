@@ -1,8 +1,8 @@
-// The model a conversation, a Leader or a teammate runs on, as menus: models grouped by vendor,
-// and by usable login when a vendor has several, so picking a model also picks who pays for it.
-// One place for the home composer and the team editor (team.tsx).
+// Shared model menu rows for conversations, Leaders and teammates. New model choices are grouped
+// by usable vendor and login, so picking a model also picks who pays for it.
 
 import type { PluginInfo } from "@bindings/PluginInfo";
+import type { AccountQuota } from "@bindings/AccountQuota";
 import { VendorMark } from ".";
 import type { MenuItem } from "./Menu";
 import { preferredAccount } from "../lib/accounts";
@@ -17,15 +17,43 @@ import type { Choice } from "../lib/team";
 export const sameChoice = (a: Choice | undefined, b: Choice) =>
   !!a && a.plugin === b.plugin && a.model === b.model && (a.account ?? "") === (b.account ?? "");
 
+/** Shared model row presentation. Callers decide which models their menu may offer. */
+export function useModelMenuRows(accounts: readonly AccountQuota[]) {
+  const favorites = useModelFavorites();
+  const describe = (choice: Choice) => {
+    const display = modelDisplay(choice.plugin, choice.model, accounts, choice.account);
+    const label = usesVariantReasoning(choice.plugin) ? prettyModel(cursorMode(choice.model).base) : display.label;
+    return { ...display, label };
+  };
+  const nameOf = (choice: Choice) => describe(choice).label;
+  const modelRow = (choice: Choice, key: string, on: boolean, onPick: () => void) => {
+    const { label, description } = describe(choice);
+    const fkey = favoriteKey(choice.plugin, choice.model, choice.account);
+    return {
+      kind: "item",
+      key,
+      label,
+      metadata: { text: choice.model },
+      searchText: description ?? undefined,
+      icon: <VendorMark plugin={choice.plugin} size={14} />,
+      on,
+      starred: favorites.has(fkey),
+      onToggleStar: () => toggleFavorite(fkey),
+      onPick,
+    } satisfies MenuItem;
+  };
+  return { nameOf, modelRow };
+}
+
 /** `short`: a phone has room for the model's name only on a chip. */
 export function useModelChoices(
   plugins: PluginInfo[] | undefined,
   short = false,
 ) {
   const quota = useQuota();
-  const favorites = useModelFavorites();
   const accounts = quota.data?.accounts ?? [];
   const quotaLoaded = quota.data !== undefined;
+  const { nameOf, modelRow } = useModelMenuRows(accounts);
 
   const projection = projectSelectableModels(plugins ?? [], accounts, {
     quotaLoaded,
@@ -38,10 +66,6 @@ export function useModelChoices(
     const a = accounts.find((x) => x.account.id === id);
     return a ? (a.account.label?.trim() || a.account.id) : undefined;
   };
-  const nameOf = (c: Choice) =>
-    usesVariantReasoning(c.plugin)
-      ? prettyModel(cursorMode(c.model).base)
-      : modelDisplay(c.plugin, c.model, accounts, c.account).label;
   // No login picked: the usable one the hub will run it on.
   const loginOf = (c: Choice) => {
     const logins = usableAccountsOf(c.plugin);
@@ -70,22 +94,12 @@ export function useModelChoices(
           { kind: "header", key: `h-${p.name}-${account ?? ""}`, label: title },
           ...reasoningModels(p.name, list, currentForGroup).map((m): MenuItem => {
             const choice: Choice = { plugin: p.name, model: m, ...(account ? { account } : {}) };
-            const display = modelDisplay(p.name, m, accounts, account);
-            const fkey = favoriteKey(p.name, m, account);
-            const starred = favorites.has(fkey);
-            const item: MenuItem = {
-              kind: "item",
-              key: `${p.name}/${account ?? ""}/${m}`,
-              label: nameOf(choice),
-              metadata: { text: m },
-              searchText: [vendorLabel(p.name), display.description].filter(Boolean).join(" "),
-              icon: <VendorMark plugin={p.name} size={14} />,
-              on: isOn(choice),
-              starred,
-              onToggleStar: () => toggleFavorite(fkey),
-              onPick: () => onPick(choice),
+            const row = modelRow(choice, `${p.name}/${account ?? ""}/${m}`, isOn(choice), () => onPick(choice));
+            const item = {
+              ...row,
+              searchText: [vendorLabel(p.name), row.searchText].filter(Boolean).join(" "),
             };
-            if (starred) favItems.push({ ...item, key: `fav/${item.key}` });
+            if (item.starred) favItems.push({ ...item, key: `fav/${item.key}` });
             return item;
           }),
         ];
