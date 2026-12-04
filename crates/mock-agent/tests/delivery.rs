@@ -3,64 +3,11 @@
 
 mod common;
 
-use common::{MOCK_AGENT, TestHub, Watcher};
-use crossagents_api_types::{Agent, Event, EventKind, MessageId, QueuedReason};
-use crossagents_core::{DeliveryState, DriverKind, MessageSource};
-use crossagents_hub::HubConfig;
-use crossagents_plugins::PluginConfig;
+use common::{TestHub, message_id};
+use common::native::claude_with as native_plugin_with;
+use crossagents_api_types::{EventKind, MessageId, QueuedReason};
+use crossagents_core::{DeliveryState, MessageSource};
 use serde_json::{Value, json};
-
-/// Plugin `native`: the mock speaking Claude Code's stream-json through `claude-native`, a
-/// driver that resumes a session in another directory (`move_cwd`), with extra arguments for
-/// the mock (e.g. `--steer-merge`).
-fn native_plugin_with(args: &[&str]) -> impl FnOnce(&mut HubConfig) + use<> {
-    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    move |config: &mut HubConfig| {
-        let mut command = vec![MOCK_AGENT.to_owned(), "stream-json".to_owned()];
-        command.extend(args.clone());
-        config.plugins.insert(
-            "native".to_owned(),
-            PluginConfig {
-                driver: Some(DriverKind::ClaudeNative),
-                native_command: command,
-                models: vec!["mock-native".into()],
-                ..PluginConfig::default()
-            },
-        );
-    }
-}
-
-impl TestHub {
-    /// A `native` agent (see [`native_plugin_with`]) living in `cwd`.
-    async fn add_native(&self, name: &str, cwd: &std::path::Path) -> Agent {
-        let resp = self
-            .post(
-                "/v1/agents",
-                json!({
-                    "name": name, "plugin": "native", "model": "mock-native",
-                    "cwd": cwd.display().to_string(),
-                }),
-            )
-            .await;
-        assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
-        resp.json().await.unwrap()
-    }
-}
-
-impl Watcher {
-    /// Waits for an `agent.output` whose text contains `needle`.
-    async fn output_with(&mut self, needle: &str) -> Event {
-        self.until(
-            needle,
-            |e| matches!(&e.kind, EventKind::AgentOutput { text, .. } if text.contains(needle)),
-        )
-        .await
-    }
-}
-
-fn message_id(body: &Value) -> MessageId {
-    body["message_id"].as_str().unwrap().parse().unwrap()
-}
 
 /// An ordinary queued send says why it waits too: a turn is running, or a person's message
 /// is already ahead of it.
@@ -70,7 +17,9 @@ async fn a_queued_send_says_what_it_waits_for() {
     let agent = t.add_agent("Vera", None).await;
     let mut w = t.watch().await;
 
-    t.send(&agent.id.to_string(), "first [slow]").await;
+    let first = t.send(agent.id, "first [slow]").await;
+    assert_eq!(first["queued"], false);
+    w.find("first turn started", common::started(message_id(&first))).await;
     w.output_with("working").await;
 
     let second = t.send(&agent.id.to_string(), "SECOND PEAR").await;
@@ -81,6 +30,12 @@ async fn a_queued_send_says_what_it_waits_for() {
     let third = t.send(&agent.id.to_string(), "THIRD PLUM").await;
     assert_eq!(third["queued"], true, "{third}");
     assert_eq!(third["queued_reason"], "owner_queue_ahead", "{third}");
+    t.cancel(agent.id).await;
+    let done = w.until("first completed", common::completed(message_id(&first))).await;
+    assert!(matches!(done.kind, EventKind::AgentTurnCompleted { stop_reason: crossagents_api_types::StopReason::Cancelled, .. }));
+    w.until("second completed", common::completed(message_id(&second))).await;
+    assert!(w.output().ends_with("SECOND PEAR"), "{}", w.output());
+    w.until("third completed", common::completed(message_id(&third))).await;
 }
 
 /// A steer into an active turn succeeds immediately, reaches the model, and appears once
@@ -95,14 +50,9 @@ async fn a_message_steers_into_the_running_turn() {
     let parent = message_id(&first);
     w.output_with("waiting").await;
 
-    let resp = t
-        .post(
+    let body: Value = t.post_json_expect(
             &format!("/v1/agents/{}/messages", agent.id),
-            json!({ "text": "STEER KIWI", "steer": true }),
-        )
-        .await;
-    assert_eq!(resp.status(), 202, "{}", resp.text().await.unwrap());
-    let body: Value = resp.json().await.unwrap();
+            json!({ "text": "STEER KIWI", "steer": true }), 202).await;
     assert_eq!(body["steered"], true, "{body}");
     assert_eq!(body["queued"], false, "{body}");
     let id = message_id(&body);
@@ -138,18 +88,8 @@ async fn a_message_steers_into_the_running_turn() {
 
     let output = w.output();
     assert!(output.contains("first") && output.contains("STEER KIWI"), "{output}");
-    let transcript: Value = t
-        .get(&format!("/v1/agents/{}/transcript", agent.id))
-        .await
-        .json()
-        .await
-        .unwrap();
-    let turns: Vec<&Value> = transcript["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e["kind"] == "turn")
-        .collect();
+    let transcript: Value = t.transcript(agent.id).await;
+    let turns = common::transcript::turns(&transcript);
     assert_eq!(turns.len(), 1, "{transcript:#?}");
     let items = turns[0]["items"].as_array().unwrap();
     let steer = items
@@ -175,14 +115,9 @@ async fn a_driver_without_steer_queues_with_its_reason() {
     t.send(&agent.id.to_string(), "first [slow]").await;
     w.output_with("working").await;
 
-    let resp = t
-        .post(
+    let body: Value = t.post_json_expect(
             &format!("/v1/agents/{}/messages", agent.id),
-            json!({ "text": "QUEUED PEAR", "steer": true }),
-        )
-        .await;
-    assert_eq!(resp.status(), 202, "{}", resp.text().await.unwrap());
-    let body: Value = resp.json().await.unwrap();
+            json!({ "text": "QUEUED PEAR", "steer": true }), 202).await;
     assert_eq!(body["steered"], false, "{body}");
     assert_eq!(body["queued"], true, "{body}");
     assert_eq!(body["queued_reason"], "runtime_no_steer", "{body}");
@@ -210,10 +145,7 @@ async fn a_driver_without_steer_queues_with_its_reason() {
     );
 
     // It was not lost: it runs once the turn it could not join ends.
-    let resp = t
-        .post(&format!("/v1/agents/{}/cancel", agent.id), json!({}))
-        .await;
-    assert_eq!(resp.status(), 204, "{}", resp.text().await.unwrap());
+    t.post_expect(&format!("/v1/agents/{}/cancel", agent.id), json!({}), 204).await;
     w.output_with("QUEUED PEAR").await;
     w.turn_completed().await;
     assert!(
@@ -235,14 +167,9 @@ async fn a_steer_after_the_turn_ended_says_no_active_turn() {
     t.send(&agent.id.to_string(), "first").await;
     w.turn_completed().await;
 
-    let resp = t
-        .post(
+    let body: Value = t.post_json_expect(
             &format!("/v1/agents/{}/messages", agent.id),
-            json!({ "text": "NEXT PLUM", "steer": true }),
-        )
-        .await;
-    assert_eq!(resp.status(), 202, "{}", resp.text().await.unwrap());
-    let body: Value = resp.json().await.unwrap();
+            json!({ "text": "NEXT PLUM", "steer": true }), 202).await;
     assert_eq!(body["steered"], false, "{body}");
     assert_eq!(body["queued"], false, "{body}");
     assert_eq!(body["queued_reason"], "no_active_turn", "{body}");
@@ -282,14 +209,9 @@ async fn a_failed_steer_write_is_shown_and_never_queued() {
     // cannot be written into it.
     w.output_with("working").await;
 
-    let resp = t
-        .post(
+    let body: Value = t.post_json_expect(
             &format!("/v1/agents/{}/messages", agent.id),
-            json!({ "text": "STEER WREN", "steer": true }),
-        )
-        .await;
-    assert_eq!(resp.status(), 502, "{}", resp.text().await.unwrap());
-    let body: Value = resp.json().await.unwrap();
+            json!({ "text": "STEER WREN", "steer": true }), 502).await;
     assert_eq!(body["error"]["code"], "agent_error", "{body}");
     assert_eq!(body["error"]["reason"], "steer_write_failed", "{body}");
 
@@ -360,19 +282,9 @@ async fn the_same_client_message_id_twice_is_one_message() {
 
     w.turn_completed().await;
     // One turn in the conversation, and the model read the words once.
-    let transcript: Value = t
-        .get(&format!("/v1/agents/{}/transcript", agent.id))
-        .await
-        .json()
-        .await
-        .unwrap();
+    let transcript: Value = t.transcript(agent.id).await;
     assert_eq!(
-        transcript["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|e| e["kind"] == "turn")
-            .count(),
+        common::transcript::turns(&transcript).len(),
         1,
         "{transcript:#?}"
     );
@@ -389,44 +301,24 @@ async fn a_repeat_after_it_started_is_the_first_message() {
 
     let client = MessageId::new();
     let path = format!("/v1/agents/{}/messages", agent.id);
-    let first: Value = t
-        .post(
+    let first: Value = t.post_json(
             &path,
             json!({ "text": "RUNNING FIG", "client_message_id": client }),
-        )
-        .await
-        .json()
-        .await
-        .unwrap();
+        ).await;
     let id = message_id(&first);
     w.output_with("RUNNING FIG").await;
 
-    let repeat: Value = t
-        .post(
+    let repeat: Value = t.post_json(
             &path,
             json!({ "text": "RUNNING FIG", "client_message_id": client }),
-        )
-        .await
-        .json()
-        .await
-        .unwrap();
+        ).await;
     assert_eq!(message_id(&repeat), id, "{first} {repeat}");
     assert_eq!(repeat["queued"], first["queued"], "{first} {repeat}");
 
     w.turn_completed().await;
-    let transcript: Value = t
-        .get(&format!("/v1/agents/{}/transcript", agent.id))
-        .await
-        .json()
-        .await
-        .unwrap();
+    let transcript: Value = t.transcript(agent.id).await;
     assert_eq!(
-        transcript["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|e| e["kind"] == "turn")
-            .count(),
+        common::transcript::turns(&transcript).len(),
         1,
         "{transcript:#?}"
     );
@@ -452,14 +344,9 @@ async fn send_now_promotes_the_waiting_message_in_place() {
     let third = t.send(&agent.id.to_string(), "THIRD PLUM").await;
     let third_id = message_id(&third);
 
-    let resp = t
-        .post(
+    let body: Value = t.post_json_expect(
             &format!("/v1/agents/{}/messages/{third_id}/send-now", agent.id),
-            json!({}),
-        )
-        .await;
-    assert_eq!(resp.status(), 202, "{}", resp.text().await.unwrap());
-    let body: Value = resp.json().await.unwrap();
+            json!({}), 202).await;
     assert_eq!(
         message_id(&body),
         third_id,
@@ -483,12 +370,7 @@ async fn send_now_promotes_the_waiting_message_in_place() {
     assert_ne!(message_id(&second), third_id);
 
     // One turn, under the id it had while waiting.
-    let transcript: Value = t
-        .get(&format!("/v1/agents/{}/transcript", agent.id))
-        .await
-        .json()
-        .await
-        .unwrap();
+    let transcript: Value = t.transcript(agent.id).await;
     let promoted = transcript["entries"]
         .as_array()
         .unwrap()
@@ -513,22 +395,14 @@ async fn send_now_on_a_started_message_is_a_conflict() {
     w.output_with("working").await;
     t.send(&agent.id.to_string(), "SECOND PEAR").await;
 
-    let resp = t
-        .post(
+    let body: Value = t.post_json_expect(
             &format!("/v1/agents/{}/messages/{first_id}/send-now", agent.id),
-            json!({}),
-        )
-        .await;
-    assert_eq!(resp.status(), 409, "{}", resp.text().await.unwrap());
-    let body: Value = resp.json().await.unwrap();
+            json!({}), 409).await;
     assert_eq!(body["error"]["code"], "conflict", "{body}");
     assert_eq!(body["error"]["reason"], "already_started", "{body}");
 
     // The queue is untouched: the message sent before the attempt runs after the turn.
-    let resp = t
-        .post(&format!("/v1/agents/{}/cancel", agent.id), json!({}))
-        .await;
-    assert_eq!(resp.status(), 204, "{}", resp.text().await.unwrap());
+    t.post_expect(&format!("/v1/agents/{}/cancel", agent.id), json!({}), 204).await;
     w.output_with("SECOND PEAR").await;
 }
 
@@ -542,7 +416,7 @@ async fn a_stream_rule_queues_under_its_original_message_id() {
     std::fs::write(rules.join("test.md"), "---\nmatch: working\n---\nRULE PEAR").unwrap();
     let agent = t.add_agent("Rules", None).await;
     let mut w = t.watch().await;
-    let first = message_id(&t.send(agent.id, "first [slow]").await);
+    let first = t.send_id(agent.id, "first [slow]").await;
     let accepted = w
         .until("rule accepted", |e| {
             matches!(&e.kind,
@@ -561,22 +435,13 @@ async fn a_stream_rule_queues_under_its_original_message_id() {
     let rule = *message_id;
     assert_eq!(*queued_reason, Some(QueuedReason::RuntimeNoSteer));
     let ended = w
-        .find("first completed", |e| {
-            matches!(e.kind,
-        EventKind::AgentTurnCompleted { message_id, .. } if message_id == first)
-        })
+        .find("first completed", common::completed(first))
         .await;
     let started = w
-        .find("rule started", |e| {
-            matches!(e.kind,
-        EventKind::AgentTurnStarted { message_id, .. } if message_id == rule)
-        })
+        .find("rule started", common::started(rule))
         .await;
     let done = w
-        .find("rule completed", |e| {
-            matches!(e.kind,
-        EventKind::AgentTurnCompleted { message_id, .. } if message_id == rule)
-        })
+        .find("rule completed", common::completed(rule))
         .await;
     assert!(accepted.seq < started.seq && ended.seq < started.seq && started.seq < done.seq);
     let events = t.events("").await;
@@ -632,7 +497,7 @@ async fn twelve_waiting_messages_have_exact_pending_and_terminal_events() {
     let t = TestHub::start().await;
     let agent = t.add_agent("Queue", None).await;
     let mut w = t.watch().await;
-    let first = message_id(&t.send(agent.id, "[slow] first").await);
+    let first = t.send_id(agent.id, "[slow] first").await;
     w.output_with("working").await;
     let mut ids = vec![first];
     for n in 1..=12 {
@@ -648,23 +513,17 @@ async fn twelve_waiting_messages_have_exact_pending_and_terminal_events() {
         .await;
     }
     let transcript_path = format!("/v1/agents/{}/transcript?limit=2&slim=true", agent.id);
-    let snapshot: Value = t.get(&transcript_path).await.json().await.unwrap();
+    let snapshot: Value = t.get_json(&transcript_path).await;
     assert_eq!(snapshot["pending"], json!(&ids[1..]));
     assert_eq!(snapshot["messages"].as_array().unwrap().len(), 13);
     assert_eq!(snapshot["active_turn"]["message_id"], json!(first));
     let path = format!("/v1/agents/{}/cancel", agent.id);
     for (index, message) in ids.iter().enumerate() {
         assert_eq!(t.post(&path, json!({})).await.status(), 204);
-        w.until("current turn ended", |e| {
-            matches!(e.kind,
-            EventKind::AgentTurnCompleted { message_id, .. } if message_id == *message)
-        })
+        w.until("current turn ended", common::completed(*message))
         .await;
         if let Some(next) = ids.get(index + 1) {
-            w.until("next started", |e| {
-                matches!(e.kind,
-                EventKind::AgentTurnStarted { message_id, .. } if message_id == *next)
-            })
+            w.until("next started", common::started(*next))
             .await;
             w.until("next pending count", |e| {
                 matches!(&e.kind,
@@ -675,7 +534,7 @@ async fn twelve_waiting_messages_have_exact_pending_and_terminal_events() {
             })
             .await;
             w.output_with("working").await;
-            let snapshot: Value = t.get(&transcript_path).await.json().await.unwrap();
+            let snapshot: Value = t.get_json(&transcript_path).await;
             assert_eq!(snapshot["pending"], json!(&ids[index + 2..]));
             assert_eq!(snapshot["delivery"]["state"], "turn");
             assert_eq!(snapshot["delivery"]["queued"], ids.len() - index - 2);
@@ -692,7 +551,7 @@ async fn twelve_waiting_messages_have_exact_pending_and_terminal_events() {
     })
     .await;
     let replay = t.events("").await;
-    let final_snapshot: Value = t.get(&format!("/v1/agents/{}/transcript", agent.id)).await.json().await.unwrap();
+    let final_snapshot: Value = t.transcript(agent.id).await;
     assert_eq!(final_snapshot["pending"], json!([]));
     assert_eq!(final_snapshot["delivery"]["state"], "idle");
     assert!(final_snapshot["active_turn"].is_null());
@@ -702,8 +561,7 @@ async fn twelve_waiting_messages_have_exact_pending_and_terminal_events() {
     let mut before = u64::MAX;
     let mut paged_entries = Vec::new();
     loop {
-        let page: Value = t.get(&format!("/v1/agents/{}/transcript?limit=3&before={before}", agent.id))
-            .await.json().await.unwrap();
+        let page: Value = t.get_json(&format!("/v1/agents/{}/transcript?limit=3&before={before}", agent.id)).await;
         let page_entries = page["entries"].as_array().unwrap();
         if let Some(first) = page_entries.first() {
             before = first["seq"].as_u64().unwrap();
@@ -751,24 +609,12 @@ async fn peer_and_notice_queue_members_are_independent_of_the_history_page() {
     let t = TestHub::start().await;
     let owner = t.add_team_agent("Owner", None).await;
     let peer = t.add_team_agent("Peer", None).await;
-    t.hub.bus.store().insert_work(&crossagents_core::Work {
-        id: crossagents_core::WorkId::new(),
-        title: "Queue sources".into(),
-        repo: owner.home.clone(),
-        lead: owner.id,
-        team: vec![peer.id],
-        team_permission: None,
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
-        archived_at: None,
-    }).await.unwrap();
+    common::work::insert_group(&t, "Queue sources", owner.home.clone(), owner.id, vec![peer.id]).await;
     let mut w = t.watch().await;
     t.send(owner.id, &format!(r#"[call watch {{"agent":"{}","on":["done"]}}]"#, peer.id)).await;
-    w.until("watch installed", |e| matches!(e.kind,
-        EventKind::AgentTurnCompleted { id, .. } if id == owner.id)).await;
-    let running = message_id(&t.send(owner.id, "[slow]").await);
-    w.until("owner executing", |e| matches!(e.kind,
-        EventKind::AgentTurnStarted { message_id, .. } if message_id == running)).await;
+    w.until("watch installed", common::agent_completed(owner.id)).await;
+    let running = t.send_id(owner.id, "[slow]").await;
+    w.until("owner executing", common::started(running)).await;
 
     t.send(peer.id, &format!(r#"[call agent_send {{"to":"{}","text":"peer pending"}}]"#, owner.id)).await;
     let peer_input = w.find("peer receipt", |e| matches!(&e.kind,
@@ -781,8 +627,7 @@ async fn peer_and_notice_queue_members_are_independent_of_the_history_page() {
     w.find("both queue members", |e| matches!(&e.kind,
         EventKind::AgentDeliveryChanged { id, pending: Some(pending), .. }
         if *id == owner.id && pending.as_slice() == [peer_id, notice_id])).await;
-    let snapshot: Value = t.get(&format!("/v1/agents/{}/transcript?limit=1", owner.id))
-        .await.json().await.unwrap();
+    let snapshot: Value = t.get_json(&format!("/v1/agents/{}/transcript?limit=1", owner.id)).await;
     assert_eq!(snapshot["pending"], json!([peer_id, notice_id]));
     assert_eq!(snapshot["delivery"]["queued"], 2);
     assert_eq!(snapshot["active_turn"]["message_id"], json!(running));
