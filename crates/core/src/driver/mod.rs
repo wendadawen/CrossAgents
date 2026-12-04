@@ -21,6 +21,7 @@ use crate::attachment::AttachmentSupport;
 use crate::error::CoreError;
 use crate::model::Agent;
 
+pub mod host_delivery;
 mod session;
 
 pub use session::{

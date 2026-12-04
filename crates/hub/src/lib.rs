@@ -149,10 +149,13 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     let start_seq = store.latest_event_seq().await?;
     let hosted = config.runtime_host.is_some();
     match &config.runtime_host {
-        Some(command) => crossagents_drivers::host::enable(crossagents_drivers::host::Settings {
-            command: command.clone(),
-            dir: paths.runtimes(),
-        }),
+        Some(command) => crossagents_drivers::host::enable_with_journal(
+            crossagents_drivers::host::Settings {
+                command: command.clone(),
+                dir: paths.runtimes(),
+            },
+            store.clone(),
+        ),
         None => crossagents_drivers::host::disable(),
     }
 

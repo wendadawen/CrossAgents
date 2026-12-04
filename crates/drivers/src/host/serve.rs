@@ -19,7 +19,7 @@ use tokio::process::Command;
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::record_path;
-use super::wire::{FromHost, HostRecord, HostSpec, ToHost, encode};
+use super::wire::{AckEvidence, FromHost, HostRecord, HostSpec, SourceGap, ToHost, encode};
 use crate::process::hide_console;
 use io::{INPUT_BUDGET, INPUT_FRAME_LIMIT, InputSender, State, input_channel, write_input};
 
@@ -116,8 +116,20 @@ pub async fn serve(dir: PathBuf, id: String) -> Result<(), String> {
         let state = state.clone();
         async move {
             let mut lines = BufReader::new(child_stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                state.push(|seq| FromHost::Out { seq, line });
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => {
+                        state.push(|seq| FromHost::Out { seq, line });
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        state.push(|seq| FromHost::Gap {
+                            seq,
+                            reason: SourceGap::ReadFault,
+                        });
+                        break;
+                    }
+                }
             }
         }
     });
@@ -125,8 +137,20 @@ pub async fn serve(dir: PathBuf, id: String) -> Result<(), String> {
         let state = state.clone();
         async move {
             let mut lines = BufReader::new(child_stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                state.push(|seq| FromHost::Err { seq, line });
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => {
+                        state.push(|seq| FromHost::Err { seq, line });
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        state.push(|seq| FromHost::Gap {
+                            seq,
+                            reason: SourceGap::ReadFault,
+                        });
+                        break;
+                    }
+                }
             }
         }
     });
@@ -182,6 +206,10 @@ pub async fn serve(dir: PathBuf, id: String) -> Result<(), String> {
             err.abort();
             let _ = err.await;
         }
+        state.push(|seq| FromHost::Gap {
+            seq,
+            reason: SourceGap::DrainIncomplete,
+        });
     }
     // Child stderr may continue after a kill. Keep the diagnostic last in the client's
     // bounded stderr tail while still publishing it before the kill as well.
@@ -200,7 +228,7 @@ pub async fn serve(dir: PathBuf, id: String) -> Result<(), String> {
     let asked = hub_kill.load(Ordering::SeqCst) && !state.internal_fault.load(Ordering::SeqCst);
     let since = tokio::time::Instant::now();
     let mut connected_since = None;
-    while !state.delivered() && since.elapsed() < LINGER {
+    while !state.end_acknowledged() && since.elapsed() < LINGER {
         if state.connected() {
             let at = *connected_since.get_or_insert_with(tokio::time::Instant::now);
             if at.elapsed() > LINGER_CONNECTED {
@@ -370,13 +398,6 @@ async fn handle(
         let _ = write.write_all(encode(&refused).as_bytes()).await;
         return;
     }
-    if write
-        .write_all(encode(&FromHost::Hello { child_pid: pid }).as_bytes())
-        .await
-        .is_err()
-    {
-        return;
-    }
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
@@ -385,7 +406,7 @@ async fn handle(
             }
         }
     });
-    state.attach(conn, tx);
+    state.attach(conn, pid, tx);
     loop {
         let mut line = Vec::new();
         let read = (&mut lines)
@@ -416,7 +437,11 @@ async fn handle(
                     kill.notify_one();
                 }
             }
-            ToHost::Ack { seq } => state.ack(seq),
+            ToHost::Ack { seq, evidence } => {
+                if evidence != Some(AckEvidence::DurableUnknown) || !state.ack(conn, seq) {
+                    break;
+                }
+            }
             ToHost::CloseStdin => {
                 let _ = close_input.send(true);
             }
