@@ -176,16 +176,21 @@ test("turnStopNote returns null on end_turn and danger metadata on failure stops
 test("a failed request and the round's activity are independent", () => {
   assert.equal(turnStopNote(makeTurn({ message_id: "failed", started_at: "2026-12-01T10:00:00Z", stop_reason: "error" }))?.text, "本次请求失败");
   const run = makeRun({ status: "running" });
-  assert.equal(runWord(run, "stalled").word, "卡住");
-  assert.equal(headWord(run, "stalled")?.word, "卡住");
-  assert.equal(runWord(run, "retrying").word, "待重试");
-  assert.equal(runWord(run, "working").word, "在做");
-  assert.equal(runWord(run, "waiting_human").word, "等你");
   const task = makeTask({ id: "task", status: "running" });
-  assert.equal(linesOf(run, [task], [], { task: "stalled" })[0].word.word, "卡住");
-  assert.equal(linesOf(run, [task], [], { task: "retrying" })[0].word.word, "待重试");
-  assert.equal(linesOf(run, [task], [], { task: "waiting_human" })[0].word.word, "等你");
-  assert.equal(linesOf(run, [task], [], { task: "working" })[0].word.word, "在做");
+  for (const [activity, word, tone] of [
+    ["stalled", "卡住", "back"],
+    ["retrying", "待重试", "wait"],
+    ["working", "在做", "act"],
+    ["waiting_human", "等你", "you"],
+  ] as const) {
+    const round = runWord(run, activity);
+    assert.equal(round.word, word);
+    assert.equal(round.tone, tone);
+    assert.deepEqual(headWord(run, activity), round);
+    const taskWord = linesOf(run, [task], [], { task: activity })[0].word;
+    assert.equal(taskWord.word, word);
+    assert.equal(taskWord.tone, tone);
+  }
 });
 
 test("headerTask projects the active worker and its observed activity", () => {
