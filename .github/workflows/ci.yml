@@ -645,7 +645,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p e2e-logs
-          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=browser-isolation 2>&1 | tee e2e-logs/browser-isolation.log
+          CROSSAGENTS_BIN=./target/debug/crossagents node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1 | tee e2e-logs/browser-isolation.log
       - name: Report required E2E scenarios
         if: always()
         env:

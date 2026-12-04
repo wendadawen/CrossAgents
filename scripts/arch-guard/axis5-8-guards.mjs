@@ -464,7 +464,10 @@ function checkRequiredCiLanes(ci) {
       const condition = real
         ? `\${{ !cancelled() && steps.hub-build.outcome == 'success'${bundle ? ` && steps.download-${bundle}.outcome == 'success'` : ""}${mockAgent} }}`
         : after(`download-${bundle}`);
-      const cmd = `${real ? "CROSSAGENTS_BIN=./target/debug/crossagents " : ""}npm --prefix apps/gui run test:e2e${real ? ":real-hub" : ""} -- --scenario=${id} 2>&1 | tee e2e-logs/${id}.log`;
+      const runner = id === "browser-isolation"
+        ? "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs"
+        : `npm --prefix apps/gui run test:e2e${real ? ":real-hub" : ""} -- --scenario=${id}`;
+      const cmd = `${real ? "CROSSAGENTS_BIN=./target/debug/crossagents " : ""}${runner} 2>&1 | tee e2e-logs/${id}.log`;
       requireLines(byId(job, id), [`if: ${condition}`, "shell: bash", cmd], `${job} scenario ${id}`);
     }
     const summary = jobs.get(job)?.steps.find(step => step.startsWith("name: Report required E2E scenarios\n"));
