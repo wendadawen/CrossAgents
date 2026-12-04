@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -275,19 +276,15 @@ async fn ephemeral_authorizations_never_select_global_permissions() {
     ));
 }
 
-#[tokio::test]
-async fn shutdown_sends_session_close_when_supported_and_awaits_reader_task() {
-    let dir = tempfile::tempdir().unwrap();
-    let log = dir.path().join("acp.log");
-    let init = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}}}"#;
-    let new_session = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-close"}}"#;
-    let close_ok = r#"{"jsonrpc":"2.0","id":3,"result":{}}"#;
+fn scripted_acp_launch(dir: &Path, responses: &[&str]) -> AcpLaunch {
+    let log = dir.join("acp.log");
     let (program, args) = if cfg!(windows) {
-        let script = dir.path().join("acp.ps1");
+        let script = dir.join("acp.ps1");
+        let responses = responses.join("', '");
         std::fs::write(
             &script,
             format!(
-                "foreach ($r in @('{init}', '{new_session}', '{close_ok}')) {{\n\
+                "foreach ($r in @('{responses}')) {{\n\
                    $line = [Console]::In.ReadLine()\n\
                    Add-Content -Path $env:ACP_TEST_LOG -Value $line\n\
                    [Console]::Out.WriteLine($r)\n\
@@ -307,11 +304,12 @@ async fn shutdown_sends_session_close_when_supported_and_awaits_reader_task() {
             ],
         )
     } else {
-        let script = dir.path().join("acp.sh");
+        let script = dir.join("acp.sh");
+        let responses = responses.join("' '");
         std::fs::write(
             &script,
             format!(
-                "for r in '{init}' '{new_session}' '{close_ok}'; do\n\
+                "for r in '{responses}'; do\n\
                    IFS= read -r line || exit 1\n\
                    printf '%s\\n' \"$line\" >> \"$ACP_TEST_LOG\"\n\
                    printf '%s\\n' \"$r\"\n\
@@ -321,14 +319,24 @@ async fn shutdown_sends_session_close_when_supported_and_awaits_reader_task() {
         .unwrap();
         ("sh".to_owned(), vec![script.display().to_string()])
     };
+    AcpLaunch {
+        program,
+        args,
+        env: vec![("ACP_TEST_LOG".into(), log.display().to_string())],
+        cwd: dir.to_path_buf(),
+    }
+}
+
+#[tokio::test]
+async fn shutdown_sends_session_close_when_supported_and_awaits_reader_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("acp.log");
+    let init = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}}}"#;
+    let new_session = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-close"}}"#;
+    let close_ok = r#"{"jsonrpc":"2.0","id":3,"result":{}}"#;
     let (events, mut rx) = mpsc::unbounded_channel();
     let session = AcpSession::start(AcpOptions {
-        launch: AcpLaunch {
-            program,
-            args,
-            env: vec![("ACP_TEST_LOG".into(), log.display().to_string())],
-            cwd: dir.path().to_path_buf(),
-        },
+        launch: scripted_acp_launch(dir.path(), &[init, new_session, close_ok]),
         mcp_servers: vec![],
         permission: PermissionPolicy::Deny,
         model: None,
@@ -353,6 +361,89 @@ async fn shutdown_sends_session_close_when_supported_and_awaits_reader_task() {
         .find(|message| message["method"] == "session/close")
         .expect("expected session/close");
     assert_eq!(close["params"]["sessionId"], "s-close");
+}
+
+#[tokio::test]
+async fn reloadable_acp_optional_operations_respect_session_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let init = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{}}}}}"#;
+    let new_session = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-reload","configOptions":[{"id":"model","category":"model","type":"select","currentValue":"first","options":[{"value":"first"},{"value":"next"}]}]}}"#;
+    let configured = r#"{"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"id":"model","category":"model","type":"select","currentValue":"next","options":[{"value":"first"},{"value":"next"}]}]}}"#;
+    let cancelled = r#"{"jsonrpc":"2.0","id":4,"result":{"stopReason":"cancelled"}}"#;
+    let close_ok = r#"{"jsonrpc":"2.0","id":5,"result":{}}"#;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let session = Arc::new(
+        AcpSession::start_reloadable(
+            AcpOptions {
+                // The blank response keeps session/prompt pending until session/cancel.
+                launch: scripted_acp_launch(
+                    dir.path(),
+                    &[init, new_session, configured, "", cancelled, close_ok],
+                ),
+                mcp_servers: vec![],
+                permission: PermissionPolicy::Deny,
+                model: None,
+                instructions: None,
+                events,
+            },
+            None,
+            None,
+            "test-acp:",
+        )
+        .await
+        .unwrap(),
+    );
+    assert!(matches!(
+        session.set_model(Some("unknown"), None).await,
+        Err(CoreError::Agent(_))
+    ));
+    session.set_model(Some("next"), None).await.unwrap();
+
+    let turn = tokio::spawn({
+        let session = session.clone();
+        async move { session.prompt("hold").await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(event) = rx.recv().await {
+            if matches!(event.kind, SessionEventKind::TurnStarted { .. }) {
+                return;
+            }
+        }
+        panic!("event channel closed before turn started");
+    })
+    .await
+    .unwrap();
+    assert!(matches!(session.suspend().await, Err(CoreError::Busy(_))));
+    assert!(matches!(
+        session.set_model(Some("first"), None).await,
+        Err(CoreError::Busy(_))
+    ));
+    session.interrupt().await.unwrap();
+    let outcome = tokio::time::timeout(Duration::from_secs(5), turn)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.stop_reason, crossagents_core::StopReason::Cancelled);
+    session.suspend().await.unwrap();
+
+    let recorded = std::fs::read_to_string(dir.path().join("acp.log")).unwrap();
+    let methods: Vec<Value> = recorded
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line.trim_start_matches('\u{feff}')).unwrap())
+        .map(|message| message["method"].clone())
+        .collect();
+    assert_eq!(
+        methods,
+        vec![
+            json!(method::INITIALIZE),
+            json!(method::SESSION_NEW),
+            json!(method::SESSION_SET_CONFIG_OPTION),
+            json!(method::SESSION_PROMPT),
+            json!(method::SESSION_CANCEL),
+            json!(method::SESSION_CLOSE),
+        ]
+    );
 }
 
 #[test]

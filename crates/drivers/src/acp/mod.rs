@@ -61,6 +61,8 @@ impl Driver for AcpDriver {
             mcp: true,
             usage: true,
             permission_callback: true,
+            // Generic sessions have no driver-level resume or between-turn model
+            // switching. Startup model selection is independent of set_model.
             // Unknown until a session says: the agent declares `promptCapabilities` at
             // `initialize`.
             attachments: None,
