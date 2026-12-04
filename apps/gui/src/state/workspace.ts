@@ -85,6 +85,11 @@ export function useProjectRuns(key: string) {
   );
 }
 
+/** The integration checkout used for the run's files and new terminals. */
+export async function getRunWorkspaceRoot(run: string): Promise<string> {
+  return (await api.filesTree({ kind: "run", run })).root;
+}
+
 /** The group of chats outside any project; not a repository, so never offered as a workspace. */
 // Sentinel workspace key for single-person chats without a project folder (defined in lib/projectView.ts).
 

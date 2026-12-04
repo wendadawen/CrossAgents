@@ -22,7 +22,8 @@ import {
   transcriptContainsMessage,
 } from "../lib/sessionState";
 import { applyEvent, applyTranscriptEvent } from "../lib/transcriptFold";
-import { toolCallNeedsDetail, useToolCallDetail } from "../lib/toolDetail";
+import { toolCallNeedsDetail } from "../lib/toolcallObservation";
+import { useToolCallDetail } from "./toolDetail";
 import { onOutboxDelivered } from "./outbox";
 
 export type { TimelineEntry, Transcript, TranscriptItem, TranscriptTurn };

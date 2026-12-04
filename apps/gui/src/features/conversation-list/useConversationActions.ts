@@ -1,6 +1,6 @@
 import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText } from "../../api";
-import { saveSessionTitle } from "../../lib/sessionTitle";
+import { saveSessionTitle } from "../../state/sessionTitle";
 import { storedSet, togglePinned } from "../../lib/pins";
 import { ownChatDir } from "../../lib/sidebarTree";
 import { useHubInfo } from "../../state/hub";
@@ -43,7 +43,7 @@ export function useConversationActions(opts: {
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
   const rename = async (row: RowModel, title: string): Promise<void> => {
-    await saveSessionTitle(api, row.titleTarget, title);
+    await saveSessionTitle(row.titleTarget, title);
     if (row.titleTarget.kind === "workTitle") reloadWorks();
     else reloadAgents();
   };

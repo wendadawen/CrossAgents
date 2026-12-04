@@ -32,26 +32,3 @@ export function sessionTitleChange(title: SessionTitle, draft: string): string |
   if (next === title.value.trim() || (!next && title.kind !== "soloTopic")) return undefined;
   return next;
 }
-
-type TitleMutations = {
-  setTopic: (id: string, value: string | null) => Promise<unknown>;
-  renameAgent: (id: string, value: string) => Promise<unknown>;
-  renameWork: (id: string, value: string) => Promise<unknown>;
-};
-
-/** All title writes use the existing Hub endpoints, which publish shared metadata updates. */
-export async function saveSessionTitle(api: TitleMutations, title: SessionTitle, draft: string): Promise<void> {
-  const next = sessionTitleChange(title, draft);
-  if (next === undefined) return;
-  switch (title.kind) {
-    case "soloTopic":
-      await api.setTopic(title.agentId, next || null);
-      break;
-    case "workTitle":
-      await api.renameWork(title.workId, next);
-      break;
-    case "memberName":
-      await api.renameAgent(title.agentId, next);
-      break;
-  }
-}

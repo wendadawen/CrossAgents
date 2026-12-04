@@ -11,8 +11,8 @@
     "widthDistinctValues": 5,
     "width1180OutsideFrame": 0,
     "duplicateSelectors": 0,
-    "dataImportComponents": 6,
-    "apiCallsOutsidePages": 6,
+    "dataImportComponents": 5,
+    "apiCallsOutsidePages": 5,
     "platformChecks": 0,
     "inlineStyles": 0
   },

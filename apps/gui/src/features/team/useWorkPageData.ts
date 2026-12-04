@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import type { WorkRound } from "@bindings/WorkRound";
-import { api } from "../../api";
 import { planWaitsForPerson } from "../../lib/policy";
 import { lookupQuestion, pending } from "../../lib/questionRoute";
 import type { WorkContext } from "../../lib/useWorkContext";
 import { WORK_RENAMED_TOAST } from "../../lib/workTitle";
-import { saveSessionTitle, type SessionTitle } from "../../lib/sessionTitle";
+import type { SessionTitle } from "../../lib/sessionTitle";
+import { saveSessionTitle } from "../../state/sessionTitle";
 
 export function useWorkPageData(context: WorkContext, questionId?: string) {
   const { detail, agents, selected, runDetail } = context;
@@ -61,7 +61,7 @@ export function useWorkPageData(context: WorkContext, questionId?: string) {
   };
 
   const renameWork = async (title: Extract<SessionTitle, { kind: "workTitle" }>, next: string, onToast: (msg: string) => void): Promise<void> => {
-    await saveSessionTitle(api, title, next);
+    await saveSessionTitle(title, next);
     detail.reload();
     onToast(WORK_RENAMED_TOAST);
   };
