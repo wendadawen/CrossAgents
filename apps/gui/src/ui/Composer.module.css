@@ -1,6 +1,5 @@
 .card {
   position: relative;
-  container-name: composer;
   container-type: inline-size;
   width: 100%;
   max-width: 560px;
@@ -52,33 +51,72 @@
   min-width: 0;
 }
 
-.leading { grid-column: 1; grid-row: 2; }
+.leading {
+  grid-column: 1;
+  grid-row: 2;
+  /* Reserve space for about 19 full-width draft characters and three other hit targets.
+     Model details yield to the text area down to a single, full-sized model icon. */
+  --model-room: clamp(
+    var(--hit),
+    calc(100cqi - 3 * var(--hit) - 2 * var(--space-1) - 19 * var(--text-lg)),
+    min(180px, 32cqi)
+  );
+}
 .trailing { grid-column: 3; grid-row: 2; }
 
 .leading > :global(.chip-model) {
-  min-width: 0;
-  max-width: min(180px, 32cqi);
+  min-width: var(--hit);
+  max-width: var(--model-room);
 }
 
 .leading > :global(.chip-model) > button {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: var(--hit) minmax(0, max-content) minmax(0, var(--space-4-5));
   align-items: center;
+  justify-items: center;
+  gap: 0;
   width: 100%;
   height: var(--hit);
-  padding: 0 var(--space-2);
-  border-color: transparent;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
 }
 
-.leading > :global(.chip-model) > button > svg {
-  flex-shrink: 0;
+.leading > :global(.chip-model) > button > svg:last-child {
+  max-width: 100%;
 }
 
 .leading > :global(.chip-model) :global(.chip-label) {
   min-width: 0;
+  max-width: 100%;
+  justify-self: start;
 }
 
 .leading > :global(.chip) {
   max-width: min(180px, 32cqi);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.leading > :global(.chip:not(.danger)) {
+  min-width: var(--hit);
+  max-width: var(--model-room);
+  padding: 0;
+  background: transparent;
+}
+
+.leading > :global(.chip) :global(.vendor) {
+  display: grid;
+  grid-template-columns: var(--hit) repeat(3, minmax(0, max-content));
+  gap: 0;
+  align-items: center;
+  justify-items: center;
+  height: var(--hit);
+}
+
+.leading > :global(.chip) :global(.vendor) > span:not(:first-child) {
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -104,36 +142,4 @@
 .send:global(.primary), .send:global(.primary):hover:not(:disabled) {
   border: var(--space-1) solid transparent;
   background-clip: padding-box;
-}
-
-/* The actual input surface can be narrow in a wide app, e.g. alongside a split pane. */
-@container composer (max-width: 440px) {
-  .leading > :global(.chip-model),
-  .leading > :global(.chip-model) > button {
-    width: var(--hit);
-    max-width: var(--hit);
-    min-width: var(--hit);
-  }
-
-  .leading > :global(.chip-model) > button {
-    justify-content: center;
-    padding: 0;
-  }
-
-  .leading > :global(.chip-model) :global(.chip-label),
-  .leading > :global(.chip-model) > button > svg:last-child {
-    display: none;
-  }
-
-  .leading > :global(.chip:not(.danger)) {
-    max-width: var(--hit);
-    justify-content: center;
-    background: transparent;
-  }
-
-  .leading > :global(.chip) :global(.vendor-label),
-  .leading > :global(.chip) :global(.vendor .model),
-  .leading > :global(.chip) :global(.vendor .sep) {
-    display: none;
-  }
 }

@@ -33,6 +33,11 @@ async function verifyComposerLayout(page, errors, composerSelector, screenshot) 
       canvas.font = inputStyle.fontSize + " " + inputStyle.fontFamily;
       const controls = [...composer.querySelectorAll("button")].map(button => button.getBoundingClientRect())
         .filter(box => box.width > 0 && box.height > 0);
+      const model = composer.querySelector(".chip-model > button");
+      const modelBox = model?.getBoundingClientRect();
+      const modelIcon = model?.querySelector(":scope > .vendor-mark")?.getBoundingClientRect();
+      const modelLabel = model?.querySelector(".chip-label")?.getBoundingClientRect();
+      const modelChevron = model?.querySelector(":scope > svg:last-child")?.getBoundingClientRect();
       const rowHeight = Math.max(textBox.height, ...controls.map(box => box.height));
       const contains = box => box.top >= card.top - 1 && box.bottom <= card.bottom + 1 &&
         box.left >= card.left - 1 && box.right <= card.right + 1 && box.width > 0 && box.height > 0;
@@ -48,6 +53,14 @@ async function verifyComposerLayout(page, errors, composerSelector, screenshot) 
         documentWidth: document.documentElement.scrollWidth,
         minHit: parseFloat(cs.getPropertyValue("--hit")),
         smallestHit: Math.min(...controls.flatMap(box => [box.width, box.height])),
+        font: document.documentElement.dataset.fontSize,
+        model: modelBox && {
+          width: modelBox.width,
+          iconWidth: modelIcon?.width ?? 0,
+          iconCenterDelta: modelIcon && Math.abs((modelIcon.left + modelIcon.right - modelBox.left - modelBox.right) / 2),
+          labelWidth: modelLabel?.width ?? 0,
+          chevronWidth: modelChevron?.width ?? 0,
+        },
         placeholderWidth: canvas.measureText(input.placeholder).width,
         textAreaWidth: input.clientWidth - parseFloat(inputStyle.paddingLeft) - parseFloat(inputStyle.paddingRight),
         inputHeight: textBox.height,
@@ -72,6 +85,15 @@ async function verifyComposerLayout(page, errors, composerSelector, screenshot) 
     assert.ok(state.composerWidth <= 561 && state.composerWidth <= state.parentWidth + 1, context);
     assert.ok(state.centerOffset <= 2 && state.documentWidth <= state.viewportWidth, context);
     assert.ok(state.placeholderWidth <= state.textAreaWidth + 1, context);
+    if (composerSelector === ".pane .composer") assert.ok(state.model, `Session model picker missing: ${context}`);
+    if (state.model && state.composerWidth <= 390) {
+      const model = state.model;
+      assert.ok(Math.abs(model.width - state.minHit) <= 1 && model.iconWidth >= 12 && model.iconCenterDelta <= 1, context);
+      assert.ok(model.labelWidth <= 1 && model.chevronWidth <= 1, `Narrow composer should show only the model icon: ${context}`);
+    }
+    if (state.model && state.composerWidth >= 530 && state.font === "md") {
+      assert.ok(state.model.labelWidth > 0 && state.model.chevronWidth > 0, `Spacious composer should show model details: ${context}`);
+    }
   }
 
   async function typeText(text) {
@@ -87,6 +109,24 @@ async function verifyComposerLayout(page, errors, composerSelector, screenshot) 
   await captureViewport(page, screenshot);
   assert.equal(empty.value, "", "Expected a fresh composer draft");
   assertSingleRow(empty, "Empty phone composer");
+  if (composerSelector === ".pane .composer" && empty.composerWidth >= 530 && empty.font === "md" && empty.viewportWidth >= 720) {
+    // A split pane can squeeze the input even while the shell remains wide.
+    const cardSelector = JSON.stringify(composerSelector);
+    const prior = await page.evaluate(`(() => {
+      const card = document.querySelector(${cardSelector});
+      const previous = card.style.maxWidth;
+      card.style.maxWidth = "390px";
+      return previous;
+    })()`);
+    try {
+      const squeezed = await measure();
+      assert.ok(squeezed.composerWidth <= 390 && squeezed.viewportWidth === empty.viewportWidth);
+      assertSingleRow(squeezed, "Narrow composer in a wide shell");
+    } finally {
+      await page.evaluate(`document.querySelector(${cardSelector}).style.maxWidth = ${JSON.stringify(prior)}`);
+    }
+    assertSingleRow(await measure(), "Restored wide composer");
+  }
   try {
     await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).focus()`);
     const focused = await measure();

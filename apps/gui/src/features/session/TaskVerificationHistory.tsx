@@ -1,15 +1,13 @@
 import { useState } from "react";
 import type { Task } from "@bindings/Task";
-import type { RunTrace } from "@bindings/RunTrace";
 import type { CheckResult } from "@bindings/CheckResult";
 import type { McpRequestTrace } from "@bindings/McpRequestTrace";
-import { request } from "../../lib/apiClient";
 import { checkGroupOutcome, commandTraceOutcome, executionOutcome, mcpLifecycleOutcome } from "../../lib/executionOutcome";
 import { toolKeyString } from "../../lib/toolcallObservation";
 import { when as ago } from "../../lib/time";
 import { ErrorBox } from "../../ui";
-import { useSharedHubResource } from "../../state/hubCacheStore";
 import rw from "../../ui/RunWidgets.module.css";
+import { useTaskVerificationHistory } from "./useTaskVerificationHistory";
 
 /** The current check receipts and durable verification history belong to the same task. */
 export function TaskVerificationHistory({ task }: { task: Task }) {
@@ -69,18 +67,13 @@ function McpTraceHistory({ requests, lane }: { requests: McpRequestTrace[] | und
 /** The Hub's event trace survives a retry, worktree cleanup and worker archive. */
 function VerificationHistory({ runId, taskId }: { runId: string; taskId: string }) {
   const [open, setOpen] = useState(false);
-  const trace = useSharedHubResource<RunTrace>(
-    open ? `runTrace:${runId}` : null,
-    () => request<RunTrace>("GET", `/v1/runs/${encodeURIComponent(runId)}/trace`),
-    event => event.type === "agent.turn_completed" || event.type === "agent.mcp_request" || event.type === "agent.mcp_execution" || event.type === "agent.mcp_caller_disconnected" || ((event.type === "task.command" || event.type === "task.checked") && event.data.run_id === runId),
-  );
-  const history = trace.data?.tasks.find(task => task.task_id === taskId);
+  const { history, leadRequests, loading, error, hasTrace } = useTaskVerificationHistory(runId, taskId, open);
   return (
     <details data-testid="verification-history" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>验收与命令历史</summary>
-      {trace.error && <ErrorBox error={trace.error} />}
-      {trace.loading && <p className="muted small">加载中…</p>}
-      {trace.data && !history?.checks.length && !history?.lane.commands.length && !history?.lane.mcp_requests.length && !trace.data.lead.mcp_requests.length && <p className="muted small">暂无历史记录</p>}
+      {error && <ErrorBox error={error} />}
+      {loading && <p className="muted small">加载中…</p>}
+      {hasTrace && !history?.checks.length && !history?.lane.commands.length && !history?.lane.mcp_requests.length && !leadRequests?.length && <p className="muted small">暂无历史记录</p>}
       {history?.checks.map((attempt, i) => {
         const outcome = checkGroupOutcome(attempt);
         return (
@@ -104,7 +97,7 @@ function VerificationHistory({ runId, taskId }: { runId: string; taskId: string 
         );
       })}
       <McpTraceHistory requests={history?.lane.mcp_requests} lane="task" />
-      <McpTraceHistory requests={trace.data?.lead.mcp_requests} lane="lead" />
+      <McpTraceHistory requests={leadRequests} lane="lead" />
     </details>
   );
 }

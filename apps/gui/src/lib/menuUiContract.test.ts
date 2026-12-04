@@ -102,10 +102,10 @@ test("permission pickers render resolved capabilities and access without reading
   assert.match(menus, /cursorPlugin: team\.some\(\(member\) => member\.plugin === "cursor"\)/);
   assert.match(menus, /capabilities: chatPermissionCapabilities/);
   const home = read("features/home/HomePage.tsx");
-  assert.match(home, /permission=\{ctrl\.workPermission\}/);
-  assert.match(home, /capabilities=\{ctrl\.workPermissionCapabilities\}/);
-  assert.match(home, /onPermission=\{ctrl\.setWorkPermission\}/);
-  assert.match(read("features/home/HomeWorkOptions.tsx"), /capabilities=\{capabilities\} access=\{\{ allowed: true \}\}/);
+  assert.match(home, /<HomeComposer ctrl=\{ctrl\} narrow=\{narrow\} touch=\{touch\} \/>/);
+  const composer = read("features/home/HomeComposer.tsx");
+  assert.match(composer, /<HomeWorkOptions\b[^>]*permission=\{ctrl\.workPermission\}[^>]*capabilities=\{ctrl\.workPermissionCapabilities\}[^>]*onPermission=\{ctrl\.setWorkPermission\}/);
+  assert.match(read("features/home/HomeWorkOptions.tsx"), /<PermissionPicks\b[^>]*value=\{permission\}[^>]*onChange=\{onPermission\}[^>]*capabilities=\{capabilities\} access=\{\{ allowed: true \}\}/);
 });
 
 test("conversation more menu has no duplicate pin or shortcut badges", () => {
