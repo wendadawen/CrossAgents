@@ -7,8 +7,8 @@ import type { RosterEntry } from "@bindings/RosterEntry";
 type Named = { id: string };
 
 /**
- * Whether the agent goes by its name: a work group's Leader or teammate, an agent made to plan
- * or review, or one another agent recruited. Anyone else is a one-person conversation.
+ * Team sessions go by their names. The members set is projected from the persisted
+ * session domain, including team sessions without a current assignment.
  */
 export function goesByName(agent: Named, members: ReadonlySet<string>): boolean {
   return members.has(agent.id);

@@ -11,7 +11,6 @@ import { activityWord } from "../../lib/taskWord.ts";
 import type { RosterEntry } from "@bindings/RosterEntry";
 import type { Run } from "@bindings/Run";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
-import type { Task } from "@bindings/Task";
 import type { Work } from "@bindings/Work";
 import { compareInstants, listTime } from "../../lib/listTime.ts";
 import { prettyModel } from "../../lib/models.ts";
@@ -84,8 +83,8 @@ type SavedOrder = { rows: readonly string[]; groups: readonly string[] };
 export type ConversationListInput = {
   agents: readonly RosterEntry[];
   works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at" | "archived_at">[];
-  /** 全部的轮和任务：用于团队对话的在做 / 失败。 */
-  runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[]; activity?: ExecutionActivity }[];
+  /** 轮的状态仅用于团队对话的在做 / 失败。 */
+  runs: readonly { run: Pick<Run, "id" | "work_id" | "status" | "landed" | "created_at">; activity?: ExecutionActivity }[];
   /** 现在等你的事（lib 之外的 features/wait）：决定「等你」点。 */
   waits: readonly Pick<WaitItem, "kind" | "who" | "conversation">[];
   /** 正在做的 / 出错的 agent（来自 delivery、unread、agent.status，由页面组合算好）。 */
