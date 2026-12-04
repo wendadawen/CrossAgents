@@ -235,8 +235,14 @@ impl Store for SqliteStore {
     async fn list_pending_notices(&self, agent: Option<AgentId>) -> Result<Vec<PendingNotice>, CoreError> {
         self.list_pending_notices_impl(agent).await
     }
+    async fn delete_pending_notice(&self, notice: &PendingNotice) -> Result<(), CoreError> {
+        self.delete_pending_notice_impl(notice).await
+    }
     async fn mark_notices_carried(&self, agent: AgentId, versions: &[(String, DateTime<Utc>)], message: MessageId) -> Result<(), CoreError> {
         self.mark_notices_carried_impl(agent, versions, message).await
+    }
+    async fn release_notice_carrier(&self, message: MessageId) -> Result<(), CoreError> {
+        self.release_notice_carrier_impl(message).await
     }
     async fn settle_carried_notices(&self, message: MessageId, success: bool) -> Result<(), CoreError> {
         self.settle_carried_notices_impl(message, success).await

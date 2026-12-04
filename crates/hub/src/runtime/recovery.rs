@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crossagents_core::{
-    Agent, AgentId, AgentStatus, CoreError, EventKind, MessageId, MessageSource, Prompt,
-    SessionSpec, StopReason,
+    Agent, AgentId, AgentStatus, CoreError, EventKind, MessageId, MessageSource, PendingNotice,
+    Prompt, SessionSpec, StopReason,
 };
 use tokio::sync::mpsc;
 
@@ -22,6 +22,8 @@ struct Unfinished {
     /// Waiting members observed in a snapshot before a possible pop.
     announced: HashSet<MessageId>,
     seen_inputs: HashSet<MessageId>,
+    /// Carrier receipts can precede the input acceptance, and survive row invalidation.
+    notice_carriers: HashSet<MessageId>,
 }
 
 #[derive(Debug)]
@@ -30,6 +32,7 @@ struct Waiting {
     prompt: Prompt,
     from: Option<MessageSource>,
     digest: bool,
+    carried: Vec<PendingNotice>,
 }
 
 impl Runtime {
@@ -43,22 +46,21 @@ impl Runtime {
             Some(since) => self.unfinished(since).await?,
             None => HashMap::new(),
         };
-        // Pending notice carriers also identify a digest if the previous Hub stopped
-        // between its input and notice.carried events. Stream rules have no such rows.
-        let pending_digests: HashSet<_> = self
-            .store()
-            .list_pending_notices(None)
-            .await?
-            .into_iter()
-            .filter_map(|row| row.carried_by)
-            .collect();
+        // Pending rows also identify a digest written before the durable carrier receipt.
+        // A person's queued message keeps its own rows and original prompt across recovery.
+        let mut carriers: HashMap<MessageId, Vec<PendingNotice>> = HashMap::new();
+        for row in self.store().list_pending_notices(None).await? {
+            if let Some(message) = row.carried_by {
+                carriers.entry(message).or_default().push(row);
+            }
+        }
         for (id, work) in &mut unfinished {
             let withdrawn: Vec<_> = work
                 .waiting
                 .iter()
                 .filter(|waiting| {
                     waiting.from == Some(MessageSource::Notice)
-                        && (waiting.digest || pending_digests.contains(&waiting.id))
+                        && (waiting.digest || carriers.contains_key(&waiting.id))
                 })
                 .map(|waiting| waiting.id)
                 .collect();
@@ -74,15 +76,30 @@ impl Runtime {
                 )
                 .await;
             }
+            for waiting in &mut work.waiting {
+                if waiting.from.as_ref().is_none_or(MessageSource::is_person) {
+                    waiting.carried = carriers.remove(&waiting.id).unwrap_or_default();
+                }
+            }
         }
-        // A wake that never started is rebuilt from the table. A turn this hub takes over
-        // keeps its notices, so poll does not open a second one.
+        // An unstarted digest is rebuilt by the notice clock from valid rows. A running
+        // turn or queued person keeps ownership until its own claim or settlement.
         let keep: Vec<MessageId> = unfinished
             .values()
-            .filter_map(|work| work.running)
+            .flat_map(|work| {
+                work.running.into_iter().chain(
+                    work.waiting
+                        .iter()
+                        .filter(|waiting| !waiting.carried.is_empty())
+                        .map(|waiting| waiting.id),
+                )
+            })
             .collect();
         if let Err(err) = self.store().release_stranded_notices(&keep).await {
             tracing::warn!(error = %err, "cannot release notices the previous hub left");
+            for message in carriers.keys().filter(|message| !keep.contains(message)) {
+                self.release_notice_carrier(*message).await;
+            }
         }
         let mut recovery = Recovery::default();
         for agent in self.store().list_agents().await? {
@@ -138,11 +155,17 @@ impl Runtime {
             if work.waiting.is_empty() {
                 continue;
             }
-            let Ok(agent) = self.store().get_agent(id).await else {
-                continue;
+            let agent = match self.store().get_agent(id).await {
+                Ok(agent) => Some(agent),
+                Err(CoreError::NotFound { .. }) => None,
+                Err(err) => return Err(err),
             };
-            if agent.archived_at.is_some() {
+            let Some(agent) = agent.filter(|agent| agent.archived_at.is_none()) else {
+                let _gate = self.inner.notice_state.gate.lock().await;
                 for waiting in work.waiting {
+                    if !waiting.carried.is_empty() {
+                        self.release_notice_carrier(waiting.id).await;
+                    }
                     publish(
                         &self.inner.bus,
                         EventKind::AgentInputWithdrawn {
@@ -153,14 +176,16 @@ impl Runtime {
                     .await;
                 }
                 continue;
-            }
+            };
             recovery.requeued += work.waiting.len();
             let this = self.clone();
             tokio::spawn(async move {
                 let messages: Vec<_> = work.waiting.iter().map(|waiting| waiting.id).collect();
                 if let Err(err) = this.requeue(id, work.waiting).await {
                     tracing::warn!(agent = %agent.name, error = %err, "cannot queue the agent's waiting messages again");
+                    let _gate = this.inner.notice_state.gate.lock().await;
                     for message_id in messages {
+                        this.release_notice_carrier(message_id).await;
                         publish(
                             &this.inner.bus,
                             EventKind::AgentInputWithdrawn { id, message_id },
@@ -196,11 +221,14 @@ impl Runtime {
                     } => {
                         let unfinished = out.entry(id).or_default();
                         if unfinished.seen_inputs.insert(message_id) {
+                            let digest = unfinished.notice_carriers.remove(&message_id)
+                                && from == Some(MessageSource::Notice);
                             unfinished.waiting.push(Waiting {
                                 id: message_id,
                                 prompt: Prompt { text, attachments },
                                 from,
-                                digest: false,
+                                digest,
+                                carried: Vec::new(),
                             });
                         }
                     }
@@ -234,12 +262,12 @@ impl Runtime {
                         }
                     }
                     EventKind::NoticeCarried { id, message_id, .. } => {
-                        if let Some(waiting) = out.get_mut(&id).and_then(|u| {
-                            u.waiting
-                                .iter_mut()
-                                .find(|waiting| waiting.id == message_id)
-                        }) {
+                        let work = out.entry(id).or_default();
+                        if let Some(waiting) = work.waiting.iter_mut().find(|w| w.id == message_id)
+                        {
                             waiting.digest = waiting.from == Some(MessageSource::Notice);
+                        } else if !work.seen_inputs.contains(&message_id) {
+                            work.notice_carriers.insert(message_id);
                         }
                     }
                     EventKind::AgentInputWithdrawn { id, message_id } => {
@@ -370,6 +398,7 @@ impl Runtime {
             .cloned()
             .filter(|l| !l.inbox.is_closed())
             .ok_or_else(|| CoreError::Agent(format!("agent {} stopped", agent.name)))?;
+        let _gate = self.inner.notice_state.gate.lock().await;
         let _admission = live.inbox.admit.lock().await;
         {
             let live_map = self.inner.live.lock().await;
@@ -382,6 +411,11 @@ impl Runtime {
             for message in waiting {
                 if message.from.as_ref().is_none_or(MessageSource::is_person) {
                     crate::lock_unpoisoned(&live.inbox.from_person).insert(message.id);
+                    if !message.carried.is_empty() {
+                        self.inner
+                            .notice_state
+                            .set_human_carrier(message.id, &message.carried);
+                    }
                 }
                 live.inbox.push((message.id, message.prompt), false);
             }

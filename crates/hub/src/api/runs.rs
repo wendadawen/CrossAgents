@@ -256,18 +256,24 @@ pub(super) async fn update_run_policy(
                 policy.interval_seconds = interval_seconds;
             }
             run.config.policy.continuation = Some(policy);
+            if let Some(state) = run.continuation.as_mut()
+                && !state.is_waiting_for_user()
+                && state.health.is_paused()
+            {
+                state.phase = "automation_paused".into();
+                state.next_step = state.health.pause_reason.clone().unwrap_or_default();
+            }
         } else {
-            // Turning off wakeups does not withdraw an explicit instruction to wait.
-            // Otherwise disabling the policy clears the supervisor checkpoint as before.
+            // Turning off wakeups withdraws their reservation, but keeps the wait and
+            // breaker history. Only an explicit reset_attempts re-arms a tripped breaker.
             run.config.policy.continuation = None;
-            if run.is_waiting_for_user() {
-                if let Some(state) = run.continuation.take() {
-                    let mut wait = crossagents_core::ContinuationState::new(run.planner);
-                    wait.wait_for_user(state.next_step);
-                    run.continuation = Some(Box::new(wait));
+            if let Some(state) = run.continuation.as_mut() {
+                state.next_at = None;
+                state.last_attempt_at = None;
+                if !state.is_waiting_for_user() {
+                    state.phase = "disabled".into();
+                    state.next_step.clear();
                 }
-            } else {
-                run.continuation = None;
             }
         }
     }
@@ -284,10 +290,11 @@ pub(super) async fn update_run_policy(
         // The clock arms the next wakeup from the interval it reads; it does not fire
         // one immediately.
         continuation.next_at = None;
+        continuation.last_attempt_at = None;
         run.continuation = Some(continuation);
     }
     run.updated_at = Utc::now();
-    state.store().update_run(&run).await?;
+    state.orchestrator.commit_continuation(&run).await?;
     if let Some(continuation) = run.continuation.as_deref()
         && let Err(error) = state
             .bus

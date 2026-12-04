@@ -57,7 +57,10 @@ pub use engine::{
 pub use files::{FileError, FilesScope};
 pub use gitview::GitError;
 pub use graph::{Graph, RefEntry, RefKind};
-pub use host::{AgentHost, ExpiringQuota, Route, RouteDecision, RouteMode};
+pub use host::{
+    AgentHost, ContinuationDecision, ContinuationIntent, ExpiringQuota, Route, RouteDecision,
+    RouteMode,
+};
 pub use inplace::{ApplyInPlaceResult, ApplyRerun, InplaceChanges};
 pub use protocol::agent_guide;
 pub use review::Changes;

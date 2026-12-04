@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Agent, AgentId, AgentStatus, CoreError, DeliveryState, DeliveryStatus, DriverSession,
-    Envelope, EventKind, MessageId, MessageSource, NoticeClass, PendingNotice,
+    Agent, AgentId, AgentStatus, CoreError, DeliveryState, DeliveryStatus, DriverSession, Envelope,
+    EventKind, MessageId, MessageSource, NoticeClass, PendingNotice,
 };
+use crossagents_orchestrator::ContinuationIntent;
 
 use super::inbox::{Delivery, Inbox};
 use super::lifecycle::Live;
@@ -383,17 +384,43 @@ impl Runtime {
         line: &str,
         class: NoticeClass,
     ) -> Result<(), CoreError> {
+        self.record_notice(id, topic, line, class, None).await
+    }
+
+    pub(super) async fn notify_continuation(
+        &self,
+        intent: ContinuationIntent,
+        line: &str,
+    ) -> Result<(), CoreError> {
+        self.record_notice(
+            intent.owner,
+            &intent.topic(),
+            line,
+            NoticeClass::Decide,
+            Some(intent.version),
+        )
+        .await
+    }
+
+    async fn record_notice(
+        &self,
+        id: AgentId,
+        topic: &str,
+        line: &str,
+        class: NoticeClass,
+        version: Option<DateTime<Utc>>,
+    ) -> Result<(), CoreError> {
         let stored = self.store().get_agent(id).await?;
         let _gate = self.inner.notice_state.gate.lock().await;
-        let now = Utc::now();
+        let version = version.unwrap_or_else(Utc::now);
         self.store()
             .upsert_pending_notice(&PendingNotice {
                 agent: stored.id,
                 topic: topic.to_owned(),
                 line: line.to_owned(),
                 class,
-                first_at: now,
-                updated_at: now,
+                first_at: version,
+                updated_at: version,
                 carried_by: None,
                 wake_tries: 0,
             })
@@ -408,7 +435,7 @@ impl Runtime {
             },
         )
         .await;
-        let rows = self.store().list_pending_notices(Some(stored.id)).await?;
+        let rows = self.pending_for_delivery(stored.id).await?;
         if stored.archived_at.is_some() {
             return Ok(());
         }

@@ -150,6 +150,22 @@ impl SqliteStore {
             .collect()
     }
 
+    pub(super) async fn delete_pending_notice_impl(
+        &self,
+        notice: &PendingNotice,
+    ) -> Result<(), CoreError> {
+        sqlx::query(
+            "DELETE FROM pending_notices WHERE agent = ?1 AND topic = ?2 AND updated_at = ?3",
+        )
+        .bind(notice.agent.to_string())
+        .bind(&notice.topic)
+        .bind(notice.updated_at.to_rfc3339())
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        Ok(())
+    }
+
     pub(super) async fn mark_notices_carried_impl(
         &self,
         agent: AgentId,
@@ -180,6 +196,18 @@ impl SqliteStore {
             .map_err(storage)?;
         }
         tx.commit().await.map_err(storage)?;
+        Ok(())
+    }
+
+    pub(super) async fn release_notice_carrier_impl(
+        &self,
+        message: MessageId,
+    ) -> Result<(), CoreError> {
+        sqlx::query("UPDATE pending_notices SET carried_by = NULL WHERE carried_by = ?1")
+            .bind(message.to_string())
+            .execute(&self.pool)
+            .await
+            .map_err(storage)?;
         Ok(())
     }
 
