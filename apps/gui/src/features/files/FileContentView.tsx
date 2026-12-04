@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { useResolved } from "../../state/fileResolve";
 import { CodePreview } from "./CodePreview";
 import fs from "./Files.module.css";
 import type { FileScope, FileState } from "./model";
@@ -16,7 +16,6 @@ export function FileContentView({
   onSource,
   outline,
   onOutline,
-  useResolve,
 }: {
   scope: FileScope;
   file: FileState;
@@ -30,7 +29,6 @@ export function FileContentView({
   onSource?: (v: boolean) => void;
   outline?: boolean;
   onOutline?: (v: boolean) => void;
-  useResolve?: ComponentProps<typeof CodePreview>["useResolve"];
 }) {
   return (
     <>
@@ -48,7 +46,7 @@ export function FileContentView({
           onSource={onSource}
           outline={outline}
           onOutline={onOutline}
-          useResolve={useResolve}
+          useResolve={useResolved}
         />
       </section>
     </>

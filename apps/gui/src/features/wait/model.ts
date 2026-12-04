@@ -12,7 +12,7 @@ import type { Task } from "@bindings/Task";
 import type { Work } from "@bindings/Work";
 import { planWaitsForPerson } from "../../lib/policy.ts";
 import { runState } from "../../lib/taskState.ts";
-import { awaitsLanding, deliveryTarget } from "../session/runModel.ts";
+import { awaitsLanding, deliveryTarget } from "../../lib/runDelivery.ts";
 
 /** question 回答；confirm 允许 / 不允许等确认；plan 批准计划；merge 合并一轮。 */
 export type WaitKind = "question" | "confirm" | "plan" | "merge";

@@ -7,7 +7,7 @@ import { ErrorBox } from "../../ui";
 import { agentName } from "../../lib/text";
 import { AdaptiveSheet } from "../../ui/AdaptiveSheet";
 import { worksInCheckout } from "../../lib/runMode.ts";
-import { deliveryTarget, deliveryWord } from "../../features/session/runModel";
+import { deliveryTarget, deliveryWord } from "../../lib/runDelivery";
 import { useDeleteRun } from "./useDeleteRun";
 import styles from "../../ui/RunWidgets.module.css";
 export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClose: () => void }) {
