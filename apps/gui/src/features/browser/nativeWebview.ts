@@ -22,7 +22,7 @@ const PAGE_SCROLLBAR = `
 `;
 
 export type WebviewFinished = {
-  id: number;
+  id: string;
   url: string;
   back: boolean;
   forward: boolean;
@@ -30,6 +30,7 @@ export type WebviewFinished = {
 };
 
 export type NativeWebviewCallbacks = {
+  onOpen(url: string): void;
   onStarted(): void;
   onFinished(state: WebviewFinished): void;
   onTitle(title: string): void;
@@ -39,9 +40,9 @@ export type NativeWebviewCallbacks = {
 export type NativeWebviewHandle = {
   navigate(url: string): Promise<void>;
   step(action: NavAction | "stop"): void;
-  attach(host: HTMLElement): () => void;
+  attach(host: HTMLElement, mayShow: () => boolean): () => void;
   subscribeLoadEvent(listener: () => void): () => void;
-  dispose(): void;
+  dispose(): Promise<void>;
 };
 
 const toMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -73,7 +74,8 @@ export function observeWebviewOcclusion(
 
 export function createNativeWebview(
   native: NativeBrowser,
-  id: number,
+  id: string,
+  hostId: string,
   initialUrl: string,
   callbacks: NativeWebviewCallbacks,
 ): NativeWebviewHandle {
@@ -81,6 +83,7 @@ export function createNativeWebview(
   let history: NavHistory = createHistory();
   let direction: -1 | 0 | 1 = 0;
   let styled = false;
+  let attachment = 0;
   const loadListeners = new Set<() => void>();
 
   const notifyLoadEvent = () => {
@@ -93,8 +96,12 @@ export function createNativeWebview(
     callbacks.onError(toMessage(err));
   };
 
-  const ready = native.create(id, initialUrl, (event) => {
+  const ready = native.create(id, hostId, initialUrl, (event) => {
     if (disposed) return;
+    if (event.kind === "open") {
+      callbacks.onOpen(event.url);
+      return;
+    }
     if (event.kind === "title") {
       callbacks.onTitle(event.title);
       return;
@@ -112,7 +119,7 @@ export function createNativeWebview(
       direction = 0;
       if (!styled) {
         styled = true;
-        void ready.then(() => native.style(id, PAGE_SCROLLBAR)).catch(() => undefined);
+        void ready.then(() => { if (!disposed) return native.style(id, PAGE_SCROLLBAR); }).catch(() => undefined);
       }
       notifyLoadEvent();
       callbacks.onFinished({
@@ -126,19 +133,25 @@ export function createNativeWebview(
   });
   void ready.catch(fail);
 
+  const whileOpen = <T,>(action: () => Promise<T>) => ready.then(() => {
+    if (disposed) throw new Error("浏览器标签已关闭");
+    return action();
+  });
+
   return {
-    navigate: (url: string) => ready.then(() => native.navigate(id, url)),
+    navigate: (url: string) => whileOpen(() => native.navigate(id, url)),
     step(action: NavAction | "stop") {
       const stepped = stepHistory(history, action);
       history = stepped.next;
       direction = stepped.direction;
-      void ready.then(() => native.step(id, action)).catch(fail);
+      void whileOpen(() => native.step(id, action)).catch(fail);
     },
     subscribeLoadEvent(listener: () => void) {
       loadListeners.add(listener);
       return () => loadListeners.delete(listener);
     },
-    attach(host: HTMLElement) {
+    attach(host: HTMLElement, mayShow: () => boolean) {
+      const generation = ++attachment;
       let active = true;
       let pending = 0;
       let previous = "";
@@ -148,7 +161,7 @@ export function createNativeWebview(
         previous = key;
         void ready
           .then(() => {
-            if (!disposed && (active || bounds === null)) return native.bounds(id, bounds);
+            if (!disposed && generation === attachment && (active || bounds === null)) return native.bounds(id, bounds && !mayShow() ? null : bounds);
           })
           .catch(() => undefined);
       };
@@ -157,7 +170,7 @@ export function createNativeWebview(
         if (!active) return;
         const rect = host.getBoundingClientRect();
         const visible =
-          rect.width > 2 &&
+          mayShow() && rect.width > 2 &&
           rect.height > 2 &&
           host.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
         if (!visible || rect.left < 0 || rect.top < 0) send(null);
@@ -198,7 +211,7 @@ export function createNativeWebview(
     dispose() {
       disposed = true;
       loadListeners.clear();
-      void ready.then(() => native.close(id)).catch(() => undefined);
+      return ready.then(() => native.close(id), () => undefined);
     },
   };
 }

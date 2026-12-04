@@ -12,6 +12,7 @@ use tauri::{
     webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
 };
 use tauri_plugin_opener::OpenerExt;
+use uuid::Uuid;
 
 #[cfg(any(windows, target_os = "macos"))]
 mod capture;
@@ -43,13 +44,13 @@ impl TabAuthError {
 
 #[derive(Default)]
 struct TabRegistry {
-    tabs: HashMap<u32, TabOwner>,
+    tabs: HashMap<Uuid, TabOwner>,
 }
 
 impl TabRegistry {
-    fn sync_active_host(&mut self, active_host: Option<&str>) -> Vec<u32> {
+    fn sync_active_host(&mut self, active_host: Option<&str>) -> Vec<Uuid> {
         let active = active_host.filter(|host| !host.is_empty());
-        let stale: Vec<u32> = self
+        let stale: Vec<Uuid> = self
             .tabs
             .iter()
             .filter_map(|(&id, owner)| (Some(owner.host_id.as_str()) != active).then_some(id))
@@ -60,10 +61,13 @@ impl TabRegistry {
         stale
     }
 
-    fn bind_tab(&mut self, id: u32, active_host: Option<&str>) -> Result<String, &'static str> {
+    fn bind_tab(&mut self, id: Uuid, active_host: Option<&str>) -> Result<String, &'static str> {
         let host_id = active_host
             .filter(|host| !host.is_empty())
             .ok_or("尚未连接任何 Hub")?;
+        if self.tabs.contains_key(&id) {
+            return Err("浏览器标签已存在");
+        }
         self.tabs.insert(
             id,
             TabOwner {
@@ -75,11 +79,11 @@ impl TabRegistry {
 
     fn authorize_tab(
         &mut self,
-        id: u32,
+        id: Uuid,
         active_host: Option<&str>,
     ) -> Result<TabOwner, TabAuthError> {
         let Some(host_id) = active_host.filter(|host| !host.is_empty()) else {
-            self.tabs.clear();
+            self.tabs.remove(&id);
             return Err(TabAuthError::NoActiveHost);
         };
         let Some(owner) = self.tabs.get(&id).cloned() else {
@@ -92,11 +96,11 @@ impl TabRegistry {
         Ok(owner)
     }
 
-    fn remove_tab(&mut self, id: u32) {
+    fn remove_tab(&mut self, id: Uuid) {
         self.tabs.remove(&id);
     }
 
-    fn drain_all(&mut self) -> Vec<u32> {
+    fn drain_all(&mut self) -> Vec<Uuid> {
         self.tabs.drain().map(|(id, _)| id).collect()
     }
 }
@@ -115,7 +119,7 @@ pub enum Event {
     Open { url: String },
 }
 
-fn label(id: u32) -> String {
+fn label(id: Uuid) -> String {
     format!("browser-{id}")
 }
 
@@ -188,12 +192,12 @@ fn parse(url: &str, hub_ports: &[u16]) -> Result<Url, String> {
         .ok_or_else(|| "浏览器仅能打开 HTTP 或 HTTPS 地址".into())
 }
 
-fn tab(app: &AppHandle, id: u32) -> Result<Webview, String> {
+fn tab(app: &AppHandle, id: Uuid) -> Result<Webview, String> {
     app.get_webview(&label(id))
         .ok_or_else(|| "浏览器标签已关闭".into())
 }
 
-fn close_ids(app: &AppHandle, ids: &[u32]) {
+fn close_ids(app: &AppHandle, ids: &[Uuid]) {
     if ids.is_empty() {
         return;
     }
@@ -202,6 +206,7 @@ fn close_ids(app: &AppHandle, ids: &[u32]) {
         let view_label = label(id);
         previews.unbind(&view_label);
         if let Some(view) = app.get_webview(&view_label) {
+            let _ = view.hide();
             let _ = view.close();
         }
     }
@@ -211,7 +216,14 @@ pub(crate) fn reconcile_active_host(app: &AppHandle, active_host: Option<&str>) 
     let Some(state) = app.try_state::<BrowserState>() else {
         return;
     };
-    let stale = crate::lock_unpoisoned(&state.registry).sync_active_host(active_host);
+    let stale = {
+        let mut registry = crate::lock_unpoisoned(&state.registry);
+        let active = app.state::<Remote>().active_host_id();
+        if active.as_deref() != active_host {
+            return;
+        }
+        registry.sync_active_host(active.as_deref())
+    };
     close_ids(app, &stale);
 }
 
@@ -227,16 +239,13 @@ fn owned_tab_with_host(
     app: &AppHandle,
     remote: &Remote,
     state: &BrowserState,
-    id: u32,
+    id: Uuid,
 ) -> Result<(Webview, String), String> {
-    let active = remote.active_host_id();
-    let (auth, stale) = {
+    let auth = {
         let mut registry = crate::lock_unpoisoned(&state.registry);
-        let auth = registry.authorize_tab(id, active.as_deref());
-        let stale = registry.sync_active_host(active.as_deref());
-        (auth, stale)
+        let active = remote.active_host_id();
+        registry.authorize_tab(id, active.as_deref())
     };
-    close_ids(app, &stale);
     match auth {
         Ok(owner) => Ok((tab(app, id)?, owner.host_id)),
         Err(err) => {
@@ -248,7 +257,7 @@ fn owned_tab_with_host(
     }
 }
 
-fn tab_host_still_active(app: &AppHandle, id: u32, expected_host: &str) -> bool {
+fn tab_host_still_active(app: &AppHandle, id: Uuid, expected_host: &str) -> bool {
     if app.state::<Remote>().active_host_id().as_deref() != Some(expected_host) {
         return false;
     }
@@ -266,7 +275,8 @@ pub async fn browser_create(
     window: Window,
     remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
-    id: u32,
+    id: Uuid,
+    host_id: String,
     url: String,
     events: Channel<Event>,
 ) -> Result<(), String> {
@@ -275,35 +285,36 @@ pub async fn browser_create(
     if window.label() != "main" {
         return Err("浏览器只能从 CrossAgents 主窗口打开".into());
     }
-    let host_id = remote.active_host_id().ok_or("尚未连接任何 Hub")?;
-    reconcile_active_host(&app, Some(&host_id));
-    {
-        state
-            .registry
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove_tab(id);
+    ensure_active_host(&remote, &host_id)?;
+    if app.get_webview(&label(id)).is_some() {
+        return Err("浏览器标签已存在".into());
     }
-    if let Some(existing) = app.get_webview(&label(id)) {
-        existing.close().map_err(|err| err.to_string())?;
-    }
+    #[cfg(windows)]
+    let data_directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| err.to_string())?
+        .join("browser");
     let states = events.clone();
     let titles = events.clone();
     let view_label = label(id);
     let previews = app.state::<Previews>();
-    previews.unbind(&view_label);
     let preview = is_preview(&url);
-    if preview {
-        let workspace = remote.workspace_key().ok_or("工作区不可用")?;
-        previews.bind(&view_label, &url, &workspace)?;
-    }
+    let workspace = if preview {
+        Some(remote.workspace_key().ok_or("工作区不可用")?)
+    } else {
+        None
+    };
     {
-        state
-            .registry
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .bind_tab(id, Some(&host_id))
-            .map_err(str::to_owned)?;
+        let mut registry = crate::lock_unpoisoned(&state.registry);
+        ensure_active_host(&remote, &host_id)?;
+        registry.bind_tab(id, Some(&host_id)).map_err(str::to_owned)?;
+    }
+    if let Some(workspace) = workspace {
+        if let Err(err) = previews.bind(&view_label, &url, &workspace) {
+            crate::lock_unpoisoned(&state.registry).remove_tab(id);
+            return Err(err);
+        }
     }
     let initial = url.clone();
     let app_nav = app.clone();
@@ -339,12 +350,7 @@ pub async fn browser_create(
             let _ = titles.send(Event::Title { title });
         });
     #[cfg(windows)]
-    let builder = builder.data_directory(
-        app.path()
-            .app_data_dir()
-            .map_err(|err| err.to_string())?
-            .join("browser"),
-    );
+    let builder = builder.data_directory(data_directory);
     #[cfg(target_os = "macos")]
     let builder = builder.data_store_identifier(*b"CrossAgentsWeb01");
     let webview = match window.add_child(
@@ -365,11 +371,11 @@ pub async fn browser_create(
         let _ = webview.close();
         return Err(err.to_string());
     }
-    if let Err(err) = ensure_active_host(&remote, &host_id) {
+    if !tab_host_still_active(&app, id, &host_id) {
         crate::lock_unpoisoned(&state.registry).remove_tab(id);
         previews.unbind(&view_label);
         let _ = webview.close();
-        return Err(err);
+        return Err("Hub 已切换，浏览器操作已取消".into());
     }
     Ok(())
 }
@@ -379,7 +385,7 @@ pub fn browser_bounds(
     app: AppHandle,
     remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
-    id: u32,
+    id: Uuid,
     bounds: Option<Bounds>,
 ) -> Result<(), String> {
     let (tab, _) = owned_tab_with_host(&app, &remote, &state, id)?;
@@ -404,7 +410,7 @@ pub fn browser_navigate(
     app: AppHandle,
     remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
-    id: u32,
+    id: Uuid,
     url: String,
 ) -> Result<(), String> {
     let (view, _) = owned_tab_with_host(&app, &remote, &state, id)?;
@@ -421,7 +427,7 @@ pub fn browser_step(
     app: AppHandle,
     remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
-    id: u32,
+    id: Uuid,
     action: String,
 ) -> Result<(), String> {
     let script = match action.as_str() {
@@ -442,7 +448,7 @@ pub fn browser_style(
     app: AppHandle,
     remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
-    id: u32,
+    id: Uuid,
     css: String,
 ) -> Result<(), String> {
     let css = serde_json::to_string(&css).map_err(|err| err.to_string())?;
@@ -473,19 +479,13 @@ pub fn browser_open_external(
 #[tauri::command]
 pub fn browser_close(
     app: AppHandle,
-    remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
-    id: u32,
+    id: Uuid,
 ) -> Result<(), String> {
-    let active = remote.active_host_id();
-    let stale = {
-        let mut registry = crate::lock_unpoisoned(&state.registry);
-        registry.remove_tab(id);
-        registry.sync_active_host(active.as_deref())
-    };
-    close_ids(&app, &stale);
+    crate::lock_unpoisoned(&state.registry).remove_tab(id);
     app.state::<Previews>().unbind(&label(id));
     if let Some(tab) = app.get_webview(&label(id)) {
+        let _ = tab.hide();
         tab.close().map_err(|err| err.to_string())?;
     }
     Ok(())
@@ -526,7 +526,7 @@ pub async fn browser_action(
     app: AppHandle,
     remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
-    id: u32,
+    id: Uuid,
     action: Action,
 ) -> Result<BrowserActionResult, String> {
     let (tab, expected_host) = owned_tab_with_host(&app, &remote, &state, id)?;
@@ -552,7 +552,9 @@ pub async fn browser_action(
         .await
         .map_err(|_| "浏览器页面没有回应".to_owned())?
         .map_err(|err| err.to_string())?;
-    ensure_active_host(&remote, &expected_host)?;
+    if !tab_host_still_active(&app, id, &expected_host) {
+        return Err("浏览器标签已关闭".into());
+    }
     parse_page_eval_output(&raw)
 }
 
@@ -561,7 +563,7 @@ pub async fn browser_screenshot(
     app: AppHandle,
     remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
-    id: u32,
+    id: Uuid,
 ) -> Result<ScreenshotReply, String> {
     let (tab, expected_host) = owned_tab_with_host(&app, &remote, &state, id)?;
     #[cfg(any(windows, target_os = "macos"))]
@@ -571,7 +573,9 @@ pub async fn browser_screenshot(
         let bytes = capture::capture_windows(tab).await?;
         #[cfg(target_os = "macos")]
         let bytes = capture::capture_macos(tab).await?;
-        ensure_active_host(&remote, &expected_host)?;
+        if !tab_host_still_active(&app, id, &expected_host) {
+            return Err("浏览器标签已关闭".into());
+        }
         Ok(ScreenshotReply {
             base64: STANDARD.encode(bytes),
             mime: "image/png".to_owned(),

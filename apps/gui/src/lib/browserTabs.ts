@@ -1,27 +1,27 @@
-// Whose a built-in browser tab is. A web tab belongs to one conversation (an agent id): the one
-// whose agent opened it, or whose toolbar the person opened it in. Only that conversation's
-// toolbar shows it and only its agent may drive it. Pure; tested in browserTabs.test.ts.
-// A tab with no owner (a saved layout from before owners) belongs to nobody and is dropped.
+// A built-in browser tab is visible and operable only within its owning Hub activation
+// and conversation. The persisted owner id is interpreted only within the active Hub.
+import { shownTab, type Dock } from "./docks.ts";
 
-/** What an agent is told when it names a tab of another conversation. */
 export const OTHER_CONVERSATION = "这个标签属于另一个对话";
 
-/** Whether a tab owned by `owner` belongs in the toolbar of conversation `viewer`. */
-export const ownedBy = (owner: string | undefined, viewer: string | null | undefined): boolean => !!owner && !!viewer && owner === viewer;
+/** An activation is unique even when a Hub is switched away from and then revisited. */
+export type BrowserScope = Readonly<{ hostId: string }>;
+export type BrowserOwner = Readonly<{ scope: BrowserScope; agentId: string }>;
 
-/** The tabs this conversation's toolbar shows: its own web tabs, and every tab that is not a web tab. */
-export function visibleTabs<T extends string>(tabs: readonly T[], viewer: string | null | undefined, ownerOf: (tab: T) => string | undefined): T[] {
-  return tabs.filter((tab) => !tab.startsWith("web:") || ownedBy(ownerOf(tab), viewer));
+export function sameBrowserOwner(a: BrowserOwner | null, b: BrowserOwner | null): boolean {
+  return !!a && !!b && !!a.agentId && a.scope === b.scope && a.agentId === b.agentId;
 }
 
-/** Why `agent` may not drive a tab owned by `owner`, or null when it may. */
-export const refusal = (owner: string | undefined, agent: string): string | null => (ownedBy(owner, agent) ? null : OTHER_CONVERSATION);
+/** The tabs this conversation can see, including the context tools shared between conversations. */
+export function visibleTabs<T extends string>(tabs: readonly T[], scope: BrowserScope, viewer: BrowserOwner | null, ownerOf: (tab: T) => string | undefined): T[] {
+  return tabs.filter((tab) => !tab.startsWith("web:") || (viewer?.scope === scope && !!viewer.agentId && viewer.agentId === ownerOf(tab)));
+}
 
-/** The web tabs whose conversation is gone (archived, deleted) or unknown: they are to be closed. */
-export function orphanTabs<T extends string>(tabs: readonly T[], live: ReadonlySet<string>, ownerOf: (tab: T) => string | undefined): T[] {
-  return tabs.filter((tab) => {
-    if (!tab.startsWith("web:")) return false;
-    const owner = ownerOf(tab);
-    return !owner || !live.has(owner);
-  });
+export function visibleDock<T extends string>(dock: Dock<T>, scope: BrowserScope, viewer: BrowserOwner | null, ownerOf: (tab: T) => string | undefined, shows: (tab: T) => boolean): Dock<T> {
+  const tabs = visibleTabs(dock.tabs, scope, viewer, ownerOf).filter(shows);
+  const visible = { ...dock, tabs };
+  const active = dock.active?.startsWith("web:") && !tabs.includes(dock.active)
+    ? tabs.find((tab) => tab.startsWith("web:")) ?? shownTab(visible)
+    : shownTab(visible);
+  return { ...visible, active };
 }

@@ -269,7 +269,7 @@ async function waitForExit(child, timeoutMs) {
   });
 }
 
-export async function startRealHub(binPath) {
+export async function startRealHub(binPath, { pluginConfig = "" } = {}) {
   const home = mkdtempSync(join(tmpdir(), "crossagents-real-hub-e2e-"));
   writeFileSync(
     join(home, "config.toml"),
@@ -283,6 +283,7 @@ export async function startRealHub(binPath) {
       "[accounts]",
       "detect = false",
       "",
+      pluginConfig,
     ].join("\n"),
     "utf8",
   );

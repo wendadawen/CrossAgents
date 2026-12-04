@@ -3,7 +3,7 @@ import type { BrowserBridge, BrowserConsoleEntry } from "../browserBridge";
 import type { WebTab } from "../state/paneTypes";
 type MockPage = { url: string; title: string; lines: string[] };
 export type MockBrowser = BrowserBridge & {
-  attach(tab: WebTab, url: string): number;
+  attach(tab: WebTab, url: string): string;
   page(tab: WebTab): MockPage | undefined;
   navigate(tab: WebTab, action: "back" | "forward" | "reload" | { url: string }): void;
   close(tab: WebTab): void;
@@ -23,10 +23,9 @@ function pageFor(url: string): MockPage {
 
 export function createMockBrowser(opts: { delay?: number } = {}): MockBrowser {
   const tabs = new Map<WebTab, MockPage>();
-  const ids = new Map<number, WebTab>();
+  const ids = new Map<string, WebTab>();
   const logs = new Map<WebTab, BrowserConsoleEntry[]>();
-  let next = 7100;
-  const tabOf = (wcId: number) => {
+  const tabOf = (wcId: string) => {
     const tab = ids.get(wcId);
     const page = tab ? tabs.get(tab) : undefined;
     if (!tab || !page) throw new Error("没有这个浏览器标签");
@@ -39,7 +38,7 @@ export function createMockBrowser(opts: { delay?: number } = {}): MockBrowser {
     attach(tab, url) {
       if (!tabs.has(tab)) tabs.set(tab, pageFor(url));
       for (const [id, known] of ids) if (known === tab) return id;
-      const id = next++;
+      const id = crypto.randomUUID();
       ids.set(id, tab);
       return id;
     },
@@ -50,7 +49,6 @@ export function createMockBrowser(opts: { delay?: number } = {}): MockBrowser {
       logs.delete(tab);
       for (const [id, known] of [...ids]) if (known === tab) ids.delete(id);
     },
-    onOpenTab: () => () => {},
     async snapshot(wcId) { await wait(); const { page } = tabOf(wcId); return { text: snapshotText(page), url: page.url, title: page.title }; },
     async click(wcId, ref) { await wait(); const { page } = tabOf(wcId); if (!Number.isInteger(ref) || ref < 1 || ref > page.lines.length) throw new Error("元素不在页面上"); return { ok: true }; },
     async type(wcId) { await wait(); tabOf(wcId); return { ok: true }; },
