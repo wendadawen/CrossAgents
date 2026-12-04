@@ -489,3 +489,71 @@ fn historical_unkeyed_status_remains_unknown_and_late_reuse_is_unmatched() {
     assert_eq!(old.output.as_deref(), Some("first"));
     assert_eq!(next.output, None);
 }
+
+#[test]
+fn first_started_observation_applies_output_and_detail_payload() {
+    let id = AgentId::new();
+    let message_id = MessageId::new();
+    let session = SessionInstanceId::new();
+    let key = tool_key(id, session, message_id, "combined");
+    let mut fold = Fold::default();
+    let mut started = start(
+        key.clone(),
+        "Run".into(),
+        Some("execute".into()),
+        ToolLifecycle::Running,
+    );
+    let EventKind::AgentToolObserved {
+        output_delta,
+        detail_snapshot,
+        ..
+    } = &mut started
+    else {
+        panic!("expected observation");
+    };
+    *output_delta = Some("delta".into());
+    *detail_snapshot = Some(ToolDetail {
+        command: Some("printf log".into()),
+        output: Some("snapshot".into()),
+        ..Default::default()
+    });
+    let mut delta_only = start(
+        tool_key(id, session, message_id, "delta-only"),
+        "Delta call".into(),
+        Some("execute".into()),
+        ToolLifecycle::Running,
+    );
+    let EventKind::AgentToolObserved {
+        output_delta,
+        detail_snapshot,
+        ..
+    } = &mut delta_only
+    else {
+        panic!("expected observation");
+    };
+    *output_delta = Some("first delta".into());
+    *detail_snapshot = Some(ToolDetail {
+        command: Some("printf delta".into()),
+        ..Default::default()
+    });
+    fold.push(&ev(1, EventKind::AgentTurnStarted { id, message_id }));
+    fold.push(&ev(2, started));
+
+    let first = fold.tool_call(message_id, "combined").expect("started call");
+    assert_eq!(first.output.as_deref(), Some("snapshot"));
+    assert_eq!(first.detail.unwrap().command.as_deref(), Some("printf log"));
+    fold.push(&ev(3, delta(key, "+tail".into())));
+    let updated = fold.tool_call(message_id, "combined").expect("updated call");
+    assert_eq!(updated.output.as_deref(), Some("snapshot+tail"));
+    assert_eq!(updated.detail.unwrap().output.as_deref(), Some("snapshot+tail"));
+    fold.push(&ev(4, delta_only));
+    let delta_call = fold.tool_call(message_id, "delta-only").expect("delta call");
+    assert_eq!(delta_call.output.as_deref(), Some("first delta"));
+    assert_eq!(delta_call.detail.unwrap().command.as_deref(), Some("printf delta"));
+    let (entries, _, _) = fold.page(None, None, false);
+    assert!(matches!(
+        &entries.last().unwrap().as_turn().unwrap().items[0],
+        TranscriptItem::ToolCall { title, output: Some(output), .. }
+            if title == "printf log" && output == "snapshot+tail"
+    ));
+}

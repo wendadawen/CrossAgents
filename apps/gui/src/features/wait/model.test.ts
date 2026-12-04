@@ -43,7 +43,9 @@ test("permission: 「Lin 要运行 …」，对话标题回落到名字；解析
   assert.equal(a.kind, "confirm");
   assert.equal(a.text, "Lin 要运行 pnpm add qrcode");
   assert.equal(a.conversation.title, "Lin");
-  assert.equal(a.doneWord, "已允许");
+  assert.equal(a.doneWord, "已提交审批答复");
+  assert.equal(doneWordFor(a, "允许"), "已提交审批答复");
+  assert.equal(doneWordFor(a, "拒绝"), "已提交审批答复");
   assert.equal(a.canWrite, false);
   const [b] = derive([human("p2", { from: "lin", action: "approval", text: "随便什么" })]);
   assert.equal(b.text, "Lin 要你确认：随便什么");
@@ -161,8 +163,8 @@ test("结果词：不到一分钟只有词，之后带等了多久；拒绝单�
   assert.equal(waitResult({ ...item, since: at(0) }, now), "已回答：12 小时");
   assert.equal(waitResult({ ...item, since: "2026-10-28T12:00:00Z" }, now), "已回答：4 天");
   assert.equal(waitResult({ ...item, since: "bad" }, now), "已回答");
-  assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "拒绝"), "已拒绝");
-  assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "允许"), "已允许");
+  assert.equal(doneWordFor({ kind: "confirm", action: "work", doneWord: "已确认" }, "拒绝"), "已拒绝");
+  assert.equal(doneWordFor({ kind: "confirm", action: "work", doneWord: "已确认" }, "允许"), "已确认");
   assert.equal(doneWordFor({ kind: "question", doneWord: "已回答" }, "拒绝"), "已回答");
   assert.equal(doneWordFor({ kind: "merge", doneWord: "已合并到 main" }), "已合并到 main");
 });
@@ -187,6 +189,6 @@ test("执行者带 run_id 的问题和权限请求归到团队对话；名字取
 });
 
 test("doneWordFor 只认完整的「拒绝 / 不允许」", () => {
-  assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "now"), "已允许");
-  assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "不允许"), "已拒绝");
+  assert.equal(doneWordFor({ kind: "confirm", action: "work", doneWord: "已确认" }, "now"), "已确认");
+  assert.equal(doneWordFor({ kind: "confirm", action: "work", doneWord: "已确认" }, "不允许"), "已拒绝");
 });

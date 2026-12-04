@@ -22,6 +22,8 @@ export type WaitItem = {
   /** 来源的稳定 id：HumanItem.id 或 RunId。 */
   id: string;
   kind: WaitKind;
+  /** The actual action attached to a human item. */
+  action?: HumanItem["action"];
   /** 一句话：「Theo 问：二维码多久过期？」「第 1 轮做完了，等你合并」。 */
   text: string;
   /** 所在的对话：标题，和去那里的路由（对话页，不含卡片锚点）。 */
@@ -40,7 +42,7 @@ export type WaitItem = {
   detail: string | null;
   /** 开始等的时间（ISO）；无效时间排在最后。 */
   since: string | null;
-  /** 处理后显示的结果词：已回答 / 已允许 / 已批准 / 已合并到 <分支>。 */
+  /** 处理后显示的结果词：已回答 / 已提交审批答复 / 已批准 / 已合并到 <分支>。 */
   doneWord: string;
   /** 问题到点按默认选项的时间；没有则 null。 */
   timeoutAt: string | null;
@@ -80,7 +82,7 @@ function humanText(item: HumanItem, agentWho: string): { kind: WaitKind; text: s
   const who = named || agentWho;
   if (item.action === "approval") {
     const command = commandOf(item.text);
-    return { kind: "confirm", text: command ? `${who} 要运行 ${command}` : `${who} 要你确认：${item.text.trim()}`, doneWord: "已允许", who };
+    return { kind: "confirm", text: command ? `${who} 要运行 ${command}` : `${who} 要你确认：${item.text.trim()}`, doneWord: "已提交审批答复", who };
   }
   if (item.action === "work") return { kind: "confirm", text: `${who} 想开始：${item.text.trim()}`, doneWord: "已确认", who };
   return { kind: "question", text: `${who} 问：${item.text.trim()}`, doneWord: "已回答", who };
@@ -119,6 +121,7 @@ export function toWaitItems({ items, runs, agents, works }: WaitInput): WaitItem
     add(`human:${item.id}`, {
       id: item.id,
       kind,
+      action: item.action,
       text,
       conversation,
       route: path("s", item.from, "questions", item.id),
@@ -208,11 +211,9 @@ export function waitResult(item: Pick<WaitItem, "doneWord" | "since">, now: numb
   return `${word}：${span}`;
 }
 
-/**
- * 按选项回答后的结果词：问题答「不允许」「拒绝」一类的是「已拒绝」，其余按种类。
- * 权限请求的拒绝选项是「拒绝」，允许选项是「允许」（crates/orchestrator approval.rs）。
- */
-export function doneWordFor(item: Pick<WaitItem, "kind" | "doneWord">, answer?: string): string {
-  if (item.kind === "confirm" && answer && /^(拒绝|不允许)$/.test(answer.trim())) return "已拒绝";
+/** The HTTP response acknowledges the submission. Approval outcome and delivery
+ * are shown from the typed receipt in the conversation. */
+export function doneWordFor(item: Pick<WaitItem, "kind" | "doneWord" | "action">, answer?: string): string {
+  if (item.action === "work" && answer && /^(拒绝|不允许)$/.test(answer.trim())) return "已拒绝";
   return item.doneWord;
 }

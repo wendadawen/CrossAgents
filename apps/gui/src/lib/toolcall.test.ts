@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat, toolState, sameToolKey, sameToolLifecycle, type Call } from "./toolcall.ts";
+import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat, toolState, sameToolKey, sameToolLifecycle, projectToolObservation, type Call } from "./toolcall.ts";
 import type { ToolLifecycle } from "@bindings/ToolLifecycle";
 
 const change = { path: "README.md", kind: "update", diff: "- old\n+ new" };
@@ -55,4 +55,33 @@ test("lifecycle identity includes nested evidence and is independent of JSON fie
   const timeout: ToolLifecycle = { state: "terminal", outcome: { kind: "failed", evidence: { source: "executor", reason: { reason: "lock_timeout" } } } };
   assert.equal(sameToolLifecycle(processExit, same), true);
   assert.equal(sameToolLifecycle(processExit, timeout), false);
+});
+
+
+test("first observation preserves delta and detail, with cumulative snapshot taking precedence", () => {
+  const deltaOnly = projectToolObservation([], {
+    id: key.agent_id, key, started: true, title: "Start", kind: "execute",
+    lifecycle: { state: "running" }, output_delta: "initial-delta",
+    detail_snapshot: { command: "printf log", changes: [] },
+  });
+  assert.ok(deltaOnly && deltaOnly !== "gap");
+  assert.equal(deltaOnly.call.output, "initial-delta");
+  assert.equal(deltaOnly.call.title, "printf log");
+  assert.equal(deltaOnly.call.detail?.command, "printf log");
+  const start = projectToolObservation([], {
+    id: key.agent_id, key, started: true, title: "Start", kind: "execute",
+    lifecycle: { state: "running" }, output_delta: "delta",
+    detail_snapshot: { command: "printf log", output: "snapshot", changes: [] },
+  });
+  assert.ok(start && start !== "gap");
+  assert.equal(start.call.title, "printf log");
+  assert.equal(start.call.output, "snapshot");
+  assert.equal(start.call.detail?.output, "snapshot");
+  const next = projectToolObservation(start.items, {
+    id: key.agent_id, key, started: false, title: null, kind: null,
+    lifecycle: null, output_delta: "+tail", detail_snapshot: null,
+  });
+  assert.ok(next && next !== "gap");
+  assert.equal(next.call.output, "snapshot+tail");
+  assert.equal(next.call.detail?.output, "snapshot+tail");
 });

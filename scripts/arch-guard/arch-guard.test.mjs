@@ -471,7 +471,10 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       ["Real-Hub mock agent binary build missing", "run: cargo build -p crossagents-mock-agent --locked", "run: echo skipped"],
       ["Real-Hub mock agent binary build masked by Hub failure", "id: mock-agent-build\n        if: ${{ !cancelled() }}", "id: mock-agent-build\n        if: success()"],
       ["verification outcome E2E runner removed", "npm --prefix apps/gui run test:e2e:real-hub -- --scenario=verification-outcome 2>&1", "echo skipped 2>&1"],
-      ["verification outcome E2E missing from required summary", '"queue-web", "verification-outcome", "browser-isolation"]', '"queue-web", "browser-isolation"]'],
+      ["verification outcome E2E missing from required summary", ', "verification-outcome"', ""],
+      ["Approval desktop E2E runner replaced", "--scenario=approval-desktop 2>&1", "--scenario=approval-narrow 2>&1"],
+      ["Approval narrow missing from required summary", ', "approval-narrow"', ""],
+      ["Approval Web uses the GUI bundle prerequisite", "id: approval-web\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-web.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}", "id: approval-web\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}"],
       ["Browser isolation standalone runner removed", "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1", "echo skipped 2>&1"],
       ["Browser isolation routed through nonexistent shared scenario", "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1", "npm --prefix apps/gui run test:e2e:real-hub -- --scenario=browser-isolation 2>&1"],
       ["Browser isolation runs without mock agent", "id: browser-isolation\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}", "id: browser-isolation\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}"],
@@ -556,6 +559,37 @@ test("Axis8 requires real verification outcome wiring", () => {
       writeFileSync(join(root, runner), source.replace(line, ""));
       assert.ok(failures().length, `Axis8 missed: ${line}`);
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 requires approval evidence scenarios and real persisted receipt regressions", () => {
+  const runner = "apps/gui/scripts/e2e-real-hub.mjs";
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const fixture = "apps/gui/scripts/e2e-real-hub/approval-evidence.mjs";
+  const files = Object.fromEntries([runner, chrome, fixture].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Approval evidence E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [file, before, after] of [
+      [runner, 'import { runApprovalEvidence } from "./e2e-real-hub/approval-evidence.mjs";', ""],
+      [runner, 'runApprovalEvidence(binPath, startHub) },', "Promise.resolve() },"],
+      [runner, 'runApprovalEvidence(binPath, startHub, { width: 390 })', 'runApprovalEvidence(binPath, startHub)'],
+      [runner, 'runApprovalEvidence(binPath, startHub, { width: 390, web: true })', 'runApprovalEvidence(binPath, startHub, { width: 390 })'],
+      [chrome, 'import { createApprovalEvidenceFixture, verifyApprovalEvidence } from "./approval-evidence.mjs";', ""],
+      [chrome, "const approvalFixture = await createApprovalEvidenceFixture(hub, agent.cwd);", "const approvalFixture = {};"],
+      [chrome, "await verifyApprovalEvidence(page, hub, approvalFixture, consoleErrors);", ""],
+      [chrome, "await verifyApprovalEvidence(phone, hub, approvalFixture, mobileErrors, true);", "await verifyApprovalEvidence(phone, hub, approvalFixture, mobileErrors);"],
+    ]) {
+      assert.ok(files[file].includes(before), `mutation did not match: ${before}`);
+      writeFileSync(join(root, file), files[file].replace(before, after));
+      assert.ok(failures().length, `approval guard missed: ${after}`);
+      writeFileSync(join(root, file), files[file]);
+    }
+    rmSync(join(root, fixture));
+    assert.ok(checkAxis8(root).failures.includes(`Baseline test pyramid: required test file missing '${fixture}'`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

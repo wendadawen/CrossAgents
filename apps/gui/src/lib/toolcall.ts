@@ -116,18 +116,19 @@ export function projectToolObservation(items: readonly TranscriptItem[], event: 
   const { key, started, title, kind, lifecycle, output_delta, detail_snapshot } = event;
   if (key.agent_id !== event.id) return;
   const index = items.findIndex(item => item.type === "tool_call" && sameToolKey(item.key, key));
+  let call: ToolCall;
   if (index < 0) {
     if (!started || !lifecycle) return;
-    const call: ToolCall = { type: "tool_call", key, tool_call_id: key.vendor_call_id, title: title ?? "", kind, lifecycle };
-    return { items: [...items, call], call };
-  }
-  const previous = items[index] as ToolCall;
-  if (previous.has_detail) return "gap";
-  let call = { ...previous };
-  if (!lifecycle || accepts(previous.lifecycle, lifecycle)) {
-    call.lifecycle = lifecycle ?? previous.lifecycle;
-    call.title = previous.detail?.command ?? title ?? previous.title;
-    call.kind = kind ?? previous.kind;
+    call = { type: "tool_call", key, tool_call_id: key.vendor_call_id, title: title ?? "", kind, lifecycle };
+  } else {
+    const previous = items[index] as ToolCall;
+    if (previous.has_detail) return "gap";
+    call = { ...previous };
+    if (!lifecycle || accepts(previous.lifecycle, lifecycle)) {
+      call.lifecycle = lifecycle ?? previous.lifecycle;
+      call.title = previous.detail?.command ?? title ?? previous.title;
+      call.kind = kind ?? previous.kind;
+    }
   }
   if (output_delta !== null) {
     call.output = (call.output ?? "") + output_delta;
@@ -143,6 +144,7 @@ export function projectToolObservation(items: readonly TranscriptItem[], event: 
     if (call.output === undefined) delete call.output;
   }
   const next = items.slice();
-  next[index] = call;
+  if (index < 0) next.push(call);
+  else next[index] = call;
   return { items: next, call };
 }

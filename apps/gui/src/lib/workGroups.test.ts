@@ -175,3 +175,7 @@ test("the live key changes only when the turn produced something", () => {
   assert.notEqual(liveKey([text("ab")]), liveKey([text("abc")]));
   assert.notEqual(liveKey([text("ab")]), liveKey([thought("ab")]));
 });
+
+test("historical permission prose cannot count as a confirmed authorization", () => {
+  assert.equal(summarize([{ type: "permission", kind: "exec", title: "old", decision: "allow" }]), "1 条历史审批（结果未知）");
+});

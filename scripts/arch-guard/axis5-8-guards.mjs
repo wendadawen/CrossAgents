@@ -474,12 +474,13 @@ function checkRequiredCiLanes(ci) {
     "http-routes": null, "command-log": null, pdf: null, "sse-revocation": null,
     wide: "gui", narrow: "gui", web: "web", mismatch: "gui", "mobile-resume": null,
     "setting-row": "gui", "notification-identity": "gui", "composer-desktop": "gui", "composer-mobile": "gui",
-    "queue-desktop": "gui", "queue-narrow": "gui", "queue-web": "web", "verification-outcome": "gui", "browser-isolation": "gui",
+    "queue-desktop": "gui", "queue-narrow": "gui", "queue-web": "web", "verification-outcome": "gui",
+    "approval-desktop": "gui", "approval-narrow": "gui", "approval-web": "web", "browser-isolation": "gui",
   };
   for (const [job, scenarios] of Object.entries({ "multi-host-e2e": { desktop: "desktop", android: "android" }, "real-hub-e2e": realScenarios })) {
     for (const [id, bundle] of Object.entries(scenarios)) {
       const real = job === "real-hub-e2e";
-      const mockAgent = id === "browser-isolation" || id === "verification-outcome" || id.startsWith("queue-") ? " && steps.mock-agent-build.outcome == 'success'" : "";
+      const mockAgent = id === "browser-isolation" || id === "verification-outcome" || (id.startsWith("queue-") || id.startsWith("approval-")) ? " && steps.mock-agent-build.outcome == 'success'" : "";
       const condition = real
         ? `\${{ !cancelled() && steps.hub-build.outcome == 'success'${bundle ? ` && steps.download-${bundle}.outcome == 'success'` : ""}${mockAgent} }}`
         : after(`download-${bundle}`);
@@ -617,6 +618,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/scripts/e2e-real-hub/workspace-label.mjs",
     "apps/gui/scripts/e2e-real-hub/queue-lifecycle.mjs",
     "apps/gui/scripts/e2e-real-hub/verification-outcome.mjs",
+    "apps/gui/scripts/e2e-real-hub/approval-evidence.mjs",
     "apps/gui/src/lib/executionOutcome.test.ts",
     "apps/gui/scripts/e2e-real-hub/overlay-contract.mjs",
     "apps/gui/scripts/e2e-real-hub/detail-interaction.mjs",
@@ -658,6 +660,15 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     if (!runnerLines.includes(line)) failures.push(`Verification outcome E2E: missing runner wiring '${line}'`);
   }
 
+  for (const line of [
+    'import { runApprovalEvidence } from "./e2e-real-hub/approval-evidence.mjs";',
+    '"approval-desktop": { bundle: "gui", runWithBinary: (binPath, startHub) => runApprovalEvidence(binPath, startHub) },',
+    '"approval-narrow": { bundle: "gui", runWithBinary: (binPath, startHub) => runApprovalEvidence(binPath, startHub, { width: 390 }) },',
+    '"approval-web": { bundle: "web", runWithBinary: (binPath, startHub) => runApprovalEvidence(binPath, startHub, { width: 390, web: true }) },',
+  ]) {
+    if (!runnerLines.includes(line)) failures.push(`Approval evidence E2E: missing runner wiring '${line}'`);
+  }
+
   // Each required Real-Hub browser entry must exercise the shared contracts with its real fixtures.
   for (const [file, entry, browser, errors, mobile] of [
     ["chrome-tests.mjs", "runWideChromeDom", "page", "consoleErrors", false],
@@ -696,6 +707,16 @@ export function checkAxis8(root = DEFAULT_ROOT) {
       failures.push(`Tool evidence E2E: ${entry} must await verifyToolEvidence once with its browser, real fixture and errors`);
     }
 
+    if (file === "chrome-tests.mjs") {
+      const approvalFixture = "const approvalFixture = await createApprovalEvidenceFixture(hub, agent.cwd);";
+      const approvalCall = `await verifyApprovalEvidence(${browser}, hub, approvalFixture, ${errors}${mobile ? ", true" : ""});`;
+      const approvalFixtureIndex = lines.indexOf(approvalFixture);
+      const approvalIndex = lines.indexOf(approvalCall);
+      if (approvalFixtureIndex < 0 || lines.lastIndexOf(approvalFixture) !== approvalFixtureIndex ||
+          approvalIndex <= approvalFixtureIndex || lines.lastIndexOf(approvalCall) !== approvalIndex) {
+        failures.push(`Approval evidence E2E: ${entry} must await the real stored receipt fixture and regression once`);
+      }
+    }
     const workFixture = lines.indexOf("const workContext = await createWorkContext(hub);");
     const workCall = `await verifyWorkContext(${browser}, workContext, agent, ${mobile}, ${errors});`;
     const workIndex = lines.indexOf(workCall);
@@ -715,6 +736,9 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     }
     if (!lines.includes('import { createToolEvidenceFixture, verifyToolEvidence } from "./tool-evidence.mjs";')) {
       failures.push(`Tool evidence E2E: ${file} must import createToolEvidenceFixture and verifyToolEvidence`);
+    }
+    if (file === "chrome-tests.mjs" && !lines.includes('import { createApprovalEvidenceFixture, verifyApprovalEvidence } from "./approval-evidence.mjs";')) {
+      failures.push("Approval evidence E2E: chrome-tests.mjs must import the real receipt fixture and regression");
     }
     const workImport = file === "chrome-tests.mjs"
       ? 'import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";'

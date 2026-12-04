@@ -8,7 +8,7 @@ import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
 import { failed, stepLine, type Step } from "../../lib/workGroups";
 import { StepProducts } from "./StepProducts";
 import { Icon, OneLine } from "../../ui";
-import { needsToolDetail, summarizeProcessSteps } from "./model";
+import { approvalPresentation, needsToolDetail, summarizeProcessSteps } from "./model";
 import { ToolDetailView, formatStepDuration as took } from "./ToolDetailView";
 import type { ToolCall } from "./types";
 import styles from "./Session.module.css";
@@ -71,14 +71,12 @@ export function StepRow({ step, cwd }: { step: Step; cwd?: string }) {
     );
   }
   if (step.type === "permission") {
-    const allowed = step.decision === "allow" || step.decision === "allow_for_session";
+    const presentation = approvalPresentation();
     return (
-      <div className="tool" title={`${step.kind} · ${step.decision}`}>
-        <span className={allowed ? rw.pass : rw.fail}>{allowed ? "✓" : "✕"}</span>
-        <span className="title muted">
-          {allowed ? "已授权" : "已拒绝"}：{step.title}
-        </span>
-      </div>
+      <OneLine tone={presentation.tone} icon={<span>?</span>} title={step.title}
+        summary={presentation.label}>
+        {presentation.delivery}
+      </OneLine>
     );
   }
   return <ToolStep step={step} cwd={cwd} />;

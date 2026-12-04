@@ -92,7 +92,7 @@ const PHRASE: Record<Category, (n: number) => string> = {
   search: (n) => `${n} 次搜索`,
   tool: (n) => `${n} 次工具调用`,
   thought: (n) => `推理 ${n} 段`,
-  permission: (n) => `${n} 次授权`,
+  permission: (n) => `${n} 条历史审批（结果未知）`,
 };
 const ORDER: Category[] = ["command", "edit", "read", "search", "tool"];
 
@@ -104,6 +104,7 @@ export function summarize(steps: Step[]): string {
   for (const step of steps) counts.set(stepCategory(step), (counts.get(stepCategory(step)) ?? 0) + 1);
   const parts = ORDER.filter((c) => counts.has(c)).map((c) => PHRASE[c](counts.get(c)!));
   if (!parts.length && counts.has("thought")) parts.push(PHRASE.thought(counts.get("thought")!));
+  if (counts.has("permission")) parts.push(PHRASE.permission(counts.get("permission")!));
   const outcomes = new Map<string, number>();
   for (const step of steps) {
     if (step.type !== "tool_call") continue;

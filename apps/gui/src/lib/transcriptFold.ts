@@ -1,6 +1,8 @@
 // Pure, deterministic transcript event reducer mirroring `crates/hub/src/runtime/transcript.rs`.
 // Kept React-free so adversarial sync and timeline tests run directly under `node --test`.
 
+import type { ApprovalKey } from "@bindings/ApprovalKey";
+import type { ApprovalDelivery } from "@bindings/ApprovalDelivery";
 import type { AgentExit } from "@bindings/AgentExit";
 import type { Event as HubEvent } from "@bindings/Event";
 import type { MessageReceipt } from "@bindings/MessageReceipt";
@@ -12,6 +14,7 @@ import { turnStat } from "./diff.ts";
 import { mergeUsage } from "./mergeUsage.ts";
 
 import { projectToolObservation } from "./toolcall.ts";
+type ApprovalEntry = Extract<TimelineEntry, { kind: "approval" }>;
 type TurnEntry = Extract<TimelineEntry, { kind: "turn" }>;
 type Carry = (n: Transcript) => Transcript;
 
@@ -107,6 +110,45 @@ export function applyTranscriptEvent(t: Transcript, event: HubEvent, preserveLiv
 }
 
 function execution({ kind, ...turn }: TurnEntry): TranscriptTurn { return turn; }
+
+export function sameApprovalKey(a: ApprovalKey, b: ApprovalKey): boolean {
+  return a.agent_id === b.agent_id && a.session_instance_id === b.session_instance_id &&
+    a.message_id === b.message_id && a.request_id === b.request_id;
+}
+
+function acceptsDelivery(previous: ApprovalDelivery | null, next: ApprovalDelivery): boolean {
+  if (!previous) return true;
+  if (previous.action !== next.action) return false;
+  switch (previous.evidence.kind) {
+    case "queued": return true;
+    case "unknown": return ["write_failed", "written", "acknowledged"].includes(next.evidence.kind);
+    case "written": return next.evidence.kind === "acknowledged";
+    default: return false;
+  }
+}
+
+/** Match the Hub receipt merge: the first event owns the anchor and neither observation
+ * authorizes execution. An unknown resolution may be refined by confirmed owner evidence. */
+function foldApproval(previous: ApprovalEntry | undefined, event: Extract<HubEvent, { type: "agent.approval_resolved" | "agent.approval_delivered" }>): ApprovalEntry {
+  const entry: ApprovalEntry = previous ?? {
+    kind: "approval", seq: event.seq, at: event.ts, request_kind: "", title: "",
+    receipt: { key: event.data.key, resolution: null, delivery: null }, link: null,
+  };
+  const next = { ...entry, receipt: { ...entry.receipt }, link: entry.link ?? event.data.link };
+  if (event.type === "agent.approval_resolved") {
+    if (!next.request_kind) {
+      next.request_kind = event.data.kind;
+      next.title = event.data.title;
+    }
+    if (!next.receipt.resolution || (next.receipt.resolution.kind === "unknown" && event.data.resolution.kind !== "unknown")) {
+      next.receipt.resolution = event.data.resolution;
+    }
+  } else {
+    next.receipt.resolution ??= { kind: "unknown", reason: "resolution_lost" };
+    if (acceptsDelivery(next.receipt.delivery, event.data.delivery)) next.receipt.delivery = event.data.delivery;
+  }
+  return next;
+}
 
 function fold(t: Transcript, event: HubEvent, preserveLiveDelivery: boolean): FoldResult {
   const seq = event.seq;
@@ -322,12 +364,24 @@ function fold(t: Transcript, event: HubEvent, preserveLiveDelivery: boolean): Fo
       entries[idx] = { ...(entries[idx] as TurnEntry), diff: turnStat(diff, source) };
       return ok({ ...t, entries, last_seq: seq });
     }
+    case "agent.approval_resolved":
+    case "agent.approval_delivered": {
+      if (event.data.key.agent_id !== t.agent.id) return ok({ ...t, last_seq: seq });
+      const index = t.entries.findIndex(entry => entry.kind === "approval" && sameApprovalKey(entry.receipt.key, event.data.key));
+      // A later receipt can update an anchor outside the current page. Recover full history
+      // before inventing a second anchor for the same approval.
+      if (index < 0 && t.has_more) return { transcript: t, gap: true };
+      const entries = t.entries.slice();
+      if (index < 0) entries.push(foldApproval(undefined, event));
+      else entries[index] = foldApproval(entries[index] as ApprovalEntry, event);
+      return ok({ ...t, entries, last_seq: seq });
+    }
     case "agent.permission": {
       const { kind, title, decision } = event.data;
       const idx = runningTurnIndex(t.entries);
       return idx >= 0
         ? appendTurnItem(t, idx, seq, { type: "permission", kind, title, decision }, carryExit)
-        : pushNotice("info", `${title} (${decision})`);
+        : pushNotice("info", `${title} · 审批结果未知（历史记录）`);
     }
     case "agent.warning": {
       const idx = runningTurnIndex(t.entries);

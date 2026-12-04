@@ -264,9 +264,11 @@ export function startActivity() {
         pulses.set(id, { ...p, items: items.slice(-PULSE_ITEMS) });
         return changed();
       }
+      // Approval receipts are independent of turn progress. Pending questions are projected by the Hub.
       case "agent.permission":
-        push(e.data.id, Date.parse(e.ts), { type: "permission", kind: e.data.kind, title: e.data.title, decision: e.data.decision });
-        return changed();
+      case "agent.approval_resolved":
+      case "agent.approval_delivered":
+        return;
       case "agent.warning":
         push(e.data.id, Date.parse(e.ts), { type: "warning", message: e.data.message });
         return changed();
