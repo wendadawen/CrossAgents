@@ -173,13 +173,20 @@ async function beginGesture(page) {
 async function endGesture(page, inputType, direction = 0) {
   try {
     const completed = `(() => {
-      const events = window.__keyboardScrollProbe.gestureEvents;
-      const end = events.at(-1);
+      const probe = window.__keyboardScrollProbe;
+      const events = probe.gestureEvents;
+      const endIndex = events.findLastIndex(event => event.type === "scrollend");
+      if (endIndex < 0) return false;
+      const end = events[endIndex];
       const inputType = ${JSON.stringify(inputType ?? null)};
       const direction = ${direction};
-      if (end.type !== "scrollend" || !end.trusted) return false;
-      return inputType === null || events.slice(0, -1).some(event =>
-        event.type === inputType && event.trusted &&
+      if (!end.trusted || end.time < events[0].time || end.top !== probe.read().top) return false;
+      // Chromium can deliver the final scroll notification after scrollend in the same frame.
+      // Require the exact end timestamp and position; a later scroll needs its own scrollend.
+      if (!events.slice(endIndex + 1).every(event => event.type === "scroll" && event.trusted &&
+        event.time === end.time && event.top === end.top)) return false;
+      return inputType === null || events.slice(0, endIndex).some(event =>
+        event.type === inputType && event.trusted && event.time >= events[0].time && event.time <= end.time &&
         (direction === 0 || Math.sign(end.top - event.top) === direction));
     })()`;
     await waitUntil(page, completed, "user scroll gesture completed", 5_000);
