@@ -22,13 +22,17 @@ async function headerLayout(page, selector) {
     const status = head.querySelector('[role="status"]');
     const tool = document.querySelector(${JSON.stringify(TOOL_CONTROL)});
     const more = document.querySelector(${JSON.stringify(moreButton)});
-    const hittable = el => {
-      if (!el) return false;
+    const centerHit = el => {
+      if (!el) return null;
       const r = box(el);
-      return el.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2));
+      return document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
     };
+    const hittable = el => !!el && el.contains(centerHit(el));
+    const progressHit = centerHit(progress);
     return {head: box(head), titles: box(titles), title: box(title), progress: box(progress), status: box(status), tool: box(tool), more: box(more),
-      progressText: progress?.innerText.trim(), progressUnobscured: progress ? hittable(progress) : true,
+      progressText: progress?.innerText.trim(), progressUnobscured: progress ? progress.contains(progressHit) : true,
+      progressHit: progressHit && {tag: progressHit.tagName, role: progressHit.getAttribute('role'), className: progressHit.getAttribute('class'), box: box(progressHit)},
+      titleHittable: hittable(title), titleFocused: document.activeElement === title,
       toolHittable: hittable(tool), moreHittable: hittable(more),
       overflow: document.documentElement.scrollWidth > innerWidth || head.scrollWidth > head.clientWidth + 1};
   })()`);
@@ -42,6 +46,7 @@ function assertHeaderLayout(before, editing, label) {
   assert.ok(close(before.head.height, editing.head.height) && close(before.head.top, editing.head.top), details);
   assert.ok(contains(editing.titles, editing.title) && contains(editing.head, editing.title), details);
   assert.ok(close(before.title.height, editing.title.height), details);
+  assert.ok(before.titleHittable && editing.titleHittable, details);
   assert.ok(editing.moreHittable && editing.toolHittable && before.progressUnobscured && editing.progressUnobscured, details);
   for (const key of ["progress", "status", "tool", "more"]) {
     if (!before[key]) continue;
@@ -239,6 +244,9 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     const long = `${mode} ${"团队重命名长标题".repeat(25)}`;
     const before = await headerLayout(page, titleButton);
     await startEdit(titleButton, titleInput);
+    assertHeaderLayout(before, await headerLayout(page, titleInput), `${mode} team title editor mounted`);
+    await focusInput(page, titleInput);
+    assertHeaderLayout(before, await headerLayout(page, titleInput), `${mode} team title editor focused`);
     await draft(page, titleInput, `  ${long}  `);
     assertHeaderLayout(before, await headerLayout(page, titleInput), `${mode} team title editing`);
     await pressEditorKey(page, titleInput, "Enter", true);

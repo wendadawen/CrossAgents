@@ -51,15 +51,16 @@ export function WorkTitleEditor({
     }
     onClose();
   };
+  // Describe editing shortcuts without a focus-triggered tooltip over adjacent header rows.
   return (
     <>
       <input
         className={`title-editor title-editor-${placement}`}
         aria-label={label}
         aria-invalid={error ? true : undefined}
-        aria-description={error}
+        aria-description={error ?? "Enter 保存 · Esc 取消"}
+        aria-keyshortcuts="Enter Escape"
         aria-busy={pending || undefined}
-        title={error ?? "Enter 保存 · Esc 取消"}
         value={draft}
         maxLength={maxLength}
         readOnly={pending}
