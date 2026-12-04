@@ -75,9 +75,15 @@ async fn saturation_kills_and_records_diagnostic_without_blocking_controls() {
     )
     .await
     .unwrap();
-    peer.write_all(encode(&ToHost::Ack { seq: 1 }).as_bytes())
-        .await
-        .unwrap();
+    peer.write_all(
+        encode(&ToHost::Ack {
+            seq: 1,
+            evidence: Some(AckEvidence::DurableUnknown),
+        })
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
     peer.write_all(
         encode(&ToHost::In {
             line: "y".repeat(80),
@@ -95,8 +101,7 @@ async fn saturation_kills_and_records_diagnostic_without_blocking_controls() {
         assert!(
             f.kept
                 .iter()
-                .any(|(_, line)| line.contains("byte budget")
-                    && line.contains("queued bytes=81"))
+                .any(|(_, line)| line.contains("byte budget") && line.contains("queued bytes=81"))
         );
     }
     drop(peer);
@@ -115,7 +120,7 @@ async fn final_diagnostic_survives_a_noisy_stderr_tail() {
     }
     state.repeat_diagnostic();
     let (tx, mut rx) = mpsc::unbounded_channel();
-    state.attach(1, tx);
+    state.attach(1, None, tx);
     let tail = crate::process::StderrTail::default();
     while let Ok(line) = rx.try_recv() {
         if let FromHost::Err { line, .. } = serde_json::from_str(&line).unwrap() {
@@ -238,7 +243,9 @@ async fn offline_stall_is_retained_for_adoption_with_diagnostic() {
         host.try_wait().unwrap().is_none(),
         "offline host must keep the unacknowledged exit"
     );
-    let adopted = super::super::client::connect(&ended).await.unwrap();
+    let adopted = super::super::client::connect_for_test(&ended)
+        .await
+        .unwrap();
     let exit = tokio::time::timeout(Duration::from_secs(5), adopted.process.wait())
         .await
         .unwrap()
@@ -246,8 +253,7 @@ async fn offline_stall_is_retained_for_adoption_with_diagnostic() {
     assert_eq!(exit.cause, crossagents_core::ExitCause::Killed);
     let diagnostic = adopted.stderr.describe("exited").await;
     assert!(
-        diagnostic.contains("stdin write stalled")
-            || diagnostic.contains("stdin flush stalled"),
+        diagnostic.contains("stdin write stalled") || diagnostic.contains("stdin flush stalled"),
         "{diagnostic}"
     );
     assert!(
@@ -336,7 +342,9 @@ async fn real_host_adoption_can_kill_a_child_not_reading_stdin() {
         let mut hello = String::new();
         first.read_line(&mut hello).await.unwrap();
         drop(first);
-        let mut adopted = super::super::client::connect(&record).await.unwrap();
+        let mut adopted = super::super::client::connect_for_test(&record)
+            .await
+            .unwrap();
         adopted
             .stdin
             .write_all(format!("{}\n", "x".repeat(1024 * 1024)).as_bytes())
@@ -622,7 +630,9 @@ async fn adopted_client_observes_exit_after_hosted_stdin_stalls() {
         exited: false,
         error: None,
     };
-    let mut adopted = super::super::client::connect(&record).await.unwrap();
+    let mut adopted = super::super::client::connect_for_test(&record)
+        .await
+        .unwrap();
     adopted
         .stdin
         .write_all(format!("{}\n", "x".repeat(4096)).as_bytes())
@@ -646,9 +656,23 @@ fn replays_what_was_not_acknowledged() {
             line: format!("line {n}"),
         });
     }
-    state.ack(2);
+    let (old_tx, _old_rx) = mpsc::unbounded_channel();
+    state.attach(1, None, old_tx);
+    assert!(state.ack(1, 2));
     let (tx, mut rx) = mpsc::unbounded_channel();
-    state.attach(7, tx);
+    state.attach(7, None, tx);
+    let hello = serde_json::from_str::<FromHost>(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(
+        hello,
+        FromHost::Hello {
+            child_pid: None,
+            replay: Some(super::super::wire::ReplayWindow {
+                acknowledged: 2,
+                first_retained: 3,
+                last: 3,
+            }),
+        }
+    );
     let first = rx.try_recv().unwrap();
     assert!(first.contains("\"seq\":3"), "{first}");
     assert!(rx.try_recv().is_err());
@@ -658,9 +682,37 @@ fn replays_what_was_not_acknowledged() {
         killed: false,
     });
     assert!(rx.try_recv().unwrap().contains("exit"));
-    assert!(!state.delivered());
-    state.ack(4);
-    assert!(state.delivered());
+    assert!(!state.end_acknowledged());
+    assert!(!state.ack(1, 4), "superseded client cannot discard replay");
+    assert!(!state.ack(7, 5), "future cursor cannot discard replay");
+    assert!(!state.end_acknowledged());
+    assert!(state.ack(7, 4));
+    assert!(state.end_acknowledged());
     state.detach(7);
     assert!(!state.connected());
+}
+
+#[test]
+fn retained_window_reports_evicted_unacknowledged_frames() {
+    let state = State::default();
+    for _ in 0..=super::io::KEEP {
+        state.push(|seq| FromHost::Out {
+            seq,
+            line: String::new(),
+        });
+    }
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    state.attach(1, None, tx);
+    let hello = serde_json::from_str::<FromHost>(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(
+        hello,
+        FromHost::Hello {
+            child_pid: None,
+            replay: Some(super::super::wire::ReplayWindow {
+                acknowledged: 0,
+                first_retained: 2,
+                last: super::io::KEEP as u64 + 1,
+            }),
+        }
+    );
 }
