@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crossagents_api_types::ToolDetailTarget;
 use crossagents_core::driver::DriverToolIdentity;
 use crossagents_core::tool_lifecycle::{FailureEvidence, SuccessEvidence};
 use crossagents_core::{DriverKind, StopReason, ToolDetail};
@@ -242,8 +243,16 @@ async fn persistent_turn_identity_survives_adoption_and_reused_items() {
     for event in &events {
         fold.push(event);
     }
-    let old = fold.tool_call(first, "same").unwrap();
-    let new = fold.tool_call(second, "same").unwrap();
+    let target = |message_id, call: &str| ToolDetailTarget::Key {
+        key: ToolCallKey {
+            agent_id: agent,
+            session_instance_id: instance,
+            message_id,
+            vendor_call_id: call.into(),
+        },
+    };
+    let old = fold.tool_call(&target(first, "same")).unwrap();
+    let new = fold.tool_call(&target(second, "same")).unwrap();
     assert_eq!(old.lifecycle, FAILURE);
     assert_eq!(old.output.as_deref(), Some(chunks.concat().as_str()));
     assert_eq!(new.lifecycle, SUCCESS);
@@ -259,7 +268,7 @@ async fn persistent_turn_identity_survives_adoption_and_reused_items() {
             .count(),
         3
     );
-    assert!(fold.tool_call(second, "orphan").is_none());
+    assert!(fold.tool_call(&target(second, "orphan")).is_none());
     let fresh = ToolEvidence::open(&bus, agent, SessionOrigin::Opened)
         .await
         .unwrap();

@@ -3,9 +3,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crossagents_core::{
-    Agent, Capabilities, ClaimRole, DeliveryStatus, DiffSource, DriverKind, Handoff, MessageId,
-    MessageSource, OutputStream, QueuedReason, RunId, RunStatus, StopReason, TaskId, TaskStatus,
-    WorkId,
+    Agent, AgentId, Capabilities, ClaimRole, DeliveryStatus, DiffSource, DriverKind, Handoff,
+    MessageId, MessageSource, OutputStream, QueuedReason, RunId, RunStatus, StopReason, TaskId,
+    TaskStatus, WorkId,
 };
 
 use crossagents_core::tool_lifecycle::{ToolCallKey, ToolLifecycle};
@@ -460,6 +460,38 @@ pub struct TurnDiffResponse {
     /// Unified diff.
     pub diff: String,
     pub stat: TurnDiffStat,
+}
+
+/// Identity of a tool detail request. Historical records lack a session instance.
+/// The detail GET route requires `target=key&session_instance_id=…` or `target=legacy`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum ToolDetailTarget {
+    Key {
+        key: ToolCallKey,
+    },
+    Legacy {
+        agent_id: AgentId,
+        message_id: MessageId,
+        tool_call_id: String,
+    },
+}
+
+impl ToolDetailTarget {
+    pub fn agent_id(&self) -> AgentId {
+        match self {
+            Self::Key { key } => key.agent_id,
+            Self::Legacy { agent_id, .. } => *agent_id,
+        }
+    }
+
+    pub fn message_id(&self) -> MessageId {
+        match self {
+            Self::Key { key } => key.message_id,
+            Self::Legacy { message_id, .. } => *message_id,
+        }
+    }
 }
 
 /// `GET /v1/agents/{key}/turns/{message_id}/tools/{tool_call_id}`: full output & detail of a single tool call

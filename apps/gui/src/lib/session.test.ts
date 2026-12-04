@@ -203,7 +203,10 @@ test("lazy detail requests and cache are isolated by agent, turn and tool call",
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
     requests.push(path);
-    const [, agentId, messageId, toolCallId] = path.match(/^\/v1\/agents\/([^/]+)\/turns\/([^/]+)\/tools\/([^/]+)$/)!;
+    const url = new URL(path, "http://hub");
+    const [, agentId, messageId, toolCallId] = url.pathname.match(/^\/v1\/agents\/([^/]+)\/turns\/([^/]+)\/tools\/([^/]+)$/)!;
+    assert.equal(url.searchParams.get("target"), "key");
+    assert.equal(url.searchParams.get("session_instance_id"), "session-1");
     return new Response(JSON.stringify({
       message_id: messageId,
       tool_call_id: decodeURIComponent(toolCallId),
@@ -220,9 +223,9 @@ test("lazy detail requests and cache are isolated by agent, turn and tool call",
     const results = await Promise.all([first, second, otherAgent]);
     assert.deepEqual(results.map((response) => response.output), ["detail-a/turn-1", "detail-a/turn-2", "detail-b/turn-1"]);
     assert.deepEqual(requests, [
-      "/v1/agents/detail-a/turns/turn-1/tools/same%2Ftool%20id",
-      "/v1/agents/detail-a/turns/turn-2/tools/same%2Ftool%20id",
-      "/v1/agents/detail-b/turns/turn-1/tools/same%2Ftool%20id",
+      "/v1/agents/detail-a/turns/turn-1/tools/same%2Ftool%20id?target=key&session_instance_id=session-1",
+      "/v1/agents/detail-a/turns/turn-2/tools/same%2Ftool%20id?target=key&session_instance_id=session-1",
+      "/v1/agents/detail-b/turns/turn-1/tools/same%2Ftool%20id?target=key&session_instance_id=session-1",
     ]);
     assert.deepEqual(await loadToolCallDetail("detail-a", "turn-1", detailCall("detail-a", "turn-1", callId)), results[0]);
     assert.deepEqual(await loadToolCallDetail("detail-a", "turn-2", detailCall("detail-a", "turn-2", callId)), results[1]);

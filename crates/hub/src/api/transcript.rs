@@ -5,11 +5,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use crossagents_api_types::{
     AttachmentContent, AttachmentUpload, ErrorCode, QueuedReason, SendMessageRequest,
-    SendMessageResponse, ToolCallDetailResponse, Transcript, TurnDiffResponse,
+    SendMessageResponse, ToolCallDetailResponse, ToolDetailTarget, Transcript, TurnDiffResponse,
 };
 use crossagents_core::{
     AgentId, Attachment, AttachmentSupport, CoreError, Envelope, MessageId, MessageSource,
 };
+use crossagents_core::tool_lifecycle::{SessionInstanceId, ToolCallKey};
 use serde::Deserialize;
 
 use super::{ApiResult, AppError, AppState, EVENT_PAGE};
@@ -163,25 +164,56 @@ pub(super) async fn transcript(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ToolDetailKind {
+    Key,
+    Legacy,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ToolDetailQuery {
+    target: ToolDetailKind,
+    session_instance_id: Option<SessionInstanceId>,
+}
+
 /// Full output & structured detail of a single tool call (lazy load for `slim=true` transcripts).
 pub(super) async fn tool_call_detail(
     State(state): State<Arc<AppState>>,
     Path((key, message_id, tool_call_id)): Path<(String, String, String)>,
+    Query(query): Query<ToolDetailQuery>,
 ) -> ApiResult<Json<ToolCallDetailResponse>> {
     let agent = super::agent_by_key(&state, &key).await?;
     let message_id: MessageId = message_id
         .parse()
         .map_err(|_| AppError::bad_request(format!("invalid message id: {message_id}")))?;
+    let target = match (query.target, query.session_instance_id) {
+        (ToolDetailKind::Key, Some(session_instance_id)) => ToolDetailTarget::Key {
+            key: ToolCallKey {
+                agent_id: agent.id,
+                message_id,
+                session_instance_id,
+                vendor_call_id: tool_call_id,
+            },
+        },
+        (ToolDetailKind::Legacy, None) => ToolDetailTarget::Legacy {
+            agent_id: agent.id,
+            message_id,
+            tool_call_id,
+        },
+        _ => return Err(AppError::bad_request("invalid tool detail target")),
+    };
     let slot = fold_agent(&state, agent.id).await?;
     let detail = slot
         .fold
-        .tool_call(message_id, &tool_call_id)
+        .tool_call(&target)
         .ok_or_else(|| {
             AppError::new(
                 StatusCode::NOT_FOUND,
                 ErrorCode::NotFound,
                 format!(
-                    "tool call {tool_call_id} not found in turn {message_id} of {}",
+                    "tool call target not found in turn {message_id} of {}",
                     agent.name
                 ),
             )

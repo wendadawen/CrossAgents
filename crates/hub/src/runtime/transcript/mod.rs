@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use crossagents_api_types::{
     AgentExit, MessageReceipt, TimelineEntry, TimelineNoticeLevel, ToolCallDetailResponse,
-    TranscriptItem, TranscriptTurn, TranscriptUsage, TurnDiffStat,
+    ToolDetailTarget, TranscriptItem, TranscriptTurn, TranscriptUsage, TurnDiffStat,
 };
 use crossagents_core::tool_lifecycle::{
     ApprovalDelivery, ApprovalKey, ApprovalReceipt, ApprovalResolution, ApprovalUnknownReason,
@@ -113,35 +113,59 @@ impl Fold {
     }
 
     /// Full tool payload and the same identity and lifecycle used by the transcript page.
-    pub(crate) fn tool_call(
-        &self,
-        message_id: MessageId,
-        target_id: &str,
-    ) -> Option<ToolCallDetailResponse> {
+    pub(crate) fn tool_call(&self, target: &ToolDetailTarget) -> Option<ToolCallDetailResponse> {
+        if !self.lifecycle.matches_agent(target.agent_id()) {
+            return None;
+        }
+        let message_id = target.message_id();
         let index = *self.execution_indices.get(&message_id)?;
-        self.entries
+        let mut matches = self
+            .entries
             .get(index)?
             .as_turn()?
             .items
             .iter()
-            .find_map(|item| match item {
-                TranscriptItem::ToolCall {
-                    tool_call_id,
-                    key,
-                    lifecycle,
-                    output,
-                    detail,
-                    ..
-                } if tool_call_id == target_id => Some(ToolCallDetailResponse {
-                    message_id,
-                    tool_call_id: tool_call_id.clone(),
-                    key: key.clone(),
-                    lifecycle: *lifecycle,
-                    output: output.clone(),
-                    detail: detail.clone(),
-                }),
-                _ => None,
-            })
+            .filter(|item| match (target, item) {
+                (
+                    ToolDetailTarget::Key { key },
+                    TranscriptItem::ToolCall {
+                        key: Some(actual),
+                        tool_call_id,
+                        ..
+                    },
+                ) => actual == key && tool_call_id == &key.vendor_call_id,
+                (
+                    ToolDetailTarget::Legacy { tool_call_id: requested, .. },
+                    TranscriptItem::ToolCall {
+                        key: None,
+                        tool_call_id,
+                        ..
+                    },
+                ) => tool_call_id == requested,
+                _ => false,
+            });
+        let TranscriptItem::ToolCall {
+            tool_call_id,
+            key,
+            lifecycle,
+            output,
+            detail,
+            ..
+        } = matches.next()?
+        else {
+            return None;
+        };
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(ToolCallDetailResponse {
+            message_id,
+            tool_call_id: tool_call_id.clone(),
+            key: key.clone(),
+            lifecycle: *lifecycle,
+            output: output.clone(),
+            detail: detail.clone(),
+        })
     }
 
     /// Roughly how many bytes the fold holds: what the cache counts against its budget.
@@ -380,13 +404,22 @@ impl Fold {
                 let Some(turn) = self.turn_mut(message_id) else {
                     return;
                 };
-                if !turn.items.iter().any(|item| matches!(item, TranscriptItem::ToolCall { key: None, tool_call_id: id, .. } if id == tool_call_id)) {
-                    turn.items.push(TranscriptItem::ToolCall {
-                        key: None, tool_call_id: tool_call_id.clone(), title: title.clone(), kind: kind.clone(),
-                        lifecycle: ToolLifecycle::Terminal { outcome: ToolOutcome::Unknown { evidence: UnknownEvidence::LegacyMissingEvidence } },
-                        output: None, detail: None, has_detail: None,
-                    });
-                }
+                // A second historical start is another durable record. Without a key
+                // we cannot establish whether it is a replay or a distinct call.
+                turn.items.push(TranscriptItem::ToolCall {
+                    key: None,
+                    tool_call_id: tool_call_id.clone(),
+                    title: title.clone(),
+                    kind: kind.clone(),
+                    lifecycle: ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Unknown {
+                            evidence: UnknownEvidence::LegacyMissingEvidence,
+                        },
+                    },
+                    output: None,
+                    detail: None,
+                    has_detail: None,
+                });
                 advance_output_at(turn, event.ts);
             }
             EventKind::AgentToolOutput {
@@ -678,14 +711,17 @@ impl Fold {
         if self.legacy_call_turn.get(id) != Some(&message_id) {
             return;
         }
-        if let Some(turn) = self.turn_mut(message_id)
-            && let Some(item) = turn.items.iter_mut().find(|item| {
+        if let Some(turn) = self.turn_mut(message_id) {
+            let mut matching = turn.items.iter_mut().filter(|item| {
                 matches!(item,
                 TranscriptItem::ToolCall { key: None, tool_call_id, .. } if tool_call_id == id)
-            })
-        {
-            apply(item);
-            advance_output_at(turn, at);
+            });
+            if let Some(item) = matching.next()
+                && matching.next().is_none()
+            {
+                apply(item);
+                advance_output_at(turn, at);
+            }
         }
     }
 

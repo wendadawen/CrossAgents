@@ -89,11 +89,17 @@ async fn call_key(t: &TestHub, agent: &Agent, message: MessageId) -> ToolCallKey
         }
     ));
     let lazy: ToolCallDetailResponse = t
-        .get(&format!(
-            "/v1/agents/{}/turns/{message}/tools/{}",
-            agent.id, key.vendor_call_id
+        .client
+        .get(format!(
+            "{}/v1/agents/{}/turns/{message}/tools/{}",
+            t.base, agent.id, key.vendor_call_id
         ))
+        .bearer_auth(&t.hub.token)
+        .query(&[("target", "key")])
+        .query(&[("session_instance_id", key.session_instance_id)])
+        .send()
         .await
+        .unwrap()
         .json()
         .await
         .unwrap();
