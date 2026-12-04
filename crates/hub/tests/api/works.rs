@@ -106,6 +106,7 @@ async fn work_rounds_follow_the_group_not_the_creation_event() {
     let first = live.hub.orchestrator.create_run_with_choice(NewRun {
         request: "第一轮".into(),
         title: Some("第一轮".into()),
+        team_permission: None,
         planner: agent.id,
         config: RunConfig {
             worker: agent.id,
@@ -387,6 +388,7 @@ for line in sys.stdin:
             NewRun {
                 request: "Gateway failure requested".into(),
                 title: Some("Execution activity".into()),
+                team_permission: None,
                 planner: lead.id,
                 config: RunConfig {
                     worker: worker.id,

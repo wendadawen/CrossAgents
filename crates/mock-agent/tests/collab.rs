@@ -320,18 +320,19 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
     let t = TestHub::start().await;
     let lead = t.add_team_agent("permission-lead", Some("mock-haiku")).await;
     let first = t.add_team_agent("permission-first", Some("mock-haiku")).await;
+    assert!(first.config.get("permission").is_none());
     let mut w = t.watch().await;
     let response = t.post("/v1/works", serde_json::json!({
-        "planner": lead.id, "worker": first.id, "request": "Prepare the group."
+        "planner": lead.id, "worker": first.id, "request": "Prepare the group.",
+        "team_permission": "bypass"
     })).await;
     assert_eq!(response.status(), 201);
     let run: crossagents_core::Run = response.json().await.unwrap();
     let work_id = run.work_id.unwrap();
+    assert_eq!(t.hub.bus.store().get_work(work_id).await.unwrap().team_permission,
+        Some(crossagents_core::driver::TeamPermission::Bypass));
+    assert_eq!(t.agent(first.id).await.config["permission"], "bypass");
     w.until("lead kickoff", |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == lead.id)).await;
-    let response = t.client.put(format!("{}/v1/works/{work_id}/team-permission", t.base))
-        .bearer_auth(&t.hub.token).json(&serde_json::json!({"permission":"bypass"}))
-        .send().await.unwrap();
-    assert_eq!(response.status(), 200);
     t.send(lead.id, &common::call("agent_spawn", serde_json::json!({"name":"permission-recruit"}))).await;
     w.until("new worker recruited", |e| matches!(&e.kind, EventKind::AgentToolUsed { id, tool, ok } if *id == lead.id && tool == "agent_spawn" && *ok)).await;
     let recruited = t.agent("permission-recruit").await;
@@ -364,4 +365,31 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
         EventKind::HumanAsked { item } if item.from == recruited.id) || matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == recruited.id)).await;
     assert!(matches!(event.kind, EventKind::AgentTurnCompleted { .. }));
     assert_eq!(w.output().matches("permission=no").count(), 2);
+}
+
+#[tokio::test]
+async fn creating_work_with_explicit_default_ignores_staged_worker_overrides() {
+    use crossagents_core::driver::TeamPermission;
+    use serde_json::json;
+
+    let t = TestHub::start().await;
+    let lead = t.add_team_agent("default-lead", Some("mock-haiku")).await;
+    let worker = t.add_team_agent("default-worker", Some("mock-haiku")).await;
+    let reviewer = t.add_team_agent("default-reviewer", Some("mock-haiku")).await;
+    for (id, permission) in [(lead.id, "deny"), (worker.id, "guard"), (reviewer.id, "deny")] {
+        t.post(&format!("/v1/agents/{id}/settings"), json!({"permission":permission}))
+            .await.error_for_status().unwrap();
+    }
+    let response = t.post("/v1/works", json!({
+        "planner": lead.id, "worker": worker.id, "reviewer": reviewer.id,
+        "request": "Prepare the group.", "team_permission": "default"
+    })).await;
+    assert_eq!(response.status(), 201);
+    let run: crossagents_core::Run = response.json().await.unwrap();
+    let work = t.hub.bus.store().get_work(run.work_id.unwrap()).await.unwrap();
+    assert_eq!(work.team_permission, Some(TeamPermission::Default));
+    assert_eq!(t.agent(lead.id).await.config["permission"], "deny");
+    for member in [worker.id, reviewer.id] {
+        assert!(t.agent(member).await.config.get("permission").is_none());
+    }
 }

@@ -45,6 +45,7 @@ pub(super) async fn create_run(
         request: req.request,
         title: req.title,
         planner,
+        team_permission: req.team_permission,
         repo: Some(repo),
         base_branch,
         lead_place: req

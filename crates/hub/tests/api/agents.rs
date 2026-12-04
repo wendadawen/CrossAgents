@@ -208,6 +208,7 @@ async fn cursor_mcp_roster_uses_driver_permission_and_persisted_protocol() {
         .orchestrator
         .create_run_with_choice(
             crossagents_orchestrator::NewRun {
+                team_permission: None,
                 planner: lead.id,
                 title: Some("Cursor roster".into()),
                 request: "fixture run".into(),

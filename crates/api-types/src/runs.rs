@@ -41,6 +41,10 @@ pub struct CreateRunRequest {
     /// default worker.
     #[serde(default)]
     pub team: Option<Vec<String>>,
+    /// The person's shared worker permission for the new work group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub team_permission: Option<crossagents_core::driver::TeamPermission>,
     /// How much the run may do without a person; the hub's defaults when omitted.
     /// `auto_approve: true` still means `plan_approval: auto`.
     #[serde(default)]

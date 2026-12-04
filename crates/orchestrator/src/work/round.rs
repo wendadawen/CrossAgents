@@ -259,6 +259,7 @@ impl Orchestrator {
             NewRun {
                 request,
                 title,
+                team_permission: None,
                 planner: work.lead,
                 config,
                 repo: Some(work.repo),

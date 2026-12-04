@@ -62,6 +62,9 @@ pub struct NewRun {
     pub title: Option<String>,
     pub planner: AgentId,
     pub config: RunConfig,
+    /// A new work group's explicit worker policy, when provided by the person.
+    /// Existing work groups use their stored policy.
+    pub team_permission: Option<crossagents_core::driver::TeamPermission>,
     /// The repository the run works in; `None` is the planner's own directory.
     pub repo: Option<PathBuf>,
     /// The branch the run's branch starts from and lands on; `None` is the repository's

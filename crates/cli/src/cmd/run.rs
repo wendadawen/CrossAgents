@@ -140,6 +140,7 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
             auto_approve: start.no_approve,
             max_attempts: start.max_attempts,
             team: (!start.team.is_empty()).then_some(start.team),
+            team_permission: None,
             policy: start
                 .continue_run
                 .then(|| crossagents_api_types::RunPolicy {
