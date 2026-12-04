@@ -1,0 +1,134 @@
+import type { ReactNode } from "react";
+import type { ExecutionActivity } from "@bindings/ExecutionActivity";
+import type { Agent } from "@bindings/Agent";
+import type { Run } from "@bindings/Run";
+import type { Task } from "@bindings/Task";
+import { Icon } from "../../ui";
+import { firstSentence } from "../../lib/text";
+import { stClass, type Word } from "../../lib/taskWord";
+import { RailSection } from "./RailSection";
+import { linesOf, roundProgress, terminalRunNote } from "./runModel";
+import { useSideSlot } from "./sessionContext";
+import type { Line } from "./types";
+import workStyles from "./WorkSide.module.css";
+
+const SEGMENT_TONE: Record<Word["tone"], string> = {
+  wait: "",
+  act: workStyles.toneAct,
+  check: workStyles.toneCheck,
+  back: workStyles.toneBack,
+  ok: workStyles.toneOk,
+  you: workStyles.toneYou,
+  off: workStyles.toneOff,
+};
+
+function StateWordV3({ word }: { word: Word }) {
+  return (
+    <span className={`v3-st ${stClass(word.tone)}`} title={word.detail}>
+      {word.word}
+    </span>
+  );
+}
+
+/** One row of flexible segments. The header button uses non-interactive copies. */
+function ProgressSegments({ lines, linked = false }: { lines: Line[]; linked?: boolean }) {
+  if (!lines.length) return null;
+  return (
+    <span
+      className={workStyles.progressSegments}
+      aria-hidden={linked ? undefined : true}
+    >
+      {lines.map((line) => {
+        const className = `${workStyles.progressSegment} ${SEGMENT_TONE[line.word.tone]}`.trim();
+        const label = `${line.title}：${line.word.word}`;
+        return linked && line.href ? (
+          <a key={line.key} className={className} href={line.href} title={label} aria-label={label} />
+        ) : (
+          <span key={line.key} className={className} title={linked ? label : undefined} />
+        );
+      })}
+    </span>
+  );
+}
+
+function ProgressCount({ progress }: { progress: ReturnType<typeof roundProgress> }) {
+  return (
+    <span className={workStyles.progressCount} aria-label={`完成 ${progress.done} 个，共 ${progress.total} 个`}>
+      {progress.label}
+    </span>
+  );
+}
+
+export function Progress({
+  run,
+  word,
+  tasks,
+  lines,
+  picker,
+}: {
+  run: Run;
+  word: Word;
+  tasks: Task[];
+  lines: Line[];
+  picker?: ReactNode;
+}) {
+  const progress = roundProgress(tasks, run.plan.length);
+  const note = terminalRunNote(run);
+  const statusWord = note ? { ...word, detail: note } : word;
+  // A real failure/cancellation reason is available in the collapsible body as well as the tooltip.
+  const reason = note && run.note && note === run.note ? note : undefined;
+  return (
+    <div className={workStyles.workProg}>
+      {picker && <div className={workStyles.workProgTop}>{picker}</div>}
+      <RailSection
+        id="run-progress"
+        title={<StateWordV3 word={statusWord} />}
+        aside={progress.label && <ProgressCount progress={progress} />}
+        defaultOpen
+        compact
+      >
+        <ProgressSegments lines={lines} linked />
+        {reason && <p className={workStyles.progressReason} title={reason}>{firstSentence(reason)}</p>}
+      </RailSection>
+    </div>
+  );
+}
+
+/** Narrow progress strip under the header that toggles the RunSide drawer. */
+export function ProgressStrip({
+  run,
+  tasks,
+  taskActivity,
+  agents,
+  inline = false,
+  waiting = false,
+}: {
+  run: Run;
+  tasks: Task[];
+  taskActivity?: Record<string, ExecutionActivity | undefined>;
+  agents?: Agent[];
+  inline?: boolean;
+  waiting?: boolean;
+}) {
+  const { narrow, open, toggle } = useSideSlot();
+  if (!narrow) return null;
+  const lines = linesOf(run, tasks, agents, taskActivity);
+  const progress = roundProgress(tasks, run.plan.length);
+  const you = waiting || lines.some((line) => line.word.tone === "you");
+  const label = `${progress.label ?? "进度"}${you ? " · 等你" : ""}`;
+  return (
+    <button
+      type="button"
+      className={`${workStyles.workStrip} ${inline ? workStyles.workStripInline : ""}`.trim()}
+      onClick={toggle}
+      aria-expanded={open}
+      aria-label={`${open ? "收起上下文" : "上下文"} · ${label}`}
+      title={label}
+    >
+      <ProgressSegments lines={lines} />
+      {progress.label ? <ProgressCount progress={progress} /> : <span>进度</span>}
+      {you && <span className={workStyles.workStripYou} aria-hidden="true" />}
+      <Icon name="chevron" size={inline ? 12 : 14} />
+    </button>
+  );
+}

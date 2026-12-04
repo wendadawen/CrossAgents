@@ -310,7 +310,7 @@ test("session/rail UX guards: stop in MoreMenu, subtracted rail, merged team per
   const composer = read("./SessionComposer.tsx");
   const moreMenu = read("./SessionMoreMenu.tsx");
   const header = read("./SessionHeader.tsx");
-  const runSide = read("./RunSidePanel.tsx");
+  const runSide = ["RunSidePanel", "RunSideNeeds", "RunSideProgress", "RunSideTasks"].map((file) => read(`./${file}.tsx`)).join("\n");
   const roundSettings = read("./RoundSettings.tsx");
   const teamPanel = read("./TeamPanel.tsx");
   const ctx = read("./ContextUsageButton.tsx");
