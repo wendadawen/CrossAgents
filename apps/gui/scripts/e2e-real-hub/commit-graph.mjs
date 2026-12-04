@@ -32,7 +32,7 @@ function fixtureRepository(hub, suffix) {
 
 /** A real Git history through both Hub graph/diff routes and the shared GUI tool. */
 export async function verifyCommitGraph(page, hub, consoleErrors = []) {
-  const suffix = randomUUID();
+  const suffix = randomUUID().slice(0, 16);
   const cwd = fixtureRepository(hub, suffix);
   const call = async (method, path, body) => {
     const r = await hubRequest(hub.port, method, path, { token: hub.token, body });

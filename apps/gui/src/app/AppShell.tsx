@@ -2,7 +2,7 @@
 // How the three sit together at each width is written once, in styles/frame.css, by container
 // queries on this element; this file only knows what needs JS — the back stack of the narrow
 // layout (list → page → panel), Esc and the scrim of the covering panel, the swipe back.
-import { useRef, type ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { usePlatform, registerShellRoot } from "../platform";
 import { useOverlay } from "../ui/overlayStack";
 import type { RouteDirection } from "../lib/routes";
@@ -50,6 +50,16 @@ export function AppShell(p: AppShellProps) {
 
   const panelLayer = useOverlay({ active: covering && !!p.panel, region: panelRef, onClose: p.onClosePanel, modal: true, dismissSurface: scrimRef });
 
+  function onPanelKeyDown(event: KeyboardEvent<HTMLElement>) {
+    // Global shortcuts are suspended while an overlay owns focus. Only the covering
+    // tools panel itself may toggle closed; a nested modal keeps its own keyboard scope.
+    if (!covering || !panelLayer.isTop() || event.defaultPrevented) return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "i") {
+      event.preventDefault();
+      p.onClosePanel();
+    }
+  }
+
   const swipe = useSwipeBack({ enabled: narrow && p.screen === "main" && !p.panelOpen, resetKey: p.pageKey, onBack: p.onBack });
   const motion = p.transitionKey > 0 && narrow ? (p.direction === "push" ? styles.push : p.direction === "pop" ? styles.pop : p.direction === "tab" ? styles.tab : "") : "";
 
@@ -84,7 +94,7 @@ export function AppShell(p: AppShellProps) {
           </div>
           <div ref={scrimRef} className="frame-scrim" onClick={() => { if (panelLayer.isTop()) p.onClosePanel(); }} aria-hidden="true" />
           {p.panel ? (
-            <aside className="frame-panel" ref={panelRef} tabIndex={-1} role={covering ? "dialog" : undefined} aria-modal={covering || undefined} aria-label="面板">
+            <aside className="frame-panel" ref={panelRef} tabIndex={-1} role={covering ? "dialog" : undefined} aria-modal={covering || undefined} aria-label="面板" onKeyDown={onPanelKeyDown}>
               {p.panel}
             </aside>
           ) : null}

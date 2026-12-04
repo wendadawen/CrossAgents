@@ -66,7 +66,7 @@ export function ConversationStream({
   const streamEntries = useMemo<TimelineEntry[]>(() => active && !rawEntries.some((entry) => entry.seq === active.seq)
     ? [...rawEntries, { kind: "turn" as const, ...active }].sort((a, b) => a.seq - b.seq) : rawEntries, [active, rawEntries]);
   const { ref, innerRef, entries, first, visible, fetching, loadEarlier, jumpTo,
-    onScroll, onScrollEnd, onPointerDown, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown } =
+    onScroll, onScrollEnd, onPointerDown, onTouchStart, onTouchMove, onTouchEnd, onKeyDown } =
     useConversationScroll({ agentId: agent.id, rawEntries: streamEntries, hasMore, fetchEarlier, focusMessageId, focusSegment, segments });
   const outerScope = useFileScope();
   const fileScope = useMemo(() => outerScope ?? { kind: "agent" as const, agent: agent.id }, [outerScope, agent.id]);
@@ -90,7 +90,6 @@ export function ConversationStream({
         ref={ref}
         onScrollEnd={onScrollEnd}
         onScroll={onScroll}
-        onWheel={onWheel}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
