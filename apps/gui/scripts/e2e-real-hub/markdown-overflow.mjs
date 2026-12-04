@@ -49,15 +49,31 @@ export function seedMarkdownOverflow(hub, agent) {
 export async function verifyMarkdownCodeOverflow(page, errors = [], touch = false) {
   async function verifyTouchScroll(selector) {
     const target = `[...document.querySelectorAll(${JSON.stringify(selector + " pre")})].find(pre => pre.textContent === ${JSON.stringify(longCode)})`;
-    // Wait for font/render and scroll-anchor updates before reading coordinates in the phone viewport.
-    await page.evaluate(`(async () => {
+    // Wait for font/render before locating the code. A conversation follows its bottom until
+    // a reader scrolls, so use actual wheel input to reach earlier code in the conversation.
+    const scroll = await page.evaluate(`(async () => {
       await document.fonts.ready;
       const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
       await frame();
-      ${target}.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
       await frame();
-      await frame();
+      const pre = ${target};
+      const convo = pre.closest(".convo");
+      if (!convo) {
+        pre.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        return null;
+      }
+      const box = convo.getBoundingClientRect();
+      const rect = pre.getBoundingClientRect();
+      const x = Math.round(box.left + 6);
+      const y = Math.round(box.top + box.height / 2);
+      const hit = document.elementFromPoint(x, y);
+      return { x, y, delta: Math.round(rect.top + rect.height / 2 - y),
+        hit: !!hit && convo.contains(hit) && !hit.closest("pre") };
     })()`);
+    if (scroll && scroll.delta !== 0) {
+      assert.ok(scroll.hit, `${selector}: vertical wheel must reach the conversation`);
+      await page.mouseWheel(scroll.x, scroll.y, 0, scroll.delta);
+    }
     const readState = `(() => {
       const pre = ${target};
       const rect = pre.getBoundingClientRect();
