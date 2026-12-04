@@ -2,81 +2,19 @@
 //! fixture, with Hub HTTP/SSE and the durable SQLite receipt.
 mod common;
 
-use common::{MOCK_AGENT, TestHub, Watcher};
+use common::TestHub;
+use common::approval::{answer, ask_marker, asked, is_open, marker_exists, receipt, session, start};
 use crossagents_api_types::EventKind;
 use crossagents_core::tool_lifecycle::{
     ApprovalCancellationReason, ApprovalDenialReason, ApprovalGrantReason, ApprovalResolution,
     ApprovalScope, DeliveryEvidence, ToolLifecycle, ToolOutcome,
 };
-use crossagents_core::{Agent, DriverKind, HumanItem, HumanItemStatus, PermissionDecision, Store};
-use crossagents_plugins::PluginConfig;
+use crossagents_core::{HumanItemStatus, PermissionDecision, Store};
 use serde_json::{Value, json};
-
-async fn start() -> TestHub {
-    TestHub::start_with(|config| {
-        config.plugins.insert(
-            "codex".into(),
-            PluginConfig {
-                driver: Some(DriverKind::CodexNative),
-                native_command: vec![MOCK_AGENT.into(), "app-server".into()],
-                ..PluginConfig::default()
-            },
-        );
-    })
-    .await
-}
-
-async fn guarded(t: &TestHub, policy: Value) -> Agent {
-    t.post(
-        "/v1/agents",
-        json!({
-            "name": "guarded",
-            "plugin": "codex",
-            "model": "mock-codex",
-            "cwd": t.home.path(),
-            "config": { "permission": "guard", "policy": policy }
-        }),
-    )
-    .await
-    .error_for_status()
-    .unwrap()
-    .json()
-    .await
-    .unwrap()
-}
-
-async fn ask_marker(t: &TestHub, watcher: &mut Watcher, agent: &Agent) -> HumanItem {
-    t.send(agent.id, "[tool-marker]").await;
-    let event = watcher
-        .until(
-            "actual vendor request",
-            |event| matches!(&event.kind, EventKind::HumanAsked { item } if item.from == agent.id),
-        )
-        .await;
-    match event.kind {
-        EventKind::HumanAsked { item } => item,
-        _ => unreachable!(),
-    }
-}
-
-async fn answer(t: &TestHub, item: &HumanItem, answer: &str) -> reqwest::Response {
-    t.post(
-        &format!("/v1/questions/{}/answer", item.id),
-        json!({ "answer": answer }),
-    )
-    .await
-}
 
 #[tokio::test]
 async fn real_deadline_expires_without_a_sweep_and_late_allow_never_executes() {
-    let t = start().await;
-    let agent = guarded(
-        &t,
-        json!({"human_ask": "timeout", "ask_timeout_minutes": 0.02}),
-    )
-    .await;
-    let mut w = t.watch().await;
-    let item = ask_marker(&t, &mut w, &agent).await;
+    let (t, agent, mut w, item) = asked(json!({"human_ask": "timeout", "ask_timeout_minutes": 0.02})).await;
     let delay = (item.timeout_at.unwrap() - chrono::Utc::now())
         .to_std()
         .unwrap_or_default();
@@ -102,7 +40,7 @@ async fn real_deadline_expires_without_a_sweep_and_late_allow_never_executes() {
     w.find("turn finished after expiry", common::turn_completed)
         .await;
     let store = t.hub.bus.store();
-    let record = store.approval_for_card(&item.id).await.unwrap().unwrap();
+    let record = receipt(&t, &item.id).await;
     assert_eq!(
         record.receipt.resolution(),
         Some(ApprovalResolution::Denied {
@@ -152,32 +90,15 @@ async fn real_deadline_expires_without_a_sweep_and_late_allow_never_executes() {
             ))
     );
     assert_eq!(store.get_human_item(&item.id).await.unwrap(), expired);
-    assert!(!t.home.path().join(".github/approval-marker").exists());
-    let open: Value = t.get("/v1/questions").await.json().await.unwrap();
-    assert!(
-        open["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|entry| entry["id"] != item.id)
-    );
+    assert!(!marker_exists(&t));
+    assert!(!is_open(&t, &item.id).await);
 }
 
 #[tokio::test]
 async fn competing_answers_have_one_winner_and_only_allow_executes() {
-    let t = start().await;
-    let agent = guarded(&t, json!({"human_ask": "allow"})).await;
-    let mut w = t.watch().await;
-    let item = ask_marker(&t, &mut w, &agent).await;
+    let (t, agent, mut w, item) = asked(json!({"human_ask": "allow"})).await;
     let id = &item.id;
-    let open: Value = t.get("/v1/questions").await.json().await.unwrap();
-    assert!(
-        open["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["id"] == *id)
-    );
+    assert!(is_open(&t, id).await);
 
     let (allowed, denied) = tokio::join!(answer(&t, &item, "允许"), answer(&t, &item, "拒绝"));
     assert!(matches!(
@@ -187,14 +108,7 @@ async fn competing_answers_have_one_winner_and_only_allow_executes() {
     let allowed = allowed.status().is_success();
     w.find("turn finished after decision", common::turn_completed)
         .await;
-    let record = t
-        .hub
-        .bus
-        .store()
-        .approval_for_card(id)
-        .await
-        .unwrap()
-        .unwrap();
+    let record = receipt(&t, id).await;
     let expected = if allowed {
         ApprovalResolution::Allowed {
             reason: ApprovalGrantReason::Human,
@@ -207,18 +121,12 @@ async fn competing_answers_have_one_winner_and_only_allow_executes() {
     };
     assert_eq!(record.receipt.resolution(), Some(expected));
     assert_eq!(
-        t.home.path().join(".github/approval-marker").exists(),
+        marker_exists(&t),
         allowed
     );
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
     assert_eq!(
-        t.hub
-            .bus
-            .store()
-            .approval_for_card(id)
-            .await
-            .unwrap()
-            .unwrap()
+        receipt(&t, id).await
             .receipt
             .resolution(),
         Some(expected)
@@ -232,8 +140,7 @@ async fn competing_answers_have_one_winner_and_only_allow_executes() {
     assert_ne!(&second.id, id);
     assert_eq!(answer(&t, &second, "允许").await.status(), 200);
     w.turn_completed().await;
-    let store = t.hub.bus.store();
-    let second_record = store.approval_for_card(&second.id).await.unwrap().unwrap();
+    let second_record = receipt(&t, &second.id).await;
     assert_ne!(second_record.receipt.key(), record.receipt.key());
     assert_eq!(
         second_record.receipt.resolution(),
@@ -242,15 +149,12 @@ async fn competing_answers_have_one_winner_and_only_allow_executes() {
             scope: ApprovalScope::Once,
         })
     );
-    assert!(t.home.path().join(".github/approval-marker").exists());
+    assert!(marker_exists(&t));
 }
 
 #[tokio::test]
 async fn dismissal_is_terminal_and_never_executes_the_marker() {
-    let t = start().await;
-    let agent = guarded(&t, json!({})).await;
-    let mut w = t.watch().await;
-    let item = ask_marker(&t, &mut w, &agent).await;
+    let (t, _agent, mut w, item) = asked(json!({})).await;
     assert_eq!(
         t.post(&format!("/v1/questions/{}/dismiss", item.id), json!({}))
             .await
@@ -260,28 +164,20 @@ async fn dismissal_is_terminal_and_never_executes_the_marker() {
     w.find("turn finished after dismissal", common::turn_completed)
         .await;
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
-    let store = t.hub.bus.store();
     assert_eq!(
-        store
-            .approval_for_card(&item.id)
-            .await
-            .unwrap()
-            .unwrap()
+        receipt(&t, &item.id).await
             .receipt
             .resolution(),
         Some(ApprovalResolution::Denied {
             reason: ApprovalDenialReason::Dismissed
         })
     );
-    assert!(!t.home.path().join(".github/approval-marker").exists());
+    assert!(!marker_exists(&t));
 }
 
 #[tokio::test]
 async fn human_cancel_revokes_the_waiter_and_late_answer_cannot_execute() {
-    let t = start().await;
-    let agent = guarded(&t, json!({})).await;
-    let mut w = t.watch().await;
-    let item = ask_marker(&t, &mut w, &agent).await;
+    let (t, agent, mut w, item) = asked(json!({})).await;
     t.post(&format!("/v1/agents/{}/cancel", agent.id), json!({}))
         .await
         .error_for_status()
@@ -292,22 +188,19 @@ async fn human_cancel_revokes_the_waiter_and_late_answer_cannot_execute() {
     })
     .await;
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
-    let store = t.hub.bus.store();
-    let record = store.approval_for_card(&item.id).await.unwrap().unwrap();
+    let record = receipt(&t, &item.id).await;
     assert_eq!(
         record.receipt.resolution(),
         Some(ApprovalResolution::Cancelled {
             reason: ApprovalCancellationReason::Human,
         })
     );
-    assert!(!t.home.path().join(".github/approval-marker").exists());
+    assert!(!marker_exists(&t));
 }
 
 #[tokio::test]
 async fn vendor_process_disconnect_closes_the_waiter() {
-    let t = start().await;
-    let agent = guarded(&t, json!({})).await;
-    let mut w = t.watch().await;
+    let (t, agent, mut w) = session(json!({})).await;
     t.send(agent.id, "[tool-disconnect-marker]").await;
     let asked = w
         .until(
@@ -324,14 +217,7 @@ async fn vendor_process_disconnect_closes_the_waiter() {
         EventKind::HumanDismissed { id } if id == &item.id)
     })
     .await;
-    let record = t
-        .hub
-        .bus
-        .store()
-        .approval_for_card(&item.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let record = receipt(&t, &item.id).await;
     assert_eq!(
         record.receipt.resolution(),
         Some(ApprovalResolution::Cancelled {
@@ -343,7 +229,7 @@ async fn vendor_process_disconnect_closes_the_waiter() {
         DeliveryEvidence::Unknown { .. } | DeliveryEvidence::WriteFailed { .. }
     )));
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
-    assert!(!t.home.path().join(".github/approval-marker").exists());
+    assert!(!marker_exists(&t));
 }
 
 #[tokio::test]
@@ -352,10 +238,7 @@ async fn restart_fails_closed_for_a_durable_card_without_its_waiter() {
     use crossagents_core::tool_lifecycle::{ApprovalReceipt, ApprovalRequestId};
     use crossagents_hub::HubConfig;
 
-    let t = start().await;
-    let agent = guarded(&t, json!({})).await;
-    let mut w = t.watch().await;
-    let item = ask_marker(&t, &mut w, &agent).await;
+    let (t, _agent, _w, item) = asked(json!({})).await;
     let store = t.hub.bus.store().clone();
     let live = store.approval_for_card(&item.id).await.unwrap().unwrap();
     t.hub.shutdown();
@@ -386,14 +269,7 @@ async fn restart_fails_closed_for_a_durable_card_without_its_waiter() {
 
     let mut config = HubConfig::new(t.paths.clone(), 0);
     config.plugins = common::mock_plugins();
-    config.plugins.insert(
-        "codex".into(),
-        PluginConfig {
-            driver: Some(DriverKind::CodexNative),
-            native_command: vec![MOCK_AGENT.into(), "app-server".into()],
-            ..PluginConfig::default()
-        },
-    );
+    common::native::codex(&mut config);
     config.mcp_command = Some(Vec::new());
     let hub = crossagents_hub::start(config).await.unwrap();
     let recovered = TestHub {
@@ -438,9 +314,7 @@ async fn restart_fails_closed_for_a_durable_card_without_its_waiter() {
 
 #[tokio::test]
 async fn guard_policy_receipt_and_ordinary_question_late_answer_keep_their_semantics() {
-    let t = start().await;
-    let agent = guarded(&t, json!({"human_ask": "deny"})).await;
-    let mut w = t.watch().await;
+    let (t, agent, mut w) = session(json!({"human_ask": "deny"})).await;
     t.send(agent.id, "[tool-marker]").await;
     let denied = w
         .until("guard policy refuses without a card", |event| {
@@ -460,7 +334,7 @@ async fn guard_policy_receipt_and_ordinary_question_late_answer_keep_their_seman
     })
     .await;
     w.find("refused turn ended", common::turn_completed).await;
-    assert!(!t.home.path().join(".github/approval-marker").exists());
+    assert!(!marker_exists(&t));
     assert!(
         !w.seen
             .iter()
@@ -501,4 +375,109 @@ async fn guard_policy_receipt_and_ordinary_question_late_answer_keep_their_seman
     let updated: HumanItem = late.json().await.unwrap();
     assert_eq!(updated.status, HumanItemStatus::Answered);
     assert_eq!(updated.answer.as_deref(), Some("second"));
+}
+
+#[tokio::test]
+async fn dangerous_commands_wait_for_the_person() {
+    let t = start().await;
+    let cx: Value = t.post_json_expect(
+            "/v1/agents",
+            json!({ "name": "cx", "plugin": "codex", "model": "mock-codex",
+                    "cwd": t.home.path().display().to_string(), "config": { "permission": "guard" } }), 201).await;
+    let cx_id = cx["id"].as_str().unwrap();
+    let mut w = t.watch().await;
+
+    // Safe: allowed at once, nobody asked.
+    let mut safe = vec![("[tool cargo test --workspace]", "accept")];
+    if cfg!(unix) {
+        safe.push(("[tool-argv /bin/cat .github/workflows/ci.yml]", "approved"));
+    }
+    for (index, (command, decision)) in safe.iter().enumerate() {
+        t.send(cx_id, command).await;
+        let event = w
+            .until("safe command decision", |e| {
+                common::turn_completed(e) || matches!(e.kind, EventKind::HumanAsked { .. })
+            })
+            .await;
+        assert!(
+            common::turn_completed(&event),
+            "unexpected approval for {command}"
+        );
+        assert_eq!(w.output().matches("permission=").count(), index + 1);
+        assert!(
+            last_permission(&w.output()).starts_with(*decision),
+            "{}",
+            w.output()
+        );
+    }
+    assert!(
+        !w.seen
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::HumanAsked { .. }))
+    );
+
+    // Dangerous: the person is asked, and their answer decides.
+    let denied = [
+        "git push origin main",
+        "echo x > .github/workflows/ci.yml",
+        "cat .github/workflows/ci.yml; git push origin main",
+        "/bin/cat .github/workflows/ci.yml",
+        "-reason /bin/cat .github/workflows/ci.yml",
+        "rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head",
+        r#"/bin/zsh -lc "rustfmt --edition 2024 crates/hub/tests/messaging.rs crates/orchestrator/src/tests_segments/tests_address.rs; git diff --check; git status --short; command -v node; command -v crossagents; rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head""#,
+    ];
+    for (index, command) in denied.into_iter().enumerate() {
+        t.send(cx_id, &format!("[tool {command}]")).await;
+        let asked = w
+            .until("guarded command decision", |e| {
+                matches!(e.kind, EventKind::HumanAsked { .. }) || common::turn_completed(e)
+            })
+            .await;
+        let EventKind::HumanAsked { item } = asked.kind else {
+            panic!("missing approval for {command}")
+        };
+        let display = command.strip_prefix("-reason ").unwrap_or(command);
+        assert!(item.text.contains(display), "{}", item.text);
+        assert_eq!(item.options, ["允许", "拒绝"]);
+        t.post_expect(
+                &format!("/v1/questions/{}/answer", item.id),
+                json!({ "answer": "拒绝" }), 200).await;
+        while w.output().matches("permission=").count() < safe.len() + index + 1 {
+            w.turn_completed().await;
+        }
+        assert!(
+            last_permission(&w.output()).starts_with("decline"),
+            "{}",
+            w.output()
+        );
+    }
+
+    // Allowing goes ahead.
+    t.send(cx_id, "[tool npm publish]").await;
+    let asked = w
+        .until("approval asked", |e| {
+            matches!(&e.kind, EventKind::HumanAsked { item } if item.text.contains("npm publish"))
+        })
+        .await;
+    let EventKind::HumanAsked { item } = asked.kind else {
+        unreachable!()
+    };
+    let answered: Value = t.post_json(
+            &format!("/v1/questions/{}/answer", item.id),
+            json!({ "answer": "允许" }),
+        ).await;
+    assert_eq!(answered["status"], "answered");
+    while w.output().matches("permission=").count() < safe.len() + denied.len() + 1 {
+        w.turn_completed().await;
+    }
+    assert!(
+        last_permission(&w.output()).starts_with("accept"),
+        "{}",
+        w.output()
+    );
+}
+
+/// What the latest `permission=` said.
+fn last_permission(output: &str) -> &str {
+    output.rsplit("permission=").next().unwrap_or_default()
 }

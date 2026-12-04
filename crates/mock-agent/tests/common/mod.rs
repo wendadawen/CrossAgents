@@ -1,8 +1,8 @@
 //! A hub with the mock agent registered as plugin `mock`, plus an event watcher.
 
 // Every test binary compiles this module on its own and uses a different subset of it
-// (14 binaries, ~40 helpers and `TestHub` methods, none shared by all), so any unused
-// helper would warn in some binary. Helpers used by one binary live in that binary.
+// so any unused helper would warn in some binary. Domain fixtures are shared by
+// the scenarios that exercise those protocols and components.
 #![allow(dead_code)]
 
 use std::cell::RefCell;
@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use crossagents_api_types::{Agent, Event, EventKind, RunStatus, TaskStatus};
+use crossagents_core::{AgentId, MessageId, Run, RunId, Task, TaskId};
 use crossagents_hub::{HubConfig, Paths, RunningHub};
 use crossagents_plugins::PluginConfig;
 use futures::StreamExt;
@@ -19,6 +20,17 @@ use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 pub const MOCK_AGENT: &str = env!("CARGO_BIN_EXE_crossagents-mock-agent");
+
+pub mod approval;
+pub mod cli;
+pub mod continuation;
+pub mod git;
+pub mod host;
+pub mod mcp;
+pub mod native;
+pub mod review;
+pub mod transcript;
+pub mod work;
 
 /// How long a test waits for something that does come (an event, a status, a process).
 ///
@@ -272,7 +284,10 @@ impl TestHub {
 
     /// Starts a hub after `adjust` has changed its config.
     pub async fn start_with(adjust: impl FnOnce(&mut HubConfig)) -> Self {
-        let home = tempdir();
+        Self::start_in(tempdir(), adjust).await
+    }
+
+    pub async fn start_in(home: tempfile::TempDir, adjust: impl FnOnce(&mut HubConfig)) -> Self {
         let paths = Paths::new(home.path());
         let mut config = HubConfig::new(paths.clone(), 0);
         config.plugins = mock_plugins();
@@ -315,6 +330,113 @@ impl TestHub {
             .unwrap()
     }
 
+    pub async fn get_json(&self, path: &str) -> Value {
+        self.get(path).await.json().await.unwrap()
+    }
+
+    pub async fn post_json(&self, path: &str, body: Value) -> Value {
+        self.post(path, body).await.json().await.unwrap()
+    }
+
+    /// Asserts the exact HTTP contract, retaining the response for further assertions.
+    pub async fn post_expect(&self, path: &str, body: Value, status: u16) -> Response {
+        let response = self.post(path, body).await;
+        assert_eq!(
+            response.status(),
+            status,
+            "{path}: {}",
+            response.text().await.unwrap()
+        );
+        response
+    }
+
+    pub async fn post_json_expect(&self, path: &str, body: Value, status: u16) -> Value {
+        self.post_expect(path, body, status)
+            .await
+            .json()
+            .await
+            .unwrap()
+    }
+
+    pub async fn land(&self, id: impl std::fmt::Display, mode: &str) -> Value {
+        self.post_json_expect(&format!("/v1/runs/{id}/land"), json!({"mode": mode}), 200)
+            .await
+    }
+
+    pub async fn finish(&self, id: impl std::fmt::Display, summary: &str) -> Value {
+        self.post_json_expect(
+            &format!("/v1/runs/{id}/finish"),
+            json!({"summary": summary}),
+            200,
+        )
+        .await
+    }
+
+    pub async fn transcript(&self, agent: impl std::fmt::Display) -> Value {
+        self.get_json(&format!("/v1/agents/{agent}/transcript"))
+            .await
+    }
+
+    /// Reads the real run-detail API without changing its wire representation.
+    pub async fn run_detail(&self, id: impl std::fmt::Display) -> Value {
+        self.get_json(&format!("/v1/runs/{id}")).await
+    }
+
+    pub async fn run(&self, id: RunId) -> Run {
+        self.hub.bus.store().get_run(id).await.unwrap()
+    }
+
+    pub async fn task(&self, id: TaskId) -> Task {
+        self.hub.bus.store().get_task(id).await.unwrap()
+    }
+
+    pub async fn cancel(&self, agent: AgentId) {
+        self.post_expect(&format!("/v1/agents/{agent}/cancel"), json!({}), 204)
+            .await;
+    }
+
+    pub async fn tasks(&self, id: RunId) -> Vec<Task> {
+        self.hub.bus.store().list_tasks(id).await.unwrap()
+    }
+
+    pub async fn send_id(&self, agent: AgentId, text: &str) -> MessageId {
+        message_id(&self.send(agent, text).await)
+    }
+
+    /// Stop only the Hub, preserving the on-disk home for a fresh instance.
+    pub async fn leave(self) -> tempfile::TempDir {
+        self.hub.shutdown();
+        self.hub.wait().await.unwrap();
+        self.home
+    }
+
+    /// Restarts the default Hub using the same durable home.
+    pub async fn restart(self) -> Self {
+        let Self {
+            hub,
+            client,
+            paths,
+            home,
+            permit,
+            ..
+        } = self;
+        hub.shutdown();
+        hub.wait().await.unwrap();
+        let mut config = HubConfig::new(paths.clone(), 0);
+        config.plugins = mock_plugins();
+        config.mcp_command = Some(vec![crossagents_bin().display().to_string(), "mcp".into()]);
+        let hub = crossagents_hub::start(config).await.unwrap();
+        let base = format!("http://{}", hub.addr);
+        Self {
+            hub,
+            client,
+            base,
+            paths,
+            home,
+            permit,
+        }
+    }
+
     pub async fn delete(&self, path: &str) -> Response {
         self.client
             .delete(format!("{}{path}", self.base))
@@ -338,7 +460,12 @@ impl TestHub {
         self.add_session_in(name, model, cwd, false).await
     }
 
-    pub async fn add_team_agent_in(&self, name: &str, model: Option<&str>, cwd: &std::path::Path) -> Agent {
+    pub async fn add_team_agent_in(
+        &self,
+        name: &str,
+        model: Option<&str>,
+        cwd: &std::path::Path,
+    ) -> Agent {
         self.add_session_in(name, model, cwd, true).await
     }
 
@@ -346,10 +473,20 @@ impl TestHub {
         self.add_team_agent_in(name, model, self.home.path()).await
     }
 
-    async fn add_session_in(&self, name: &str, model: Option<&str>, cwd: &std::path::Path, team: bool) -> Agent {
+    async fn add_session_in(
+        &self,
+        name: &str,
+        model: Option<&str>,
+        cwd: &std::path::Path,
+        team: bool,
+    ) -> Agent {
         let resp = self
             .post(
-                if team { "/v1/team-agents" } else { "/v1/agents" },
+                if team {
+                    "/v1/team-agents"
+                } else {
+                    "/v1/agents"
+                },
                 json!({
                     "name": name, "plugin": "mock", "model": model,
                     "cwd": cwd.display().to_string(),
@@ -430,6 +567,34 @@ pub fn turn_completed(e: &Event) -> bool {
     matches!(e.kind, EventKind::AgentTurnCompleted { .. })
 }
 
+pub fn started(id: MessageId) -> impl Fn(&Event) -> bool {
+    move |event| matches!(event.kind, EventKind::AgentTurnStarted { message_id, .. } if message_id == id)
+}
+
+pub fn completed(id: MessageId) -> impl Fn(&Event) -> bool {
+    move |event| matches!(event.kind, EventKind::AgentTurnCompleted { message_id, .. } if message_id == id)
+}
+
+pub fn agent_completed(id: AgentId) -> impl Fn(&Event) -> bool {
+    move |event| matches!(event.kind, EventKind::AgentTurnCompleted { id: agent, .. } if agent == id)
+}
+
+pub fn agent_idle(id: AgentId) -> impl Fn(&Event) -> bool {
+    move |event| matches!(event.kind, EventKind::AgentStatusChanged { id: agent, to: crossagents_core::AgentStatus::Idle, .. } if agent == id)
+}
+
+pub fn agent_started(id: AgentId) -> impl Fn(&Event) -> bool {
+    move |event| matches!(event.kind, EventKind::AgentTurnStarted { id: agent, .. } if agent == id)
+}
+
+pub fn output_contains(needle: &str) -> impl Fn(&Event) -> bool + '_ {
+    move |event| matches!(&event.kind, EventKind::AgentOutput { text, .. } if text.contains(needle))
+}
+
+pub fn message_id(body: &Value) -> MessageId {
+    body["message_id"].as_str().unwrap().parse().unwrap()
+}
+
 pub fn run_status_is(id: &str, want: RunStatus) -> impl Fn(&Event) -> bool {
     let id = id.to_owned();
     move |e| {
@@ -463,7 +628,11 @@ pub async fn setup_lead(repo: &std::path::Path) -> (TestHub, crossagents_core::A
 
 pub async fn setup_team(
     repo: &std::path::Path,
-) -> (TestHub, crossagents_core::AgentId, crossagents_core::AgentId) {
+) -> (
+    TestHub,
+    crossagents_core::AgentId,
+    crossagents_core::AgentId,
+) {
     let (t, boss) = setup_lead(repo).await;
     let coder = t.add_team_agent_in("coder", Some("haiku"), repo).await;
     (t, boss, coder.id)
@@ -527,6 +696,10 @@ impl Watcher {
 
     pub async fn turn_completed(&mut self) -> Event {
         self.until("turn completed", turn_completed).await
+    }
+
+    pub async fn output_with(&mut self, needle: &str) -> Event {
+        self.until(needle, output_contains(needle)).await
     }
 
     /// Concatenated `agent.output` text seen so far.

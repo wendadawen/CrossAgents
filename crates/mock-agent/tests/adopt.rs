@@ -7,85 +7,20 @@ mod common;
 
 use std::time::Duration;
 
-use common::{MOCK_AGENT, TestHub, crossagents_bin, hub_permit, mock_plugins, pid_in, wait_limit};
+use common::{TestHub, pid_in, wait_limit};
+use common::host::{hosted_hub, stop_hosted_hub, wait_persisted_turn};
 use crossagents_api_types::{EventKind, StopReason};
-use crossagents_core::DriverKind;
-use crossagents_hub::{HubConfig, Paths};
-use crossagents_plugins::PluginConfig;
 use serde_json::{Value, json};
-
-fn config(paths: &Paths) -> HubConfig {
-    let mut config = HubConfig::new(paths.clone(), 0);
-    config.plugins = mock_plugins();
-    config.plugins.insert(
-        "codex".into(),
-        PluginConfig {
-            driver: Some(DriverKind::CodexNative),
-            native_command: vec![MOCK_AGENT.into(), "app-server".into()],
-            ..PluginConfig::default()
-        },
-    );
-    // Claude Code and CodeBuddy speak the same stream-json protocol; the drivers differ in
-    // flags, environment and how they hand the process over.
-    for (plugin, driver) in [
-        ("claude", DriverKind::ClaudeNative),
-        ("codebuddy", DriverKind::CodebuddyNative),
-    ] {
-        config.plugins.insert(
-            plugin.into(),
-            PluginConfig {
-                driver: Some(driver),
-                native_command: vec![MOCK_AGENT.into(), "stream-json".into()],
-                models: vec![format!("mock-{plugin}")],
-                ..PluginConfig::default()
-            },
-        );
-    }
-    // No collaboration tools: nothing here calls them.
-    config.mcp_command = Some(Vec::new());
-    config.runtime_host = Some(vec![
-        crossagents_bin().display().to_string(),
-        "runtime-host".into(),
-    ]);
-    config
-}
-
-async fn start(home: tempfile::TempDir) -> TestHub {
-    let paths = Paths::new(home.path());
-    let permit = hub_permit().await;
-    let hub = crossagents_hub::start(config(&paths)).await.unwrap();
-    common::seed_accounts(&hub, home.path(), &["claude", "codex"]).await;
-    let base = format!("http://{}", hub.addr);
-    TestHub {
-        hub,
-        client: reqwest::Client::new(),
-        base,
-        paths,
-        home,
-        permit,
-    }
-}
-
-/// Stops the hub, leaving agents in runtime hosts running; returns the home.
-async fn leave(t: TestHub) -> tempfile::TempDir {
-    t.hub.shutdown();
-    t.hub.wait().await.unwrap();
-    t.home
-}
 
 async fn add_codex(t: &TestHub) -> crossagents_core::Agent {
     add(t, "cx", "codex", "mock-codex").await
 }
 
 async fn add(t: &TestHub, name: &str, plugin: &str, model: &str) -> crossagents_core::Agent {
-    let resp = t
-        .post(
+    let resp = t.post_expect(
             "/v1/agents",
             json!({ "name": name, "plugin": plugin, "model": model,
-                    "cwd": t.home.path().display().to_string() }),
-        )
-        .await;
-    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+                    "cwd": t.home.path().display().to_string() }), 201).await;
     resp.json().await.unwrap()
 }
 
@@ -111,7 +46,7 @@ async fn a_turn_whose_host_died_is_interrupted() {
 /// turn ends there with the answer `echo`, and the same process serves the next turn.
 async fn takes_over(plugin: &str, model: &str, echo: &str) {
     let _serial = SERIAL.lock().await;
-    let t = start(tempfile::tempdir().unwrap()).await;
+    let t = hosted_hub(tempfile::tempdir().unwrap(), true).await;
     let agent = add(&t, "worker", plugin, model).await;
 
     let mut w = t.watch().await;
@@ -126,12 +61,10 @@ async fn takes_over(plugin: &str, model: &str, echo: &str) {
     let sent = t.send(agent.id, "[sleep 6000] long").await;
     let long: crossagents_api_types::MessageId =
         serde_json::from_value(sent["message_id"].clone()).unwrap();
-    w.until("long turn started", |e| {
-        matches!(&e.kind, EventKind::AgentTurnStarted { message_id, .. } if *message_id == long)
-    })
+    w.until("long turn started", common::started(long))
     .await;
     let runtimes = t.paths.runtimes();
-    let home = leave(t).await;
+    let home = t.leave().await;
     assert_eq!(
         crossagents_drivers::host::records(&runtimes).len(),
         1,
@@ -139,39 +72,12 @@ async fn takes_over(plugin: &str, model: &str, echo: &str) {
     );
 
     // The next hub takes it over; the long turn ends there.
-    let t = start(home).await;
-    let adopted: Value = t
-        .get(&format!("/v1/agents/{}", agent.id))
-        .await
-        .json()
-        .await
-        .unwrap();
+    let t = hosted_hub(home, true).await;
+    let adopted: Value = t.get_json(&format!("/v1/agents/{}", agent.id)).await;
     assert_eq!(adopted["status"], "running", "{adopted}");
-    let mut w = t.watch().await;
-    let already_completed = t.events("").await.into_iter().find_map(|e| match &e.kind {
-        EventKind::AgentTurnCompleted {
-            message_id,
-            stop_reason,
-            ..
-        } if *message_id == long => Some(*stop_reason),
-        _ => None,
-    });
-    let completed = match already_completed {
-        Some(reason) => Some(reason),
-        None => {
-            let ev = w
-                .until("long turn completed", |e| {
-                    matches!(&e.kind, EventKind::AgentTurnCompleted { message_id, .. } if *message_id == long)
-                })
-                .await;
-            match ev.kind {
-                EventKind::AgentTurnCompleted { stop_reason, .. } => Some(stop_reason),
-                _ => None,
-            }
-        }
-    };
+    let completed = wait_persisted_turn(&t, long).await;
+    assert!(matches!(completed.kind, EventKind::AgentTurnCompleted { stop_reason: StopReason::EndTurn, .. }));
     let events = t.events("").await;
-    assert_eq!(completed, Some(StopReason::EndTurn));
     assert!(
         events
             .iter()
@@ -196,31 +102,21 @@ async fn takes_over(plugin: &str, model: &str, echo: &str) {
     assert_eq!(pid_in(&w.output()), pid);
 
     // Stopping with the agents ends the host too.
-    let resp = t.post("/v1/shutdown?stop_agents=true", json!({})).await;
-    assert_eq!(resp.status(), 202);
-    let runtimes = t.paths.runtimes();
-    t.hub.wait().await.unwrap();
-    let deadline = std::time::Instant::now() + wait_limit();
-    while !crossagents_drivers::host::records(&runtimes).is_empty() {
-        assert!(std::time::Instant::now() < deadline, "host still running");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    stop_hosted_hub(t).await;
 }
 
 async fn host_died_is_interrupted() {
     let _serial = SERIAL.lock().await;
-    let t = start(tempfile::tempdir().unwrap()).await;
+    let t = hosted_hub(tempfile::tempdir().unwrap(), true).await;
     let cx = add_codex(&t).await;
     let mut w = t.watch().await;
     let sent = t.send(cx.id, "[slow]").await;
     let slow: crossagents_api_types::MessageId =
         serde_json::from_value(sent["message_id"].clone()).unwrap();
-    w.until("slow turn started", |e| {
-        matches!(&e.kind, EventKind::AgentTurnStarted { message_id, .. } if *message_id == slow)
-    })
+    w.until("slow turn started", common::started(slow))
     .await;
     let runtimes = t.paths.runtimes();
-    let home = leave(t).await;
+    let home = t.leave().await;
 
     // The host is killed from outside while no hub is there.
     let records = crossagents_drivers::host::records(&runtimes);
@@ -251,7 +147,7 @@ async fn host_died_is_interrupted() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    let t = start(home).await;
+    let t = hosted_hub(home, true).await;
     let events = t.events("").await;
     let completed = events.iter().find_map(|e| match &e.kind {
         EventKind::AgentTurnCompleted {
@@ -262,12 +158,7 @@ async fn host_died_is_interrupted() {
         _ => None,
     });
     assert_eq!(completed, Some(StopReason::Interrupted));
-    let agent: Value = t
-        .get(&format!("/v1/agents/{}", cx.id))
-        .await
-        .json()
-        .await
-        .unwrap();
+    let agent: Value = t.get_json(&format!("/v1/agents/{}", cx.id)).await;
     assert_eq!(agent["status"], "stopped", "{agent}");
     assert!(crossagents_drivers::host::records(&runtimes).is_empty());
 
@@ -286,14 +177,7 @@ async fn host_died_is_interrupted() {
             ..
         }
     ));
-    let resp = t.post("/v1/shutdown?stop_agents=true", json!({})).await;
-    assert_eq!(resp.status(), 202);
-    t.hub.wait().await.unwrap();
-    let deadline = std::time::Instant::now() + wait_limit();
-    while !crossagents_drivers::host::records(&runtimes).is_empty() {
-        assert!(std::time::Instant::now() < deadline, "host still running");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    stop_hosted_hub(t).await;
 }
 
 fn kill(pid: u32) {

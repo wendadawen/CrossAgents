@@ -307,6 +307,9 @@ const nativeExecutionCases = [
   ["crates/orchestrator/src/tests_verification/tests_finish.rs", "tests_verification::tests_finish::explicit_wait_survives_idle_and_clock_ticks_until_resumed"],
   ["crates/orchestrator/src/tests_verification/tests_finish.rs", "tests_verification::tests_finish::an_open_pr_receipt_is_not_a_local_merge_or_a_current_verified_version"],
   ["crates/store-sqlite/src/tests/notices.rs", "tests::notices::approval_receipt_is_single_settlement_with_independent_delivery"],
+  ["crates/store-sqlite/src/tests/host_receipts.rs", "tests::host_receipts::sqlite_receipts_are_contiguous_durable_and_scoped_to_a_physical_epoch"],
+  ["crates/drivers/tests/host_receipt_process.rs", "real_host_does_not_ack_a_failed_sqlite_receipt"],
+  ["crates/hub/tests/api/work_admission.rs", "work_admission::staged_team_session_is_not_another_kind_of_solo_chat"],
 ];
 
 const nativeExecutionModules = [
@@ -314,6 +317,18 @@ const nativeExecutionModules = [
   ["crates/orchestrator/src/tests_verification/mod.rs", "tests_finish"],
   ["crates/store-sqlite/src/lib.rs", "tests"],
   ["crates/store-sqlite/src/tests/mod.rs", "notices"],
+  ["crates/store-sqlite/src/tests/mod.rs", "host_receipts"],
+  ["crates/hub/tests/api.rs", "work_admission"],
+];
+
+const directProtocolCases = [
+  ...["prompt_selects_model_and_mode_and_streams_output", "unknown_model_is_a_warning", "permissions_follow_policy",
+    "interrupt_stops_a_running_turn", "crash_is_reported", "shutdown_is_not_reported_as_exit", "optional_operations_are_unsupported"]
+    .map(name => ["crates/drivers/tests/acp_process.rs", name]),
+  ...["opens_a_thread_streams_and_reports_turns", "sessions_share_one_process_per_account", "interrupt_cancels_the_running_turn",
+    "steering_into_a_running_turn", "permission_requests_follow_policy_or_handler", "suspended_session_resumes_in_a_new_process",
+    "fork_and_rollback", "model_effort_and_diffs", "speed_is_sent_as_service_tier_only_when_picked", "failed_turns_and_crashes_are_reported"]
+    .map(name => ["crates/drivers/tests/codex_process.rs", name]),
 ];
 
 // CI uses explicit jobs and steps so the dependency and failure rules can be checked
@@ -394,12 +409,18 @@ function checkRequiredCiLanes(ci) {
     "node scripts/bump-version.mjs --check",
     "node scripts/arch-guard.mjs",
     "node scripts/arch-guard.mjs --require-cargo",
-    "node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/session-domain-guard.test.mjs",
+    "node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/arch-guard/ci-contracts.test.mjs scripts/session-domain-guard.test.mjs",
   ]) requireStep("guard", cmd);
   requireStep("rust", "cargo check --workspace --tests --locked");
   requireStep("rust", "cargo clippy --workspace --all-targets --locked -- -D warnings");
+  const fixtureCommand = "cargo build -p crossagents-cli -p crossagents-mock-agent --locked";
+  const fixtureBuild = requireStep("rust", fixtureCommand);
   const crates = ["core", "api-types", "store-sqlite", "orchestrator", "drivers", "plugins", "link", "cli", "hub", "mock-agent"];
   const crateStep = commandStep("rust", "failed=()");
+  const rustSteps = jobs.get("rust")?.steps ?? [];
+  if (rustSteps.indexOf(fixtureBuild) >= rustSteps.indexOf(crateStep)) {
+    fail("Rust must build the real protocol fixture before running driver integration tests");
+  }
   for (const crate of crates) {
     if (!exact(crateStep, `cargo test -p crossagents-${crate} --locked --no-fail-fast || failed+=(crossagents-${crate})`)) {
       fail(`rust must run ${crate === "core" ? "Core" : crate} tests with the full-crate failure aggregate`);
@@ -430,6 +451,7 @@ function checkRequiredCiLanes(ci) {
     "cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::",
     "cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion",
     "cargo test -p crossagents-mock-agent --test work_start --locked",
+    "cargo test -p crossagents-hub --test api --locked work_admission::staged_team_session_is_not_another_kind_of_solo_chat -- --exact",
     "cargo test -p crossagents-cli --test exec --locked exec_",
     "cargo test -p crossagents-core --test exec_tree --locked",
     "cargo test -p crossagents-core --test exec_locks --locked",
@@ -450,8 +472,16 @@ function checkRequiredCiLanes(ci) {
     "cargo test -p crossagents-orchestrator --lib --locked tests_verification::tests_finish::",
     "cargo test -p crossagents-store-sqlite --lib --locked tests::notices::approval_receipt_is_single_settlement_with_independent_delivery -- --exact",
     "cargo test -p crossagents-mock-agent --test host_commit_evidence --locked",
+    "cargo test -p crossagents-store-sqlite --lib --locked tests::host_receipts::sqlite_receipts_are_contiguous_durable_and_scoped_to_a_physical_epoch -- --exact",
+    "cargo test -p crossagents-drivers --test host_receipt_process --locked",
     ...nativeHostCases.map(([, name]) => `cargo test -p crossagents-drivers --lib --locked ${name} -- --exact`),
   ]) requireStep("tauri-desktop-native", cmd);
+  const nativeFixtureBuild = requireStep("tauri-desktop-native", fixtureCommand);
+  const nativeFixtureTest = commandStep("tauri-desktop-native", "cargo test -p crossagents-drivers --test host_receipt_process --locked");
+  const nativeSteps = jobs.get("tauri-desktop-native")?.steps ?? [];
+  if (nativeSteps.indexOf(nativeFixtureBuild) >= nativeSteps.indexOf(nativeFixtureTest)) {
+    fail("Native host receipt fixture must be built before its driver integration test");
+  }
 
   for (const [job, commands] of Object.entries({
     gui: ["npm --prefix apps/gui run typecheck", "npm --prefix apps/gui test"],
@@ -645,6 +675,11 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "crates/hub/tests/hub_purify.rs",
     "crates/mock-agent/tests/approval_lifecycle.rs",
     "crates/mock-agent/tests/host_commit_evidence.rs",
+    "crates/drivers/tests/acp_process.rs",
+    "crates/drivers/tests/codex_process.rs",
+    "crates/drivers/tests/host_receipt_process.rs",
+    "crates/store-sqlite/src/tests/host_receipts.rs",
+    "crates/hub/tests/api/work_admission.rs",
     ...new Set(nativeExecutionCases.map(([file]) => file)),
     "apps/desktop/src-tauri/src/remote/tests.rs",
     "apps/mobile/src-tauri/src/pool.rs",
@@ -666,6 +701,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/scripts/e2e-real-hub/work-context.mjs",
     "apps/gui/scripts/e2e-real-hub/title-editor.mjs",
     "scripts/arch-guard.test.mjs",
+    "scripts/arch-guard/ci-contracts.test.mjs",
   ];
   let presentTests = 0;
   for (const rel of requiredTests) {
@@ -675,7 +711,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
       failures.push(`Baseline test pyramid: required test file missing '${rel}'`);
     }
   }
-  for (const [cases, label] of [[nativeHostCases, "Native host evidence"], [nativeExecutionCases, "Native execution evidence"]]) {
+  for (const [cases, label] of [[nativeHostCases, "Native host evidence"], [nativeExecutionCases, "Native execution evidence"], [directProtocolCases, "Driver process evidence"]]) {
     for (const [file, selector] of cases) {
       const path = resolve(root, file);
       const source = existsSync(path) ? stripComments(readFileSync(path, "utf8"), { rust: true }) : "";

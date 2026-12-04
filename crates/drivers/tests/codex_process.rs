@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use common::{MOCK_AGENT, pid_in, wait_limit};
+use common::{mock_agent, pid_in, wait_limit};
 use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
 use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use crossagents_core::{
@@ -26,7 +26,7 @@ use tokio::sync::mpsc;
 fn driver() -> CodexNativeDriver {
     CodexNativeDriver::new(
         "codex",
-        Cli::at(vec![MOCK_AGENT.into(), "app-server".into()]),
+        Cli::at(vec![mock_agent(), "app-server".into()]),
         vec![],
     )
 }

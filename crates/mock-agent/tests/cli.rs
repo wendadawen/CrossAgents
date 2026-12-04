@@ -2,52 +2,7 @@
 
 mod common;
 
-use assert_cmd::Command;
-
-struct Home(tempfile::TempDir);
-
-impl Home {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        // TOML literal strings ('...') keep Windows backslashes as they are.
-        let config = format!(
-            "[hub]\nport = 0\n\n[plugins.mock]\ncommand = ['{}']\n",
-            common::MOCK_AGENT
-        );
-        std::fs::write(dir.path().join("config.toml"), config).unwrap();
-        Self(dir)
-    }
-
-    fn cmd(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::cargo_bin("crossagents").expect("build the workspace first");
-        cmd.env("CROSSAGENTS_HOME", self.0.path()).args(args);
-        cmd
-    }
-
-    fn stdout(&self, args: &[&str]) -> String {
-        let out = self
-            .cmd(args)
-            .assert()
-            .success()
-            .get_output()
-            .stdout
-            .clone();
-        String::from_utf8(out).unwrap()
-    }
-    fn add_agent(&self, name: &str, model: &str, cwd: &str) -> String {
-        let mut args = vec!["agent", "add", name, "--plugin", "mock", "--model", model, "--cwd", cwd, "--json"];
-        if name == "boss" || name == "coder" { args.push("--team"); }
-        let out = self.stdout(&args);
-        let agent: serde_json::Value = serde_json::from_str(&out).unwrap();
-        agent["id"].as_str().unwrap().to_owned()
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = self.cmd(&["hub", "stop"]).output();
-    }
-}
+use common::cli::{Home, wait_run, wait_task};
 
 #[test]
 fn send_wait_prints_the_answer() {
@@ -70,40 +25,6 @@ fn send_wait_prints_the_answer() {
     home.stdout(&["agent", "stop", &alice]);
     let ls = home.stdout(&["agent", "ls"]);
     assert!(ls.contains("stopped"), "{ls}");
-}
-
-/// Polls `run show` until the run reaches `status`.
-/// Waits until the run's first task has `status`.
-fn wait_task(home: &Home, id: &str, status: &str) {
-    let deadline = std::time::Instant::now() + common::wait_limit();
-    loop {
-        let detail: serde_json::Value =
-            serde_json::from_str(&home.stdout(&["run", "show", id, "--json"])).unwrap();
-        if detail["tasks"][0]["status"] == status {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "task never reached {status}: {detail:#}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-}
-
-fn wait_run(home: &Home, id: &str, status: &str) -> serde_json::Value {
-    let deadline = std::time::Instant::now() + common::wait_limit();
-    loop {
-        let detail: serde_json::Value =
-            serde_json::from_str(&home.stdout(&["run", "show", id, "--json"])).unwrap();
-        if detail["run"]["status"] == status {
-            return detail;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "run never reached {status}: {detail:#}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
 }
 
 #[test]

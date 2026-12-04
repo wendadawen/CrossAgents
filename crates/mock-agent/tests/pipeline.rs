@@ -9,96 +9,23 @@ mod common;
 
 use std::path::Path;
 
-use common::{TestHub, call, git_repo, run_status_is, setup_team, task_is, types};
+use common::{TestHub, call, git_repo, run_status_is, setup_lead, setup_team, task_is, types, until_gone};
+use common::work::{accept, accept_last, goal, has, request, start_run, task};
+use common::git::{text as git_out, text_allow_error};
 use crossagents_api_types::{EventKind, RunStatus, TaskStatus};
 use serde_json::{Value, json};
 
-/// The planner's step after a task is reported: accept it. Most tasks here have no checks, so
-/// the accept is a forced one: it says why it takes the work unverified.
-fn accept(key: &str) -> String {
-    call(
-        "task_accept",
-        json!({ "task": key, "force": true, "reason": "no checks configured" }),
-    )
-}
-
-/// After the last task: accept it, then close the run.
-fn accept_last(key: &str) -> String {
-    format!(
-        "{} {}",
-        accept(key),
-        call("run_finish", json!({ "summary": "all done" }))
-    )
-}
-
-/// A worker goal: run `directives`, then report done with `summary` (which the issuer reads).
-fn goal(directives: &str, summary: &str) -> String {
-    format!(
-        "{directives} {}",
-        call(
-            "task_complete",
-            json!({ "task_id": "{task_id}", "summary": summary })
-        )
-    )
-}
-
-/// The planner's request: submit `tasks` as the plan.
-fn request(tasks: Value) -> String {
-    format!(
-        "Build it. {}",
-        call("plan_submit", json!({ "tasks": tasks }))
-    )
-}
-
-fn task(key: &str, goal: String, deps: &[&str]) -> Value {
-    json!({
-        "key": key,
-        "title": format!("task {key}"),
-        "spec": { "goal": goal },
-        "depends_on": deps,
-    })
-}
-
-/// Passes when `file` is tracked and contains `word` (works in cmd and sh alike).
-fn has(file: &str, word: &str) -> String {
-    format!("git grep -q {word} -- {file}")
-}
-
-async fn start_run(
-    t: &TestHub,
-    boss: crossagents_core::AgentId,
-    coder: crossagents_core::AgentId,
-    req: String,
-    extra: Value,
-) -> String {
-    let mut body = json!({ "request": req, "planner": boss, "worker": coder });
-    body.as_object_mut()
-        .unwrap()
-        .extend(extra.as_object().unwrap().clone());
-    let resp = t.post("/v1/works", body).await;
-    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
-    let run: Value = resp.json().await.unwrap();
-    run["id"].as_str().unwrap().to_owned()
-}
-
 fn git_show(repo: &Path, spec: &str) -> String {
-    let out = std::process::Command::new("git")
-        .args(["show", spec])
-        .current_dir(repo)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    text_allow_error(repo, &["show", spec])
 }
 
 async fn detail(t: &TestHub, id: &str) -> Value {
-    t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap()
+    t.run_detail(id).await
 }
 
 #[tokio::test]
 async fn the_planner_accepts_what_workers_report() {
-    let repo = git_repo();
-    let (t, boss, coder) = setup_team(repo.path()).await;
-    let mut w = t.watch().await;
+    let (repo, t, boss, coder, mut w) = common::work::fresh_team().await;
 
     let mut a = task("a", goal("[write a.txt=alpha]", "wrote a"), &[]);
     a["spec"]["acceptance"] = json!([has("a.txt", "alpha")]);
@@ -110,7 +37,7 @@ async fn the_planner_accepts_what_workers_report() {
     )
     .await;
     // Who each one is shows by what it does now, not by a role: boss leads the run.
-    let agents: Value = t.get("/v1/agents").await.json().await.unwrap();
+    let agents: Value = t.get_json("/v1/agents").await;
     let by_name = |agents: &Value, name: &str| -> Value {
         agents["agents"]
             .as_array()
@@ -126,8 +53,7 @@ async fn the_planner_accepts_what_workers_report() {
     assert!(boss_json["now"]["run_title"].is_string(), "{boss_json}");
     assert!(boss_json["now"]["task_key"].is_null(), "{boss_json}");
     assert!(by_name(&agents, "coder")["now"].is_null());
-    let resp = t.post(&format!("/v1/runs/{id}/approve"), json!({})).await;
-    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    t.post_expect(&format!("/v1/runs/{id}/approve"), json!({}), 200).await;
     // The lead is not handed the reports: it accepts each once it waits for it.
     common::lead_accepts_when_waiting(&t, &mut w, boss, "a", &accept("a")).await;
     common::lead_accepts_when_waiting(&t, &mut w, boss, "b", &accept_last("b")).await;
@@ -184,12 +110,7 @@ async fn the_planner_accepts_what_workers_report() {
 
     // Each task was done by the teammate itself, in a segment of its own: nobody was made
     // for a task, nobody is archived, and nobody is still busy.
-    let agents: Value = t
-        .get("/v1/agents")
-        .await
-        .json()
-        .await
-        .unwrap();
+    let agents: Value = t.get_json("/v1/agents").await;
     let names: Vec<&str> = agents["agents"]
         .as_array()
         .unwrap()
@@ -209,9 +130,7 @@ async fn the_planner_accepts_what_workers_report() {
 
 #[tokio::test]
 async fn rework_sends_the_task_back_with_notes() {
-    let repo = git_repo();
-    let (t, boss, coder) = setup_team(repo.path()).await;
-    let mut w = t.watch().await;
+    let (repo, t, boss, coder, mut w) = common::work::fresh_team().await;
 
     let rework = call(
         "task_rework",
@@ -251,9 +170,7 @@ async fn rework_sends_the_task_back_with_notes() {
 }
 #[tokio::test]
 async fn questions_go_to_the_issuer_and_answers_come_back() {
-    let repo = git_repo();
-    let (t, boss, coder) = setup_team(repo.path()).await;
-    let mut w = t.watch().await;
+    let (repo, t, boss, coder, mut w) = common::work::fresh_team().await;
 
     // The planner's answer carries the worker's next steps; the question carries the answer.
     let complete = call(
@@ -394,9 +311,7 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     let first = detail(&t, &id).await["tasks"][0].clone();
     assert_eq!(first["report"]["review_attempt"], 1);
     assert_eq!(first["report"]["review"], "first approval");
-    w.find("first reviewer turn ended", |e| {
-        matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == critic.id)
-    }).await;
+    w.find("first reviewer turn ended", common::agent_completed(critic.id)).await;
 
     // Change the contract without changing the code. On round 2 the same reviewer
     // sends a verdict missing its round, then the previous round's verdict on the same
@@ -469,9 +384,7 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
 
 #[tokio::test]
 async fn reject_then_cancel() {
-    let repo = git_repo();
-    let (t, boss, coder) = setup_team(repo.path()).await;
-    let mut w = t.watch().await;
+    let (_repo, t, boss, coder, mut w) = common::work::fresh_team().await;
 
     let plan = json!([task("f", goal("[write f.txt=1]", "done"), &[])]);
     let id = start_run(&t, boss, coder, request(plan), json!({})).await;
@@ -481,22 +394,15 @@ async fn reject_then_cancel() {
     )
     .await;
 
-    let resp = t
-        .post(
+    let detail: Value = t.post_json_expect(
             &format!("/v1/runs/{id}/reject"),
-            json!({ "reason": "smaller tasks please" }),
-        )
-        .await;
-    assert_eq!(resp.status(), 200);
-    let detail: Value = resp.json().await.unwrap();
+            json!({ "reason": "smaller tasks please" }), 200).await;
     assert_eq!(detail["run"]["status"], "planning");
     assert_eq!(detail["run"]["note"], "smaller tasks please");
 
     // Short ids work too.
     let short = &id.replace('-', "")[24..];
-    let resp = t.post(&format!("/v1/runs/{short}/cancel"), json!({})).await;
-    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
-    let detail: Value = resp.json().await.unwrap();
+    let detail: Value = t.post_json_expect(&format!("/v1/runs/{short}/cancel"), json!({}), 200).await;
     assert_eq!(detail["run"]["status"], "cancelled");
     assert_eq!(
         t.post(&format!("/v1/runs/{id}/approve"), json!({}))
@@ -507,9 +413,7 @@ async fn reject_then_cancel() {
 }
 #[tokio::test]
 async fn a_hands_off_run_lands_on_main_and_reports_to_the_person() {
-    let repo = git_repo();
-    let (t, boss, coder) = setup_team(repo.path()).await;
-    let mut w = t.watch().await;
+    let (repo, t, boss, coder, mut w) = common::work::fresh_team().await;
 
     let close = format!(
         "{} {} {}",
@@ -564,7 +468,7 @@ async fn a_hands_off_run_lands_on_main_and_reports_to_the_person() {
     );
     assert_eq!(detail["run"]["summary"], "Added z.txt.");
     // The person gets the lead's summary with the facts.
-    let questions: Value = t.get("/v1/questions").await.json().await.unwrap();
+    let questions: Value = t.get_json("/v1/questions").await;
     let note = questions["items"]
         .as_array()
         .unwrap()
@@ -576,4 +480,340 @@ async fn a_hands_off_run_lands_on_main_and_reports_to_the_person() {
         text.starts_with("Added z.txt.") && text.contains("已落地到 main"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn the_lead_changes_the_run_branch_and_it_lands() {
+    let repo = git_repo();
+    let (t, boss) = setup_lead(repo.path()).await;
+    let mut w = t.watch().await;
+
+    let request = format!(
+        "Add notes. [write notes.txt=from the lead] {}",
+        call(
+            "run_finish",
+            json!({ "summary": "added notes", "message": "docs: add notes" })
+        )
+    );
+    let run = common::work::start_lead(&t, boss, request).await;
+    let id = run["id"].as_str().unwrap().to_owned();
+    w.until("run completed", run_status_is(&id, RunStatus::Completed))
+        .await;
+
+    // boss led it itself, in the run's checkout rather than the person's (the change is on
+    // the run branch only); finishing keeps it there.
+    let boss_id = boss.to_string();
+    assert_eq!(run["planner"], common::work::agent_json(&t, &boss_id).await["id"], "{run}");
+    let retained = common::work::agent_json(&t, &boss_id).await;
+    assert!(retained["archived_at"].is_null());
+    let checkout = std::path::PathBuf::from(retained["cwd"].as_str().unwrap());
+    assert!(checkout.join("notes.txt").exists());
+    assert_ne!(checkout, repo.path());
+    // With no worker given, tasks would go to copies of the lead: no teammates listed.
+    assert_eq!(run["config"]["team"], json!([]), "{run}");
+    assert!(!repo.path().join("notes.txt").exists());
+
+    // The project declares no checks: the lead is told so up front, and the run says it was
+    // not verified rather than passing.
+    w.until("turn completed", |e| {
+        matches!(e.kind, EventKind::AgentTurnCompleted { .. })
+    })
+    .await;
+    let output = w.output();
+    assert!(
+        output.contains("checks: none declared in crossagents.toml"),
+        "{output}"
+    );
+    assert!(
+        output.contains("not configured in crossagents.toml"),
+        "{output}"
+    );
+    let stored: Value = t.run_detail(&id).await;
+    assert_eq!(
+        stored["run"]["checks_state"]["state"], "not_configured",
+        "{stored}"
+    );
+    let open = || async { t.get("/v1/questions").await.text().await.unwrap() };
+    assert!(open().await.contains("未执行验证"));
+    assert!(open().await.contains("等你落地"));
+    t.post_expect(&format!("/v1/runs/{id}/land"), json!({ "mode": "merge" }), 200).await;
+    // Landed: the note asking for it is cleared.
+    assert!(!open().await.contains("等你落地"));
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("notes.txt")).unwrap(),
+        "from the lead"
+    );
+    let log = std::process::Command::new("git")
+        .args(["log", "--format=%s", "-3"])
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&log.stdout).contains("docs: add notes"),
+        "{}",
+        String::from_utf8_lossy(&log.stdout)
+    );
+}
+
+#[tokio::test]
+async fn the_projects_checks_hold_back_run_finish() {
+    let repo = git_repo();
+    std::fs::write(
+        repo.path().join("crossagents.toml"),
+        r#"[run]
+checks = ["npm test", "git ls-files --error-unmatch ok.txt", "npm test"]
+timeout_secs = 15
+[run.env]
+OUTPUT_DIR = "{checkout}/out"
+[resources]
+assets = { path = "{checkout}/out" }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        repo.path().join("package.json"),
+        r#"{"scripts":{"test":"node nested.cjs"}}"#,
+    )
+    .unwrap();
+    let script = format!(
+        "const p = require('node:child_process').spawnSync({}, ['exec', '--resource', 'assets', '--timeout', '2s', '--', 'node', '-e', 'console.log(\"nested acceptance passed\")'], {{stdio: 'inherit'}}); process.exit(p.status ?? 1);",
+        serde_json::to_string(&common::crossagents_bin()).unwrap()
+    );
+    std::fs::write(repo.path().join("nested.cjs"), script).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(repo.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "checks"]);
+    let (t, boss) = setup_lead(repo.path()).await;
+    let mut w = t.watch().await;
+
+    // The first close is refused (no ok.txt yet); after the fix the second goes through.
+    let finish = call(
+        "run_finish",
+        json!({ "summary": "added notes", "message": "docs: add notes" }),
+    );
+    let request = format!("Add notes. [write notes.txt=x] {finish} [write ok.txt=yes] {finish}");
+    let id = common::work::start_lead(&t, boss, request).await["id"].as_str().unwrap().to_owned();
+    w.until("run completed", run_status_is(&id, RunStatus::Completed))
+        .await;
+    w.until("turn completed", |e| {
+        matches!(e.kind, EventKind::AgentTurnCompleted { .. })
+    })
+    .await;
+    let output = w.output();
+    // The lead was told up front, and the refusal carried the failing command.
+    assert!(output.contains("checks (crossagents.toml)"), "{output}");
+    assert!(output.contains("project env: OUTPUT_DIR="), "{output}");
+    assert!(output.contains("(crossagents.toml)"), "{output}");
+    assert!(
+        output.contains("checks (crossagents.toml) failed"),
+        "{output}"
+    );
+    assert!(output.contains("ok.txt"), "{output}");
+    let run: Value = t.run_detail(&id).await;
+    let checks = run["run"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 3, "{run}");
+    assert!(
+        checks.iter().all(|check| {
+            serde_json::from_value::<crossagents_core::CheckResult>(check.clone())
+                .unwrap()
+                .passed()
+        }),
+        "{run}"
+    );
+    assert!(
+        checks[0]["output"]
+            .as_str()
+            .unwrap()
+            .contains("nested acceptance passed")
+    );
+    assert!(
+        checks[2]["output"]
+            .as_str()
+            .unwrap()
+            .contains("nested acceptance passed")
+    );
+    assert_eq!(run["run"]["checks_state"]["state"], "ran", "{run}");
+    let human = t.get("/v1/questions").await.text().await.unwrap();
+    assert!(
+        human.contains("验收（crossagents.toml）：3/3 通过"),
+        "{human}"
+    );
+}
+fn branches(repo: &Path) -> String {
+    let out = std::process::Command::new("git")
+        .args(["branch", "--list"])
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// with the lead working in place, the session, the directory, the
+/// branch and the staging area are the person's own, and stay as they are. The hub makes no
+/// branch, commits nothing and touches no index.
+#[tokio::test]
+async fn a_lead_in_place_keeps_the_directory_branch_and_index_as_they_are() {
+    let repo = git_repo();
+    // What the person had staged, and what they edited and left uncommitted.
+    std::fs::write(repo.path().join("staged.txt"), "staged\n").unwrap();
+    git_out(repo.path(), &["add", "staged.txt"]);
+    std::fs::write(repo.path().join("README.md"), "edited by the person\n").unwrap();
+    let head = git_out(repo.path(), &["rev-parse", "HEAD"]);
+    let (t, boss) = setup_lead(repo.path()).await;
+    let boss = boss.to_string();
+    let mut w = t.watch().await;
+
+    let run = common::work::start_in_place(
+        &t,
+        &boss,
+        format!(
+            "Add notes. [write notes.txt=from the lead] {}",
+            call("run_finish", json!({ "summary": "added notes" }))
+        ),
+    )
+    .await;
+    let id = run["id"].as_str().unwrap().to_owned();
+    // The four meanings, kept apart: where the lead works, what the workspace is, whose it
+    // is, and what happens to it.
+    assert_eq!(run["mode"]["lead"], "in_place", "{run}");
+    assert_eq!(run["mode"]["vcs"], "git", "{run}");
+    assert_eq!(run["mode"]["owner"], "person", "{run}");
+    assert_eq!(run["mode"]["retain"], "keep", "{run}");
+    assert_eq!(run["branch"], "", "no branch of the hub's: {run}");
+    assert_eq!(run["base_branch"], "main", "{run}");
+    assert_eq!(run["planner"], boss, "the lead is the agent itself: {run}");
+
+    w.until("run completed", run_status_is(&id, RunStatus::Completed))
+        .await;
+
+    // The lead's own directory: same session, same place.
+    let lead = common::work::agent_json(&t, &boss).await;
+    assert_eq!(lead["id"], boss);
+    assert!(lead["archived_at"].is_null());
+    assert!(
+        !lead["cwd"].as_str().unwrap().contains("worktrees"),
+        "the lead stayed in the person's directory: {lead}"
+    );
+    // Nothing on the branch, in the index or in the tree was moved by the hub.
+    assert_eq!(
+        git_out(repo.path(), &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main"
+    );
+    assert_eq!(git_out(repo.path(), &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        git_out(repo.path(), &["diff", "--cached", "--name-only"]),
+        "staged.txt",
+        "the person's staging area is theirs"
+    );
+    assert_eq!(
+        git_out(repo.path(), &["diff", "--name-only"]),
+        "README.md",
+        "the person's uncommitted edit is theirs"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("staged.txt")).unwrap(),
+        "staged\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("README.md")).unwrap(),
+        "edited by the person\n"
+    );
+    // The work is in that very directory, and no run branch was made for it.
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("notes.txt")).unwrap(),
+        "from the lead"
+    );
+    let all = branches(repo.path());
+    assert_eq!(all.trim(), "* main", "{all}");
+    let stored = detail(&t, &id).await;
+    assert_eq!(
+        stored["run"]["checks_state"]["state"], "not_configured",
+        "{stored}"
+    );
+    let human = t.get("/v1/questions").await.text().await.unwrap();
+    assert!(human.contains("改动已直接写在"), "{human}");
+}
+#[tokio::test]
+async fn archiving_the_lead_clears_its_checkout_and_restoring_brings_it_back() {
+    let repo = git_repo();
+    let (t, boss) = setup_lead(repo.path()).await;
+    let mut w = t.watch().await;
+
+    // A fresh copied lead works in the run's checkout and is archived automatically on land.
+    let landed = common::work::start_fresh(
+        &t,
+        boss,
+        format!(
+            "One. [write one.txt=1] {}",
+            call("run_finish", json!({ "summary": "ok" }))
+        ),
+    )
+    .await;
+    let id = landed["id"].as_str().unwrap().to_owned();
+    w.until(
+        "landed run completed",
+        run_status_is(&id, RunStatus::Completed),
+    )
+    .await;
+    t.post_expect(&format!("/v1/runs/{id}/land"), json!({ "mode": "merge" }), 200).await;
+
+    // Landing automatically archives the copied lead and removes its checkout.
+    let lead = common::work::agent_json(&t, landed["planner"].as_str().unwrap()).await;
+    let lead_id = lead["id"].as_str().unwrap().to_owned();
+    let dir = std::path::PathBuf::from(lead["cwd"].as_str().unwrap());
+    let branch = landed["branch"].as_str().unwrap().to_owned();
+    until_gone(&dir).await;
+    assert!(!common::work::agent_json(&t, &lead_id).await["archived_at"].is_null());
+    // Whether the branch went with the checkout is `lead_left`'s call, and it races the
+    // landing: a landed run's branch goes, one read before the landing may stay. Drop it
+    // here so the restore is the same either way: built from the base.
+    let _ = std::process::Command::new("git")
+        .args(["branch", "-D", &branch])
+        .current_dir(repo.path())
+        .output();
+
+    let archive_path = format!("/v1/agents/{lead_id}/archive");
+    let archive = |on: bool| t.post(&archive_path, json!({ "archived": on }));
+    // Restored, it gets its checkout back, from the base the run landed on.
+    assert_eq!(archive(false).await.status(), 200);
+    common::git::until_back(repo.path(), &dir, "one.txt").await;
+    // What a cargo build there left in the checkout's own build directory
+    // (`<run>/targets/integration`).
+    let target = dir.parent().unwrap().join("targets").join("integration");
+    std::fs::create_dir_all(target.join("debug")).unwrap();
+
+    assert_eq!(archive(true).await.status(), 200);
+    // Landed: nothing waits on the branch, so it goes with the checkout, build directory
+    // and all.
+    until_gone(&target).await;
+    assert!(!dir.exists());
+    assert!(
+        !branches(repo.path()).contains(&branch),
+        "{}",
+        branches(repo.path())
+    );
+
+    let from = w.seen.len();
+    assert_eq!(archive(false).await.status(), 200);
+    common::git::until_back(repo.path(), &dir, "one.txt").await;
+    // Landed or not, the person is told the run's code was not checked out again: a landing
+    // does not prove the base still has it.
+    w.until("told the code was rebuilt from the base", |e| {
+        matches!(&e.kind, EventKind::AgentWarning { id, message }
+            if id.to_string() == lead_id && message.contains("原执行代码没有恢复") && message.contains("没有核对"))
+    })
+    .await;
+    let rebuilt_once = w.seen[from..]
+        .iter()
+        .filter(|e| matches!(&e.kind, EventKind::AgentWarning { message, .. } if message.contains("原执行代码没有恢复")))
+        .count();
+    assert_eq!(rebuilt_once, 1);
 }
