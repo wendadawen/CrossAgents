@@ -42,7 +42,6 @@ export function SessionMoreMenu({
         icon: item.icon ? <Icon name={item.icon} size={13} /> : undefined,
         label: item.label,
         tip: item.tip,
-        shortcut: item.shortcut,
         onSelect: item.onPick,
       });
     }
@@ -52,7 +51,6 @@ export function SessionMoreMenu({
         key: "interrupt",
         icon: <Icon name="stop" size={13} />,
         label: "中断本轮",
-        shortcut: "Esc",
         tip: "停止当前执行，保留上下文与排队消息",
         disabled: busy,
         disabledReason: busy ? "正在处理" : undefined,
@@ -107,8 +105,7 @@ export function SessionMoreMenu({
           danger: item.danger,
           label: item.label,
           tip: item.tip,
-          shortcut: item.shortcut,
-          onSelect: item.onPick,
+            onSelect: item.onPick,
         });
       }
       out.push({ kind: "separator" });

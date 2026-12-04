@@ -7,6 +7,12 @@ import type { WorkContext } from "../lib/useWorkContext";
 import { WORK_RENAMED_TOAST } from "../lib/workTitle";
 export type { WorkContext } from "../lib/useWorkContext";
 
+/** Team pane follows the same resolved route and keyed Hub resources as the conversation. */
+export type TeamPaneTarget = {
+  context: WorkContext;
+  selectedTask?: string;
+};
+
 export function useWorkPageData(context: WorkContext, questionId?: string) {
   const { detail, agents, selected, runDetail } = context;
 

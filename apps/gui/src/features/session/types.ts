@@ -19,7 +19,6 @@ export type HeaderMenuItem = {
   key: string;
   label: string;
   tip?: string;
-  shortcut?: string;
   icon?: IconName;
   danger?: boolean;
   onPick: () => void;
@@ -30,21 +29,12 @@ export type HeaderExtras = {
   title?: ReactNode;
   loadingTitle?: string;
   state?: { word: string; tone: string; detail?: string };
-  pin?: string;
   menu?: HeaderMenuItem[];
   below?: ReactNode;
   sub?: ReactNode;
 };
 
 export type Execution = AgentExecution | null | undefined;
-
-export type ViewToggle = {
-  key: string;
-  tip: string;
-  icon: IconName;
-  on: boolean;
-  onPick: () => void;
-};
 
 export type ToolCall = Extract<TranscriptItem, { type: "tool_call" }>;
 

@@ -10,14 +10,19 @@ const PRO_ROWS = {
   "team:w-pro-1": ["#/work/w-pro-1", "多端统一时间线与架构重构专项任务"],
 };
 const AIR_ROWS = { "agent:a-air-1": ["#/s/a-air-1", "MacBook Air 视觉稿评审"] };
-const TEAM_RAIL = 'aside.rail[aria-label="上下文"]';
-// SessionHeader's side toggle and Work's progress strip both open the team rail.
-const TEAM_PANEL_CONTROL = [
-  '.topbar button.view-toggle[aria-pressed][aria-label="上下文"]',
-  '.topbar button.view-toggle[aria-pressed][aria-label="收起上下文"]',
-  '.topbar button[aria-expanded][aria-label^="上下文 · "]',
-  '.topbar button[aria-expanded][aria-label^="收起上下文 · "]',
-].join(", ");
+const TEAM_PANE = '.frame-panel .tool-column section[aria-label="团队"]';
+const TEAM_TAB = '.frame-panel [data-tab="team"] [role="tab"]';
+const TOOL_CONTROL = '.topbar button.view-toggle[aria-label="工具与浏览器"]';
+
+async function openTeamPane(page) {
+  const control = `document.querySelector(${JSON.stringify(TOOL_CONTROL)})`;
+  const tab = `document.querySelector(${JSON.stringify(TEAM_TAB)})`;
+  await waitUntil(page, `!!${control}`, "Unified tools control rendered");
+  await page.evaluate(`if (${control}?.getAttribute('aria-pressed') === 'false') ${control}.click()`);
+  await waitUntil(page, `!!${tab}`, "Team tab in the tools row");
+  await page.evaluate(`if (${tab}?.getAttribute('aria-selected') !== 'true') ${tab}.click()`);
+  await waitUntil(page, `!!document.querySelector(${JSON.stringify(TEAM_PANE)}) && document.querySelectorAll('.topbar button.view-toggle').length === 1 && !document.querySelector('.pane .rail, .rail-drawer')`, "One team panel and one header control");
+}
 
 async function verifyConversationRows(page, expected, label) {
   const matches = `(() => {
@@ -275,7 +280,11 @@ export async function runDesktopTests(desktopUrl) {
     await waitUntil(page, `location.hash === '#/s/a-pro-1'
       && document.querySelector('.topbar .ca-chat-title')?.innerText === '优化 MacBook Pro 构建链路'
       && !!document.querySelector('[data-row-key="agent:a-pro-1"] [aria-current="page"]')
-      && !document.querySelector(${JSON.stringify(`${TEAM_PANEL_CONTROL}, ${TEAM_RAIL}, [data-round]`)})`, "Solo conversation opens independently with no team context");
+      && !document.querySelector(${JSON.stringify(`${TEAM_TAB}, ${TEAM_PANE}, [data-round]`)})`, "Solo conversation opens independently with no team context");
+
+    await page.evaluate(`document.querySelector(${JSON.stringify(TOOL_CONTROL)}).click()`);
+    await waitUntil(page, `!!document.querySelector('.frame-panel .tool-column') && !document.querySelector(${JSON.stringify(TEAM_TAB)})`, "Solo tools have no team label");
+    await page.evaluate(`document.querySelector('.frame-panel button[aria-label="收起工具列"]').click()`);
 
     await page.evaluate(`document.querySelector('[data-row-key="team:w-pro-1"] a').click()`);
     await waitUntil(
@@ -293,20 +302,15 @@ export async function runDesktopTests(desktopUrl) {
       const bar = composer?.querySelector(".bar");
       const sendBtn = bar?.querySelector("button.send");
       const firstBarChild = bar?.firstElementChild;
-      const rail = document.querySelector(".pane .rail");
       const titleEl = [...(topbar?.querySelectorAll("h1, h2, .ca-chat-titles, .title, button, span") || [])]
         .find((el) => (el.textContent || "").includes("多端统一时间线与架构重构专项任务"));
       const paneCs = pane ? getComputedStyle(pane) : null;
       const compCs = composer ? getComputedStyle(composer) : null;
       const taCs = textarea ? getComputedStyle(textarea) : null;
       const barCs = bar ? getComputedStyle(bar) : null;
-      const railCs = rail ? getComputedStyle(rail) : null;
-      const railParentCs = rail ? getComputedStyle(rail.parentElement) : null;
       const topRect = topbar?.getBoundingClientRect();
       const firstRect = firstBarChild?.getBoundingClientRect();
       const sendRect = sendBtn?.getBoundingClientRect();
-      const railRect = rail?.getBoundingClientRect();
-      const compRect = composer?.getBoundingClientRect();
       return {
         overflow: document.documentElement.scrollWidth > window.innerWidth,
         topbarText: topbar?.innerText || "",
@@ -322,10 +326,6 @@ export async function runDesktopTests(desktopUrl) {
         barDisplay: barCs?.display,
         barRowDelta: firstRect && sendRect ? Math.abs(Math.round(firstRect.top - sendRect.top)) : 999,
         sendRightOfChips: !!(firstRect && sendRect && sendRect.left > firstRect.left),
-        railPos: railCs?.position ?? null,
-        railDocked: railCs?.position === "relative" && railParentCs?.display === "flex"
-          && railParentCs?.flexDirection === "row" && railCs?.flexShrink === "0",
-        railOnRightOfComposer: !!(railRect && compRect && railRect.left >= compRect.right - 20),
       };
     })()`);
     assert.equal(wideTeamCheck.overflow, false, "Wide team page must not overflow horizontally");
@@ -350,22 +350,26 @@ export async function runDesktopTests(desktopUrl) {
       wideTeamCheck.barRowDelta <= 16 && wideTeamCheck.sendRightOfChips,
       `Wide team .composer .bar controls stacked vertically: ${JSON.stringify(wideTeamCheck)}`,
     );
-    if (wideTeamCheck.railPos !== null) {
-      assert.ok(
-        wideTeamCheck.railDocked,
-        `Wide team .rail collapsed into document flow instead of docking right: ${JSON.stringify(wideTeamCheck)}`,
-      );
-      assert.equal(
-        wideTeamCheck.railOnRightOfComposer,
-        true,
-        `Wide team .rail must dock to the right of the composer, not inline above it: ${JSON.stringify(wideTeamCheck)}`,
-      );
-    }
-    // The Leader's header name edits the name now. Member links carry the work's round,
-    // and direct Leader links resolve by the persisted team identity.
-    await waitUntil(page, `!!document.querySelector(${JSON.stringify(`${TEAM_RAIL}, ${TEAM_PANEL_CONTROL}`)})`, "Team context rail or its header control rendered");
-    await page.evaluate(`if (!document.querySelector(${JSON.stringify(TEAM_RAIL)})) document.querySelector(${JSON.stringify(TEAM_PANEL_CONTROL)}).click()`);
-    const memberLink = `${TEAM_RAIL} a[href="#/s/a-pro-worker/round/r-pro-1"]`;
+    // The unified team tool must occupy the frame's resizable right column.
+    await openTeamPane(page);
+    const panelGeometry = await page.evaluate(`(() => {
+      const panel = document.querySelector('.frame-panel');
+      const main = document.querySelector('.frame-main');
+      const composer = document.querySelector('.composer');
+      const rect = panel?.getBoundingClientRect();
+      return {
+        position: panel && getComputedStyle(panel).position,
+        docked: !!(rect && main && composer && rect.left >= main.getBoundingClientRect().right - 1 && rect.left >= composer.getBoundingClientRect().right - 1),
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        panels: document.querySelectorAll('.frame-panel .tool-column').length,
+        resize: !!document.querySelector('.frame-resize-panel')
+      };
+    })()`);
+    assert.equal(panelGeometry.position, "static");
+    assert.ok(panelGeometry.docked && panelGeometry.resize && !panelGeometry.overflow, JSON.stringify(panelGeometry));
+    assert.equal(panelGeometry.panels, 1);
+    // Member links carry the selected round and preserve the shared panel.
+    const memberLink = `${TEAM_PANE} a[href="#/s/a-pro-worker/round/r-pro-1"]`;
     await waitUntil(page, `document.querySelector(${JSON.stringify(`${memberLink} .truncate`)})?.innerText === 'Pro-Team-Worker'`, "Team member link carries the authoritative round");
     await page.evaluate(`document.querySelector(${JSON.stringify(memberLink)}).click()`);
     await waitUntil(page, `location.hash === '#/s/a-pro-worker/round/r-pro-1'
@@ -502,7 +506,7 @@ export async function runMobileTest(androidUrl) {
       return state?.innerText === '卡住' && state.getClientRects().length > 0;
     })()`, "Hub-projected stalled round on narrow team header");
     await waitUntil(page, `document.querySelector('[data-round="r-pro-1"]')?.innerText.includes('第 1 轮')`, "Authoritative round number in narrow team conversation");
-    await waitUntil(page, `document.querySelector(${JSON.stringify(TEAM_PANEL_CONTROL)})?.getClientRects().length > 0`, "Narrow team progress control is visible");
+    await waitUntil(page, `document.querySelector(${JSON.stringify(TOOL_CONTROL)})?.getClientRects().length > 0`, "Narrow shared tool control is visible");
     await verifyExpandedTranscript(page, "rendering-team-regression");
     const narrowTeamCheck = await page.evaluate(`(() => {
       const topbar = document.querySelector(".topbar");
@@ -532,6 +536,24 @@ export async function runMobileTest(androidUrl) {
       narrowTeamCheck.titleWidth >= 120,
       `Narrow 390px team title crushed: width=${narrowTeamCheck.titleWidth} (topbar=${narrowTeamCheck.topbarWidth}, children=${JSON.stringify(narrowTeamCheck.children)})`,
     );
+
+    await openTeamPane(page);
+    const phonePanel = await page.evaluate(`(() => {
+      const panel = document.querySelector('.frame-panel');
+      const rect = panel.getBoundingClientRect();
+      return {
+        position: getComputedStyle(panel).position,
+        width: rect.width,
+        viewport: innerWidth,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        tabs: [...panel.querySelectorAll('[role="tab"]')].map(tab => tab.textContent.trim())
+      };
+    })()`);
+    assert.equal(phonePanel.position, "absolute");
+    assert.ok(phonePanel.width <= phonePanel.viewport && !phonePanel.overflow, JSON.stringify(phonePanel));
+    assert.ok(["团队", "文件", "提交图", "后台"].every(label => phonePanel.tabs.includes(label)));
+    await page.evaluate(`document.querySelector('.frame-panel button[aria-label="收起工具列"]').click()`);
+    await waitUntil(page, `!document.querySelector('.frame-panel .tool-column')`, "Narrow panel closes through the same control");
 
     // Trigger full revocation of all hosts -> verify clean return to PairingGate with notice & wiped store
     await page.evaluate(`window.__E2E_MOBILE__.revokeAll()`);

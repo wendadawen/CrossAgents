@@ -2,26 +2,27 @@ import { useEffect, useRef } from "react";
 import { listCovered, requestConvSearch } from "../lib/convSearch";
 import { hostIndexFromShortcut, switchHostWithRoute } from "../lib/useHosts";
 import { windowCommand } from "../platform/capabilities";
-import { toggleRail } from "../shell/rail";
 import { toggleTerminal } from "../shell/terminal";
-import type { TabId } from "../state/paneTypes";
+import type { TabId, ToolControl } from "../state/paneTypes";
 import { navigate } from "../state/router";
 import { toggleSidebar } from "../state/sidebarState";
 import { startNew } from "./startNew";
 
-/** Global keyboard shortcuts: host switch, terminal toggle, new chat, search, sidebar, rail, history. */
+/** Global keyboard shortcuts: host switch, terminal toggle, new chat, search, sidebar, tools, history. */
 export function useAppShortcuts({
   hosts,
   activeHostId,
   listHidden,
   bottomTab,
   bottomShows,
+  toolControl,
 }: {
   hosts: readonly { id: string }[];
   activeHostId: string;
   listHidden: boolean;
   bottomTab: TabId | null;
   bottomShows: boolean;
+  toolControl: ToolControl;
 }) {
   const hostsRef = useRef({ hosts, activeHostId });
   hostsRef.current = { hosts, activeHostId };
@@ -29,6 +30,9 @@ export function useAppShortcuts({
   listShownRef.current = !listHidden;
   const terminalKey = useRef(() => {});
   terminalKey.current = () => toggleTerminal(bottomTab, bottomShows);
+
+  const toolsKey = useRef(toolControl.toggle);
+  toolsKey.current = toolControl.toggle;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -64,7 +68,7 @@ export function useAppShortcuts({
         toggleSidebar();
       } else if (mod && e.key.toLowerCase() === "i") {
         e.preventDefault();
-        toggleRail();
+        toolsKey.current();
       } else if (e.altKey && !e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
         e.preventDefault();
         if (e.key === "ArrowLeft") history.back();

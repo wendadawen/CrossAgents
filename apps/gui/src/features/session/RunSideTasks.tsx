@@ -10,6 +10,7 @@ import { displayName } from "../../lib/text";
 import { stClass } from "../../lib/taskWord";
 import { RailSection } from "./RailSection";
 import type { Line } from "./types";
+import { Dot } from "../../ui/Dot";
 import workTasks from "../../ui/WorkTasks.module.css";
 import workStyles from "./WorkSide.module.css";
 
@@ -29,7 +30,7 @@ function TaskLines({ lines, selected, narrow }: { lines: Line[]; selected?: stri
                 <span className={workTasks.taskWhoName}>{displayName(l.who)}</span>
               </span>
             )}
-            <span className={`v3-st ${stClass(l.word.tone)}`}>{l.word.word}</span>
+            <span className={`v3-st ${stClass(l.word.tone)}`} role="status" aria-label={l.word.word}>{l.word.tone === "act" ? <Dot status="doing" label={l.word.word} /> : l.word.word}</span>
           </>
         );
         return (

@@ -4,28 +4,6 @@ import type { MessageId } from "@bindings/MessageId";
 import type { LiveTurn } from "./liveTurnModel";
 import type { ToolCall, ToolDetailHook } from "./types";
 
-type SideSlotValue = {
-  hasSide: boolean;
-  narrow: boolean;
-  open: boolean;
-  toggle: () => void;
-  reply: () => void;
-  dismissRequest: () => void;
-  railLabel: string;
-};
-
-export const SideSlot = createContext<SideSlotValue>({
-  hasSide: false,
-  narrow: false,
-  open: false,
-  toggle: () => {},
-  reply: () => {},
-  dismissRequest: () => {},
-  railLabel: "团队",
-});
-
-export const useSideSlot = () => useContext(SideSlot);
-
 const noopToolDetail: ToolDetailHook = (_agentId, _messageId, step) => ({
   step,
   loading: false,

@@ -5,6 +5,7 @@ import type { Agent } from "@bindings/Agent";
 import { agentModel, vendorName } from "../../lib/brands";
 import { agentStateWord } from "../../lib/conversationMeta";
 import { goesByName } from "../../lib/workGroup";
+import { Dot } from "../../ui/Dot";
 import { AgentName } from "./SessionResume";
 import type { HeaderExtras } from "./viewItems";
 import styles from "./Session.module.css";
@@ -73,22 +74,24 @@ export function SessionHeaderTitle({
             role="status"
             href={task.href}
             title={task.word.detail}
+            aria-label={`${task.word.word} #${task.key}`}
           >
-            {task.word.word} #{task.key}
+            {task.word.tone === "act" ? <Dot status="doing" label={task.word.word} /> : task.word.word} #{task.key}
           </a>
         ) : (
           <span
             className={`v3-st ${stClass(task.word.tone)}`}
             role="status"
             title={task.word.detail}
+            aria-label={`${task.word.word} #${task.key}`}
           >
-            {task.word.word} #{task.key}
+            {task.word.tone === "act" ? <Dot status="doing" label={task.word.word} /> : task.word.word} #{task.key}
           </span>
         )
       ) : (
         state && (
-          <span className={`v3-st ${state.tone}`} role="status" title={"detail" in state ? state.detail : undefined}>
-            {state.word}
+          <span className={`v3-st ${state.tone}`} role="status" title={"detail" in state ? state.detail : undefined} aria-label={state.word}>
+            {state.tone === "act" ? <Dot status="doing" label={state.word} /> : state.word}
           </span>
         )
       )}

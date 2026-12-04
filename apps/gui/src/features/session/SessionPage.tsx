@@ -1,25 +1,26 @@
 import { useState, type ReactNode } from "react";
 import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
+import type { ToolControl } from "../../state/paneTypes";
 import { CiteContext } from "./SessionMessage";
 import { SessionBody } from "./SessionBody";
 import { SessionDock } from "./SessionDock";
 import { SessionHeader } from "./SessionHeader";
 import { SessionLoading } from "./SessionLoading";
-import { SessionRail } from "./SessionRail";
-import { SideSlot, ToolDetailContext } from "./sessionContext";
+import { ToolDetailContext } from "./sessionContext";
 import { deriveSessionViewState } from "./sessionViewModel";
 import type { HeaderExtras, RoundMark } from "./types";
 import { useSessionData } from "./useSessionData";
 import { useSessionShell } from "./useSessionShell";
-import railStyles from "./SessionRail.module.css";
+import styles from "./Session.module.css";
 
 /**
  * A conversation with one agent. A work group page builds on this view by passing `head`,
- * `top`, `bottom`, `side`, and `rounds`.
+ * `top`, `bottom`, and `rounds`.
  */
 export function SessionPage({
   name,
+  toolControl,
   startRoundWorkId,
   historyOnly = false,
   activeRun,
@@ -32,13 +33,11 @@ export function SessionPage({
   head,
   top,
   bottom,
-  side: sideProp,
-  sideLabel: sideLabelProp = "上下文",
-  sideRequested = false,
-  onDismissSideRequest,
+  teamPane = false,
   rounds,
 }: {
   name: string;
+  toolControl: ToolControl;
   startRoundWorkId?: string;
   historyOnly?: boolean;
   activeRun?: Run;
@@ -51,19 +50,14 @@ export function SessionPage({
   head?: HeaderExtras;
   top?: ReactNode;
   bottom?: ReactNode;
-  side?: ReactNode;
-  sideLabel?: string;
-  sideRequested?: boolean;
-  onDismissSideRequest?: () => void;
+  teamPane?: boolean;
   rounds?: RoundMark[];
 }) {
   const data = useSessionData(name, activeRun, onRunStopped);
   const [cite, setCite] = useState<{ n: number; text: string }>();
 
   const transcript = data.transcript;
-  const side = sideProp;
-  const sideLabel = sideLabelProp;
-  const shell = useSessionShell(Boolean(side), sideRequested, onDismissSideRequest);
+  const shell = useSessionShell();
 
   if (!transcript) {
     return (
@@ -97,109 +91,87 @@ export function SessionPage({
   return (
     <CiteContext.Provider value={agent.archived_at ? undefined : citeText}>
       <ToolDetailContext.Provider value={data.useToolCallDetail}>
-        <SideSlot.Provider
-          value={{
-            hasSide: shell.hasSide,
-            narrow: !shell.rail,
-            open: shell.drawer,
-            toggle: shell.toggleSide,
-            reply: shell.reply,
-            dismissRequest: shell.dismissRequest,
-            railLabel: sideLabel,
-          }}
+        <section
+          className="pane ca-chat"
+          ref={shell.paneRef}
         >
-          <section
-            className="pane ca-chat"
-            ref={shell.measure}
-          >
-            <SessionHeader
+          <SessionHeader
+            agent={agent}
+            capabilities={capabilities}
+            delivery={transcript.delivery}
+            waitsForPerson={Boolean(data.questions.data?.items.some((item) => item.from === agent.id && item.status === "open" && item.kind === "question"))}
+            usage={usage}
+            driver={transcript.driver}
+            execution={data.execution.data?.execution}
+            runs={runs}
+            members={data.members}
+            cancelTeamRun={historyOnly ? undefined : data.cancelTeamRun}
+            resumeOpen={data.resumeOpen}
+            resumeData={data.resumeData}
+            resumeError={data.resumeError}
+            onToggleResume={data.toggleResume}
+            onRenameAgent={data.actions.renameAgent}
+            onCancelTurn={data.actions.cancelTurn}
+            onInterruptTask={data.actions.interruptTask}
+            onStopAgent={data.actions.stopAgent}
+            extras={head}
+            toolControl={toolControl}
+          />
+          <div className={styles.conversation}>
+            {head?.below}
+            <SessionBody
+              agent={agent}
+              led={led}
+              execution={data.execution.data?.execution}
+              live={view.live}
+              entries={entries}
+              hasMore={!!transcript.has_more}
+              olderCount={Math.max(0, (transcript.total_entries ?? 0) - entries.length)}
+              fetchEarlier={data.fetchEarlier}
+              questionItems={data.questions.data?.items ?? []}
+              everyone={everyone}
+              members={data.members}
+              runs={runs}
+              top={top}
+              bottom={bottom}
+              rounds={rounds}
+              segments={view.segments}
+              focusMessageId={focusMessageId}
+              focusSegment={focusSegment}
+              outgoing={data.outgoing}
+              onSendNow={data.actions.sendMessageNow}
+              onWithdraw={data.actions.withdrawMessage}
+              onRetryOutbox={data.actions.retryOutbox}
+              onDismissOutbox={data.actions.dismissOutbox}
+            />
+            {!historyOnly && <SessionDock
+              name={agent.id}
+              team={data.members.has(agent.id)}
+              startRoundWorkId={startRoundWorkId}
               agent={agent}
               capabilities={capabilities}
-              delivery={transcript.delivery}
-              waitsForPerson={Boolean(data.questions.data?.items.some((item) => item.from === agent.id && item.status === "open" && item.kind === "question"))}
-              usage={usage}
               driver={transcript.driver}
-              execution={data.execution.data?.execution}
-              runs={runs}
-              members={data.members}
-              cancelTeamRun={historyOnly ? undefined : data.cancelTeamRun}
-              resumeOpen={data.resumeOpen}
-              resumeData={data.resumeData}
-              resumeError={data.resumeError}
-              onToggleResume={data.toggleResume}
-              onRenameAgent={data.actions.renameAgent}
-              onCancelTurn={data.actions.cancelTurn}
-              onInterruptTask={data.actions.interruptTask}
-              onStopAgent={data.actions.stopAgent}
-              extras={head}
-            />
-            <div className={railStyles.content}>
-              <div className={railStyles.conversation}>
-                {head?.below}
-                <SessionBody
-                  agent={agent}
-                  led={led}
-                  execution={data.execution.data?.execution}
-                  live={view.live}
-                  entries={entries}
-                  hasMore={!!transcript.has_more}
-                  olderCount={Math.max(0, (transcript.total_entries ?? 0) - entries.length)}
-                  fetchEarlier={data.fetchEarlier}
-                  questionItems={data.questions.data?.items ?? []}
-                  everyone={everyone}
-                  members={data.members}
-                  runs={runs}
-                  top={top}
-                  bottom={bottom}
-                  rounds={rounds}
-                  segments={view.segments}
-                  focusMessageId={focusMessageId}
-                  focusSegment={focusSegment}
-                  outgoing={data.outgoing}
-                  onSendNow={data.actions.sendMessageNow}
-                  onWithdraw={data.actions.withdrawMessage}
-                  onRetryOutbox={data.actions.retryOutbox}
-                  onDismissOutbox={data.actions.dismissOutbox}
-                />
-                {!historyOnly && <SessionDock
-                  name={agent.id}
-                  team={data.members.has(agent.id)}
-                  startRoundWorkId={startRoundWorkId}
-                  agent={agent}
-                  capabilities={capabilities}
-                  driver={transcript.driver}
-                  delivery={transcript.delivery}
-                  everyone={everyone}
-                  questions={data.questions}
-                  queued={view.queued}
-                  pendingPlans={side ? [] : view.pendingPlans}
-                  mates={view.mates}
-                  poisoned={view.poisoned}
-                  cite={cite}
-                  questionId={side ? undefined : questionId}
-                  questionRoundId={questionRoundId}
-                  hasSide={Boolean(side)}
-                  narrow={shell.narrow}
-                  onPlanDone={data.reload}
-                  onUnarchive={data.actions.unarchiveAgent}
-                  onFocusComposer={shell.focusComposer}
-                  onNewChat={data.actions.selectWorkspace}
-                  onAnswerQuestion={data.actions.answerHumanItem}
-                  onDismissQuestion={data.actions.dismissHumanItem}
-                />}
-              </div>
-              <SessionRail
-                paneRef={shell.paneRef}
-                drawerRef={shell.drawerRef}
-                rail={shell.rail}
-                drawer={shell.drawer}
-                side={side}
-                sideLabel={sideLabel}
-                onClose={shell.closeSide}
-              />
-            </div>
-          </section>
-        </SideSlot.Provider>
+              delivery={transcript.delivery}
+              everyone={everyone}
+              questions={data.questions}
+              queued={view.queued}
+              pendingPlans={teamPane ? [] : view.pendingPlans}
+              mates={view.mates}
+              poisoned={view.poisoned}
+              cite={cite}
+              questionId={teamPane ? undefined : questionId}
+              questionRoundId={questionRoundId}
+              teamPane={teamPane}
+              narrow={shell.narrow}
+              onPlanDone={data.reload}
+              onUnarchive={data.actions.unarchiveAgent}
+              onFocusComposer={shell.focusComposer}
+              onNewChat={data.actions.selectWorkspace}
+              onAnswerQuestion={data.actions.answerHumanItem}
+              onDismissQuestion={data.actions.dismissHumanItem}
+            />}
+          </div>
+        </section>
       </ToolDetailContext.Provider>
     </CiteContext.Provider>
   );

@@ -10,7 +10,7 @@ import type { Task } from "@bindings/Task";
 import { ErrorBox } from "../../ui";
 import { RoundSettings } from "./RoundSettings";
 import { linesOf, runWord } from "./runModel";
-import { useSideSlot } from "./sessionContext";
+import { usePlatform } from "../../platform";
 import { Progress } from "./RunSideProgress";
 import { RunNeedsView } from "./RunSideNeeds";
 import { RunSideTasks } from "./RunSideTasks";
@@ -60,12 +60,12 @@ export function RunSideView({
   onAnswer: (itemId: string, value: string) => Promise<void>;
   onDismiss: (itemId: string) => Promise<void>;
 }) {
-  const { narrow } = useSideSlot();
+  const narrow = usePlatform().layout === "narrow";
   const lines = linesOf(run, tasks, agents, taskActivity, agentId);
   const word = runWord(run, activity);
 
   return (
-    <div className={`${workStyles.workSide} ${narrow ? "" : workStyles.workSideInRail}`.trim()}>
+    <div className={workStyles.workSide}>
       <Progress
         run={run}
         word={word}

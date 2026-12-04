@@ -2,6 +2,7 @@ import type { Run } from "@bindings/Run";
 import type { WorkRound } from "@bindings/WorkRound";
 import { full as time } from "../../lib/time";
 import { stClass } from "../../lib/taskWord";
+import { Dot } from "../../ui/Dot";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
 import { navigate } from "../../state/router";
 import { runWord } from "./runModel";
@@ -41,7 +42,7 @@ export function RoundPicker({
           label: (
             <span className={workStyles.roundItem}>
               <span>第 {numbers.get(run.id)} 轮</span>
-              <span className={`v3-st ${stClass(word.tone)}`}>{word.word}</span>
+              <span className={`v3-st ${stClass(word.tone)}`} role="status" aria-label={word.word}>{word.tone === "act" ? <Dot status="doing" label={word.word} /> : word.word}</span>
             </span>
           ),
           metadata: { text: run.title, direction: "ltr" },

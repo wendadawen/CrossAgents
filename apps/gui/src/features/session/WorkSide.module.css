@@ -54,12 +54,6 @@
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-height: 0;
-  height: 100%;
-}
-
-.workSideInRail {
-  height: auto;
   min-height: 100%;
 }
 
@@ -137,7 +131,7 @@ a.progressSegment:focus-visible::before { outline: 2px solid var(--act); outline
 
 .workEmpty { margin: 0; padding: var(--sp-3) var(--sp-4); color: var(--ink-3); font-size: var(--fs-ui); }
 
-/* Narrow: a strip under the header opens the side. */
+/* Narrow: progress summary under the title. */
 .workStrip {
   display: flex;
   align-items: center;
@@ -152,7 +146,6 @@ a.progressSegment:focus-visible::before { outline: 2px solid var(--act); outline
   color: var(--ink-2);
   text-align: left;
 }
-.workStrip:hover:not(:disabled) { background: var(--surface); color: var(--ink); }
 .workStrip .progressSegments { flex: 0 1 96px; width: 96px; }
 .workStrip:not(.workStripInline) .progressCount { margin-right: auto; }
 .workStripYou { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--you); }

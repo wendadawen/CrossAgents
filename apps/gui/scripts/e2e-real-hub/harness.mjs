@@ -64,26 +64,19 @@ export function activeDocumentStream(proxy, documentId) {
   return active.find(stream => stream.state === "open");
 }
 
-export const TEAM_RAIL = 'aside.rail[aria-label="上下文"]';
-// SessionHeader's side toggle and the narrow team ProgressStrip both open this rail.
-// The adjacent ContextUsageButton is a separate dialog with its own aria-expanded.
-export const TEAM_PANEL_CONTROL = [
-  '.topbar button.view-toggle[aria-pressed][aria-label="上下文"]',
-  '.topbar button.view-toggle[aria-pressed][aria-label="收起上下文"]',
-  '.topbar .ca-chat-titles button[aria-expanded][aria-label^="上下文 · "]',
-  '.topbar .ca-chat-titles button[aria-expanded][aria-label^="收起上下文 · "]',
-].join(", ");
+export const TEAM_PANE = '.tool-column section[aria-label="团队"]';
+export const TOOL_CONTROL = '.topbar button.view-toggle[aria-label="工具与浏览器"]';
+export const TEAM_TAB = '.tool-column [data-tab="team"] [role="tab"]';
 
-export async function openTeamRail(page, consoleErrors = []) {
-  const rail = `document.querySelector(${JSON.stringify(TEAM_RAIL)})`;
-  const control = `document.querySelector(${JSON.stringify(TEAM_PANEL_CONTROL)})`;
-  const tools = `document.querySelector('.topbar button[aria-label="工具与浏览器"][aria-pressed]')`;
-  await waitUntil(page, `!!${tools}`, "Conversation header rendered", 10_000, consoleErrors);
-  // With the tools dock closed, a wide viewport may dock the rail automatically.
-  await page.evaluate(`if (${tools}?.getAttribute('aria-pressed') === 'true') ${tools}.click()`);
-  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'false' && !!(${rail} || ${control})`, "Team progress is available with tools closed", 10_000, consoleErrors);
-  await page.evaluate(`if (!${rail}) ${control}?.click()`);
-  await waitUntil(page, `!!${rail}`, "Team context rail opened", 10_000, consoleErrors);
+export async function openTeamPane(page, consoleErrors = []) {
+  const pane = `document.querySelector(${JSON.stringify(TEAM_PANE)})`;
+  const control = `document.querySelector(${JSON.stringify(TOOL_CONTROL)})`;
+  const tab = `document.querySelector(${JSON.stringify(TEAM_TAB)})`;
+  await waitUntil(page, `!!${control}`, "Conversation header rendered", 10_000, consoleErrors);
+  await page.evaluate(`if (${control}?.getAttribute('aria-pressed') === 'false') ${control}.click()`);
+  await waitUntil(page, `!!${tab}`, "Team tab available in the tool column", 10_000, consoleErrors);
+  await page.evaluate(`if (!${pane}) ${tab}.click()`);
+  await waitUntil(page, `!!${pane} && ${tab}?.getAttribute('aria-selected') === 'true'`, "Team tool tab selected", 10_000, consoleErrors);
 }
 
 const MIME = {

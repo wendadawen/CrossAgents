@@ -142,10 +142,10 @@ export function TabRow({ dock, viewer, tabs, active, narrow }: { dock: DockId; v
           className={`${tc.dockTab} ${tab === active ? tc.active : ""} ${dragging?.tab === tab ? tc.dragged : ""}`}
           onPointerDown={(e) => {
             dragged.current = false;
-            if (!narrow && !(e.target as Element).closest(`.${tc.dockTabX}`)) startDrag(e, tab, viewer, () => (dragged.current = true));
+            if (tab !== "team" && !narrow && !(e.target as Element).closest(`.${tc.dockTabX}`)) startDrag(e, tab, viewer, () => (dragged.current = true));
           }}
           onAuxClick={(e) => {
-            if (e.button === 1) shut(tab);
+            if (tab !== "team" && e.button === 1) shut(tab);
           }}
         >
           <button
@@ -161,9 +161,9 @@ export function TabRow({ dock, viewer, tabs, active, narrow }: { dock: DockId; v
             {isWebTab(tab) && <Icon name="globe" size={13} />}
             {label(tab)}
           </button>
-          <button type="button" className={tc.dockTabX} onClick={() => shut(tab)} title={`关闭${label(tab)}`} aria-label={`关闭${label(tab)}`}>
+          {tab !== "team" && <button type="button" className={tc.dockTabX} onClick={() => shut(tab)} title={`关闭${label(tab)}`} aria-label={`关闭${label(tab)}`}>
             <Icon name="close" size={12} />
-          </button>
+          </button>}
         </div>
       ))}
       <AddTab dock={dock} viewer={viewer} />

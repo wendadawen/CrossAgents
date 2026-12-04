@@ -1,14 +1,9 @@
-// The context meter is a button: it opens what the window holds in words, and 压缩上下文 —
-// which never depends on a threshold, so the person can always find it. In the header it is a
-// ring and 「上下文 38%」, orange from 80%, the tokens on hover. The same popup serves the topbar meter and
-// the info rail's 上下文 card; the agent's own status says why it cannot run right now, and a
-// failure is the hub's own sentence, not a silent no-op.
-
+// Header context usage meter and compact action.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { Agent } from "@bindings/Agent";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
-import { Icon, InfoTip } from "../../ui";
+import { InfoTip } from "../../ui";
 import s from "./ContextUsage.module.css";
 import { contextMeter, hasContextUsage, NO_WINDOW_NOTE } from "../../lib/contextView";
 import { useCompact } from "./useCompact";
@@ -24,11 +19,9 @@ const short = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 
 const pctOf = (u: TranscriptUsage) => Math.min(100, Math.round((u.used / u.size) * 100));
 
 /**
- * The entry to context usage and compacting: the meter in the topbar (`variant="topbar"`), or
- * the 上下文 card's first row in the rail. With no usage yet it is still an entry — the popup
- * says so and still offers to compact.
+ * Context usage and compaction stay reachable from the header even before usage is known.
  */
-export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; usage: TranscriptUsage | null; variant: "topbar" | "rail" }) {
+export function ContextUsageButton({ agent, usage }: { agent: Agent; usage: TranscriptUsage | null }) {
   const { layout, input } = usePlatform();
   const narrow = layout === "narrow" || input === "touch";
   const [open, setOpen] = useState(false);
@@ -37,8 +30,6 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
   const popRef = useRef<HTMLDivElement>(null);
   const compact = useCompact(agent);
   const has = hasContextUsage(usage);
-  const known = has && usage.size > 0;
-  const pct = known ? pctOf(usage) : 0;
   const meter = contextMeter(usage);
 
   const reposition = useCallback(() => {
@@ -106,60 +97,36 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
     : { position: "fixed", top: 0, left: 0, bottom: "auto", visibility: "hidden" };
 
   return (
-    // Not the bare variant name as a class: `rail` is the info rail's own class (absolute, top
-    // right of the pane), and `topbar` is the pane header itself (48px tall with a bottom border).
-    <div className={`${s.ctxPop} ${variant === "rail" ? s.ctxPopRail : `${s.ctxPopTopbar} ctx-pop-topbar`}`} ref={ref}>
-      {variant === "topbar" ? (
-        <button
-          type="button"
-          className={`${s.caCtx} ${meter?.high ? s.high : ""} ${open ? s.open : ""}`}
-          onClick={() => setOpen(!open)}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          title={meter ? meter.title : "还没有用量"}
-          aria-label={meter ? meter.aria : "上下文"}
-        >
-          {/* A phone shows the ring + percentage/count without the verbose 「上下文」 label; the words are in the panel it opens. */}
-          {meter?.kind === "count" ? (
-            <>
-              <Ring pct={0} neutral />
-              <span className={s.caCtxText}>上下文</span>
-              <span>{meter.count}</span>
-            </>
-          ) : meter ? (
-            <>
-              <Ring pct={meter.pct} />
-              <span className={s.caCtxText}>上下文</span>
-              <span>{meter.pct}%</span>
-            </>
-          ) : (
-            <>
-              <Ring pct={0} />
-              <span className={s.caCtxText}>上下文</span>
-            </>
-          )}
-        </button>
-      ) : (
-        <button className={`rail-context ${s.ctxRailBtn} ${open ? s.open : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open} title="上下文用量与压缩上下文">
-          {has ? (
-            known ? (
-              <>
-                <span className="rail-main">{pct}% 已用</span>
-                <span className="rail-dim">
-                  {short(usage.used)} / {short(usage.size)}
-                </span>
-              </>
-            ) : (
-              <span className="rail-main" title={NO_WINDOW_NOTE}>
-                已用 {short(usage.used)}
-              </span>
-            )
-          ) : (
-            <span className="rail-main muted">暂无用量</span>
-          )}
-          <Icon name="chevron" size={12} />
-        </button>
-      )}
+    <div className={`${s.ctxPop} ctx-pop-topbar`} ref={ref}>
+      <button
+        type="button"
+        className={`${s.caCtx} ${meter?.high ? s.high : ""} ${open ? s.open : ""}`}
+        onClick={() => setOpen(!open)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title={meter ? meter.title : "还没有用量"}
+        aria-label={meter ? meter.aria : "上下文"}
+      >
+        {/* A phone shows the ring + percentage/count without the verbose 「上下文」 label; the words are in the panel it opens. */}
+        {meter?.kind === "count" ? (
+          <>
+            <Ring pct={0} neutral />
+            <span className={s.caCtxText}>上下文</span>
+            <span>{meter.count}</span>
+          </>
+        ) : meter ? (
+          <>
+            <Ring pct={meter.pct} />
+            <span className={s.caCtxText}>上下文</span>
+            <span>{meter.pct}%</span>
+          </>
+        ) : (
+          <>
+            <Ring pct={0} />
+            <span className={s.caCtxText}>上下文</span>
+          </>
+        )}
+      </button>
       {open && narrow && (
         <AdaptiveSheet variant="actions" open title="上下文" onClose={() => setOpen(false)}>
           <div className={s.ctxSheetBody}>

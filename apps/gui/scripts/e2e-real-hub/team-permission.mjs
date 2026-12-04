@@ -2,13 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { hubRequest, waitUntil } from "./harness.mjs";
+import { hubRequest, openTeamPane, TEAM_PANE, waitUntil } from "./harness.mjs";
 
-const panel = 'aside.rail[aria-label="上下文"]';
-const openPanel = [
-  '.ca-chat-head button.view-toggle[aria-pressed="false"][aria-label="上下文"]',
-  '.ca-chat-titles button[aria-expanded="false"][aria-label^="上下文 ·"]',
-].join(", ");
+const panel = TEAM_PANE;
 const select = `${panel} select[aria-label="权限"]`;
 
 /** The actual React panel, HTTP mutation and persisted work state, on both layouts. */
@@ -45,14 +41,9 @@ export async function verifyTeamPermission(page, hub, narrow, consoleErrors = []
 
   const picker = `document.querySelector(${JSON.stringify(select)})`;
   const ensurePanel = async () => {
-    const rail = `document.querySelector(${JSON.stringify(panel)})`;
-    const trigger = `document.querySelector(${JSON.stringify(openPanel)})`;
-    await ready(`!!${rail} || !!${trigger}`, "Work inspector available");
-    await page.evaluate(`document.querySelector('button[aria-label="工具与浏览器"][aria-pressed="true"]')?.click()`);
-    await ready(`!!${rail} || !!${trigger}`, "Work inspector available after closing tools");
-    await page.evaluate(`if (!${rail}) ${trigger}?.click()`);
-    await ready(`[...document.querySelectorAll('aside[aria-label="上下文"] button[aria-expanded]')].some(b => b.textContent.includes('团队成员'))`, "Team members section");
-    await page.evaluate(`[...document.querySelectorAll('aside[aria-label="上下文"] button[aria-expanded="false"]')].find(b => b.textContent.includes('团队成员'))?.click()`);
+    await openTeamPane(page, consoleErrors);
+    await ready(`[...document.querySelectorAll('.tool-column section[aria-label="团队"] button[aria-expanded]')].some(b => b.textContent.includes('团队成员'))`, "Team members section");
+    await page.evaluate(`[...document.querySelectorAll('.tool-column section[aria-label="团队"] button[aria-expanded="false"]')].find(b => b.textContent.includes('团队成员'))?.click()`);
     await ready(`!!${picker}`, "Team permission picker visible");
   };
   const open = async (hash, workId) => {
@@ -95,7 +86,7 @@ export async function verifyTeamPermission(page, hub, narrow, consoleErrors = []
   const writes = () => page.evaluate("window.__teamPermission.writes");
   try {
     await change("bypass");
-    await ready(`${picker}?.value === 'unconfirmed' && !${picker}.disabled && !!document.querySelector('aside[aria-label="上下文"] [role=alert]')`, "Rejected update keeps authoritative state and shows error");
+    await ready(`${picker}?.value === 'unconfirmed' && !${picker}.disabled && !!document.querySelector('.tool-column section[aria-label="团队"] [role=alert]')`, "Rejected update keeps authoritative state and shows error");
     assert.equal((await work()).team_permission, null);
     await change("bypass");
     await chosen("bypass");
@@ -105,8 +96,8 @@ export async function verifyTeamPermission(page, hub, narrow, consoleErrors = []
     assert.deepEqual((await writes()).filter(write => write.path === permissionPath).map(write => write.body), [{ permission: "bypass" }, { permission: "bypass" }]);
     assert.ok(!(await writes()).some(write => write.path.endsWith("/settings")), "Team choice must not fan out to agent settings");
 
-    await page.evaluate(`[...document.querySelectorAll('aside[aria-label="上下文"] button')].find(b => b.textContent.includes('添加队员')).click()`);
-    await ready(`document.querySelectorAll('aside[aria-label="上下文"] a[href^="#/s/"]').length >= 3`, "New teammate appears in the real work roster");
+    await page.evaluate(`[...document.querySelectorAll('.tool-column section[aria-label="团队"] button')].find(b => b.textContent.includes('添加队员')).click()`);
+    await ready(`document.querySelectorAll('.tool-column section[aria-label="团队"] a[href^="#/s/"]').length >= 3`, "New teammate appears in the real work roster");
     const updated = await work();
     assert.equal(updated.team_permission, "bypass");
     assert.equal(updated.team.length, 3);

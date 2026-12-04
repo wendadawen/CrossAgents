@@ -2,7 +2,7 @@
 
 import { closeTab, dockOf, moveTab, showTab, type DockId } from "../lib/docks.ts";
 import { paneStore, viewerOwnerNow, ownsWeb } from "./paneStore.ts";
-import { isWebTab, type TabId, type WebTab } from "./paneTypes.ts";
+import { isWebTab, type TabId, type TermTab, type WebTab } from "./paneTypes.ts";
 
 /** Shows `tab` where it is, and asks for the drawer when docking does not fit. */
 export function peekTab(tab: Exclude<TabId, WebTab>) {
@@ -12,7 +12,7 @@ export function peekTab(tab: Exclude<TabId, WebTab>) {
 }
 
 /** Puts a new tab in `dock`. `show`: it comes to the front; else it just joins the row. */
-export function placeTab(tab: Exclude<TabId, WebTab>, dock: DockId, show = true) {
+export function placeTab(tab: TermTab, dock: DockId, show = true) {
   const docks = paneStore.getState().docks;
   if (show) {
     paneStore.setFloatTab(tab);
@@ -39,10 +39,11 @@ export function pickTab(dock: DockId, tab: TabId) {
 }
 
 export const dropTab = (tab: TabId, dock: DockId, index?: number) => {
-  if (canSelect(tab)) paneStore.setDocks(moveTab(paneStore.getState().docks, tab, dock, index));
+  if (tab !== "team" && canSelect(tab)) paneStore.setDocks(moveTab(paneStore.getState().docks, tab, dock, index));
 };
 
 export function shutTab(tab: Exclude<TabId, WebTab>) {
+  if (tab === "team") return;
   if (paneStore.getFloatTab() === tab) paneStore.setFloatTab(null);
   return paneStore.setDocks(closeTab(paneStore.getState().docks, tab));
 }

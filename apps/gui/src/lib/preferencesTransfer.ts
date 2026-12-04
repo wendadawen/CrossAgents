@@ -1,7 +1,6 @@
 const KEYS = [
   "crossagents.theme", "crossagents.panes",
-  "crossagents.widths", "crossagents.sidebarHidden", "crossagents.railHidden",
-  "crossagents.railFolded", "crossagents.railOpened",
+  "crossagents.widths", "crossagents.sidebarHidden",
 ] as const;
 
 export const PREFERENCES_MAX_BYTES = 2 * 1024 * 1024;

@@ -1,6 +1,6 @@
 // Reactive pane layout persistence, browser/viewer state.
 
-import { closeTab, dockOf, moveTab, restoreDocks, type DockId, type Docks } from "../lib/docks.ts";
+import { closeTab, dockOf, moveTab, restoreDocks, shownTab, type DockId, type Docks } from "../lib/docks.ts";
 import { getActiveHostScopeId, registerHostScoped, scopedStorageKey } from "../lib/hostScope.ts";
 import { FRESH_TABS, isTab } from "./paneKinds.ts";
 import { isWebTab, type TabId, type WebEntry, type WebTab } from "./paneTypes.ts";
@@ -32,6 +32,12 @@ function load(): Panes {
     if (saved && typeof saved === "object") {
       const web = readWeb(saved.web);
       const docks = restoreDocks(saved, (tab): tab is TabId => isTab(tab) && (!isWebTab(tab) || !!web[tab]), FRESH_TABS);
+      // The route-scoped team tab always belongs to the right tool column.
+      if (docks.bottom.tabs.includes("team")) {
+        const bottom = { ...docks.bottom, tabs: docks.bottom.tabs.filter((tab) => tab !== "team") };
+        docks.bottom = { ...bottom, active: shownTab(bottom), open: bottom.open && bottom.tabs.length > 0 };
+      }
+      if (!docks.right.tabs.includes("team")) docks.right.tabs.unshift("team");
       const tabs = new Set([...docks.right.tabs, ...docks.bottom.tabs]);
       return { docks, web: Object.fromEntries(Object.entries(web).filter(([tab]) => tabs.has(tab as WebTab))) };
     }
