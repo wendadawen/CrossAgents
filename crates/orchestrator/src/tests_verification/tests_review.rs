@@ -5,14 +5,7 @@ use super::tests_helpers::{Fixture, agent};
 
 /// A task in review round `round`, reading `commit`, with `reviewer` as its reviewer.
 async fn in_review(f: &Fixture, reviewer: &Agent, round: u32, commit: &str) {
-    let mut task = f.task().await;
-    task.status = TaskStatus::Reviewing;
-    task.reviewer = Some(reviewer.id);
-    task.report.verified_sha = Some(commit.into());
-    task.report.reviewed_sha = Some(commit.into());
-    task.report.review_attempt = round;
-    task.record_verification_receipt(commit.into(), task.spec.acceptance.clone(), None);
-    f.store.update_task(&task).await.unwrap();
+    f.fake_review(reviewer, round, commit, true).await;
 }
 
 #[tokio::test]
@@ -187,6 +180,26 @@ async fn a_reviewed_task_is_accepted_plainly_only_on_the_commit_its_review_appro
     // The review read the verified commit: a plain accept goes through.
     task.report.reviewed_sha = Some("aaaaaaa".into());
     f.store.update_task(&task).await.unwrap();
+    let err = f
+        .orchestrator
+        .task_accept(&f.lead, json!({ "task": "a" }))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("its review did not approve this commit"),
+        "{err}"
+    );
+    task.report.review_workspace = Some(
+        crate::workspace::ReviewWorkspace::new(
+            &f.orchestrator.review_root(&f.run),
+            &task,
+            1,
+            "aaaaaaa".into(),
+        )
+        .path,
+    );
+    f.store.update_task(&task).await.unwrap();
     let accepted = f
         .orchestrator
         .task_accept(&f.lead, json!({ "task": "a" }))
@@ -234,7 +247,7 @@ async fn a_review_whose_reviewer_is_gone_after_a_restart_is_the_lead_s_decision(
     let f = Fixture::new(&[]).await;
     // The reviewer's session is not in the store any more.
     let reviewer = agent("critic", f._home.path());
-    in_review(&f, &reviewer, 1, "abc").await;
+    f.fake_review(&reviewer, 1, "abc", false).await;
 
     f.orchestrator.resume().await.unwrap();
 
@@ -550,4 +563,28 @@ async fn a_required_review_that_never_opened_cannot_be_accepted_plainly() {
         "{err}"
     );
     assert!(f.ws.merged().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_delayed_review_brief_cannot_follow_its_reviewer_to_another_segment() {
+    let f = Fixture::new(&[]).await;
+    let reviewer = agent("critic", f._home.path());
+    in_review(&f, &reviewer, 1, "abc").await;
+    let first = f.task().await;
+    let mut next = first.clone();
+    next.report.review_attempt = 2;
+    next.report.review_workspace = Some(
+        crate::workspace::ReviewWorkspace::new(
+            &f.orchestrator.review_root(&f.run),
+            &next,
+            2,
+            "abc".into(),
+        )
+        .path,
+    );
+    f.store.update_task(&next).await.unwrap();
+    f.orchestrator
+        .relay_review(&first, reviewer.id, f.lead.id, "old brief".into());
+    f.orchestrator.drain_relays().await;
+    assert!(f.host.delivered_to(reviewer.id).await.is_empty());
 }

@@ -90,6 +90,10 @@ forced: string | null,
  */
 reviewed_sha?: string, 
 /**
+ * Independent checkout issued for this review attempt, retained as evidence after cleanup.
+ */
+review_workspace?: string | null, 
+/**
  * Review rounds opened on this task so far (1 for the first review).
  */
 review_attempt?: number, 

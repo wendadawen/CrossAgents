@@ -194,6 +194,48 @@ impl Scripted {
                         Err(e) => log.push(format!("cannot write {path}: {e}")),
                     }
                 }
+                Action::Commit { message } => {
+                    let cwd = self.cwd.lock().await.clone();
+                    let commands: [&[&str]; 2] = [
+                        &["add", "-A"],
+                        &[
+                            "-c",
+                            "user.name=Fixture",
+                            "-c",
+                            "user.email=fixture@example.test",
+                            "commit",
+                            "-m",
+                            message,
+                        ],
+                    ];
+                    let mut committed = true;
+                    for args in commands {
+                        match tokio::process::Command::new("git")
+                            .args(args)
+                            .current_dir(&cwd)
+                            .output()
+                            .await
+                        {
+                            Ok(output) if output.status.success() => {}
+                            Ok(output) => {
+                                log.push(format!(
+                                    "git {args:?}: {}",
+                                    String::from_utf8_lossy(&output.stderr)
+                                ));
+                                committed = false;
+                                break;
+                            }
+                            Err(err) => {
+                                log.push(format!("cannot run git: {err}"));
+                                committed = false;
+                                break;
+                            }
+                        }
+                    }
+                    if committed {
+                        log.push(format!("committed {message}"));
+                    }
+                }
                 Action::Call { tool, args } => {
                     // Remembered directives were parsed for an earlier prompt; fill in this
                     // prompt's task id. Without one, placeholders pass through untouched.

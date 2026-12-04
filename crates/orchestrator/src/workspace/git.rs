@@ -5,7 +5,7 @@ use crossagents_core::process::NoWindow;
 use crossagents_core::{CoreError, LandMode};
 use tokio::process::Command;
 
-use super::{Synced, WorkspaceProvider};
+use super::{ReviewWorkspace, Synced, WorkspaceProvider};
 
 /// Bytes of conflict hunks a failed merge reports.
 const CONFLICT_DETAIL: usize = 4_000;
@@ -298,6 +298,70 @@ impl WorkspaceProvider for GitWorkspaces {
             &["worktree", "add", "-b", branch, &path_arg(path), base],
         )
         .await?;
+        Ok(())
+    }
+
+    async fn create_review(&self, repo: &Path, review: &ReviewWorkspace) -> Result<(), CoreError> {
+        if let Some(parent) = review.path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|err| CoreError::Storage(err.to_string()))?;
+        }
+        if tokio::fs::try_exists(&review.path)
+            .await
+            .map_err(|err| CoreError::Storage(err.to_string()))?
+        {
+            return Err(CoreError::Conflict("review checkout already exists".into()));
+        }
+        git(
+            repo,
+            &[
+                "worktree",
+                "add",
+                "--force",
+                "--detach",
+                &path_arg(&review.path),
+                &review.sha,
+            ],
+        )
+        .await?;
+        if self.head(&review.path).await? != review.sha {
+            return Err(CoreError::Conflict(
+                "review checkout is not at its issued commit".into(),
+            ));
+        }
+        self.validate_review(repo, review).await
+    }
+
+    async fn validate_review(
+        &self,
+        repo: &Path,
+        review: &ReviewWorkspace,
+    ) -> Result<(), CoreError> {
+        let path = &review.path;
+        let root = git(path, &["rev-parse", "--show-toplevel"]).await?;
+        let actual = tokio::fs::canonicalize(path)
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let root = tokio::fs::canonicalize(Path::new(&root))
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let common_args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let repo_common = git(repo, &common_args).await?;
+        let review_common = git(path, &common_args).await?;
+        let repo_common =
+            dunce::canonicalize(repo_common).map_err(|e| CoreError::Storage(e.to_string()))?;
+        let review_common =
+            dunce::canonicalize(review_common).map_err(|e| CoreError::Storage(e.to_string()))?;
+        if actual != root
+            || repo_common != review_common
+            || git(path, &["rev-parse", "--abbrev-ref", "HEAD"]).await? != "HEAD"
+            || git(path, &["merge-base", "HEAD", &review.sha]).await? != review.sha
+        {
+            return Err(CoreError::Conflict(
+                "review checkout no longer matches its issued commit and repository".into(),
+            ));
+        }
         Ok(())
     }
 
