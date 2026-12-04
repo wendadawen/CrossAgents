@@ -227,6 +227,7 @@ mod tests {
             repo: "C:/repo".into(),
             lead: AgentId::new(),
             team: Vec::new(),
+            team_permission: None,
             created_at: now,
             updated_at: now,
             archived_at: None,

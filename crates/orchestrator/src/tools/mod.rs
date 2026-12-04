@@ -146,6 +146,13 @@ impl Orchestrator {
                     .join(", ")
             )));
         }
+        if matches!(name, "plan_submit" | "task_create")
+            && let Some((run, _)) = self.run_of(caller.id).await?
+            && run.planner == caller.id
+            && run.is_waiting_for_user()
+        {
+            return Err(CoreError::Conflict("the person asked to keep this round open for discussion; call run_resume when instructed to continue work".into()));
+        }
         match name {
             "whoami" => {
                 let tools = self
@@ -243,6 +250,8 @@ impl Orchestrator {
             "task_drop" => self.task_drop(caller, input).await,
             "branch_sync" => self.branch_sync(caller, input).await,
             "task_progress" => self.task_progress(caller, input).await,
+            "run_wait" => self.run_wait_tool(caller, input).await,
+            "run_resume" => self.run_resume_tool(caller).await,
             "run_land" => self.run_land_tool(caller, input).await,
             "agent_spawn" => self.agent_spawn(caller, input).await,
             "agent_retire" => self.agent_retire(caller, input).await,
@@ -537,6 +546,12 @@ mod tests {
                 .collect()
         };
         assert!(names(Group::Lead).contains(&"plan_submit"));
+        for name in ["run_wait", "run_resume"] {
+            assert!(names(Group::Lead).contains(&name));
+            assert!(!names(Group::Assignee).contains(&name));
+            assert!(!names(Group::Reviewer).contains(&name));
+            assert!(!names(Group::ContinueRun).contains(&name));
+        }
         assert!(!names(Group::Assignee).contains(&"plan_submit"));
         assert!(names(Group::Assignee).contains(&"task_complete"));
         let reviewer = names(Group::Reviewer);

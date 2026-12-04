@@ -1,7 +1,5 @@
-// What the GUI still does with a run's automatic continuation: nothing
-// to set — a new work group has it on with the hub's defaults — only 「Leader 停下了 / 继续」 once
-// the wakeups ran out. Pure, so the shapes the hub expects are tested without a page
-// (continuation.test.ts).
+// Render the Hub's durable continuation checkpoint and re-arm exhausted wakeups.
+// Pure helpers are covered by continuation.test.ts.
 
 import type { Run } from "@bindings/Run";
 import type { UpdateRunPolicyRequest } from "@bindings/UpdateRunPolicyRequest";
@@ -16,8 +14,12 @@ export function resetBody(): UpdateRunPolicyRequest {
   return { reset_attempts: true };
 }
 
-/** Whether there is an allowance to hand out again: a run whose continuation was turned off has none. */
-export const canReset = (run: Run) => !!run.continuation;
+/** Whether the open round was deliberately kept for further discussion. */
+export const isWaitingForUser = (run: Run) =>
+  (run.status === "planning" || run.status === "running") && run.continuation?.phase === "waiting_user";
+
+/** Whether there is an allowance to hand out again. */
+export const canReset = (run: Run) => !!run.continuation && !isWaitingForUser(run) && run.continuation.phase !== "disabled";
 
 /** Whether the run's wakeups ran out — the state the person opens the page for. */
 export const isExhausted = (run: Run) => run.continuation?.phase === "exhausted";

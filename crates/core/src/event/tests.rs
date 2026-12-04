@@ -226,6 +226,7 @@ fn all_event_kinds() -> Vec<EventKind> {
         repo: PathBuf::from("/tmp/repo"),
         lead: id,
         team: vec![id],
+        team_permission: None,
         created_at: now,
         updated_at: now,
         archived_at: None,

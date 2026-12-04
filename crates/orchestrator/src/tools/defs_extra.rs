@@ -1,7 +1,8 @@
 use serde_json::json;
 
 use super::schema::{
-    BROWSER, PLANNER, RECRUITERS, REVIEWER, ToolDef, WORKER, object, task_id_schema, task_schema,
+    BROWSER, PLANNER, RECRUITERS, REVIEWER, ToolDef, WORKER, object, task_id_schema,
+    task_schema_required,
 };
 
 pub(super) const TOOLS_EXTRA: &[ToolDef] = &[
@@ -44,6 +45,18 @@ pub(super) const TOOLS_EXTRA: &[ToolDef] = &[
         schema: || object(json!({ "name": { "type": "string" } }), &["name"]),
     },
     ToolDef {
+        name: "run_wait",
+        description: "At the person's explicit request, keep this round open for discussion or further instructions after all tasks have ended. Persist the instruction in reason and stop automatic continuation wakeups. Answer discussion questions normally while waiting. An unfinished task or pending plan approval must be settled through its own workflow.",
+        groups: PLANNER,
+        schema: || object(json!({ "reason": { "type": "string" } }), &["reason"]),
+    },
+    ToolDef {
+        name: "run_resume",
+        description: "Leave a deliberate run_wait when the person explicitly instructs you to continue work, land or close this round. Call before beginning new work (including your own edits). Normal questions and discussion need no resume. Repeated calls are safe.",
+        groups: PLANNER,
+        schema: || object(json!({}), &[]),
+    },
+    ToolDef {
         name: "run_land",
         description: "Bring your run's branch (merged tasks and your own commits) into its base branch once every task has ended: mode merge (default), squash, or pr (opens a pull request). The run's policy decides whether you may; a dirty checkout of the base branch is never touched. message is the landing commit's message (or the pull request's title), written the way the project's rules ask (default: \"crossagents: <run title>\").",
         groups: PLANNER,
@@ -82,7 +95,7 @@ pub(super) const TOOLS_EXTRA: &[ToolDef] = &[
         name: "task_progress",
         description: "One line on how your task is going; shown on the task card. Unless it addresses a teammate with @name, it also wakes the run's lead to look at it, so say what changed and what comes next.",
         groups: WORKER,
-        schema: || task_schema(json!({ "text": { "type": "string" } })),
+        schema: || task_schema_required(json!({ "text": { "type": "string" } })),
     },
     ToolDef {
         name: "task_complete",

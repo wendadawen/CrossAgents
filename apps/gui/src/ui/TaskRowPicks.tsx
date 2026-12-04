@@ -4,10 +4,9 @@ import type { PlannedTask } from "@bindings/PlannedTask";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { t } from "../lib/i18n";
 import { vendorLabel } from "../lib/models";
-import { cursorMcpWarning, permissionOf, type CursorMcpStatus, type PermissionChoice } from "../lib/permission";
+import { cursorMcpWarning, permissionOf, type CursorMcpStatus } from "../lib/permission";
 import { displayName } from "../lib/text";
 import { useModelChoices } from "./ModelChoices";
-import { PermissionPicks } from "./PermissionPicks";
 import { ReasoningPicks } from "./ReasoningPicks";
 import { VendorMark } from ".";
 import { Avatar } from "./Avatar";
@@ -32,22 +31,21 @@ const unguardedMark = (
 );
 
 export function renderTaskApprovalRow(props: TaskApprovalRowProps): ReactNode {
-  const { task, who, plugin, setting, perm, guardRun, busy, refusal, title, options, onReasoningChange, onPermChange } = props;
+  const { task, who, plugin, setting, busy, refusal, title, options, onReasoningChange } = props;
   const label = who ? displayName(who) : t("plan.defaultTeammate");
   const icon = who ? <Avatar agent={who} size={16} /> : undefined;
   const items: MenuItem[] = options.map((opt) => ({
     kind: "item",
     key: opt.key,
     label: (
-      <span title={opt.why}>
+      <span>
         {displayName(opt.agent)}
         {opt.unguarded && <> {unguardedMark}</>}
         {mcpMark(cursorMcpWarning(mcpStatus(opt.agent), permissionOf(opt.agent), task.fresh))}
       </span>
     ),
-    // Greyed out and unselectable, with the reason where the model and state would be.
-    sub: opt.why ? <span title={opt.why}>{opt.why}</span> : opt.sub,
-    subDir: "ltr",
+    metadata: { text: opt.metadata, direction: "ltr" },
+    disabledReason: opt.why,
     icon: <Avatar agent={opt.agent} size={18} />,
     on: opt.on,
     disabled: !!opt.why,
@@ -59,16 +57,14 @@ export function renderTaskApprovalRow(props: TaskApprovalRowProps): ReactNode {
       who={who}
       plugin={plugin}
       setting={setting}
-      perm={perm}
-      guardRun={guardRun}
       busy={busy}
       refusal={refusal}
       label={label}
       icon={icon}
       title={title}
       items={items}
+      unguarded={options.some((option) => option.on && option.unguarded)}
       onReasoningChange={onReasoningChange}
-      onPermChange={onPermChange}
     />
   );
 }
@@ -78,31 +74,27 @@ export function TaskApprovalRow({
   who,
   plugin,
   setting,
-  perm,
-  guardRun,
   busy,
   refusal,
   label,
   icon,
   title,
   items,
+  unguarded,
   onReasoningChange,
-  onPermChange,
 }: {
   task: PlannedTask;
   who?: Agent;
   plugin?: PluginInfo;
   setting: ReasoningChoice;
-  perm: PermissionChoice;
-  guardRun: boolean;
   busy: boolean;
   refusal?: string;
   label: string;
   icon?: ReactNode;
   title: string;
   items: MenuItem[];
+  unguarded: boolean;
   onReasoningChange: (choice: ReasoningChoice) => void;
-  onPermChange: (choice: PermissionChoice) => void;
 }) {
   if (busy) {
     return (
@@ -125,18 +117,8 @@ export function TaskApprovalRow({
           {t("plan.keepConversation")}
         </span>
       )}
-      {/* 危险操作怎么处理, for this task's teammate; a guard run with bypass says so here. */}
-      <PermissionPicks
-        variant="compact"
-        label="这个队员的权限"
-        value={perm}
-        onChange={onPermChange}
-        plugin={who?.plugin}
-        cursorNative={mcpStatus(who) !== undefined || (who?.driver ?? plugin?.driver) === "cursor-native"}
-        cursorWarning={cursorMcpWarning(mcpStatus(who), perm, task.fresh)}
-        disabled={busy}
-      />
-      {guardRun && perm === "bypass" && unguardedMark}
+      {unguarded && unguardedMark}
+      {mcpMark(cursorMcpWarning(mcpStatus(who), who && permissionOf(who), task.fresh))}
       {refusal && (
         <span className={rw.planRefused} title={refusal} role="alert">
           <span className="chip small danger">hub 拒绝</span>

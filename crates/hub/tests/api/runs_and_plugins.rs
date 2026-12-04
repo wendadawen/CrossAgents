@@ -177,6 +177,7 @@ async fn run_history_outlives_the_run() {
         repo: PathBuf::from("/repo"),
         lead: lead.id,
         team: Vec::new(),
+        team_permission: None,
         created_at: now,
         updated_at: now,
         archived_at: None,
@@ -451,22 +452,41 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
         store
             .append_event(EventKind::AgentToolCall {
                 id: agent.id,
-                tool_call_id: format!("tool-{i}"),
+                tool_call_id: "tool-shared".into(),
                 title: format!("exec {i}"),
                 kind: Some("bash".into()),
-                status: ToolStatus::Completed,
+                status: ToolStatus::InProgress,
             })
             .await
             .unwrap();
         store
             .append_event(EventKind::AgentToolDetail {
                 id: agent.id,
-                tool_call_id: format!("tool-{i}"),
+                tool_call_id: "tool-shared".into(),
                 detail: ToolDetail {
                     command: Some(format!("echo {i}")),
                     output: Some("x".repeat(400)),
                     ..ToolDetail::default()
                 },
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentToolCall {
+                id: agent.id,
+                tool_call_id: "tool-shared".into(),
+                title: format!("duplicate {i}"),
+                kind: None,
+                status: ToolStatus::InProgress,
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentToolCallUpdated {
+                id: agent.id,
+                tool_call_id: "tool-shared".into(),
+                title: None,
+                status: Some(ToolStatus::Completed),
             })
             .await
             .unwrap();
@@ -495,6 +515,7 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     assert_eq!(p1_turns.len(), 2);
     assert_eq!(p1_turns[0].message_id, msgs[2]);
     assert_eq!(p1_turns[1].message_id, msgs[3]);
+    assert!(p1_turns.iter().all(|turn| turn.items.len() == 1));
     match &p1_turns[1].items[0] {
         TranscriptItem::ToolCall {
             tool_call_id,
@@ -503,7 +524,7 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
             has_detail,
             ..
         } => {
-            assert_eq!(tool_call_id, "tool-3");
+            assert_eq!(tool_call_id, "tool-shared");
             assert!(output.is_none());
             assert!(detail.is_none());
             assert_eq!(*has_detail, Some(true));
@@ -530,20 +551,36 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     assert_eq!(p2_turns[0].message_id, msgs[0]);
     assert_eq!(p2_turns[1].message_id, msgs[1]);
 
-    // 3. Lazy single-tool detail endpoint.
-    let tool_res: ToolCallDetailResponse = t
-        .get(&format!("/v1/agents/{}/tools/tool-3", agent.id))
+    // 3. Lazy details are scoped to the turn, including older paginated history.
+    for (i, message_id) in msgs.iter().enumerate() {
+        let tool_res: ToolCallDetailResponse = t
+            .get(&format!("/v1/agents/{}/turns/{message_id}/tools/tool-shared", agent.id))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tool_res.message_id, *message_id);
+        assert_eq!(tool_res.tool_call_id, "tool-shared");
+        assert_eq!(
+            tool_res.detail.as_ref().and_then(|d| d.command.as_deref()),
+            Some(format!("echo {i}").as_str())
+        );
+    }
+    let missing = t
+        .get(&format!("/v1/agents/{}/turns/{}/tools/tool-shared", agent.id, MessageId::new()))
         .send()
         .await
-        .unwrap()
-        .json()
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let other: Agent = t.create("Other").await.json().await.unwrap();
+    let foreign = t
+        .get(&format!("/v1/agents/{}/turns/{}/tools/tool-shared", other.id, msgs[0]))
+        .send()
         .await
         .unwrap();
-    assert_eq!(tool_res.tool_call_id, "tool-3");
-    assert_eq!(
-        tool_res.detail.as_ref().and_then(|d| d.command.as_deref()),
-        Some("echo 3")
-    );
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
 
     // 4. HTTP gzip compression works on JSON responses and skips SSE streams.
     let gz_res = t
@@ -573,3 +610,90 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     );
 }
 
+
+/// Round discussion is a durable hub decision. HTTP tools, policy changes and the
+/// execution projection all read the same checkpoint from SQLite.
+#[tokio::test]
+async fn explicit_discussion_wait_is_independent_of_the_wakeup_policy() {
+    use crossagents_api_types::{ExecutionActivity, RunDetail};
+    use crossagents_core::{AgentClaim, ClaimRole, RunStatus};
+
+    let t = TestHub::start().await;
+    let lead: Agent = t.create_team("discussion-lead").await.json().await.unwrap();
+    let mate: Agent = t.create_team("discussion-mate").await.json().await.unwrap();
+    let store = t.hub.bus.store();
+    let now = chrono::Utc::now();
+    let work = crossagents_core::Work {
+        id: crossagents_core::WorkId::new(),
+        title: "Discussion".into(),
+        repo: lead.cwd.clone(),
+        lead: lead.id,
+        team: vec![mate.id],
+        team_permission: None,
+        created_at: now,
+        updated_at: now,
+        archived_at: None,
+    };
+    store.insert_work(&work).await.unwrap();
+    let run: Run = serde_json::from_value(json!({
+        "id": crossagents_core::RunId::new(), "work_id": work.id,
+        "title": "Discussion", "request": "Keep this round open for discussion",
+        "planner": lead.id, "status": "planning",
+        "config": { "worker": mate.id, "max_attempts": 3, "team": [mate.id],
+            "policy": { "continuation": { "max_attempts": 3, "interval_seconds": 3600 } } },
+        "repo": lead.cwd, "base_branch": "", "branch": "",
+        "mode": crossagents_core::RunMode::in_place(crossagents_core::WorkspaceVcs::None),
+        "created_at": now, "updated_at": now
+    })).unwrap();
+    store.insert_run(&run).await.unwrap();
+    store.claim_agent(&AgentClaim::new(lead.id, run.id, None, ClaimRole::Lead, false)).await.unwrap();
+    let lead_token = t.hub.issue_agent_token(lead.id).await;
+    let mate_token = t.hub.issue_agent_token(mate.id).await;
+    let wait_url = t.url("/v1/me/tools/run_wait");
+    let wait = json!({ "reason": "Keep this round open for discussion" });
+    assert!(!t.client.post(&wait_url).bearer_auth(&mate_token).json(&wait)
+        .send().await.unwrap().status().is_success());
+    t.client.post(&wait_url).bearer_auth(&lead_token).json(&wait)
+        .send().await.unwrap().error_for_status().unwrap();
+
+    let path = format!("/v1/runs/{}", run.id);
+    for update in [
+        json!({ "continuation": { "enabled": false } }),
+        json!({ "continuation": { "enabled": true, "interval_seconds": 3600 }, "reset_attempts": true }),
+    ] {
+        let detail: RunDetail = t.post(&format!("{path}/policy")).json(&update)
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(detail.activity, Some(ExecutionActivity::WaitingHuman));
+        assert_eq!(detail.run.status, RunStatus::Planning);
+        let state = detail.run.continuation.unwrap();
+        assert_eq!(state.phase, "waiting_user");
+        assert_eq!(state.next_step, "Keep this round open for discussion");
+        assert!(state.next_at.is_none());
+    }
+    t.hub.orchestrator.continue_runs().await;
+    let parked: RunDetail = t.get(&path).send().await.unwrap().json().await.unwrap();
+    assert_eq!(parked.activity, Some(ExecutionActivity::WaitingHuman));
+    assert!(parked.run.is_waiting_for_user());
+
+    t.hub.shutdown();
+    t.hub.wait().await.unwrap();
+    let hub = crossagents_hub::start(crossagents_hub::HubConfig::new(t.paths, 0)).await.unwrap();
+    let base = format!("http://{}", hub.addr);
+    let client = t.client;
+    hub.orchestrator.continue_runs().await;
+    let restored: RunDetail = client.get(format!("{base}{path}")).bearer_auth(&hub.token)
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(restored.run.continuation, parked.run.continuation);
+    assert_eq!(restored.activity, Some(ExecutionActivity::WaitingHuman));
+
+    let lead_token = hub.issue_agent_token(lead.id).await;
+    client.post(format!("{base}/v1/me/tools/run_resume")).bearer_auth(&lead_token).json(&json!({}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let resumed: RunDetail = client.get(format!("{base}{path}")).bearer_auth(&hub.token)
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(resumed.run.status, RunStatus::Planning);
+    assert!(!resumed.run.is_waiting_for_user());
+    assert_eq!(resumed.activity, Some(ExecutionActivity::Retrying));
+    hub.shutdown();
+    hub.wait().await.unwrap();
+}

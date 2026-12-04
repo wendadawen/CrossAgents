@@ -110,7 +110,7 @@ export function OpenWithMenu({
           </>
         )}
       </button>
-      {open && <Menu anchorRef={anchorRef} items={items} onClose={() => setOpen(false)} align="end" />}
+      {open && <Menu anchorRef={anchorRef} items={items} onClose={() => setOpen(false)} align="end" label="打开方式" />}
     </>
   );
 }

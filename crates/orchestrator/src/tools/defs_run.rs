@@ -228,7 +228,7 @@ pub(super) const TOOLS_RUN: &[ToolDef] = &[
     },
     ToolDef {
         name: "plan_submit",
-        description: "Submit the plan for your current run: the full list of tasks for workers. A task spec may include result_schema, a JSON Schema the worker must satisfy in task_complete.result. Each task is handed to its assignee, a teammate of your team: by default it opens a new segment on it (fresh: true: a new CLI session in the task's worktree, a clean context); write fresh: false to have it do the task in the conversation it has now. A teammate does one task at a time, so another task for the same teammate waits for it. Depending on the run's policy the person approves it first, or it starts at once. Write spec.scope.allow (the files each task will touch) for tasks that should run in parallel: a task with an empty allow may touch anything, so it runs one after another with every other task.",
+        description: "Submit the plan for your current run: the full list of tasks for workers. A task spec may include result_schema, a JSON Schema the worker must satisfy in task_complete.result. Each task is handed to its assignee, a teammate of your team. Omit assignee to let the hub automatically choose a teammate when the task can start. By default the teammate opens a new segment on it (fresh: true: a new CLI session in the task's worktree, a clean context); write fresh: false to have it do the task in the conversation it has now. A teammate does one task at a time, so another task for the same teammate waits for it. Depending on the run's policy the person approves it first, or it starts at once. Write spec.scope.allow (the files each task will touch) for tasks that should run in parallel: a task with an empty allow may touch anything, so it runs one after another with every other task.",
         groups: PLANNER,
         schema: || {
             json!({
@@ -242,7 +242,7 @@ pub(super) const TOOLS_RUN: &[ToolDef] = &[
     },
     ToolDef {
         name: "task_create",
-        description: "Add tasks to your running run (same fields as plan_submit's tasks); spec.result_schema optionally defines a JSON Schema for the worker's result. They start once their dependencies are merged. Keys already in the run are left as they are. Like plan_submit, each task is handed to its assignee, in a new segment unless it says fresh: false; tasks that could not start (their teammate is busy, or out of quota) are listed in not_started with the reason, and start when it is free.",
+        description: "Add tasks to your running run (same fields as plan_submit's tasks); spec.result_schema optionally defines a JSON Schema for the worker's result. They start once their dependencies are merged. Keys already in the run are left as they are. Like plan_submit, omit assignee to let the hub automatically choose a teammate when the task can start. Each task opens a new segment for its assigned teammate unless it says fresh: false; tasks that could not start are listed in not_started with the reason.",
         groups: RUN,
         schema: || {
             object(

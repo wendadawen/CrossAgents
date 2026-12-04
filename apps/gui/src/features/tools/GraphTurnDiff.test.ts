@@ -16,7 +16,7 @@ test("activeTurnDiffState hides previous turn diff or error while new turn loads
   assert.equal(activeTurnDiffState(erroredTurn1, k2), undefined);
 });
 
-test("ChangesEventsPage gates TurnDiff rendering on activeTurnDiffState / state?.key === key", () => {
-  const src = readFileSync(fileURLToPath(new URL("./ChangesEventsPage.tsx", import.meta.url)), "utf8");
+test("Commit graph gates TurnDiff rendering on activeTurnDiffState / state?.key === key", () => {
+  const src = readFileSync(fileURLToPath(new URL("../../views/widgets/useCommitGraph.ts", import.meta.url)), "utf8");
   assert.equal(src.includes("activeTurnDiffState(state, key)"), true);
 });

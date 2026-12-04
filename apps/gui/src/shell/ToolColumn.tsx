@@ -1,10 +1,4 @@
-// The tabs around conversations (panes.ts): a browser-like row of them in each dock, on the right
-// and under the conversations — 文件 (the workspace's files), 任务 (a task's details), 提交图
-// (commits), and 后台 (the agents' reminders and watches, the tasks being verified); 改动 (what a
-// turn changed) only when a 「查看改动」 opened it. 事件流 (raw hub events, for debugging) is offered only
-// where debugging is on (panes.ts `PANE_KINDS`). Tabs show the focused conversation, or what was
-// opened on purpose (panes.ts `target`); nothing from another conversation mixes in. When docking
-// would squeeze the conversation, both docks are one row in a drawer over the page.
+// Context tools follow the conversation route, with draggable docks and one floating tab row.
 
 import { useEffect } from "react";
 import { useToolViewer } from "./useToolViewer";
@@ -15,7 +9,7 @@ import { closeBottom, useLayout } from "../state/panes";
 import { isPaneKind, paneLabel } from "../state/paneKinds";
 import { isWebTab, type TabId } from "../state/paneTypes";
 import { usePlatform } from "../platform";
-import { FollowButton, ToolDockBody } from "./ToolPaneBody";
+import { ToolDockBody } from "./ToolPaneBody";
 import { TabRow } from "./tabs";
 import { useTabShows } from "./terminal";
 import { Icon } from "../ui";
@@ -28,11 +22,10 @@ export function useToolsFloat() {
 
 /**
  * `dock`: which dock this is. `follow`: the conversation the tabs follow (session routes).
- * `task`: the task the route opened (run routes). `run`: the routed run, whose branches 提交图
- * shows. `onClose` folds the right dock; `onCloseTask` is for closing the route's task's tab.
+ * `run`: the routed round. `onClose` folds the right dock.
  */
-export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { dock: DockId; follow?: string; task?: { run: string; task: string }; run?: string; onClose: () => void; onCloseTask?: () => void }) {
-  const { state, target, floatTab } = useLayout();
+export function ToolColumn({ dock, follow, run, onClose }: { dock: DockId; follow?: string; run?: string; onClose: () => void }) {
+  const { state, floatTab } = useLayout();
   const narrow = useToolsFloat();
   const { right, bottom } = state.docks;
   // Floating, there is one row: the bottom dock's tabs follow the right dock's.
@@ -49,8 +42,7 @@ export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { 
     <div className={`tool-column ${narrow ? "narrow" : ""}`} data-tabdock={dock}>
       <section className={tc.toolPane} aria-label={kind && isPaneKind(kind) ? paneLabel(kind) : undefined}>
         <header className="tool-head">
-          <TabRow dock={dock} tabs={shown.tabs} active={kind} narrow={narrow} onCloseTask={task ? onCloseTask : undefined} />
-          {kind && isPaneKind(kind) && <FollowButton kind={kind} follow={follow} target={target} />}
+          <TabRow dock={dock} tabs={shown.tabs} active={kind} narrow={narrow} />
           {dock === "right" ? (
             <button className="ghost icon" onClick={onClose} title="收起工具列" aria-label="收起工具列">
               <Icon name="panel" size={15} />
@@ -61,7 +53,7 @@ export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { 
             </button>
           )}
         </header>
-        {kind && <ToolDockBody kind={kind} dock={dock} follow={follow} target={target} routeTask={task} routeRun={run} />}
+        {kind && <ToolDockBody kind={kind} dock={dock} follow={follow} routeRun={run} />}
       </section>
     </div>
   );

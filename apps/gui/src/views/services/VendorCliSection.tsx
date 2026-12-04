@@ -15,11 +15,11 @@ import { useVendorPlugins } from "./useVendorPlugins";
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../../lib/installState";
 import { vendorLabel } from "../../lib/models";
 import { useEscapeKey } from "../../lib/useEscapeKey";
-import { ErrorBox, Icon, VendorMark } from "../../ui";
+import { ErrorBox, Icon, OneLine, VendorMark } from "../../ui";
 import { CopyCommand } from "../../ui/CopyControls";
 import { IconButton } from "../../ui/IconButton";
 import { MoreMenu, type MoreItem } from "../../ui/Menu";
-import { checkIsRecent, lastCheckTip } from "../../ui/selfCheck";
+import { presentSelfCheck, selfCheckWord } from "../../ui/selfCheck";
 import styles from "./Services.module.css";
 
 /** Where a CLI came from, as `PluginInfo.cli.source` names it. */
@@ -160,6 +160,10 @@ export function VendorCliSection({
             const busy = installingOf(cli, job);
             const health = cliHealth(cli);
             const selfChecking = cli.self_checking || checking === p.name;
+            const check = presentSelfCheck({
+              checking: selfChecking, status: cli.self_check_status, checkedAt: cli.self_check_at,
+              message: cli.self_check_message, latencyMs: cli.self_check_latency_ms,
+            });
             const triggerSelfCheck = () => {
               if (job?.done) dismissInstallJob(p.name);
               selfCheck(p.name);
@@ -191,7 +195,7 @@ export function VendorCliSection({
                     {cli.installed && (
                       <span className="cli-version">{cli.probing ? "检测中…" : (cli.version ?? "版本未知")}</span>
                     )}
-                    <span className={`cli-dot ${health.tone}`} role="img" aria-label={health.word} title={selfCheckTip(cli) ?? health.word} />
+                    <span className={`cli-dot ${health.tone}`} role="img" aria-label={health.word} title={[health.word, check.detail, CLI_SOURCE[cli.source ?? ""]].filter(Boolean).join("\n")} />
                   </div>
                 </div>
                 <div className="cli-actions">
@@ -221,11 +225,15 @@ export function VendorCliSection({
                   )}
                   <MoreMenu title={vendorLabel(p.name)} label={`${vendorLabel(p.name)} CLI 的更多操作`} items={menu} />
                 </div>
-                <SelfCheckStatus cli={cli} health={health} />
+                <SelfCheckStatus cli={cli} health={health} checking={selfChecking} check={check} />
                 {!cli.installed && !cli.install_command && cli.install_hint && <CopyCommand command={cli.install_hint} />}
                 {job && <InstallProgress job={job} />}
                 {refused?.plugin === p.name && <div className="cli-done">{refused.text}</div>}
-                {checkError?.plugin === p.name && <div className="cli-done bad">{checkError.text}</div>}
+                {checkError?.plugin === p.name && (
+                  <div className="cli-check-result bad">
+                    <OneLine tone="danger" icon={<Icon name="info" size={13} />} title="自检失败">{checkError.text}</OneLine>
+                  </div>
+                )}
                 {job?.done?.ok && (
                   <div className="cli-done ok">{job.action === "install" ? "装好了，可以在下面添加账号" : "升级完成"}</div>
                 )}
@@ -259,55 +267,39 @@ function cliHealth(cli: CliInfo): { tone: Tone; word: string } {
   if (cli.below_minimum) return { tone: "bad", word: "版本太旧" };
   if (cli.version_status === "protocol_failed") return { tone: "bad", word: "可能不兼容" };
   const check = cli.self_check_status;
-  if (check && check !== "ok") return { tone: check === "protocol_failed" || check === "failed" ? "bad" : "warn", word: checkWord(check) };
+  if (check && check !== "ok") return { tone: check === "protocol_failed" || check === "failed" ? "bad" : "warn", word: selfCheckWord(check) };
   if (check === "ok" || cli.version_status === "known_good" || cli.version_status === "verified") return { tone: "ok", word: "可用" };
   if (cli.version_status === "untried" || cli.unverified) return { tone: "warn", word: "还没跑过" };
   return { tone: "ok", word: "可用" };
 }
 
-function checkWord(status: string): string {
-  switch (status) {
-    case "ok":
-      return "自检通过";
-    case "auth_required":
-      return "未登录";
-    case "quota_error":
-      return "额度不足";
-    case "network_error":
-      return "网络受阻";
-    case "protocol_failed":
-      return "协议异常";
-    default:
-      return "自检失败";
-  }
-}
-
-/** 「上次自检 · 3 小时前 · 自检通过 · 9.5s」, for the dot's hover tip. */
-function selfCheckTip(cli: CliInfo): string | undefined {
-  if (!cli.self_check_status) return undefined;
-  const ms = cli.self_check_latency_ms != null ? `${(cli.self_check_latency_ms / 1000).toFixed(1)}s` : undefined;
-  return lastCheckTip(cli.self_check_at, [checkWord(cli.self_check_status), cli.self_check_message, ms].filter(Boolean).join(" · "));
-}
-
 /** The one line under the name: the newest thing worth knowing, cut to fit. */
-function SelfCheckStatus({ cli, health }: { cli: CliInfo; health: { tone: Tone; word: string } }) {
+function SelfCheckStatus({ cli, health, checking, check }: {
+  cli: CliInfo;
+  health: { tone: Tone; word: string };
+  checking: boolean;
+  check: ReturnType<typeof presentSelfCheck>;
+}) {
   let text: string | undefined;
-  if (cli.self_checking) text = "正在自检…";
+  let detail: string | undefined;
+  if (checking) text = check.line;
   else if (!cli.installed) text = cli.install_command ? "没装" : "没装，按下面的命令安装";
   else if (cli.below_minimum) text = `版本太旧，需 ${cli.min_version} 以上`;
-  else if (cli.version_status === "protocol_failed")
-    text = cli.last_good_version ? `可能不兼容 · 上一个可用版本 ${cli.last_good_version}` : "可能不兼容";
-  else if (cli.self_check_status) {
-    const ms = cli.self_check_latency_ms != null ? `${(cli.self_check_latency_ms / 1000).toFixed(1)}s` : undefined;
-    const detail = [checkWord(cli.self_check_status), cli.self_check_message, ms].filter(Boolean).join(" · ");
-    // An old result is no news: it is the dot's hover tip (selfCheckTip), not a line.
-    if (!checkIsRecent(cli.self_check_at)) return null;
-    text = detail;
+  else if (cli.version_status === "protocol_failed") {
+    text = "可能不兼容";
+    detail = [cli.protocol_fail_message, cli.last_good_version && `上一个可用版本 ${cli.last_good_version}`, check.detail].filter(Boolean).join("\n");
+  } else if (cli.self_check_status) {
+    text = check.line;
+    detail = check.detail;
   } else if (cli.version_status === "untried" || cli.unverified) text = "这个版本还没在这里跑过";
   else if (cli.installed_via === "npm") text = "npm 版已弃用，可运行 claude install 迁到原生安装";
-  else text = CLI_SOURCE[cli.source ?? ""] ?? undefined;
   if (!text) return null;
-  return <div className={`cli-check-result ${health.tone}`}>{text}</div>;
+  const tone = health.tone === "bad" ? "danger" : health.tone === "warn" ? "warn" : "ok";
+  return (
+    <div className={`cli-check-result ${health.tone}`}>
+      {detail ? <OneLine tone={tone} icon={<Icon name="info" size={13} />} title={text}>{detail}</OneLine> : text}
+    </div>
+  );
 }
 
 /** The confirmation: the exact command, where its description came from, and a reminder. */

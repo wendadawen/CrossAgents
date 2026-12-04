@@ -22,7 +22,7 @@ export function ReasoningPicks({ plugin, model, effort = "", speed = "", variant
       // Only IDs the CLI offered: each menu item is a real variant of this base model.
       const variants = cursorVariantsOrdered(plugin.models, model);
       if (variants.length > 1) {
-        const items = variants.map((v): MenuItem => ({ kind: "item", key: v, label: cursorModeLabel(v), sub: v, on: v === model, onPick: () => onChange(v, "") }));
+        const items = variants.map((v): MenuItem => ({ kind: "item", key: v, label: cursorModeLabel(v), metadata: { text: v }, on: v === model, onPick: () => onChange(v, "") }));
         return <ChipMenu className={className} icon={<Icon name="brain" size={13} />} title={`${vendorLabel(plugin.name)} 推理 · 仅列出 CLI 提供的模型变体`} label={cursorModeLabel(model)} items={items} up />;
       }
     }

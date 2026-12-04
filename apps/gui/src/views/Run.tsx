@@ -5,17 +5,13 @@ import { finishRun, landRun, useRunDiff } from "./useRunEnding";
 import { firstSentence } from "../lib/text";
 import { full as time, when as ago } from "../lib/time";
 import { Prose } from "../ui/Prose";
-import { RunChanges } from "./widgets/review";
 import { ErrorBox } from "../ui";
 import workStyles from "./Work.module.css";
 import { worksInCheckout } from "../lib/runMode.ts";
 
 
 /**
- * The end of a run: while the lead wraps up (every task ended), or once it is done. A result
- * still to merge waits on the person, so it reads as v3's yellow bar above the composer
- * (可以合并到 main, 查看改动 / 合并); a round that needs nothing more is one quiet line. The
- * summary, where the result landed and the whole diff open under it with 查看改动 / 查看.
+ * The end of a run, with its summary and any pending finish or landing action.
  */
 export function Ending({
   run,
@@ -48,7 +44,7 @@ export function Ending({
   // A run that only answered has nothing to land.
   const diff = useRunDiff(run.id, !landed && worksInCheckout(run));
   const empty = !!diff.data && !diff.data.diff.trim();
-  const landable = !landed && worksInCheckout(run) && !empty;
+  const landable = run.status === "completed" && !landed && worksInCheckout(run) && !empty;
   // The line's gist: what the lead concluded, else where it ended.
   const gist = run.summary
     ? firstSentence(run.summary)
@@ -76,7 +72,7 @@ export function Ending({
           <span title={run.summary ?? undefined}>{gist}</span>
         </div>
         <button type="button" className="v3-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {landable ? "看改动" : "查看"}
+          详情
         </button>
         {land}
         {closing && (
@@ -112,7 +108,6 @@ export function Ending({
               结果在 <code>{run.branch}</code>，还没进 <code>{run.base_branch}</code>
             </p>
           )}
-          {landable && <RunChanges run={run} />}
           {run.summary && <Prose text={run.summary} />}
         </div>
       )}

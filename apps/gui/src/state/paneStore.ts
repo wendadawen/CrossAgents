@@ -1,9 +1,9 @@
-// Reactive pane layout persistence, focus/target tracking, and browser/viewer state.
+// Reactive pane layout persistence, browser/viewer state.
 
 import { restoreDocks, type Docks } from "../lib/docks.ts";
 import { registerHostScoped, scopedStorageKey } from "../lib/hostScope.ts";
 import { FRESH_TABS, isTab } from "./paneKinds.ts";
-import type { TabId, Target, WebEntry, WebTab } from "./paneTypes.ts";
+import type { TabId, WebEntry, WebTab } from "./paneTypes.ts";
 
 type Panes = { docks: Docks<TabId>; web: Record<string, WebEntry> };
 
@@ -38,26 +38,20 @@ function load(): Panes {
 }
 
 let state: Panes = load();
-/** The conversation clicked last, and what a tab was opened for: not kept across reloads. */
-let focus: string | null = null;
-let target: Target | null = null;
 /**
  * In the floating drawer both docks are one row of tabs: the one showing, and whether something
  * opened on purpose asked for the drawer (its tab may be in the bottom dock, which floating hides).
  */
 let floatTab: TabId | null = null;
 let peek = false;
-const sessionTargets = new Map<string, Target | null>();
-let view: { state: Panes; focus: string | null; target: Target | null; floatTab: TabId | null; peek: boolean } = {
+let view: { state: Panes; floatTab: TabId | null; peek: boolean } = {
   state,
-  focus,
-  target,
   floatTab,
   peek,
 };
 
 function changed() {
-  view = { state, focus, target, floatTab, peek };
+  view = { state, floatTab, peek };
   listeners.forEach((l) => l());
 }
 
@@ -79,11 +73,6 @@ const setDocks = (docks: Docks<TabId>) => set({ ...state, docks });
 const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => listeners.delete(l);
-};
-
-export const clearTarget = () => {
-  target = null;
-  changed();
 };
 
 /**
@@ -115,12 +104,9 @@ export const docksNow = (): Docks<TabId> => state.docks;
 registerHostScoped({
   onSwitch: () => {
     state = load();
-    focus = null;
-    target = null;
     floatTab = null;
     peek = false;
     viewer = null;
-    sessionTargets.clear();
     changed();
   },
   onRemoved: (hostId) => {
@@ -139,14 +125,6 @@ export const paneStore = {
   getState: () => state,
   setState: set,
   setDocks,
-  getFocus: () => focus,
-  setFocus: (next: string | null) => {
-    focus = next;
-  },
-  getTarget: () => target,
-  setTarget: (next: Target | null) => {
-    target = next;
-  },
   getFloatTab: () => floatTab,
   setFloatTab: (next: TabId | null) => {
     floatTab = next;
@@ -154,8 +132,6 @@ export const paneStore = {
   setPeek: (next: boolean) => {
     peek = next;
   },
-  sessionTargets,
-  changed,
   getView: () => view,
   subscribe,
 };

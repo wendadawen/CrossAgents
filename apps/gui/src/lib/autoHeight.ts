@@ -6,32 +6,11 @@ export function fitHeight(content: number, current: number, max: number): number
   return Math.abs(next - current) < 1 ? null : next;
 }
 
-export interface ScrollState {
-  top: number;
-  height: number;
-  client: number;
-}
-
-/** Someone this close to the end of the conversation is following it. */
-export const AT_BOTTOM = 60;
-
-export function atBottom(s: ScrollState): boolean {
-  return s.height - s.top - s.client < AT_BOTTOM;
-}
-
-/**
- * Where the conversation scrolls to after the input beside it changed height: a person at the
- * bottom stays at the bottom, anyone else keeps the same top line (so what they see does not move).
- */
-export function keepScroll(before: ScrollState, after: { height: number; client: number }): number {
-  if (atBottom(before)) return Math.max(0, after.height - after.client);
-  return before.top;
-}
-
 /** The text's height, measured on an off-screen copy so the real input never collapses to `auto` and back. */
 function measure(el: HTMLTextAreaElement): number {
   const probe = el.cloneNode(false) as HTMLTextAreaElement;
   probe.value = el.value;
+  probe.placeholder = "";
   probe.removeAttribute("id");
   probe.setAttribute("aria-hidden", "true");
   probe.tabIndex = -1;
@@ -50,27 +29,34 @@ function measure(el: HTMLTextAreaElement): number {
   return h;
 }
 
-function scroller(el: HTMLElement): HTMLElement | null {
-  return el.closest("section")?.querySelector<HTMLElement>(".convo") ?? null;
-}
-
-/**
- * Sizes a textarea to its text (up to `max`), touching the style only when the height really
- * changes, and keeping the conversation beside it steady when it does.
- */
+/** Sizes a textarea to its text (up to `max`) without moving neighboring elements directly. */
 export function useAutoHeight(ref: RefObject<HTMLTextAreaElement | null>, max: number, deps: unknown[]) {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const next = fitHeight(measure(el), el.offsetHeight, max);
-    if (next === null) return;
-    const convo = scroller(el);
-    const before = convo && { top: convo.scrollTop, height: convo.scrollHeight, client: convo.clientHeight };
-    el.style.height = `${next}px`;
-    if (convo && before) {
-      const to = keepScroll(before, { height: convo.scrollHeight, client: convo.clientHeight });
-      if (Math.abs(convo.scrollTop - to) >= 1) convo.scrollTop = to;
+    function resize(input: HTMLTextAreaElement) {
+      const next = fitHeight(measure(input), input.offsetHeight, max);
+      if (next === null) return;
+      input.style.height = `${next}px`;
     }
+    resize(el);
+    let width = el.offsetWidth;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (el.offsetWidth === width || frame) return;
+      // A width change can rewrap the draft. Do the textarea's next measurement before
+      // the next layout, outside its own observer delivery, to avoid a resize feedback loop.
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        width = el.offsetWidth;
+        resize(el);
+      });
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }

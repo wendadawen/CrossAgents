@@ -36,10 +36,29 @@ async fn own_members(tx: &mut sqlx::SqliteConnection, work: &Work, previous: Opt
     Ok(())
 }
 
+/// Once a group has a choice, its workers have a single persisted permission source.
+async fn clear_member_permissions(tx: &mut sqlx::SqliteConnection, work: &Work) -> Result<(), CoreError> {
+    if work.team_permission.is_some() {
+        for id in &work.team {
+            if *id == work.lead {
+                continue;
+            }
+            sqlx::query("UPDATE agents SET config = json_remove(config, '$.permission') WHERE id = ? AND team_work_id = ?")
+                .bind(id.to_string())
+                .bind(work.id.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+        }
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     pub(super) async fn insert_work_impl(&self, work: &Work) -> Result<(), CoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
         own_members(&mut tx, work, None).await?;
+        clear_member_permissions(&mut tx, work).await?;
         sqlx::query(
             "INSERT INTO works (id, created_at, updated_at, archived_at, data) VALUES (?, ?, ?, ?, ?)",
         )
@@ -86,6 +105,7 @@ impl SqliteStore {
             .bind(work.id.to_string()).fetch_optional(&mut *tx).await.map_err(storage)?;
         let previous: Option<Work> = old.as_deref().map(serde_json::from_str).transpose().map_err(storage)?;
         own_members(&mut tx, work, previous.as_ref()).await?;
+        clear_member_permissions(&mut tx, work).await?;
         let result = sqlx::query(
             "UPDATE works SET updated_at = ?, archived_at = ?, data = ? WHERE id = ?",
         )

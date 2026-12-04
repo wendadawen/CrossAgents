@@ -171,7 +171,6 @@ a.whoChip:hover { text-decoration: none; background: var(--selected); }
   display: flex; align-items: center; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-1) var(--space-2-5);
   font-size: var(--text-xs); text-align: left; min-width: 0; background: var(--surface);
 }
-.ttRow:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface); }
 .ttN { font-weight: 500; white-space: nowrap; }
 .ttFiles { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-2); }
 .ttStat summary { cursor: pointer; margin: var(--space-1) 0; }

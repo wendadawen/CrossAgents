@@ -18,7 +18,6 @@ export function SessionMoreMenu({
   cancelTeamRun,
   stop,
   toggleResume,
-  graph,
   extra,
 }: {
   view: HeaderMenuItem[];
@@ -31,7 +30,6 @@ export function SessionMoreMenu({
   extra?: HeaderMenuItem[];
   stop?: (close: () => void) => void;
   toggleResume: () => void;
-  graph?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -43,7 +41,8 @@ export function SessionMoreMenu({
         key: item.key,
         icon: item.icon ? <Icon name={item.icon} size={13} /> : undefined,
         label: item.label,
-        sub: item.sub,
+        tip: item.tip,
+        shortcut: item.shortcut,
         onSelect: item.onPick,
       });
     }
@@ -52,14 +51,11 @@ export function SessionMoreMenu({
       out.push({
         key: "interrupt",
         icon: <Icon name="stop" size={13} />,
-        label: (
-          <>
-            中断本轮 <kbd>Esc</kbd>
-          </>
-        ),
-        sub: "停下当前输出，保留上下文与排队",
+        label: "中断本轮",
+        shortcut: "Esc",
         tip: "停止当前执行，保留上下文与排队消息",
         disabled: busy,
+        disabledReason: busy ? "正在处理" : undefined,
         onSelect: interrupt,
       });
     }
@@ -67,12 +63,12 @@ export function SessionMoreMenu({
       out.push({
         key: "stop",
         icon: <Icon name="close" size={13} />,
-        danger: stopArmed,
+        danger: true,
         armed: stopArmed,
-        label: stopArmed ? "再点一次，重启进程" : "重启会话进程…",
-        sub: "卡死时强停并重置后台进程，同时撤回排队消息",
+        label: stopArmed ? "确认重启进程并撤回排队" : "重启会话进程…",
         tip: "卡死时强停并重置后台进程，同时撤回排队消息；下次发消息会重新启动",
         disabled: busy,
+        disabledReason: busy ? "正在处理" : undefined,
         keepOpen: !stopArmed,
         onSelect: () => stop(() => setOpen(false)),
       });
@@ -82,9 +78,9 @@ export function SessionMoreMenu({
         key: "interrupt-task",
         icon: <Icon name="stop" size={13} />,
         label: `中断任务 #${interruptTask.key}`,
-        sub: "打断本次执行，交回 Leader 改派",
         tip: "这次执行记为被你打断，会话回到项目里，Leader 收到通知后改派",
         disabled: busy,
+        disabledReason: busy ? "正在处理" : undefined,
         onSelect: interruptTask.onPick,
       });
     }
@@ -95,9 +91,10 @@ export function SessionMoreMenu({
         icon: <Icon name="stop" size={13} />,
         danger: true,
         label: cancelTeamRun.stopping ? "正在终止…" : "终止团队任务",
-        sub: "立即终止整个多智能体团队任务（不只是打断当前回复）",
-        tip: "立即终止整个多智能体团队任务（不只是打断当前回复）",
+        tip: "终止整个团队任务",
+        confirm: "确认终止团队任务",
         disabled: busy || cancelTeamRun.stopping,
+        disabledReason: busy || cancelTeamRun.stopping ? "正在处理" : undefined,
         onSelect: cancelTeamRun.onPick,
       });
     }
@@ -109,7 +106,8 @@ export function SessionMoreMenu({
           icon: item.icon ? <Icon name={item.icon} size={13} /> : undefined,
           danger: item.danger,
           label: item.label,
-          sub: item.sub,
+          tip: item.tip,
+          shortcut: item.shortcut,
           onSelect: item.onPick,
         });
       }
@@ -119,22 +117,11 @@ export function SessionMoreMenu({
       key: "resume",
       icon: <Icon name="terminal" size={13} />,
       label: resume ? "收起终端恢复" : "终端恢复",
-      sub: "复制终端恢复命令接着聊",
-      tip: "复制原生恢复命令，在终端里用同一个 session id 接着聊",
+      tip: "复制终端恢复命令",
       onSelect: toggleResume,
     });
-    if (graph) {
-      out.push({
-        key: "graph",
-        icon: <Icon name="branch" size={13} />,
-        label: "提交图",
-        sub: "HEAD 和本地分支",
-        tip: "在右侧工具列看这个会话检出的提交：HEAD 和本地分支",
-        onSelect: graph,
-      });
-    }
     return out;
-  }, [view, busy, stopArmed, resume, interrupt, interruptTask, cancelTeamRun, stop, toggleResume, graph, extra]);
+  }, [view, busy, stopArmed, resume, interrupt, interruptTask, cancelTeamRun, stop, toggleResume, extra]);
 
   return (
     <span className={`more-anchor ${styles.moreAnchor}`}>
@@ -156,10 +143,8 @@ export function SessionMoreMenu({
           items={items}
           onClose={() => setOpen(false)}
           align="end"
-          sheetOnNarrow
           title="更多操作"
           label="更多操作"
-          menuClassName={`more-menu ${styles.moreMenu}`}
         />
       )}
     </span>

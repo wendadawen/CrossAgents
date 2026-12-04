@@ -136,7 +136,7 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/agents/{key}/transcript", get(transcript::transcript))
         .route(
-            "/v1/agents/{key}/tools/{tool_call_id}",
+            "/v1/agents/{key}/turns/{message_id}/tools/{tool_call_id}",
             get(transcript::tool_call_detail),
         )
         .route(
@@ -202,6 +202,7 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
         .route("/v1/works/{id}/title", post(works::rename_work))
         .route("/v1/works/{id}/archive", post(works::archive_work))
         .route("/v1/works/{id}/team", put(works::update_work_team))
+        .route("/v1/works/{id}/team-permission", put(works::update_work_permission))
         .route("/v1/history", get(works::list_history))
         .route("/v1/runs", get(runs::list_runs))
         .route("/v1/runs/{key}", get(runs::get_run).delete(runs::delete_run))

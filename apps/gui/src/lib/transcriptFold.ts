@@ -161,11 +161,21 @@ export function applyTranscriptEvent(t: Transcript, event: HubEvent): FoldResult
     }
     case "agent.tool_call": {
       const { tool_call_id, title, kind, status } = event.data;
-      return withActiveTurn(t, seq, (items) => [...items, { type: "tool_call", tool_call_id, title, kind, status }], { allowPending: true, outputAt: event.ts }, carryExit);
+      // A queued input has no tool identity yet. Prefer the last started turn
+      // for delayed starts, as the Hub does, while still supporting first input.
+      const allowPending = activeTurnIndex(t.entries, false) < 0;
+      return withActiveTurn(t, seq, (items) => {
+        const found = findToolCall(items, tool_call_id);
+        if (!found) return [...items, { type: "tool_call", tool_call_id, title, kind, status }];
+        if (found.item.has_detail) return undefined;
+        const next = items.slice();
+        next[found.index] = mergeToolCall(found.item, title, kind, status);
+        return next;
+      }, { allowPending, outputAt: event.ts }, carryExit);
     }
     case "agent.tool_call_updated": {
       const { tool_call_id, title, status } = event.data;
-      return withToolCall(t, seq, tool_call_id, (item) => ({ ...item, title: item.detail?.command ?? title ?? item.title, status: status ?? item.status }), event.ts, carryExit);
+      return withToolCall(t, seq, tool_call_id, (item) => mergeToolCall(item, title, null, status), event.ts, carryExit);
     }
     case "agent.tool_output":
       return withToolCall(t, seq, event.data.tool_call_id, (item) => ({ ...item, output: (item.output ?? "") + event.data.text }), event.ts, carryExit);
@@ -288,7 +298,7 @@ function withTurn(t: Transcript, seq: number, messageId: string, change: (turn: 
 function withActiveTurn(
   t: Transcript,
   seq: number,
-  change: (items: TranscriptItem[]) => TranscriptItem[],
+  change: (items: TranscriptItem[]) => TranscriptItem[] | undefined,
   opts: { allowPending?: boolean; outputAt?: string },
   carry: Carry,
 ): FoldResult {
@@ -296,9 +306,11 @@ function withActiveTurn(
   if (index < 0) return { transcript: t, gap: true };
   const entries = t.entries.slice();
   const target = entries[index] as TurnEntry;
+  const items = change(target.items);
+  if (!items) return { transcript: t, gap: true };
   entries[index] = {
     ...target,
-    items: change(target.items),
+    items,
     ...(opts.outputAt
       ? { started_at: target.started_at ?? opts.outputAt, last_output_at: advanceOutputAt(target.last_output_at, opts.outputAt) }
       : {}),
@@ -317,15 +329,37 @@ function withToolCall(
   for (let i = t.entries.length - 1; i >= 0; i--) {
     const entry = t.entries[i];
     if (entry.kind !== "turn") continue;
-    const at = entry.items.findIndex((x) => x.type === "tool_call" && x.tool_call_id === callId);
-    if (at < 0) continue;
+    const found = findToolCall(entry.items, callId);
+    if (!found) continue;
+    // Slim history omits the prefix. A full snapshot must be recovered before folding deltas.
+    if (found.item.has_detail) return { transcript: t, gap: true };
     const items = entry.items.slice();
-    items[at] = change(items[at] as ToolCall);
+    items[found.index] = change(found.item);
     const entries = t.entries.slice();
     entries[i] = { ...entry, items, ...(outputAt ? { last_output_at: advanceOutputAt(entry.last_output_at, outputAt) } : {}) };
     return { transcript: carry({ ...t, entries, last_seq: seq }), gap: false };
   }
   return { transcript: t, gap: true };
+}
+
+function findToolCall(items: readonly TranscriptItem[], callId: string): { index: number; item: ToolCall } | undefined {
+  for (const [index, item] of items.entries()) {
+    if (item.type === "tool_call" && item.tool_call_id === callId) return { index, item };
+  }
+}
+
+// Starts and updates describe the same call. Ignore delayed nonterminal status
+// and title changes once the call has reached a later stage.
+function mergeToolCall(item: ToolCall, title: string | null, kind: string | null, status: ToolCall["status"] | null): ToolCall {
+  const terminal = item.status === "completed" || item.status === "failed";
+  const stale = (item.status === "in_progress" && status === "pending") ||
+    (terminal && (status === "pending" || status === "in_progress"));
+  return {
+    ...item,
+    kind: kind ?? item.kind,
+    title: item.detail?.command ?? (stale ? item.title : title ?? item.title),
+    status: stale ? item.status : status ?? item.status,
+  };
 }
 
 function withMatchingItem(

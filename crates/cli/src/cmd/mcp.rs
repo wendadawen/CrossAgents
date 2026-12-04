@@ -371,7 +371,8 @@ mod tests {
         store.insert_team_agent(&teammate).await.unwrap();
         store.insert_work(&crossagents_core::Work {
             id: crossagents_core::WorkId::new(), title: "Team".into(), repo: teammate.cwd.clone(),
-            lead: teammate.id, team: vec![], created_at: chrono::Utc::now(),
+            lead: teammate.id, team: vec![], team_permission: None,
+            created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(), archived_at: None,
         }).await.unwrap();
         let conversation_token = hub.issue_agent_token(conversation.id).await;

@@ -18,6 +18,7 @@ export function AdaptiveSheet({
   onClose,
   footer,
   className = "",
+  variant = "dialog",
   children,
 }: {
   open: boolean;
@@ -25,10 +26,11 @@ export function AdaptiveSheet({
   onClose: () => void;
   footer?: ReactNode;
   className?: string;
+  variant?: "dialog" | "actions";
   children: ReactNode;
 }) {
-  const { layout, reducedMotion } = usePlatform();
-  const narrow = layout === "narrow";
+  const { layout, input, reducedMotion } = usePlatform();
+  const narrow = layout === "narrow" || (variant === "actions" && input === "touch");
   const headingId = useId();
   const [rendered, setRendered] = useState(open);
   const [closing, setClosing] = useState(false);
@@ -77,7 +79,7 @@ export function AdaptiveSheet({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`${s.sheet} ca-sheet ${closing ? s.closing : ""} ${className}`.trim()}>
+      <div className={`${s.sheet} ca-sheet ${variant === "actions" ? s.actions : ""} ${closing ? s.closing : ""} ${className}`.trim()}>
         <div className={s.grabber} aria-hidden="true" />
         <div className={s.head}>
           <div id={headingId} className={s.title}>

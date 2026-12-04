@@ -3,8 +3,8 @@ import type { Agent } from "@bindings/Agent";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { RunDetail } from "@bindings/RunDetail";
-import { ErrorBox, Icon, InfoTip, Vendor } from "../../ui";
-import { HeldFiles } from "../../ui/Attachments";
+import { ErrorBox, InfoTip, Vendor, VendorMark } from "../../ui";
+import { Composer as ComposerCard, ComposerAction } from "../../ui/Composer";
 import { PlanDock } from "./PlanDock";
 import { ModelEffortPicks } from "./ModelPick";
 import { useComposerState } from "./useComposerState";
@@ -35,7 +35,7 @@ export function Composer({
   mates: Agent[];
 }) {
   const s = useComposerState({ agent, startRoundWorkId, capabilities, driver, delivery, cite, plans, mates });
-  const { ref, touch, plan } = s;
+  const { ref, touch, narrow, plan } = s;
 
   useEffect(() => {
     if (!touch && !plan) ref.current?.focus();
@@ -44,6 +44,8 @@ export function Composer({
   if (plan) {
     return <PlanDock key={plan.run.id} run={plan.run} onDone={onPlanDone} onReply={() => s.setDeferred([...s.deferred, plan.run.id])} />;
   }
+
+  const stopping = s.canInterrupt && !s.draft.trim() && !s.files.held.length;
 
   return (
     <div className={styles.composerWrap}>
@@ -57,73 +59,46 @@ export function Composer({
           Plan 待审批 · {plans[0].run.plan.length} 个任务 · 展开审批
         </button>
       )}
-      <div
-        className="composer"
-        onDrop={s.files.onDrop}
-        onDragOver={s.files.onDragOver}
-      >
-        {s.slash.menu}
-        {s.mention.menu}
-        <HeldFiles files={s.files.held} onRemove={s.files.remove} />
-        {s.keepNote && <div className="small dim">{s.keepNote}</div>}
-        <textarea
-          {...s.slash.textarea}
-          onPaste={s.files.onPaste}
-          ref={ref}
-          rows={1}
-          value={s.draft}
-          onChange={(e) => {
-            s.setDraft(e.target.value);
-            s.slash.sync();
-            s.mention.sync();
-          }}
-          onClick={() => {
-            s.slash.sync();
-            s.mention.sync();
-          }}
-          onKeyDown={(e) => s.slash.onKeyDown(e) || s.mention.onKeyDown(e) || s.onKey(e)}
-          placeholder={s.placeholder}
-        />
-        <div className="bar">
-          <div className={styles.composerBarChips}>
+      <ComposerCard
+        inputRef={ref}
+        value={s.draft}
+        onChange={s.setDraft}
+        onKeyDown={s.onKey}
+        inputProps={s.slash.textarea}
+        menus={[s.slash, s.mention]}
+        files={s.files}
+        draftNote={s.keepNote}
+        placeholder={s.placeholder}
+        status={s.compact.busy && <span className="muted small">压缩中…</span>}
+        leading={
+          <>
             {agent.plugin === "external" ? (
-              <span className="chip">
-                <Vendor plugin={agent.plugin} model={agent.model} />
-              </span>
+              narrow ? <span title={agent.model ?? "外部会话"}><VendorMark plugin={agent.plugin} size={16} /></span> : (
+                <span className="chip"><Vendor plugin={agent.plugin} model={agent.model} /></span>
+              )
             ) : (
-              <ModelEffortPicks agent={agent} />
+              <ModelEffortPicks agent={agent} compact={narrow} />
             )}
-            {s.compact.busy && <span className="muted small">压缩中…</span>}
-          </div>
-          <div className={styles.composerBarActions}>
-            {s.shortcutHint && <InfoTip label="快捷键说明" text={s.shortcutHint} />}
             {agent.plugin !== "external" && s.files.picker}
-            {/* One button: stop while it works and nothing is typed, else send (which queues). */}
-            {s.canInterrupt && !s.draft.trim() && !s.files.held.length ? (
-              <button
-                type="button"
-                className="primary send"
-                onClick={s.interrupt}
-                title={s.shortcutHint || "打断 AI 当前这轮输出，保留会话与排队消息（Esc）"}
-                aria-label="停止回复"
-              >
-                <Icon name="stop" size={14} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="primary send"
-                disabled={s.busy || (!s.draft.trim() && !s.files.held.length)}
-                onClick={() => void s.send()}
-                title={s.shortcutHint || "发送"}
-                aria-label="发送"
-              >
-                <Icon name="send" size={16} />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+          </>
+        }
+        trailing={!narrow && s.shortcutHint && <InfoTip label="快捷键说明" text={s.shortcutHint} />}
+        action={stopping ? (
+          <ComposerAction
+            stop
+            onClick={s.interrupt}
+            title={s.shortcutHint || "打断 AI 当前这轮输出，保留会话与排队消息（Esc）"}
+            aria-label="停止回复"
+          />
+        ) : (
+          <ComposerAction
+            disabled={s.busy || (!s.draft.trim() && !s.files.held.length)}
+            onClick={() => void s.send()}
+            title={s.shortcutHint || "发送"}
+            aria-label="发送"
+          />
+        )}
+      />
     </div>
   );
 }

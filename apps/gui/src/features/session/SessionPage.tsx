@@ -12,7 +12,7 @@ import { deriveSessionViewState } from "./sessionViewModel";
 import type { HeaderExtras, RoundMark } from "./types";
 import { useSessionData } from "./useSessionData";
 import { useSessionShell } from "./useSessionShell";
-import workStyles from "./WorkSide.module.css";
+import railStyles from "./SessionRail.module.css";
 
 /**
  * A conversation with one agent. A work group page builds on this view by passing `head`,
@@ -33,7 +33,9 @@ export function SessionPage({
   top,
   bottom,
   side: sideProp,
-  sideLabel: sideLabelProp = "侧栏",
+  sideLabel: sideLabelProp = "上下文",
+  sideRequested = false,
+  onDismissSideRequest,
   rounds,
 }: {
   name: string;
@@ -51,6 +53,8 @@ export function SessionPage({
   bottom?: ReactNode;
   side?: ReactNode;
   sideLabel?: string;
+  sideRequested?: boolean;
+  onDismissSideRequest?: () => void;
   rounds?: RoundMark[];
 }) {
   const data = useSessionData(name, activeRun, onRunStopped);
@@ -59,8 +63,7 @@ export function SessionPage({
   const transcript = data.transcript;
   const side = sideProp;
   const sideLabel = sideLabelProp;
-  const canonicalId = transcript?.agent.id ?? name;
-  const shell = useSessionShell(canonicalId, Boolean(side));
+  const shell = useSessionShell(Boolean(side), sideRequested, onDismissSideRequest);
 
   if (!transcript) {
     return (
@@ -80,7 +83,6 @@ export function SessionPage({
   const everyone = data.agents.data ?? [];
   const led = data.ledRuns.data ?? [];
   const view = deriveSessionViewState({ transcript, runs, led, everyone });
-  const { latestErr } = view;
 
   const citeText = (raw: string) => {
     const quoted = raw
@@ -100,16 +102,15 @@ export function SessionPage({
             hasSide: shell.hasSide,
             narrow: !shell.rail,
             open: shell.drawer,
-            toggle: shell.toggleDrawer,
-            canShowRail: shell.canShowRail,
+            toggle: shell.toggleSide,
+            reply: shell.reply,
+            dismissRequest: shell.dismissRequest,
             railLabel: sideLabel,
           }}
         >
           <section
-            className={`pane ca-chat ${shell.rail ? "with-rail" : ""} ${side ? `run-side ${workStyles.workPane}` : ""}`}
+            className="pane ca-chat"
             ref={shell.measure}
-            onPointerDownCapture={shell.focusPane}
-            onFocusCapture={shell.focusPane}
           >
             <SessionHeader
               agent={agent}
@@ -130,72 +131,73 @@ export function SessionPage({
               onCancelTurn={data.actions.cancelTurn}
               onInterruptTask={data.actions.interruptTask}
               onStopAgent={data.actions.stopAgent}
-              onOpenGraph={shell.openGraph}
               extras={head}
             />
-            {head?.below}
-            <SessionBody
-              agent={agent}
-              led={led}
-              execution={data.execution.data?.execution}
-              live={view.live}
-              entries={entries}
-              hasMore={!!transcript.has_more}
-              olderCount={Math.max(0, (transcript.total_entries ?? 0) - entries.length)}
-              fetchEarlier={data.fetchEarlier}
-              questionItems={data.questions.data?.items ?? []}
-              everyone={everyone}
-              members={data.members}
-              runs={runs}
-              top={top}
-              bottom={bottom}
-              rounds={rounds}
-              segments={view.segments}
-              focusMessageId={focusMessageId}
-              focusSegment={focusSegment}
-              outgoing={data.outgoing}
-              onSendNow={data.actions.sendMessageNow}
-              onWithdraw={data.actions.withdrawMessage}
-              onRetryOutbox={data.actions.retryOutbox}
-              onDismissOutbox={data.actions.dismissOutbox}
-            />
-            <SessionRail
-              paneRef={shell.paneRef}
-              drawerRef={shell.drawerRef}
-              rail={shell.rail}
-              drawer={shell.drawer}
-              side={side}
-              sideLabel={sideLabel}
-              onCloseDrawer={shell.closeDrawer}
-            />
-            {!historyOnly && <SessionDock
-              name={agent.id}
-              team={data.members.has(agent.id)}
-              startRoundWorkId={startRoundWorkId}
-              agent={agent}
-              capabilities={capabilities}
-              driver={transcript.driver}
-              delivery={transcript.delivery}
-              transcriptError={latestErr?.message}
-              transcriptExit={latestErr?.exit}
-              everyone={everyone}
-              questions={data.questions}
-              queued={view.queued}
-              pendingPlans={view.pendingPlans}
-              mates={view.mates}
-              poisoned={view.poisoned}
-              cite={cite}
-              questionId={questionId}
-              questionRoundId={questionRoundId}
-              hasSide={Boolean(side)}
-              narrow={shell.narrow}
-              onPlanDone={data.reload}
-              onUnarchive={data.actions.unarchiveAgent}
-              onFocusComposer={shell.focusComposer}
-              onNewChat={data.actions.selectWorkspace}
-              onAnswerQuestion={data.actions.answerHumanItem}
-              onDismissQuestion={data.actions.dismissHumanItem}
-            />}
+            <div className={railStyles.content}>
+              <div className={railStyles.conversation}>
+                {head?.below}
+                <SessionBody
+                  agent={agent}
+                  led={led}
+                  execution={data.execution.data?.execution}
+                  live={view.live}
+                  entries={entries}
+                  hasMore={!!transcript.has_more}
+                  olderCount={Math.max(0, (transcript.total_entries ?? 0) - entries.length)}
+                  fetchEarlier={data.fetchEarlier}
+                  questionItems={data.questions.data?.items ?? []}
+                  everyone={everyone}
+                  members={data.members}
+                  runs={runs}
+                  top={top}
+                  bottom={bottom}
+                  rounds={rounds}
+                  segments={view.segments}
+                  focusMessageId={focusMessageId}
+                  focusSegment={focusSegment}
+                  outgoing={data.outgoing}
+                  onSendNow={data.actions.sendMessageNow}
+                  onWithdraw={data.actions.withdrawMessage}
+                  onRetryOutbox={data.actions.retryOutbox}
+                  onDismissOutbox={data.actions.dismissOutbox}
+                />
+                {!historyOnly && <SessionDock
+                  name={agent.id}
+                  team={data.members.has(agent.id)}
+                  startRoundWorkId={startRoundWorkId}
+                  agent={agent}
+                  capabilities={capabilities}
+                  driver={transcript.driver}
+                  delivery={transcript.delivery}
+                  everyone={everyone}
+                  questions={data.questions}
+                  queued={view.queued}
+                  pendingPlans={side ? [] : view.pendingPlans}
+                  mates={view.mates}
+                  poisoned={view.poisoned}
+                  cite={cite}
+                  questionId={side ? undefined : questionId}
+                  questionRoundId={questionRoundId}
+                  hasSide={Boolean(side)}
+                  narrow={shell.narrow}
+                  onPlanDone={data.reload}
+                  onUnarchive={data.actions.unarchiveAgent}
+                  onFocusComposer={shell.focusComposer}
+                  onNewChat={data.actions.selectWorkspace}
+                  onAnswerQuestion={data.actions.answerHumanItem}
+                  onDismissQuestion={data.actions.dismissHumanItem}
+                />}
+              </div>
+              <SessionRail
+                paneRef={shell.paneRef}
+                drawerRef={shell.drawerRef}
+                rail={shell.rail}
+                drawer={shell.drawer}
+                side={side}
+                sideLabel={sideLabel}
+                onClose={shell.closeSide}
+              />
+            </div>
           </section>
         </SideSlot.Provider>
       </ToolDetailContext.Provider>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deliveryFailure, deliveryHint, errorHint, refusalHint } from "./errors.ts";
+import { deliveryFailure, deliveryHint, errorHint, errorPresentation, refusalHint, sameErrorReason } from "./errors.ts";
 
 test("a known error reads as what to do", () => {
   assert.equal(errorHint("cannot start C:\\bin\\claude.exe: program not found"), "找不到 claude.exe 命令：这台电脑没装它的 CLI");
@@ -8,7 +8,7 @@ test("a known error reads as what to do", () => {
   assert.equal(errorHint("something odd\nmore"), "something odd");
   assert.equal(
     errorHint("agent error: the proxy http://127.0.0.1:7890 is not usable (connection refused); start it, or set HTTPS_PROXY (or the system proxy) to a working one"),
-    "代理 http://127.0.0.1:7890 连不上：先打开代理软件，或改 HTTPS_PROXY / 系统代理",
+    "无法连接代理",
   );
 });
 
@@ -66,4 +66,22 @@ test("the desktop client's and the hub's English refusals read in Chinese", () =
   assert.match(refusalHint("the work title is empty") ?? "", /团队名称不能为空/);
   assert.match(refusalHint("invalid work id") ?? "", /团队编号不对/);
   assert.equal(refusalHint("boom"), undefined);
+});
+
+const guardError = "conflict: 防国内 IP 直连保护已拦截：当前检测到 vm2api 的真实出口 IP 为 2408:840d:d50:c9d:4165:ad12:9b9b:84c3（中国大陆），请前往「设置 → 代理」配置海外代理，或关闭 codex 的防国内 IP 保护。";
+
+test("error presentation keeps raw diagnostics intact and out of the default summary", () => {
+  assert.deepEqual(errorPresentation(guardError), { summary: "防国内 IP 直连保护已拦截", detail: guardError });
+  const opaque = "https://example.invalid/" + "x".repeat(150);
+  assert.deepEqual(errorPresentation(opaque), { summary: "发生错误", detail: opaque });
+  assert.deepEqual(errorPresentation("连接失败"), { summary: "连接失败" });
+  assert.deepEqual(errorPresentation("failed\nmore"), { summary: "failed", detail: "failed\nmore" });
+  assert.equal(errorPresentation("conflict: 代理出口验证失败：探针失败").summary, "代理出口验证失败");
+});
+
+test("consecutive grouping compares reasons and typed exits, never shortened text", () => {
+  assert.ok(sameErrorReason({ message: guardError }, { message: guardError.replace("vm2api", "other") }));
+  assert.ok(!sameErrorReason({ message: guardError }, { message: "conflict: 代理出口验证失败：探针失败" }));
+  assert.ok(!sameErrorReason({ message: "x".repeat(100) + "1" }, { message: "x".repeat(100) + "2" }));
+  assert.ok(!sameErrorReason({ message: "boom", exit: {cause: "crashed", code: 1} }, { message: "boom", exit: {cause: "crashed", code: 2} }));
 });

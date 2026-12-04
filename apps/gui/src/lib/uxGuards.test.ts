@@ -98,6 +98,7 @@ test("mobile focus guards suppress unwanted keyboard popups on touchscreens", ()
   assert.equal(menuTsx.includes("!touch"), true);
   assert.equal(composerTsx.includes("if (!touch && !plan)"), true);
   assert.equal(homeTsx.includes("autoFocus={!touch}"), true);
+  assert.match(readGui("ui/Composer.tsx"), /autoFocus=\{autoFocus\}/);
 });
 
 test("unified reasoning selector and non-wrapping composer/device layouts are intact", () => {
@@ -106,6 +107,7 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   const settingsCss = readGui("views/Settings.module.css");
   const sessionCss = readGui("styles/session.css");
   const mainTsx = readGui("main.tsx");
+  const composerCss = readGui("ui/Composer.module.css");
   assert.equal(existsSync(join(srcDir, "phone.css")), false);
   assert.equal(existsSync(join(srcDir, "mobile.css")), false);
   assert.equal(existsSync(join(srcDir, "styles.css")), false);
@@ -116,13 +118,15 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   assert.equal(mainTsx.includes("shell.css"), false);
   assert.equal(mainTsx.includes("./styles/session.css"), true);
   // Model and reasoning are one chip: the reasoning sits in the model menu's footer.
-  assert.equal(homeTsx.includes("footer={effortFooter}"), true);
+  assert.equal(homeTsx.includes("footer={ctrl.effortFooter}"), true);
   assert.equal(/usesVariantReasoning\(activePlugin\?\.name\)\s*&&\s*\(\s*<ReasoningPicks/.test(homeTsx), false);
   assert.equal(/\.device-level-select\)\s*\{[^}]*width:\s*auto;/.test(settingsCss), true);
-  assert.equal(/\.composer\s+\.bar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(sessionCss), true);
+  assert.match(composerCss, /\.bar\s*\{[^}]*flex-wrap:\s*nowrap;/);
   assert.equal(pagesCss.includes("@container app (max-width: 719px)"), true);
   assert.equal(/\.pane\s*>\s*\.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(pagesCss), true);
-  assert.equal(/\.home-composer\s+\.bar\s*\{[^}]*flex-direction:\s*row;/.test(sessionCss), true);
+  assert.match(composerCss, /@container app \(max-width: 719px\)\s*\{[\s\S]*grid-template-columns:\s*auto minmax\(0, 1fr\) auto;/);
+  assert.match(composerCss, /\.bar\s*\{[^}]*display:\s*contents;/);
+  assert.doesNotMatch(sessionCss, /\.composer\b|\.home-composer\b/);
   assert.equal(sessionCss.includes(".phase-models"), false);
 });
 
@@ -317,12 +321,33 @@ test("Hub product copy replaces 主机 on connection surfaces and keeps admin ga
   assert.equal(devices.includes("管理员权限"), true);
   assert.equal(guidePage.includes("共享 Hub（"), true);
   assert.equal(guide.includes("为该 Hub 生成配对码，供其他客户端连接。需要管理员权限。"), true);
-  assert.equal(guide.includes('inviteLevel === "admin"'), true);
+  assert.match(guide, /value: "admin", label: "管理"/);
+  assert.match(guide, /value=\{inviteLevel\}[\s\S]*onChange=\{onInviteLevelChange\}/);
+  assert.match(readGui("ui/Segmented.tsx"), /aria-pressed=\{value === option.value\}/);
   assert.equal(pool.includes("已连接 Hub 服务"), true);
   assert.equal(pool.includes("连接新 Hub"), true);
   assert.equal(switcher.includes("切换 Hub"), true);
   assert.equal(row.includes("当前客户端"), true);
   assert.equal(row.includes("离线"), true);
+});
+
+test("Hub settings show concise statuses and open explanatory details on demand", () => {
+  const devices = readGui("views/Devices.tsx");
+  const row = readGui("views/DeviceRow.tsx");
+  const guide = readGui("features/connection/HostGuide.tsx");
+  const settingRow = readGui("ui/SettingRow.tsx");
+  assert.match(devices, /role="status">需要管理员权限<\/span>/);
+  assert.match(devices, /<InfoTip[^>]*text=\{`需要管理员权限才能修改 Hub 名称或吊销客户端（\$\{refused\}）/);
+  assert.match(devices, /<InfoTip text="留空恢复默认机器名。"/);
+  assert.match(row, /<InfoTip[^>]*label=\{`\$\{device.name\} 时间信息`\}/);
+  assert.doesNotMatch(row, /className="setting-hint" title=.*(?:创建于|最后在线)/);
+  assert.match(guide, /<Field label="中继地址" hint="留空使用公共中继。">/);
+  assert.match(guide, /className="chip small warn">仅限局域网<\/span>/);
+  assert.match(guide, /className="setting-hint danger">\{words.detail\}<\/div>/);
+  assert.doesNotMatch(guide, /中继连接中，仅限局域网。|配对码已过期，请重新生成。/);
+  assert.doesNotMatch(settingRow, /typeof hint/);
+  assert.match(settingRow, /hint: string; monoHint: true/);
+  assert.match(settingRow, /tip && <InfoTip text=\{tip\}/);
 });
 
 test("Settings uses 连接与Hub naming, flush-left natural drag nav (no collapse button), font-size controls, and hidden mobile back button on desktop", () => {
@@ -381,7 +406,9 @@ test("session prose supports KaTeX math blocks/inline and smooth streaming witho
 
   assert.equal(proseTsx.includes("MathFormula"), true);
   assert.equal(proseTsx.includes("splitStableMarkdown"), true);
-  assert.equal(streamTsx.includes("ResizeObserver"), true);
+  assert.match(streamTsx, /observer\.observe\(el\)/);
+  assert.match(streamTsx, /observer\.observe\(inner\)/);
+  assert.doesNotMatch(readGui("lib/autoHeight.ts"), /\.convo|scrollTop|keepScroll/);
   assert.equal(liveStatusTsx.includes("useLayoutEffect"), false);
 
   const flushMatch = /const FLUSH_INTERVAL:\s*Duration\s*=\s*Duration::from_millis\((\d+)\)/.exec(hubStreamRs);
@@ -399,15 +426,54 @@ test("user message bubble and assistant code blocks use distinct surface tokens"
   assert.equal(/\.prose pre\s*\{[^}]*background:\s*var\(--color-code-bg\)/.test(proseCss), true);
 });
 
-test("HomeComposer uses Cursor-style 3-tier layout (quiet context bar above, clean card, mode pills below)", () => {
-  const homeTsx = readGui("features/home/HomeComposer.tsx");
-  const homeCss = readGui("features/home/Home.module.css");
+test("segmented controls own their track and button geometry", () => {
+  const pagesCss = readGui("styles/pages.css");
+  const connectionCss = readGui("features/connection/Connection.module.css");
+  assert.match(pagesCss, /\.segmented\s*\{[^}]*grid-auto-flow:\s*column;/);
+  assert.match(pagesCss, /\.segmented\s*\{[^}]*flex:\s*none;/);
+  assert.doesNotMatch(pagesCss, /\.(?:setting-line|form)[^{}]*\.segmented/);
+  assert.doesNotMatch(connectionCss, /\.guideActions\s+button\b/);
+  assert.match(connectionCss, /\.guideActions\s*\{[^}]*flex-wrap:\s*wrap;/);
+  assert.match(connectionCss, /\.guideActions\s*>\s*button\s*\{/);
+  assert.doesNotMatch(readGui("features/connection/HostGuide.tsx"), /setting-line[^\n]*guideLine/);
+});
 
-  assert.equal(homeTsx.includes("styles.contextBar"), true);
-  assert.equal(homeTsx.includes("styles.modeRow"), true);
-  assert.equal(homeTsx.includes("styles.modelPick"), true);
-  assert.equal(homeCss.includes(".contextBar"), true);
-  assert.equal(homeCss.includes(".modeRow"), true);
+test("the current Hub card owns its surface and fenced prose owns its padding", () => {
+  const devices = readGui("views/Devices.tsx");
+  const settingsCss = readGui("views/Settings.module.css");
+  assert.match(devices, /className=\{`setting-card \$\{settingsStyles\.hubCard\}/);
+  assert.doesNotMatch(settingsCss, /\.hubRow\b/);
+  assert.doesNotMatch(settingsCss, /\.hubCard\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(readGui("styles/prose.css"), /\.prose pre\s*\{[^}]*padding:\s*var\(--space-2\) var\(--space-3\);/);
+  for (const file of walkFiles(srcDir).filter((path) => path.endsWith(".css") && path !== join(srcDir, "styles/prose.css"))) {
+    const css = readFileSync(file, "utf8");
+    assert.doesNotMatch(css, /\.prose[^{}]*\bpre\b[^{}]*\{[^}]*\bpadding(?:-[\w-]+)?\s*:/, file);
+  }
+});
+
+test("Home and session use the single composer surface and expose setup progressively", () => {
+  const home = readGui("features/home/HomeComposer.tsx");
+  const session = readGui("features/session/SessionComposer.tsx");
+  const shared = readGui("ui/Composer.tsx");
+  const homeCss = readGui("features/home/Home.module.css");
+  const sessionCss = readGui("features/session/Session.module.css");
+
+  assert.match(home, /import .*Composer.* from "..\/..\/ui\/Composer"/);
+  assert.match(session, /import .*Composer.* from "..\/..\/ui\/Composer"/);
+  assert.match(home, /<Composer\s/);
+  assert.match(session, /<ComposerCard\s/);
+  assert.doesNotMatch(home + session, /<textarea\b|<HeldFiles\b|useAutoHeight\(/);
+  assert.match(shared, /<textarea[\s\S]*rows=\{1\}/);
+  assert.match(shared, /useAutoHeight\(inputRef, 240, \[value\]\)/);
+  assert.match(shared, /<HeldFiles files=\{files.held\} onRemove=\{files.remove\}/);
+  assert.match(shared, /menus.some\(\(menu\) => menu.onKeyDown\(event\)\)/);
+  assert.match(session, /<ModelEffortPicks agent=\{agent\} compact=\{narrow\}/);
+  assert.match(home, /variant=\{narrow \? "icon-only" : undefined\}/);
+  assert.match(home, /\{showContext && \(\s*<div className=\{styles.contextBar\}/);
+  assert.match(home, /aria-pressed=\{teamMode\}/);
+  assert.match(home, /ctrl.setMode\(teamMode \? "chat" : "run"\)/);
+  assert.doesNotMatch(homeCss, /\.home-composer\b|\.modeRow\b|\.modelPick\b/);
+  assert.doesNotMatch(sessionCss, /\.composerBarChips\b|\.composerBarActions\b|\.moreMenu\b|\.ticks\b/);
 });
 
 test("Conversation sidebar uses compact Cursor-style single-line rows with fade mask and folder-chevron morph", () => {
@@ -468,7 +534,7 @@ test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and
   assert.equal(workTsx.includes("[data-round="), true);
   assert.equal(workTsx.includes("getElementById(`round-${roundId}`)"), false);
 
-  const taskDetailTsx = readGui("features/tools/TaskDetail.tsx");
+  const taskDetailTsx = readGui("features/session/RunSideTaskDetail.tsx");
   assert.equal(taskDetailTsx.includes("<summary>执行结果</summary>"), true);
 
   for (const f of walkFiles(srcDir)) {

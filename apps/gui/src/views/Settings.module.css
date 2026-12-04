@@ -230,13 +230,6 @@
   gap: var(--space-4);
 }
 
-.content :global(.setting-card) {
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-raised);
-  box-shadow: var(--shadow-raised);
-}
-
 .content :global(.setting-line) {
   position: relative;
   gap: var(--space-4);
@@ -422,7 +415,7 @@
 :global(.settings-lead) { margin: calc(-1 * var(--space-2-5)) 0 0; font-size: var(--text-sm); color: var(--muted); max-width: 640px; }
 .settingsSearch { display: flex; align-items: center; gap: var(--space-2); max-width: 320px; padding: var(--space-1-5) var(--space-3); border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); }
 .settingsSearch input { border: 0; outline: 0; background: none; flex: 1; min-width: 0; padding: 0; color: var(--text); }
-:global(.setting-card) { background: var(--surface); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-raised); }
+:global(.setting-card) { background-color: var(--color-raised); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-raised); }
 :global(.setting-line) { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--glass-border); min-width: 0; max-width: 100%; }
 :global(.setting-line > *) { min-width: 0; max-width: 100%; }
 :global(.setting-card > .setting-line:first-child) { border-top: 0; }
@@ -463,7 +456,7 @@
 .inlineRename input { width: min(220px, 55vw); min-height: 28px; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); }
 /* 设置 → 设备: a revoked credential stays listed, faded, with when it was revoked. */
 :global(.device-row .setting-label) { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
-.deviceTimes { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.deviceTimes { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
 .deviceTimes :global(.setting-hint) { margin-top: 0; }
 :global(.device-row.revoked) { opacity: 0.55; }
 :global(.device-row.revoked .device-name) { min-width: 0; }
@@ -471,7 +464,7 @@
 
 :global(.os-icon) { color: var(--muted); vertical-align: -2px; }
 .devicePresence { display: inline-flex; align-items: center; gap: var(--space-1-5); }
-.hubRow { background: var(--hover); }
+.hubCard { background-image: linear-gradient(var(--color-hover), var(--color-hover)); }
 
 .deviceActions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; flex-wrap: nowrap; }
 :global(.device-level-select) {

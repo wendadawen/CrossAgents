@@ -127,3 +127,14 @@ resource explicitly with `crossagents exec --resource assets -- npm run build`. 
 executor is covered by the outer executor only while it belongs to its supervised process
 tree and requests resources at the same or weaker access. Independent processes always
 contend for OS file locks. Runtime and build commands are selected by the project.
+
+### Keeping a round open for discussion
+
+The lead calls `run_wait` when the person explicitly requests an open discussion round and
+all tasks have settled. The run's continuation checkpoint persists `waiting_user` and the
+person's reason. The round stays open, and the continuation clock and idle settlement honor
+the checkpoint without spending wakeups. The setting is local to this round and survives
+changes to whether periodic continuation is enabled. Discussion turns leave it in place.
+When the person instructs the lead to proceed, `run_resume` re-arms the ordinary continuation
+allowance once. Landing and closing leave the wait through their usual verification and
+permission gates. An automation breaker still requires the person's reset.

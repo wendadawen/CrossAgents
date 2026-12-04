@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createKeyboardScrollFixture, keyboardScrollReplayHook, verifyKeyboardScroll } from "./keyboard-scroll.mjs";
 import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import {
@@ -195,12 +196,113 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
   );
 }
 
+/** The phone's composer stays one row through focus and short input, then grows with wrapped text. */
+async function verifyMobileComposerLayout(page, errors, composerSelector) {
+  const inputSelector = `${composerSelector} textarea`;
+  const sendSelector = `${composerSelector} button.send`;
+  await waitUntil(page, `!!document.querySelector(${JSON.stringify(inputSelector)}) && !!document.querySelector(${JSON.stringify(sendSelector)})`,
+    "Mobile composer and send control rendered", 10_000, errors);
+
+  async function measure() {
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+    return page.evaluate(`(() => {
+      const input = document.querySelector(${JSON.stringify(inputSelector)});
+      const send = document.querySelector(${JSON.stringify(sendSelector)});
+      const composer = input.closest(".composer");
+      const card = composer.getBoundingClientRect();
+      const textBox = input.getBoundingClientRect();
+      const sendBox = send.getBoundingClientRect();
+      const cs = getComputedStyle(composer);
+      const verticalInsets = [cs.paddingTop, cs.paddingBottom, cs.borderTopWidth, cs.borderBottomWidth]
+        .reduce((sum, value) => sum + parseFloat(value), 0);
+      const controls = [...composer.querySelectorAll("button")].map(button => button.getBoundingClientRect())
+        .filter(box => box.width > 0 && box.height > 0);
+      const rowHeight = Math.max(textBox.height, ...controls.map(box => box.height));
+      const contains = box => box.top >= card.top - 1 && box.bottom <= card.bottom + 1 &&
+        box.left >= card.left - 1 && box.right <= card.right + 1 && box.width > 0 && box.height > 0;
+      return {
+        value: input.value,
+        focused: document.activeElement === input,
+        composerHeight: card.height,
+        inputHeight: textBox.height,
+        inputWidth: textBox.width,
+        rowHeight,
+        verticalInsets,
+        centerDelta: Math.abs((textBox.top + textBox.bottom - sendBox.top - sendBox.bottom) / 2),
+        sendOnRight: sendBox.left >= textBox.right - 1,
+        contained: contains(textBox) && contains(sendBox),
+        controlsSameRow: controls.every(box => contains(box) &&
+          Math.abs((box.top + box.bottom - sendBox.top - sendBox.bottom) / 2) <= 4),
+        lineHeight: parseFloat(getComputedStyle(input).lineHeight),
+      };
+    })()`);
+  }
+
+  function assertSingleRow(state, label) {
+    const context = `${label}: ${JSON.stringify(state)}`;
+    assert.ok(state.contained && state.controlsSameRow && state.sendOnRight && state.centerDelta <= 4 && state.inputWidth >= 80, context);
+    assert.ok(state.composerHeight <= state.rowHeight + state.verticalInsets + 2, context);
+  }
+
+  async function typeText(text) {
+    await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).select()`);
+    await page.send("Input.insertText", { text });
+    await waitUntil(page, `document.querySelector(${JSON.stringify(inputSelector)}).value === ${JSON.stringify(text)}`,
+      "Mobile composer input updated", 5_000, errors);
+    return measure();
+  }
+
+  await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).blur()`);
+  const empty = await measure();
+  assert.equal(empty.value, "", "Expected a fresh composer draft");
+  assertSingleRow(empty, "Empty phone composer");
+  try {
+    await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).focus()`);
+    const focused = await measure();
+    assert.ok(focused.focused, "Mobile textarea received focus");
+    assertSingleRow(focused, "Focused empty phone composer");
+    assert.ok(Math.abs(focused.composerHeight - empty.composerHeight) <= 2, JSON.stringify({ empty, focused }));
+
+    const short = await typeText("hi");
+    assert.ok(short.focused, "Short text remains in the focused mobile textarea");
+    assertSingleRow(short, "Short phone input");
+    assert.ok(Math.abs(short.composerHeight - empty.composerHeight) <= 2, JSON.stringify({ empty, short }));
+
+    const long = await typeText("Long mobile composer text with several wrapped words. ".repeat(7).trim());
+    assert.ok(long.contained && long.inputHeight >= short.inputHeight + short.lineHeight - 2 &&
+      long.composerHeight >= short.composerHeight + short.lineHeight - 2, JSON.stringify({ short, long }));
+  } finally {
+    // Leave the draft empty before returning to the caller.
+    await page.evaluate(`(() => {
+      const input = document.querySelector(${JSON.stringify(inputSelector)});
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+      setter.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.blur();
+    })()`);
+  }
+  const cleared = await measure();
+  assert.equal(cleared.value, "");
+  assertSingleRow(cleared, "Cleared phone composer");
+  assert.ok(Math.abs(cleared.composerHeight - empty.composerHeight) <= 2, JSON.stringify({ empty, cleared }));
+  console.log("[PASS] Real-Hub mobile composer — empty, focus, short text and cleared draft stay one row; long text grows");
+}
+
 const longCode = [
   "代码布局 / ASCII layout",
   "  | -> " + "中文 English pipeline / ".repeat(7) + "END",
 ].join("\n");
 const shortCode = "  | -> ok\n  +---+";
-const codeMarkdown = ["```text", longCode, "```", "", "```", shortCode, "```"].join("\n");
+const singleText = "one line of text";
+const singleCode = "const answer = 42;";
+const multiCode = "function answer() {\n  return 42;\n}";
+const codeMarkdown = [
+  "```text", longCode, "```", "",
+  "```", shortCode, "```", "",
+  "```text", singleText, "```", "",
+  "```js", singleCode, "```", "",
+  "```js", multiCode, "```",
+].join("\n");
 const markdownFile = "code-overflow.md";
 const mermaidSource = "flowchart LR\nA --> B";
 
@@ -229,8 +331,11 @@ function seedMarkdownOverflow(hub, agent) {
 
 export async function verifyMarkdownCodeOverflow(page, errors = [], touch = false) {
   async function verifyBlocks(selector) {
-    await waitUntil(page, `[...document.querySelectorAll(${JSON.stringify(selector + " pre")})].some(pre => pre.textContent === ${JSON.stringify(longCode)})`,
-      `Long fenced code rendered in ${selector}`, 10_000, errors);
+    const expectedBlocks = [longCode, shortCode, singleText, singleCode, multiCode];
+    await waitUntil(page, `(() => {
+      const blocks = [...document.querySelectorAll(${JSON.stringify(selector + " pre")})];
+      return ${JSON.stringify(expectedBlocks)}.every(text => blocks.some(pre => pre.textContent === text));
+    })()`, `All fenced blocks rendered in ${selector}`, 10_000, errors);
     const state = await page.evaluate(`(() => {
       const blocks = [...document.querySelectorAll(${JSON.stringify(selector + " pre")})];
       const long = blocks.find(pre => pre.textContent === ${JSON.stringify(longCode)});
@@ -238,6 +343,25 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
       const rect = long.getBoundingClientRect();
       const prose = long.closest(".prose").getBoundingClientRect();
       const css = getComputedStyle(long);
+      const geometry = ${JSON.stringify(expectedBlocks)}.map(text => {
+        const pre = blocks.find(el => el.textContent === text);
+        const style = getComputedStyle(pre);
+        const box = pre.getBoundingClientRect();
+        const content = document.createRange();
+        content.selectNodeContents(pre);
+        const lines = [...content.getClientRects()].filter(rect => rect.width > 0);
+        const inset = Math.min(...lines.map(rect => rect.left)) - box.left;
+        return {
+          text,
+          padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map(parseFloat),
+          font: parseFloat(style.fontSize),
+          weight: Number(style.fontWeight),
+          inset,
+          contained: box.left >= pre.closest(".prose").getBoundingClientRect().left - 1 && box.right <= pre.closest(".prose").getBoundingClientRect().right + 1,
+          lines: lines.length,
+          verticalInset: lines[0].top - box.top,
+        };
+      });
       const range = document.createRange();
       range.setStart(long.firstChild, long.textContent.length - 3);
       range.setEnd(long.firstChild, long.textContent.length);
@@ -259,6 +383,7 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
         endAfter,
         right: rect.right,
         shortFits: !!short && short.scrollWidth <= short.clientWidth,
+        geometry,
         pageFits: document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth,
         convoFits: [...document.querySelectorAll(".convo")].every(el => el.scrollWidth <= el.clientWidth + 1),
       };
@@ -271,6 +396,13 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
     assert.ok(state.width > state.client && state.scrollLeft > 0, context);
     assert.ok(state.endBefore > state.right && state.endAfter <= state.right + 1, context);
     assert.ok(state.shortFits, context);
+    for (const block of state.geometry) {
+      assert.deepEqual(block.padding, [8, 12, 8, 12], context);
+      assert.ok(block.contained && block.inset >= 12 && block.verticalInset >= 6, context);
+      assert.ok(block.font > 0 && block.weight >= 400, context);
+      if (!block.text.includes("\n")) assert.equal(block.lines, 1, context);
+      else assert.ok(block.lines >= block.text.split("\n").length, context);
+    }
   }
 
   await verifyBlocks(".agent-text .prose");
@@ -297,6 +429,110 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
   await page.evaluate(`document.querySelector('[role="dialog"][aria-label="文件查看器"] button[aria-label="关闭"]').click()`);
   await waitUntil(page, `!document.querySelector('[role="dialog"][aria-label="文件查看器"]')`, "Markdown preview closed", 10_000, errors);
   console.log("[PASS] Real-Hub Markdown — reply, user bubble and file preview preserve and scroll fenced code");
+}
+
+async function verifyHubSettingsLayout(page, errors, expectWrap = false) {
+  const selector = '[role="group"][aria-label="配对客户端权限"]';
+  await waitUntil(page, `!!document.querySelector(${JSON.stringify(selector)})`, "Pairing permission control rendered", 10_000, errors);
+  await page.evaluate("document.fonts.ready.then(() => true)");
+  const state = await page.evaluate(`(() => {
+    const group = document.querySelector(${JSON.stringify(selector)});
+    const action = group.parentElement.querySelector('[data-action="link-invite"]');
+    const actions = group.parentElement;
+    const hub = document.querySelector('[data-role="hub"]');
+    const card = hub.closest(".setting-card");
+    const root = document.documentElement;
+    const previousSize = root.dataset.fontSize;
+    const rect = el => el.getBoundingClientRect();
+    const inside = (el, parent) => {
+      const a = rect(el), b = rect(parent);
+      return a.left >= b.left - 1 && a.right <= b.right + 1 &&
+        a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+    };
+    const rowStyle = getComputedStyle(hub);
+    const cardStyle = getComputedStyle(card);
+    const surface = {
+      rowBackground: rowStyle.backgroundColor,
+      rowImage: rowStyle.backgroundImage,
+      cardImage: cardStyle.backgroundImage,
+      cardRadius: parseFloat(cardStyle.borderTopLeftRadius),
+      cardOverflow: cardStyle.overflow,
+      contained: inside(hub, card),
+    };
+    try {
+      return { surface, layouts: ["md", "xl"].map(size => {
+        root.dataset.fontSize = size;
+        const buttons = [...group.querySelectorAll(":scope > button")];
+        const items = buttons.map(button => {
+          const box = rect(button);
+          const style = getComputedStyle(button);
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          return {
+            top: box.top, height: box.height, width: box.width,
+            font: parseFloat(style.fontSize), weight: Number(style.fontWeight),
+            radius: parseFloat(style.borderTopLeftRadius),
+            lines: range.getClientRects().length,
+            contained: inside(button, group),
+          };
+        });
+        const groupBox = rect(group), actionBox = rect(action);
+        const gap = parseFloat(getComputedStyle(actions).columnGap);
+        return {
+          size, items,
+          trackFits: inside(group, actions) && inside(action, actions),
+          fitsTogether: groupBox.width + actionBox.width + gap <= rect(actions).width + 0.5,
+          wrapped: actionBox.top >= groupBox.bottom,
+          centerDifference: Math.abs(groupBox.top + groupBox.height / 2 - actionBox.top - actionBox.height / 2),
+          actionFont: parseFloat(getComputedStyle(action).fontSize),
+        };
+      }) };
+    } finally {
+      if (previousSize === undefined) delete root.dataset.fontSize;
+      else root.dataset.fontSize = previousSize;
+    }
+  })()`);
+  const context = JSON.stringify(state);
+  assert.equal(state.surface.rowBackground, "rgba(0, 0, 0, 0)", context);
+  assert.equal(state.surface.rowImage, "none", context);
+  assert.notEqual(state.surface.cardImage, "none", context);
+  assert.ok(state.surface.cardRadius >= 20 && state.surface.contained, context);
+  assert.equal(state.surface.cardOverflow, "visible", context);
+  for (const layout of state.layouts) {
+    const [write, admin] = layout.items;
+    assert.equal(layout.items.length, 2, context);
+    assert.ok(Math.abs(write.top - admin.top) < 1 && Math.abs(write.height - admin.height) < 1, context);
+    assert.ok(Math.abs(write.width - admin.width) < 1, context);
+    assert.ok(layout.trackFits, context);
+    assert.equal(layout.wrapped, !layout.fitsTogether, context);
+    if (!layout.wrapped) assert.ok(layout.centerDifference < 1, context);
+    for (const item of layout.items) {
+      assert.ok(item.contained && item.radius >= item.height / 2, context);
+      assert.equal(item.lines, 1, context);
+      assert.equal(item.weight, 500, context);
+      assert.equal(item.font, layout.size === "md" ? 12 : 15, context);
+    }
+    assert.equal(layout.actionFont, layout.size === "md" ? 13 : 16.25, context);
+  }
+  if (expectWrap) assert.ok(state.layouts.some(layout => layout.wrapped), context);
+  const selection = await page.evaluate(`(() => {
+    const group = document.querySelector(${JSON.stringify(selector)});
+    const buttons = [...group.querySelectorAll(":scope > button")];
+    const selected = buttons.findIndex(button => button.getAttribute("aria-pressed") === "true");
+    const oldWidth = group.getBoundingClientRect().width;
+    buttons[1 - selected].click();
+    return { selected, oldWidth };
+  })()`);
+  await waitUntil(page, `document.querySelector(${JSON.stringify(selector)}).children[${1 - selection.selected}].getAttribute("aria-pressed") === "true"`,
+    "Pairing permission selection changed", 5_000, errors);
+  await waitUntil(page, `(() => {
+    const active = document.querySelector(${JSON.stringify(selector)}).querySelector("button.active[aria-pressed=true]");
+    return !!active && getComputedStyle(active).boxShadow !== "none" && getComputedStyle(active).backgroundColor !== "rgba(0, 0, 0, 0)";
+  })()`, "Selected permission capsule rendered", 5_000, errors);
+  assert.ok(Math.abs(await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().width`) - selection.oldWidth) < 1,
+    "Changing permission must preserve track width");
+  await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).children[${selection.selected}].click()`);
+  console.log("[PASS] Real-Hub settings — rounded Hub surface and stable pairing permission track");
 }
 
 /** Test 3 & 4 — Real Headless Chrome DOM (Desktop 1280x800 + Mobile 390x844) against REAL Hub */
@@ -351,6 +587,7 @@ export async function verifyPdfChrome(page, errors = [], expectedPdf) {
 
 export async function runTest3RealChromeDom(hub, initialInfo, agent) {
   seedMarkdownOverflow(hub, agent);
+  const keyboardFixture = await createKeyboardScrollFixture(hub, agent.cwd);
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
   let workContext;
   try {
@@ -399,6 +636,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
       const devicePage = await page.evaluate(`document.body.innerText`);
       assert.ok(devicePage.includes("连接的客户端"), "我的Hub should title the client list 连接的客户端");
       assert.ok(devicePage.includes(`共享 Hub（${initialInfo.machine.hostname}）`), "我的Hub should name the Hub in the sharing heading");
+      await verifyHubSettingsLayout(page, consoleErrors);
 
       // Assert Settings nav renders exact 4 canonical pages under 连接与Hub, sits flush-left beside the sidebar,
       // and removes deleted Git / Notes / Hub pages & 收起分类 button.
@@ -445,6 +683,11 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         10_000,
         consoleErrors,
       );
+      assert.equal(await page.evaluate(`(() => {
+        const row = document.querySelector('[data-role="hub"]');
+        const tip = row.querySelector('button[aria-label="留空恢复默认机器名。"]');
+        return row.querySelector("input").placeholder === "Hub 名称" && tip?.getAttribute("aria-expanded") === "false";
+      })()`), true, "Hub rename explanation is available on demand");
       await page.evaluate(`(() => {
         const input = document.querySelector('[data-role="hub"] input');
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -498,6 +741,23 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         return rows.some((r) => [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === '改名'));
       })()`);
       assert.equal(devRowHasRename, false, "Authorized client rows must NOT render admin 改名 button");
+      const timeTipSelector = 'button[aria-label="Real-SSE-Phone 时间信息"]';
+      const clientStatus = await page.evaluate(`(() => {
+        const tip = document.querySelector(${JSON.stringify(timeTipSelector)});
+        const client = tip?.closest(".device-row");
+        return { text: client?.innerText || "", expanded: tip?.getAttribute("aria-expanded") };
+      })()`);
+      assert.match(clientStatus.text, /离线|在线/, "Client retains its visible connection status");
+      assert.doesNotMatch(clientStatus.text, /创建|最后在线/, "Client metadata should stay collapsed");
+      assert.equal(clientStatus.expanded, "false");
+      await page.evaluate(`(() => {
+        document.querySelector(${JSON.stringify(timeTipSelector)}).scrollIntoView({ block: "center" });
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+      })()`);
+      await page.evaluate(`document.querySelector(${JSON.stringify(timeTipSelector)}).click()`);
+      await waitUntil(page, `[...document.querySelectorAll('[role="tooltip"]')].some(tip => tip.innerText.includes("创建于") && tip.innerText.includes("最后在线"))`,
+        "Client timestamps available on demand", 5_000, consoleErrors);
+      await page.evaluate(`document.querySelector(${JSON.stringify(timeTipSelector)}).click()`);
 
       const selfRenameRes = await hubRequest(hub.port, "POST", "/v1/devices/self/name", {
         token: liveDev.token,
@@ -571,7 +831,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           assert.equal(folderNewBtn, true, "Expected Cursor-style '+' button on agent-ws project folder");
           await waitUntil(
             page,
-            'location.hash === "#/new" && !!document.querySelector(".home-composer") && document.body.innerText.includes("agent-ws")',
+            `location.hash === "#/new" && !!document.querySelector(".home-composer") && document.querySelector('.home-composer button[aria-label="会话设置"]')?.title.includes("agent-ws")`,
             "Clicking folder '+' opened #/new pre-selected to agent-ws",
             10_000,
             consoleErrors,
@@ -599,6 +859,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         }
       }
 
+      await verifyKeyboardScroll(page, hub, keyboardFixture, false, consoleErrors);
       workContext = await createWorkContext(hub);
       await verifyWorkContext(page, workContext, agent, false, consoleErrors);
       const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
@@ -641,9 +902,15 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           window.addEventListener("unhandledrejection", (ev) => window.__REAL_HUB_MOBILE_ERRORS__.push(String(ev.reason)));
         })();`,
       });
+      await phone.send("Page.addScriptToEvaluateOnNewDocument", { source: keyboardScrollReplayHook });
+      await phone.send("Emulation.setDeviceMetricsOverride", {
+        width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+        screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 },
+      });
       await phone.navigate(`${uiSrv.url}/#/s/${encodeURIComponent(agent.id)}`);
       for (const [hash, readyExpr] of [
         [`#/s/${encodeURIComponent(agent.id)}`, '!!document.querySelector(".pane .composer") && !!document.querySelector(".ca-chat-head")'],
+        ["#/new", '!!document.querySelector(".home-composer")'],
         ["#/settings/hosts", '!!document.querySelector(".settings-section")'],
         ["#/settings/device", 'Boolean(document.querySelector(\'[data-role="hub"]\')?.innerText?.includes("Real-Hub-Alpha"))'],
         ["#/settings/services", '!!document.querySelector(".services-page")'],
@@ -665,8 +932,42 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         if (hash === "#/settings/device") {
           assert.ok(check.text.includes("连接的客户端"), "Mobile My Hub includes the client list title");
           assert.ok(check.text.includes("共享 Hub（Real-Hub-Alpha）"), "Mobile sharing title names the current Hub");
+          await verifyHubSettingsLayout(phone, mobileErrors);
+          await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
+          try {
+            await waitUntil(phone, "innerWidth === 320", "320px compact settings viewport", 5_000, mobileErrors);
+            await verifyHubSettingsLayout(phone, mobileErrors, true);
+          } finally {
+            await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
+            await waitUntil(phone, "innerWidth === 390", "390px settings viewport restored", 5_000, mobileErrors);
+          }
+        }
+        if (hash === "#/new") {
+          const setupSelector = '.home-composer button[aria-label="会话设置"]';
+          await waitUntil(phone, `document.querySelector(${JSON.stringify(setupSelector)})?.getAttribute("aria-expanded") === "false"`,
+            "Fresh solo composer starts with setup collapsed", 5_000, mobileErrors);
+          await verifyMobileComposerLayout(phone, mobileErrors, ".home-composer");
+          await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
+          try {
+            await waitUntil(phone, "innerWidth === 320", "320px compact composer viewport", 5_000, mobileErrors);
+            await verifyMobileComposerLayout(phone, mobileErrors, ".home-composer");
+          } finally {
+            await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
+            await waitUntil(phone, "innerWidth === 390", "390px composer viewport restored", 5_000, mobileErrors);
+          }
+          await phone.evaluate(`document.querySelector(${JSON.stringify(setupSelector)}).click()`);
+          await waitUntil(phone, `document.querySelector('.home-composer button[aria-expanded="true"]') && [...document.querySelectorAll("button[aria-pressed]")].some(button => button.textContent === "团队" && button.getAttribute("aria-pressed") === "false")`,
+            "Solo setup exposes an explicit team switch", 5_000, mobileErrors);
+          await phone.evaluate(`[...document.querySelectorAll("button[aria-pressed]")].find(button => button.textContent === "团队").click()`);
+          await waitUntil(phone, `!!document.querySelector('.home-composer button.send[aria-label="开始"]')`,
+            "Explicit team mode changes the primary action to start", 5_000, mobileErrors);
+          await phone.evaluate(`[...document.querySelectorAll("button[aria-pressed]")].find(button => button.textContent === "团队").click()`);
+          await waitUntil(phone, `!!document.querySelector('.home-composer button.send[aria-label="发送"]')`,
+            "Returning to solo mode restores the send action", 5_000, mobileErrors);
+          await phone.evaluate(`document.querySelector(${JSON.stringify(setupSelector)}).click()`);
         }
         if (hash.startsWith("#/s/")) {
+          await verifyMobileComposerLayout(phone, mobileErrors, ".pane .composer");
           await verifyMarkdownCodeOverflow(phone, mobileErrors, true);
           await verifyCommandLogChrome(phone, mobileErrors);
           await verifyPdfChrome(phone, mobileErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
@@ -676,12 +977,13 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           }
         }
       }
+      await verifyKeyboardScroll(phone, hub, keyboardFixture, true, mobileErrors);
       await verifyWorkContext(phone, workContext, agent, true, mobileErrors);
       const uncaught = await phone.evaluate("window.__REAL_HUB_MOBILE_ERRORS__ || []");
       assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);
       assert.deepEqual(mobileErrors, [], `Unexpected mobile console errors: ${mobileErrors.join(" | ")}`);
       console.log(
-        "[PASS] Real-Hub Test 4 — Narrow 390x844 mobile Chrome DOM: session & all 4 Settings pages have zero overflow, zero deleted UI, zero errors",
+        "[PASS] Real-Hub Test 4 — Narrow mobile Chrome DOM: new chat, session & all 4 Settings pages have zero overflow, zero deleted UI, zero errors",
       );
     } finally {
       await phone.close();

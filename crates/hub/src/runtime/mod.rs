@@ -269,6 +269,14 @@ enum Control {
     Detached,
 }
 
+struct TurnSession {
+    runtime: std::sync::Weak<RuntimeInner>,
+    id: AgentId,
+    generation: u64,
+    worker_permission: Option<crossagents_core::driver::WorkerSessionPermission>,
+    session: Arc<dyn crossagents_core::DriverSession>,
+}
+
 /// A session's event and control channels.
 struct Channels {
     /// The account the session's agent runs on, to file the windows its CLI reports under.
@@ -278,6 +286,7 @@ struct Channels {
     control_rx: mpsc::UnboundedReceiver<Control>,
     generation: u64,
     credential: Option<String>,
+    worker_permission: Option<crossagents_core::driver::WorkerSessionPermission>,
 }
 
 /// What a hub start found of the previous hub's agents (see [`Runtime::recover`]).

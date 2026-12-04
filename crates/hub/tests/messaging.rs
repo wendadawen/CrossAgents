@@ -88,7 +88,7 @@ async fn mcp_tools_resolve_a_workspace_name_and_refuse_another_workspace() {
     let zed = t.create("Zed", &there).await;
     t.hub.bus.store().insert_work(&crossagents_core::Work {
         id: crossagents_core::WorkId::new(), title: "Group".into(), repo: here.clone(),
-        lead: alice.id, team: vec![bob.id], created_at: chrono::Utc::now(),
+        lead: alice.id, team: vec![bob.id], team_permission: None, created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(), archived_at: None,
     }).await.unwrap();
     let token = t.hub.issue_agent_token(alice.id).await;

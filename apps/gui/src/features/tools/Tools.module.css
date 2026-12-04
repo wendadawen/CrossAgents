@@ -1,11 +1,5 @@
 .toolWhose { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--text-xs); font-weight: 500; white-space: nowrap; }
 
-.changesPane { display: flex; flex-direction: column; gap: var(--space-2); }
-.turnPicker { display: flex; align-items: center; gap: var(--space-1); }
-.turnPicker select { flex: 1; min-width: 0; font-size: var(--text-xs); padding: var(--space-1) var(--space-5) var(--space-1) var(--space-2); }
-.turnPicker .toolWhose { margin-right: var(--space-1); }
-.turnFiles { display: flex; gap: var(--space-1-5); align-items: center; }
-
 .eventsPane { display: flex; flex-direction: column; gap: var(--space-2); }
 .eventsFilter { display: flex; align-items: center; gap: var(--space-2); }
 .eventsFilter input { font-size: var(--text-xs); padding: var(--space-1) var(--space-2); }

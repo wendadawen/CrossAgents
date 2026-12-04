@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBackHandler } from "../../lib/useBackHandler";
-import { focusSession, openTool, useLayout } from "../../state/panes";
+import { closeTools, useLayout } from "../../state/panes";
 import { usePlatform } from "../../platform";
-import { SIDE_ROOM, useRail } from "../../shell/rail";
+import { SIDE_ROOM, setRailHidden, useRail } from "../../shell/rail";
 
 /** Pane measurement, rail vs drawer responsiveness, and keyboard/back dismissal for SessionPage. */
-export function useSessionShell(name: string, hasSide: boolean) {
+export function useSessionShell(hasSide: boolean, requested: boolean, onDismissRequest?: () => void) {
   const { hidden: railOff } = useRail();
   const [drawer, setDrawer] = useState(false);
   const [width, setWidth] = useState(0);
@@ -23,31 +23,52 @@ export function useSessionShell(name: string, hasSide: boolean) {
   const platform = usePlatform();
   const narrow = platform.layout === "narrow";
   const floatTools = platform.layout !== "wide";
-  const { state: panesState } = useLayout();
-  const toolsOpen = panesState.docks.right.open && !floatTools;
-  const rail = hasSide && !railOff && !toolsOpen && width >= SIDE_ROOM;
+  const { state: panesState, peek } = useLayout();
+  const toolsOpen = panesState.docks.right.open || (floatTools && peek);
+  const dockable = hasSide && !narrow && width >= SIDE_ROOM;
+  const rail = dockable && !toolsOpen && (!railOff || requested);
+  const drawerOpen = hasSide && !toolsOpen && !dockable && (drawer || requested);
+
+  const dismissRequest = () => {
+    if (requested) onDismissRequest?.();
+  };
+  const focusComposer = () => paneRef.current?.querySelector<HTMLTextAreaElement>(".dock .composer textarea")?.focus();
+  const closeSide = () => {
+    setDrawer(false);
+    if (rail) setRailHidden(true);
+    dismissRequest();
+  };
+  const toggleSide = () => {
+    if (rail || drawerOpen) return closeSide();
+    if (toolsOpen) closeTools();
+    if (!narrow) setRailHidden(false);
+    setDrawer(true);
+  };
 
   useEffect(() => {
-    if (rail || !hasSide) setDrawer(false);
-  }, [rail, hasSide]);
+    if (!hasSide || toolsOpen) setDrawer(false);
+  }, [hasSide, toolsOpen]);
+
+  useEffect(() => {
+    if (requested && !dockable && !toolsOpen) setDrawer(true);
+  }, [requested, dockable, toolsOpen]);
 
   const drawerRef = useRef<HTMLElement | null>(null);
-  const drawerOpen = !rail && hasSide && drawer;
-  useBackHandler(drawerOpen, () => setDrawer(false));
+  const closeRef = useRef(closeSide);
+  closeRef.current = closeSide;
+  useBackHandler(drawerOpen, closeSide);
   useEffect(() => {
-    if (!drawer) return;
-    drawerRef.current?.focus();
-    const close = () => setDrawer(false);
+    if (!drawerOpen) return;
+    const panel = drawerRef.current;
+    if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape" && !e.defaultPrevented) closeRef.current();
     };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("hashchange", close);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("hashchange", close);
     };
-  }, [drawer]);
+  }, [drawerOpen]);
 
   return {
     paneRef,
@@ -55,13 +76,15 @@ export function useSessionShell(name: string, hasSide: boolean) {
     measure,
     hasSide,
     rail,
-    drawer,
-    toggleDrawer: () => setDrawer((d) => !d),
-    closeDrawer: () => setDrawer(false),
-    canShowRail: hasSide && railOff && !toolsOpen && width >= SIDE_ROOM,
+    drawer: drawerOpen,
+    toggleSide,
+    closeSide,
+    dismissRequest,
+    reply: () => {
+      if (drawerOpen) closeSide();
+      requestAnimationFrame(focusComposer);
+    },
     narrow,
-    focusPane: () => focusSession(name),
-    openGraph: () => openTool("graph", { agent: name }),
-    focusComposer: () => paneRef.current?.querySelector<HTMLTextAreaElement>(".dock .composer textarea")?.focus(),
+    focusComposer,
   };
 }

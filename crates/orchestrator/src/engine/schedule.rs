@@ -44,21 +44,11 @@ impl Orchestrator {
             team: run.config.team.clone(),
             serial: run.leads_in_place() && !run.versioned(),
         };
-        let ready: Vec<Task> = plan::ready_tasks(&tasks, &roster)
-            .into_iter()
-            .map(|r| {
-                let mut task = r.task.clone();
-                // No assignee: the task goes to the idle teammate picked for it.
-                if task.worker_template.is_none() && r.member != run.config.worker {
-                    task.worker_template = Some(r.member);
-                }
-                task
-            })
-            .collect();
-        for mut task in ready {
+        for ready in plan::ready_tasks(&tasks, &roster) {
+            let mut task = ready.task.clone();
             let mut tries = 0u32;
             loop {
-                let Err(err) = self.dispatch(run, &mut task).await else {
+                let Err(err) = self.dispatch_to(run, &mut task, ready.member).await else {
                     break;
                 };
                 // The teammate it is for cannot take it now (busy, out of quota, a driver that
@@ -139,6 +129,16 @@ impl Orchestrator {
     }
 
     pub(crate) async fn dispatch(&self, run: &Run, task: &mut Task) -> Result<(), CoreError> {
+        let template = task.worker_template.unwrap_or(run.config.worker);
+        self.dispatch_to(run, task, template).await
+    }
+
+    async fn dispatch_to(
+        &self,
+        run: &Run,
+        task: &mut Task,
+        template: AgentId,
+    ) -> Result<(), CoreError> {
         // A lead in the person's directory gives work out from a snapshot and a hub-owned
         // integration worktree: the worker never writes where the lead works.
         if run.leads_in_place() {
@@ -191,8 +191,7 @@ impl Orchestrator {
             task.worktree = Some(path);
             task.branch = Some(branch);
         }
-        // The teammate the planner picked, else the run's worker.
-        let template = task.worker_template.unwrap_or(run.config.worker);
+        // The teammate selected for this dispatch, by the plan or scheduler.
         let left = self.left_by_issuer(run, task).await;
         // The teammate itself does the task, in a segment of its own life on it: a new CLI
         // session with a clean context (the default), or the conversation it has now
@@ -252,6 +251,11 @@ impl Orchestrator {
         // A new segment, so no session yet: it is recorded when the session starts.
         task.worker_session = None;
         task.assignee = Some(worker.id);
+        // An automatic choice becomes the task's intended worker only after it starts.
+        // Its plan row retains the original automatic assignment for the lead.
+        if task.worker_template.is_none() {
+            task.worker_template = Some(worker.id);
+        }
         task.attempts = 1;
         task.nudges = 0;
         // A worktree the hub could not prepare is written on the task itself, not only in a

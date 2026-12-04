@@ -153,12 +153,76 @@ pub enum PermissionPolicy {
 }
 
 impl PermissionPolicy {
+    /// The explicitly configured override, before applying a run policy or a vendor default.
+    pub fn configured(agent: &Agent) -> Option<Self> {
+        agent.config.get("permission").and_then(|value| serde_json::from_value(value.clone()).ok())
+    }
+
     pub fn decide(self) -> PermissionDecision {
         match self {
             Self::Bypass | Self::Guard => PermissionDecision::Allow,
             Self::Deny => PermissionDecision::Deny,
         }
     }
+}
+
+/// The person's persistent choice for the workers of a work group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TeamPermission {
+    Default,
+    Guard,
+    Deny,
+    Bypass,
+}
+
+impl From<Option<PermissionPolicy>> for TeamPermission {
+    fn from(permission: Option<PermissionPolicy>) -> Self {
+        match permission {
+            None => Self::Default,
+            Some(PermissionPolicy::Guard) => Self::Guard,
+            Some(PermissionPolicy::Deny) => Self::Deny,
+            Some(PermissionPolicy::Bypass) => Self::Bypass,
+        }
+    }
+}
+
+impl TeamPermission {
+    /// Project the selected policy into the agent snapshot consumed by drivers.
+    /// An explicit default removes the override and follows the round's policy.
+    pub fn apply(self, agent: &mut Agent) {
+        if !agent.config.is_object() {
+            agent.config = serde_json::json!({});
+        }
+        if let Some(config) = agent.config.as_object_mut() {
+            match self.override_policy() {
+                None => {
+                    config.remove("permission");
+                }
+                Some(permission) => {
+                    config.insert("permission".into(), serde_json::json!(permission));
+                }
+            }
+        }
+    }
+
+    fn override_policy(self) -> Option<PermissionPolicy> {
+        match self {
+            Self::Default => None,
+            Self::Guard => Some(PermissionPolicy::Guard),
+            Self::Deny => Some(PermissionPolicy::Deny),
+            Self::Bypass => Some(PermissionPolicy::Bypass),
+        }
+    }
+}
+
+/// The permission a live worker process actually received. It is a runtime receipt,
+/// independent of the user's current choice, for safe recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerSessionPermission {
+    pub configured: Option<PermissionPolicy>,
+    pub effective: PermissionPolicy,
 }
 
 /// The complete command supplied by the permission protocol, with its argument

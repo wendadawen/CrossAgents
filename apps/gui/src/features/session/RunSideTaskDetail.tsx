@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
-import { openTaskTurn, useTaskTranscript } from "../../lib/useTaskTranscript";
+import { useTaskTranscript } from "../../lib/useTaskTranscript";
+import { useSideSlot } from "./sessionContext";
 import { taskTone } from "../../lib/status";
 import { agentName, sessionHref } from "../../lib/text";
 import { full as time, when as ago } from "../../lib/time";
@@ -11,15 +12,22 @@ import { SpecView } from "../../ui/PlanTasks";
 import { FileScopeProvider, Prose } from "../../ui/Prose";
 import { TaskChanges } from "../../ui/TaskChanges";
 import { TaskRuns } from "../../ui/TaskRuns";
+import styles from "./WorkSide.module.css";
 import rw from "../../ui/RunWidgets.module.css";
 
 /** A task's details: who, attempts, failure, question, review, summary, changes, checks, spec. */
 export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail: { data?: RunDetail | null; error?: string }; agents?: Agent[] }) {
+  const { dismissRequest } = useSideSlot();
+  const ref = useRef<HTMLDivElement>(null);
   const task = detail.data?.tasks.find((t) => t.id === taskId || t.key === taskId);
+  const historyAgents = [...new Set((task?.runs ?? []).map((attempt) => attempt.agent).filter((agent): agent is string => Boolean(agent)))];
   const workerTranscript = useTaskTranscript(task?.assignee ?? undefined);
 
+  useEffect(() => { ref.current?.scrollIntoView({ block: "nearest" }); }, [taskId]);
+
   return (
-    <div className="task-detail">
+    <div className={styles.taskDetail} ref={ref} data-task-detail={taskId}>
+      <button type="button" className="ghost small" onClick={dismissRequest}>返回任务列表</button>
       {!detail.data && (detail.error ? <ErrorBox error={detail.error} /> : <p className="muted">加载中…</p>)}
       {detail.data && !task && <ErrorBox error={`未找到任务 ${taskId}`} />}
       {task && (
@@ -31,6 +39,11 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
             {task.status === "passed" && task.report.checks.some((c) => !c.passed) && <span className="chip danger">验收未过</span>}
           </div>
           <h3 className={rw.title}>{task.title}</h3>
+          {historyAgents.length > 0 && <div className="row small">
+            {historyAgents.map((agent) => (
+              <a key={agent} href={`#/s/${encodeURIComponent(agent)}/segment/${encodeURIComponent(task.id)}/${encodeURIComponent(detail.data!.run.id)}`}>{agentName(agents, agent)} · 执行记录</a>
+            ))}
+          </div>}
           <dl className={`${rw.kv} small`}>
             <dt>执行</dt>
             <dd>
@@ -90,7 +103,7 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
           {task.report.result !== undefined && (
             <details><summary>执行结果</summary><pre>{JSON.stringify(task.report.result, null, 2)}</pre></details>
           )}
-          <TaskChanges task={task} agents={agents ?? []} entries={workerTranscript.data?.entries} onOpenTurn={openTaskTurn} title={(children) => <Section title="改动">{children}</Section>} />
+          <TaskChanges task={task} agents={agents ?? []} entries={workerTranscript.data?.entries} title={(children) => <Section title="改动">{children}</Section>} />
           <Section title="验收">
             {task.report.checks.length ? (
               task.report.checks.map((check, i) => (

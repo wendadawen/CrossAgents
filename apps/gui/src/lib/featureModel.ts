@@ -10,7 +10,7 @@ const FEATURE_LABELS: Record<Feature, string> = {
   link: "内置打洞",
 };
 
-const OPERATIONS = ["devices.revoke", "agent.settings", "repos.init"] as const;
+const OPERATIONS = ["devices.revoke", "agent.settings", "work.team_permission", "repos.init"] as const;
 export type Operation = (typeof OPERATIONS)[number];
 type RefusalKey = Feature | Operation;
 
@@ -54,6 +54,7 @@ export function operationOf(method: string, path: string): RefusalKey | undefine
   if (method === "POST" && /^\/v1\/devices\/[^/]+\/(level|name)$/.test(p)) return "devices.revoke";
   if (method === "POST" && p === "/v1/hub/name") return "devices.revoke";
   if (method === "POST" && /^\/v1\/agents\/[^/]+\/settings$/.test(p)) return "agent.settings";
+  if (method === "PUT" && /^\/v1\/works\/[^/]+\/team-permission$/.test(p)) return "work.team_permission";
   if (method === "POST" && p === "/v1/repos/init") return "repos.init";
   return featureOf(p);
 }

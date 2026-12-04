@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { Agent } from "@bindings/Agent";
-import type { AgentExit } from "@bindings/AgentExit";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
@@ -8,8 +7,6 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { Icon } from "../../ui";
 import { questionsFrom } from "../../lib/conversation";
-import { errorHint } from "../../lib/errors";
-import { isModerationError } from "../../lib/moderation";
 import { lookupQuestion, pending } from "../../lib/questionRoute";
 import { usePlatform } from "../../platform";
 import { QuestionCards } from "../../ui/QuestionCards";
@@ -17,6 +14,7 @@ import { replaceNavigate } from "../../state/router";
 import { QueuePanel } from "./QueuePanel";
 import { Composer } from "./SessionComposer";
 import { SessionModeration } from "./SessionModeration";
+import { SessionError } from "./TimelineNotice";
 import styles from "./Session.module.css";
 
 /** Bottom dock of a conversation: pending questions, queue, error/moderation bars, and composer. */
@@ -28,8 +26,6 @@ export function SessionDock({
   capabilities,
   driver,
   delivery,
-  transcriptError,
-  transcriptExit,
   everyone,
   questions,
   queued,
@@ -55,8 +51,6 @@ export function SessionDock({
   capabilities: Capabilities | null;
   driver: string | null;
   delivery: DeliveryStatus;
-  transcriptError?: string | null;
-  transcriptExit?: AgentExit;
   everyone: Agent[];
   questions: { data?: ListQuestionsResponse; loading: boolean; error?: string };
   queued: TranscriptTurn[];
@@ -154,12 +148,6 @@ export function SessionDock({
         </div>
       )}
       <QueuePanel agent={agent} agents={everyone} queued={queued} delivery={delivery} compact={narrow} />
-      {agent.status === "error" && transcriptError && !isModerationError(transcriptError) && (
-        <div className={styles.errorBar} role="alert" title={transcriptError}>
-          <strong>{errorHint(transcriptError, transcriptExit)}</strong>
-          <span className={`mono small ${styles.errorBarMono}`}>{transcriptError}</span>
-        </div>
-      )}
       {poisoned && !agent.archived_at && (
         <SessionModeration agent={agent} turn={poisoned} onCarryOn={onFocusComposer} onNewChat={onNewChat} />
       )}
@@ -186,11 +174,7 @@ export function SessionDock({
               {unarchiving ? "恢复中…" : "恢复对话"}
             </button>
           </div>
-          {unarchiveError && (
-            <div className={styles.errorBar} role="alert">
-              <span>{unarchiveError}</span>
-            </div>
-          )}
+          {unarchiveError && <SessionError message={unarchiveError} dock />}
         </>
       ) : (
         <Composer

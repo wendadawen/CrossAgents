@@ -77,7 +77,7 @@ export function useModelChoices(
               kind: "item",
               key: `${p.name}/${account ?? ""}/${m}`,
               label: nameOf(choice),
-              sub: m,
+              metadata: { text: m },
               searchText: [vendorLabel(p.name), display.description].filter(Boolean).join(" "),
               icon: <VendorMark plugin={p.name} size={14} />,
               on: isOn(choice),

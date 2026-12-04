@@ -7,9 +7,9 @@ import { agentModel } from "../../lib/brands";
 import { reasonText } from "../../lib/delivery";
 import { displayName } from "../../lib/text";
 import { goesByName } from "../../lib/workGroup";
-import { openTool } from "../../state/panes";
 import { PersonMessage } from "./SessionMessage";
 import { turnStopNote } from "./model";
+import { SessionError } from "./TimelineNotice";
 import styles from "./Session.module.css";
 
 export type OutgoingSummary = {
@@ -60,11 +60,11 @@ export function Sending({
         )}
       </PersonMessage>
       {message.error ? (
-        <div
-          className={`turn-note danger row ${styles.turnNoteEnd}`}
-          title={message.errorRaw ?? message.error}
+        <SessionError
+          message={message.errorRaw ?? message.error}
+          summary={message.error}
+          prefix={message.outcomeUnknown ? undefined : "没发出去："}
         >
-          <span>{message.outcomeUnknown ? message.error : `没发出去：${message.error}`}</span>
           <button
             className="ghost small"
             title="用同一条消息重试，hub 不会重复发送"
@@ -75,7 +75,7 @@ export function Sending({
           <button className="ghost small" onClick={() => onDismiss(message.key)}>
             删除
           </button>
-        </div>
+        </SessionError>
       ) : (
         <div className="working">
           <span className={styles.busyDots} aria-hidden="true">
@@ -122,11 +122,7 @@ export function WaitingTurn({
       <button className="ghost small" onClick={() => act(() => onWithdraw(turn.message_id))}>
         撤回
       </button>
-      {error && (
-        <span className="danger small" title={error}>
-          {error}
-        </span>
-      )}
+      {error && <SessionError message={error} />}
     </div>
   );
 }
@@ -139,20 +135,5 @@ export function TurnFoot({ turn }: { turn: TranscriptTurn }) {
     <div className={`turn-note ${note.danger ? "danger" : ""}`} title={note.title}>
       {note.text}
     </div>
-  );
-}
-
-export function TurnChanges({ turn, agent }: { turn: TranscriptTurn; agent: Agent }) {
-  const files = turn.diff!.files;
-  if (!files.length) return null;
-  return (
-    <button
-      type="button"
-      className={`v3-link ca-chat-changes ${styles.chatChanges}`}
-      onClick={() => openTool("changes", { agent: agent.id, turn: turn.message_id })}
-      title={files.map((f) => f.path).join("\n")}
-    >
-      查看改动
-    </button>
   );
 }

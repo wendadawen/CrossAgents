@@ -121,6 +121,19 @@ pub trait Store: Send + Sync {
         let _ = id;
         Err(CoreError::Unsupported("team session ownership".into()))
     }
+    /// Actual permission of the last launched worker process (used only to validate adoption).
+    async fn worker_session_permission(&self, id: AgentId) -> Result<Option<crate::driver::WorkerSessionPermission>, CoreError> {
+        let _ = id;
+        Ok(None)
+    }
+    async fn set_worker_session_permission(&self, id: AgentId, permission: Option<crate::driver::WorkerSessionPermission>) -> Result<(), CoreError> {
+        let _ = id;
+        if permission.is_some() {
+            Err(CoreError::Unsupported("worker session permission receipt".into()))
+        } else {
+            Ok(())
+        }
+    }
     async fn get_agent(&self, id: AgentId) -> Result<Agent, CoreError>;
     async fn list_agents(&self) -> Result<Vec<Agent>, CoreError>;
     async fn delete_agent(&self, id: AgentId) -> Result<(), CoreError>;

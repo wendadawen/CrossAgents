@@ -10,11 +10,12 @@ import {
   RoundDivider,
   SegmentDivider,
   SwitchNote,
-  TimelineNoticeRow,
   WorkNote,
   type RoundMark,
 } from "./ConversationNotes";
 import { TurnRow } from "./TurnRow";
+import { TimelineNoticeRow } from "./TimelineNotice";
+import type { NoticeEntry } from "./TimelineNoticeModel";
 import type { Note } from "./types";
 
 type WorkDecisionWithAt = WorkDecision;
@@ -53,6 +54,7 @@ export function conversationItemKey(item: ConversationStreamEntry): string {
 /** Renders a single entry or run/segment divider row inside `ConversationStream`. */
 export function ConversationItem({
   item,
+  attempts,
   agent,
   agents,
   tree,
@@ -61,6 +63,7 @@ export function ConversationItem({
   onWithdraw,
 }: {
   item: ConversationStreamEntry;
+  attempts?: readonly NoticeEntry[];
   agent: Agent;
   agents: Agent[];
   tree: RunDetail[];
@@ -87,7 +90,9 @@ export function ConversationItem({
   if (item.kind === "notice") {
     return (
       <div data-entry={item.id}>
-        <TimelineNoticeRow notice={item} />
+        {/* Keep every original scroll anchor when adjacent errors share one card. */}
+        {attempts?.slice(1).map(attempt => <div key={attempt.id} data-entry={attempt.id} aria-hidden="true" />)}
+        <TimelineNoticeRow notice={item} attempts={attempts} />
       </div>
     );
   }

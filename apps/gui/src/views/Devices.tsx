@@ -3,7 +3,7 @@
 // weak to do that greys only the buttons and says which level is missing.
 
 import { useState, type FormEvent } from "react";
-import { ErrorBox, SettingLabel } from "../ui";
+import { ErrorBox, InfoTip, SettingLabel } from "../ui";
 import settingsStyles from "./Settings.module.css";
 import { isThisWindow } from "../lib/devices";
 import { OsIcon } from "../ui/OsIcon";
@@ -22,13 +22,13 @@ export function DevicesPage() {
 
   return (
     <>
-      <div className="setting-card">
-        <div className={`setting-line device-row ${settingsStyles.hubRow}`} data-role="hub">
+      <div className={`setting-card ${settingsStyles.hubCard}`}>
+        <div className="setting-line device-row" data-role="hub">
           <div className="device-name">
             {editingHub ? (
               <InlineNameForm
                 initial={hub?.machine?.hostname ?? ""}
-                placeholder="输入 Hub 名称（留空恢复默认机器名）"
+                placeholder="Hub 名称"
                 allowEmpty
                 onSave={saveHubName}
                 onCancel={() => setEditingHub(false)}
@@ -59,7 +59,10 @@ export function DevicesPage() {
       </div>
       <ErrorBox error={devices.error ?? error} />
       {refused && (
-        <div className="notice">需要管理员权限才能修改 Hub 名称或吊销客户端（{refused}）。</div>
+        <div className="row">
+          <span className="chip small warn" role="status">需要管理员权限</span>
+          <InfoTip label="权限说明" text={`需要管理员权限才能修改 Hub 名称或吊销客户端（${refused}）。`} />
+        </div>
       )}
       <section className="settings-section" data-section="clients">
         <div className="settings-head">
@@ -137,6 +140,7 @@ function InlineNameForm({
         aria-label="名称"
         autoFocus={canAutoFocus}
       />
+      {allowEmpty && <InfoTip text="留空恢复默认机器名。" />}
       <button type="submit" className="primary small" disabled={saving || (!allowEmpty && !draft.trim())}>
         {saving ? "保存中…" : "保存"}
       </button>

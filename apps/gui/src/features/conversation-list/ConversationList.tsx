@@ -28,8 +28,8 @@ export type ConversationListProps = {
   onMenu: (row: RowModel, anchor: HTMLElement) => void;
   /** The menu is in the way of a drag. */
   onCloseMenu: () => void;
-  onRename: (row: RowModel, title: string) => void;
-  onEndRename: () => void;
+  onRename: (row: RowModel, title: string) => Promise<void>;
+  onEndRename: (key: string) => void;
   /** Row `key` of group `groupKey` was dropped at place `to` of that group. */
   onReorder: (groupKey: string, key: string, to: number) => void;
   /** Group `groupKey` was dragged to place `to` among the reorderable groups. */
@@ -162,7 +162,7 @@ export function ConversationList(p: ConversationListProps) {
       onNudge={row.archived ? undefined : (r, dir) => nudge(r, groupKey, dir)}
       onMenu={p.onMenu}
       onRename={p.onRename}
-      onEndRename={p.onEndRename}
+      onEndRename={() => p.onEndRename(row.key)}
     />
   );
 

@@ -20,8 +20,7 @@ const took = (ms: number) => (ms < 1000 ? `${ms}ms` : duration(ms));
 export function ToolDetailView({ step, changes }: { step: ToolCall; changes: DiffFile[] }) {
   const agent = useContext(AgentImageContext);
   const { loadImage } = useProseRuntime();
-  const useDetail = useLazyToolDetail();
-  const lazy = useDetail(agent, step, true);
+  const lazy = useLazyToolDetail(step);
   const resolvedStep = lazy.step;
   const d = resolvedStep.detail;
   const resolvedChanges = useMemo(

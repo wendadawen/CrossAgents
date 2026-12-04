@@ -1,8 +1,8 @@
 //! Name or id resolution for one MCP tool argument.
 //!
 //! The caller hands in the only agents that argument may address. A name matches
-//! case-insensitively, the way stored names do. Zero matches is "not here". More
-//! than one match is refused, so a repeated name is never guessed. An id is the
+//! case-insensitively, the way stored names do. Zero matches in scope is "not here".
+//! More than one match in scope is refused. An id is the
 //! agent itself and does not depend on the name still being the same.
 
 use crossagents_core::{Agent, AgentId, CoreError};
@@ -52,6 +52,16 @@ pub(crate) fn names_match(left: &str, right: &str) -> bool {
     left.trim().eq_ignore_ascii_case(right.trim())
 }
 
+fn matching_names<'a>(raw: &str, agents: &'a [Agent]) -> Vec<&'a Agent> {
+    let mut matches: Vec<&Agent> = agents
+        .iter()
+        .filter(|agent| names_match(&agent.name, raw))
+        .collect();
+    matches.sort_by_key(|agent| agent.id);
+    matches.dedup_by_key(|agent| agent.id);
+    matches
+}
+
 /// `raw` is an agent id or a display name. Ids win when the text is an id: a name is
 /// never parsed as an id, and an id is never compared to names.
 pub(crate) fn match_address<'a>(
@@ -71,25 +81,14 @@ pub(crate) fn match_address<'a>(
             outside: outside.iter().find(|agent| agent.id == id),
         };
     }
-    let mut ids: Vec<AgentId> = scope
-        .iter()
-        .chain(outside.iter())
-        .filter(|agent| names_match(&agent.name, raw))
-        .map(|agent| agent.id)
-        .collect();
-    ids.sort();
-    ids.dedup();
-    match ids.as_slice() {
-        [id] => {
-            if let Some(agent) = scope.iter().find(|agent| agent.id == *id) {
-                AddressMatch::One(agent)
-            } else {
-                AddressMatch::OutOfScope {
-                    outside: outside.iter().find(|agent| agent.id == *id),
-                }
-            }
-        }
-        [] => AddressMatch::OutOfScope { outside: None },
+    match matching_names(raw, scope).as_slice() {
+        [agent] => AddressMatch::One(*agent),
+        [] => AddressMatch::OutOfScope {
+            outside: match matching_names(raw, outside).as_slice() {
+                [agent] => Some(*agent),
+                _ => None,
+            },
+        },
         many => AddressMatch::Ambiguous { count: many.len() },
     }
 }
@@ -148,14 +147,26 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_name_is_refused_and_someone_outside_the_scope_is_not_chosen() {
+    fn names_are_unique_only_within_the_addressable_scope() {
         let rex = agent("Rex");
         let other = agent("Rex");
         let scope = [rex.clone()];
         let outside = [other.clone()];
         assert!(matches!(
             match_address("Rex", &scope, &outside),
-            AddressMatch::Ambiguous { count: 2 }
+            AddressMatch::One(agent) if agent.id == rex.id
+        ));
+        assert!(matches!(
+            match_address(&other.id.to_string(), &scope, &outside),
+            AddressMatch::OutOfScope { outside: Some(agent) } if agent.id == other.id
+        ));
+        assert!(matches!(
+            match_address("Rex", &[], &[rex.clone(), other.clone()]),
+            AddressMatch::OutOfScope { outside: None }
+        ));
+        assert!(matches!(
+            match_address(" Rex ", &[rex.clone(), rex.clone()], &outside),
+            AddressMatch::One(agent) if agent.id == rex.id
         ));
 
         let zed = agent("Zed");
@@ -171,7 +182,7 @@ mod tests {
 
         let twin = agent("Rex");
         assert!(matches!(
-            match_address("rex", &[rex, twin], &[]),
+            match_address("rex", &[rex, twin], &outside),
             AddressMatch::Ambiguous { count: 2 }
         ));
     }

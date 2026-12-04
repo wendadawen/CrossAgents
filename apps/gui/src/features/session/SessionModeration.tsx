@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
-import { Icon } from "../../ui";
+import { Icon, InfoTip } from "../../ui";
 import { useCompact } from "./useCompact";
 import { homeOf, isChat, wsKey } from "../../lib/projectView";
 import s from "./SessionModeration.module.css";
@@ -30,16 +30,13 @@ export function SessionModeration({ agent, turn, onCarryOn, onNewChat }: { agent
   return (
     <div className={s.bar} role="alert">
       <div className={s.head}>
-        <Icon name="info" size={15} />
-        <strong>上下文已被污染</strong>
+        <strong>内容审查拦截</strong>
+        <InfoTip text="审查涉及整段上下文。触发内容仍在历史中，原样重试可能再次被拦截。" />
         <span className="spacer" />
-        <button className="ghost icon" onClick={carryOn} title="收起提示" aria-label="收起提示">
+        <button className="ghost icon" onClick={carryOn} title="继续会话" aria-label="收起提示，继续会话">
           <Icon name="close" size={13} />
         </button>
       </div>
-      <p>
-        当前请求被网关的内容审查拦截：审查范围为整段上下文，而非最后一条消息。触发内容仍在历史中，原样重试仍会消耗 token。
-      </p>
       <div className={s.actions}>
         <a className="button small" href="#/new" onClick={() => onNewChat?.(newChatWorkspace(agent))}>
           新开会话
@@ -52,10 +49,7 @@ export function SessionModeration({ agent, turn, onCarryOn, onNewChat }: { agent
         >
           {compact.busy ? "压缩中…" : "压缩上下文"}
         </button>
-        <button className="ghost small" onClick={carryOn} title="只是提醒：收起后可以在下面照常发送">
-          仍要发送
-        </button>
-        {compact.blocked && <span className={s.why}>{compact.blocked}</span>}
+        {!compact.busy && compact.blocked && <InfoTip text={compact.blocked} />}
       </div>
       {compact.error && (
         <p className={s.error} role="alert">

@@ -5,6 +5,7 @@ import type { LinkStatus } from "@bindings/LinkStatus";
 import { useClockTick } from "../../lib/clock";
 import { entranceWords, linkDetails } from "../../lib/link";
 import { PairingQr } from "../../ui/PairingQr";
+import { Segmented, type SegmentOption } from "../../ui/Segmented";
 import { CopyButton, ErrorBox, Field, InfoTip } from "../../ui";
 import { inviteExpiryState, toneChipClass } from "./model";
 import s from "./Connection.module.css";
@@ -28,6 +29,11 @@ export type HostGuideViewProps = {
   onTurnOff: () => void;
   onCreateInvite: () => void;
 };
+
+const invitePermissions: readonly SegmentOption<DeviceLevel>[] = [
+  { value: "write", label: "读写", title: "日常使用：可发起会话与控制 agent" },
+  { value: "admin", label: "管理", title: "完整管理权限：可管账号、开终端、审批扩展" },
+];
 
 /** Pure presentational sharing & pairing invite guide for any connected Hub (local or remote). */
 export function HostGuideView({
@@ -87,7 +93,7 @@ export function HostGuideView({
       <div className="setting-card">
         <ol className={`guide-steps ${s.hostSteps}`}>
           <li className={status?.state === "online" ? "done" : "now"}>
-            <div className={`setting-line ${s.guideLine}`}>
+            <div className={s.guideLine}>
               <div>
                 <div className="guide-step-title">
                   开启内置打洞{" "}
@@ -100,7 +106,7 @@ export function HostGuideView({
                   <div className="setting-hint danger">{words.detail}</div>
                 )}
               </div>
-              <div className={`row ${s.guideActions}`}>
+              <div className={s.guideActions}>
                 {!on ? (
                   <button className="primary" type="button" data-action="link-on" disabled={busy || !status} onClick={onTurnOn}>
                     开启
@@ -135,7 +141,7 @@ export function HostGuideView({
                 <InfoTip text={`填写自建 iroh-relay 地址后点「${on ? "重新开启" : "开启"}」生效。`} />
               </label>
               {advanced && (
-                <Field label="中继地址（留空用公共中继）">
+                <Field label="中继地址" hint="留空使用公共中继。">
                   <input
                     data-field="relay"
                     value={relay}
@@ -149,39 +155,23 @@ export function HostGuideView({
             </details>
           </li>
           <li className={!running ? "" : invite && !expired ? "done" : "now"}>
-            <div className={`setting-line ${s.guideLine}`}>
+            <div className={s.guideLine}>
               <div>
                 <div className="guide-step-title">
                   生成配对码
                   <InfoTip text="一个码只配一个客户端，30 分钟内有效；Hub 重启后作废。" />
+                  {status?.state === "starting" && <span className="chip small warn">仅限局域网</span>}
                 </div>
-                {status?.state === "starting" && (
-                  <div className="setting-hint">中继连接中，仅限局域网。</div>
-                )}
               </div>
-              <div className={`row ${s.guideActions}`}>
-                <div className="segmented small" role="group" aria-label="配对客户端权限">
-                  <button
-                    type="button"
-                    className={inviteLevel === "write" ? "active" : ""}
-                    aria-pressed={inviteLevel === "write"}
-                    disabled={busy}
-                    onClick={() => onInviteLevelChange("write")}
-                    title="日常使用：可发起会话与控制 agent"
-                  >
-                    读写
-                  </button>
-                  <button
-                    type="button"
-                    className={inviteLevel === "admin" ? "active" : ""}
-                    aria-pressed={inviteLevel === "admin"}
-                    disabled={busy}
-                    onClick={() => onInviteLevelChange("admin")}
-                    title="完整管理权限：可管账号、开终端、审批扩展"
-                  >
-                    管理
-                  </button>
-                </div>
+              <div className={s.guideActions}>
+                <Segmented
+                  compact
+                  label="配对客户端权限"
+                  options={invitePermissions}
+                  value={inviteLevel}
+                  disabled={busy}
+                  onChange={onInviteLevelChange}
+                />
                 <button
                   className={running && (!invite || expired) ? "primary" : ""}
                   type="button"
@@ -225,12 +215,12 @@ export function HostGuideView({
                     </button>
                   </div>
                   <div className="setting-hint">
-                    还剩 <strong>{left}</strong> 过期 · 单次有效
+                    剩余 <strong>{left}</strong>
                   </div>
                 </div>
               </div>
             ) : (
-              expired && <div className="setting-hint">配对码已过期，请重新生成。</div>
+              expired && <div className="setting-hint">配对码已过期</div>
             )}
           </li>
         </ol>

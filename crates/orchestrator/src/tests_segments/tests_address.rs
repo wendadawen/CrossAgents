@@ -4,7 +4,124 @@
 use crossagents_core::{AgentClaim, ClaimRole, EventKind, MessageId, RunStatus};
 use serde_json::json;
 
-use super::tests_helpers::{Fixture, agent, spec};
+use super::tests_helpers::{Fixture, agent, planned, spec};
+
+#[tokio::test]
+async fn worker_reporting_guide_matches_the_public_tool_contract() {
+    let f = Fixture::new().await;
+    f.create(json!([
+        planned("a", f.rex.id, &["a/"]),
+        planned("b", f.max.id, &["b/"])
+    ]))
+    .await;
+    f.orchestrator.drain_relays().await;
+    let task = f.task_by_key("a").await;
+
+    // The same listing the hub serves to MCP clients, with the worker's live claim.
+    let tools = f.orchestrator.tools_for(&f.rex).await;
+    let schema = |name: &str| &tools.iter().find(|tool| tool.name == name).unwrap().input_schema;
+    let progress = schema("task_progress");
+    assert_eq!(progress["required"], json!(["task", "text"]));
+    assert!(progress["properties"].get("task_id").is_none());
+    for name in ["task_complete", "task_fail", "task_ask"] {
+        assert!(schema(name)["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("task_id")));
+        assert!(schema(name)["properties"].get("task").is_none());
+    }
+    let guide = crate::protocol::agent_guide(Some(&f.orchestrator), &f.rex).await;
+    assert!(
+        guide.contains("`task_progress` with `task` and `text`"),
+        "{guide}"
+    );
+    assert!(guide.contains("use `task_id`"), "{guide}");
+
+    let validator = jsonschema::validator_for(progress).unwrap();
+    for reference in [task.id.to_string(), "a".into(), "#a".into()] {
+        let input = json!({"task": reference, "text": "working"});
+        assert!(validator.is_valid(&input));
+        assert_eq!(
+            f.orchestrator
+                .call_tool(&f.rex, "task_progress", input)
+                .await
+                .unwrap(),
+            json!({"recorded": true})
+        );
+    }
+    for input in [
+        json!({"task_id": task.id, "text": "wrong"}),
+        json!({"task": task.id}),
+    ] {
+        assert!(!validator.is_valid(&input));
+        assert!(f.orchestrator.call_tool(&f.rex, "task_progress", input).await.is_err());
+    }
+    assert!(f.orchestrator.tools_for(&f.ivy).await.iter().all(|tool| tool.name != "task_progress"));
+    assert!(f.orchestrator.tools_for(&f.max).await.iter().any(|tool| tool.name == "task_progress"));
+    let error = f.orchestrator
+        .call_tool(&f.max, "task_progress", json!({"task": task.id, "text": "wrong"}))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("not assigned to you"), "{error}");
+    assert_eq!(f.task_by_key("a").await.progress.as_deref(), Some("working"));
+}
+
+#[tokio::test]
+async fn plan_and_create_publish_the_same_key_constraints_they_enforce() {
+    for name in ["plan_submit", "task_create"] {
+        let f = Fixture::new().await;
+        f.store
+            .claim_agent(&AgentClaim::new(f.lead.id, f.run.id, None, ClaimRole::Lead, false))
+            .await
+            .unwrap();
+        if name == "plan_submit" {
+            let mut run = f.store.get_run(f.run.id).await.unwrap();
+            run.status = RunStatus::Planning;
+            f.store.update_run(&run).await.unwrap();
+        }
+        let tools = f.orchestrator.tools_for(&f.lead).await;
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        let item = &tool.input_schema["properties"]["tasks"]["items"];
+        let key_schema = &item["properties"]["key"];
+        assert_eq!(key_schema["minLength"], 1);
+        assert_eq!(key_schema["maxLength"], 24);
+        assert!(key_schema["pattern"].is_string());
+        let assignment = item["properties"]["assignee"]["description"].as_str().unwrap();
+        assert!(assignment.contains("automatically"));
+        assert!(!assignment.contains("omit for the default worker"));
+        assert!(tool.description.contains("automatically"));
+        let guide = crate::protocol::agent_guide(Some(&f.orchestrator), &f.lead).await;
+        assert!(guide.contains("omit `assignee` to let the hub choose"), "{guide}");
+
+        let validator = jsonschema::validator_for(&tool.input_schema).unwrap();
+        let task = |key: &str| {
+            let scope = format!("src/{key}/");
+            json!({"key": key, "title": "task", "spec": spec("do it", &[scope.as_str()])})
+        };
+        let too_long = "a".repeat(25);
+        for key in [
+            "", too_long.as_str(), "Upper", "under_score", "a/b", "a\n", "中文", "a b", "targets",
+        ] {
+            let input = json!({"tasks": [task(key)]});
+            assert!(!validator.is_valid(&input), "{name} schema admitted {key:?}");
+            let error = f.orchestrator.call_tool(&f.lead, name, input).await.unwrap_err();
+            assert!(error.to_string().contains("task key"), "{name}: {key:?}: {error}");
+            assert!(f.store.list_tasks(f.run.id).await.unwrap().is_empty());
+            assert!(f.store.get_run(f.run.id).await.unwrap().plan.is_empty());
+        }
+
+        let longest = "a".repeat(24);
+        let input = json!({"tasks": [task("a"), task("-0z9"), task(&longest)]});
+        assert!(validator.is_valid(&input), "{name} schema refused valid boundary keys");
+        f.orchestrator.call_tool(&f.lead, name, input).await.unwrap();
+        let tasks = f.store.list_tasks(f.run.id).await.unwrap();
+        assert_eq!(tasks.len(), 3);
+        assert!(tasks.iter().all(|task| task.worker_template.is_none()));
+        let assigned: std::collections::HashSet<_> =
+            tasks.iter().filter_map(|task| task.assignee).collect();
+        assert!(assigned.len() >= 2, "{name} did not automatically select multiple teammates: {tasks:?}");
+    }
+}
 
 fn input_event(id: crossagents_core::AgentId, text: &str) -> EventKind {
     EventKind::AgentInput {
@@ -25,6 +142,24 @@ fn input_event(id: crossagents_core::AgentId, text: &str) -> EventKind {
 #[tokio::test]
 async fn plan_submit_and_task_create_resolve_a_unique_name_and_refuse_anyone_else() {
     let f = Fixture::new().await;
+    // SQLite enforces case-insensitive names, but the tool also trims whitespace.
+    // These distinct stored names are therefore namesakes at the tool boundary.
+    let namesake = agent(" Rex ", &f.run.repo);
+    let other_lead = agent("Other lead", &f.run.repo);
+    let twins = [
+        agent(" Ivy ", &f.run.repo),
+        agent(" Max ", &f.run.repo),
+        agent(" Ada ", &f.run.repo),
+    ];
+    for a in [&namesake, &other_lead].into_iter().chain(&twins) {
+        f.store.insert_team_agent(a).await.unwrap();
+    }
+    let mut other_work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    other_work.id = crossagents_core::WorkId::new();
+    other_work.lead = other_lead.id;
+    other_work.team = vec![namesake.id];
+    other_work.team.extend(twins.iter().map(|a| a.id));
+    f.store.insert_work(&other_work).await.unwrap();
     let mut planning = f.store.get_run(f.run.id).await.unwrap();
     planning.status = RunStatus::Planning;
     f.store.update_run(&planning).await.unwrap();
@@ -59,6 +194,7 @@ async fn plan_submit_and_task_create_resolve_a_unique_name_and_refuse_anyone_els
 
     let task = f.task_by_key("a").await;
     assert_eq!(task.worker_template, Some(f.rex.id), "{task:?}");
+    assert_eq!(task.assignee, Some(f.rex.id), "{task:?}");
     assert_eq!(task.reviewer_template, Some(f.ivy.id), "{task:?}");
     assert_eq!(task.spec.next, Some(f.max.id.to_string()));
     assert_eq!(task.spec.on_reject, Some(f.ivy.id.to_string()));
@@ -98,6 +234,18 @@ async fn plan_submit_and_task_create_resolve_a_unique_name_and_refuse_anyone_els
         )
         .await
         .unwrap();
+    assert_eq!(f.task_by_key("a").await.assignee, Some(f.max.id));
+
+    let err = f
+        .orchestrator
+        .call_tool(
+            &f.lead,
+            "task_assign",
+            json!({"task": "a", "to": namesake.id}),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not on this run's team"), "{err}");
     assert_eq!(f.task_by_key("a").await.assignee, Some(f.max.id));
 
     let stranger = agent("Zed", &f.run.repo);
@@ -153,8 +301,53 @@ async fn plan_submit_and_task_create_resolve_a_unique_name_and_refuse_anyone_els
 }
 
 #[tokio::test]
+async fn removed_roster_members_cannot_be_addressed_by_a_stale_round() {
+    let f = Fixture::new().await;
+    let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    work.team.retain(|id| *id != f.max.id);
+    f.store.update_work(&work).await.unwrap();
+    // The work roster is persisted before the open round's configuration is refreshed.
+    for assignee in [json!("Max"), json!(f.max.id)] {
+        let err = f.orchestrator.call_tool(&f.lead, "task_create", json!({
+            "tasks": [{"key": "a", "title": "a", "spec": spec("do a", &["a/"]), "assignee": assignee}]
+        })).await.unwrap_err();
+        assert!(err.to_string().contains("no teammate named"), "{err}");
+    }
+    assert!(f.store.list_tasks(f.run.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn two_namesakes_on_the_same_roster_require_an_agent_id() {
+    let f = Fixture::new().await;
+    let twin = agent(" Rex ", &f.run.repo);
+    f.store.insert_team_agent(&twin).await.unwrap();
+    let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    work.team.push(twin.id);
+    f.store.update_work(&work).await.unwrap();
+
+    let input = |assignee| json!({
+        "tasks": [{"key": "a", "title": "a", "spec": spec("do a", &["a/"]), "assignee": assignee}]
+    });
+    let err = f.orchestrator
+        .call_tool(&f.lead, "task_create", input(json!("Rex")))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("names 2 teammates"), "{err}");
+    assert!(f.store.list_tasks(f.run.id).await.unwrap().is_empty());
+    f.orchestrator
+        .call_tool(&f.lead, "task_create", input(json!(twin.id)))
+        .await
+        .unwrap();
+    assert_eq!(f.task_by_key("a").await.assignee, Some(twin.id));
+}
+
+#[tokio::test]
 async fn messages_sessions_and_watches_resolve_a_name_inside_one_scope() {
     let f = Fixture::new().await;
+    f.store
+        .insert_agent(&agent(" Rex ", &f.run.repo))
+        .await
+        .unwrap();
     f.store
         .append_event(input_event(f.rex.id, "the port is 4471"))
         .await

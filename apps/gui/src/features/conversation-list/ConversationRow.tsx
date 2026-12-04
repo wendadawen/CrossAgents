@@ -23,7 +23,7 @@ export type ConversationRowProps = {
   /** Alt+↑ / Alt+↓ on the focused row: move it one place up (-1) or down (1). */
   onNudge?: (row: RowModel, dir: -1 | 1) => void;
   onMenu: (row: RowModel, anchor: HTMLElement) => void;
-  onRename: (row: RowModel, title: string) => void;
+  onRename: (row: RowModel, title: string) => Promise<void>;
   onEndRename: () => void;
 };
 
@@ -56,7 +56,7 @@ export function ConversationRow({ row, selected, editing, dragging, dropMark, ge
       {...(editing ? {} : gesture)}
     >
       {editing ? (
-        <WorkTitleEditor className={styles.rename} label="对话名称" value={row.title} onSave={(title) => onRename(row, title)} onCancel={onEndRename} />
+        <WorkTitleEditor placement="list" label="对话名称" value={row.title} onSave={(title) => onRename(row, title)} onClose={onEndRename} />
       ) : (
         <>
           <a className={styles.open} href={row.route} draggable={false} aria-current={selected ? "page" : undefined} title={tooltip}>

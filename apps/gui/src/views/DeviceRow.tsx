@@ -4,6 +4,7 @@ import type { DeviceLevel } from "@bindings/DeviceLevel";
 import { isOnline, LEVEL_LABELS, OS_UNKNOWN_HINT } from "../lib/devices";
 import { full, when } from "../lib/time";
 import { OsIcon, osName } from "../ui/OsIcon";
+import { InfoTip } from "../ui";
 import { useArmed } from "../lib/useArmed";
 import settingsStyles from "./Settings.module.css";
 
@@ -25,6 +26,11 @@ export function DeviceRow({
 }) {
   const remove = useArmed();
   const [savingLevel, setSavingLevel] = useState(false);
+  const online = isOnline(device, now);
+  const timeDetails = [
+    `创建于 ${full(device.created_at)}`,
+    `最后在线 ${device.last_seen_at ? full(device.last_seen_at) : "从未连接"}`,
+  ].join("\n");
   const changeLevel = async (next: DeviceLevel) => {
     setSavingLevel(true);
     try {
@@ -45,16 +51,11 @@ export function DeviceRow({
           <span className={`chip small ${device.level === "admin" ? "accent" : ""}`}>{LEVEL_LABELS[device.level]}</span>
         </div>
         <div className={settingsStyles.deviceTimes}>
-          <span className={`setting-hint ${settingsStyles.devicePresence}`} data-online={isOnline(device, now)}>
-            <span className={`dot ${isOnline(device, now) ? "ok" : ""}`} />
-            {isOnline(device, now) ? "在线" : device.last_seen_at ? `离线 · ${when(device.last_seen_at)}` : "离线 · 从未连接"}
+          <span className={`setting-hint ${settingsStyles.devicePresence}`} data-online={online}>
+            <span className={`dot ${online ? "ok" : ""}`} />
+            {online ? "在线" : device.last_seen_at ? `离线 · ${when(device.last_seen_at)}` : "离线 · 从未连接"}
           </span>
-          <span className="setting-hint" title={`创建于 ${full(device.created_at)}`}>
-            创建 {when(device.created_at)}
-          </span>
-          <span className="setting-hint" title={device.last_seen_at ? `最后在线 ${full(device.last_seen_at)}` : "还没有连接过"}>
-            最后在线 {device.last_seen_at ? when(device.last_seen_at) : "从未连接"}
-          </span>
+          <InfoTip label={`${device.name} 时间信息`} text={timeDetails} />
         </div>
       </div>
       <div className={`row ${settingsStyles.deviceActions}`}>

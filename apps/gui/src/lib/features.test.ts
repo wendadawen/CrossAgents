@@ -43,6 +43,7 @@ test("a 403 inside a page is kept by the operation, not by the whole entry", () 
   assert.equal(operationOf("POST", "/v1/hub/name"), "devices.revoke");
   // Agent settings and repos/init became admin, so their 403s grey only these controls.
   assert.equal(operationOf("POST", "/v1/agents/Rex/settings"), "agent.settings");
+  assert.equal(operationOf("PUT", "/v1/works/id/team-permission"), "work.team_permission");
   assert.equal(operationOf("POST", "/v1/repos/init"), "repos.init");
   assert.equal(operationOf("GET", "/v1/repos/init"), undefined);
   assert.equal(operationOf("POST", "/v1/agents/Rex/messages"), undefined);

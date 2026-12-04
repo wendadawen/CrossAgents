@@ -9,6 +9,8 @@ use crossagents_core::{
 
 use crate::Orchestrator;
 
+mod wait;
+
 /// One observation of a run.
 struct Step {
     phase: &'static str,
@@ -29,7 +31,7 @@ impl Orchestrator {
             }
         };
         for run in runs {
-            if run.config.policy.continuation.is_none() {
+            if run.config.policy.continuation.is_none() && !run.is_waiting_for_user() {
                 continue;
             }
             if let Err(error) = self.continue_run(run.id, true).await {
@@ -198,6 +200,15 @@ impl Orchestrator {
     async fn continue_run(&self, id: RunId, deliver: bool) -> Result<(), CoreError> {
         let _guard = self.lock(id).await;
         let mut run = self.store.get_run(id).await?;
+        // A discussion wait is a persisted decision, not a clock observation. Normal
+        // conversation turns ending do not re-arm the run. If a task was reopened elsewhere,
+        // its existing execution and recovery semantics take precedence.
+        if run.is_waiting_for_user() {
+            if self.store.list_tasks(id).await?.iter().all(|task| task.status.is_terminal()) {
+                return Ok(());
+            }
+            self.resume_user_wait_locked(&mut run).await?;
+        }
         let Some(policy) = run.config.policy.continuation.clone() else {
             return Ok(());
         };
@@ -214,18 +225,7 @@ impl Orchestrator {
         let step = self.continuation_step(&run).await?;
         let observed_phase = step.phase;
         let old = run.continuation.as_deref().cloned();
-        let mut state = old.clone().unwrap_or(ContinuationState {
-            owner: run.planner,
-            phase: String::new(),
-            next_step: String::new(),
-            attempts: 0,
-            next_at: None,
-            last_attempt_at: None,
-            delivery_error: None,
-            exhausted_notified: false,
-            delivery_error_notified: false,
-            health: crossagents_core::Health::default(),
-        });
+        let mut state = old.clone().unwrap_or_else(|| ContinuationState::new(run.planner));
         state.owner = run.planner;
         let changed_phase = state.phase != step.phase;
         state.phase = step.phase.into();

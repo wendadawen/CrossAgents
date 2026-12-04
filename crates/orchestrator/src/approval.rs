@@ -36,6 +36,21 @@ pub async fn unusable_for(
         .map(|error| format!("Model {model} is unavailable for this account: {error}")))
 }
 
+/// Reject a shared policy that this platform cannot provide. Recruitment must not silently
+/// substitute a weaker permission for an incompatible worker.
+pub(crate) fn validate_team_permission(
+    agent: &Agent,
+    permission: crossagents_core::driver::TeamPermission,
+) -> Result<(), crossagents_core::CoreError> {
+    use crossagents_core::driver::TeamPermission;
+    if cfg!(windows) && agent.plugin == "cursor" && permission == TeamPermission::Guard {
+        return Err(crossagents_core::CoreError::Conflict(
+            "Cursor cannot ask before each action on Windows; choose a supported team permission".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Whether an explicit bypass removes approvals from a guarded run.
 pub fn unguarded(agent: &Agent, policy: Option<&RunPolicy>) -> bool {
     policy.is_some_and(|p| p.approvals == ApprovalPolicy::Guard)
@@ -187,10 +202,7 @@ fn direct_ci_read(command: &CommandInvocation) -> bool {
 
 /// The user's stored override, before applying a run or the default.
 fn configured_permission(agent: &Agent) -> Option<PermissionPolicy> {
-    agent
-        .config
-        .get("permission")
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
+    PermissionPolicy::configured(agent)
 }
 
 fn permission_with_guard(agent: &Agent, guarded_run: bool) -> PermissionPolicy {
@@ -209,6 +221,26 @@ fn permission_for(agent: &Agent, policy: Option<&RunPolicy>) -> PermissionPolicy
     )
 }
 
+/// Effective permission at runtime, including the persisted team choice already projected
+/// by the store. This also works while the Hub is recovering, before it has an orchestrator.
+pub async fn effective_permission_from_store(
+    store: &dyn crossagents_core::Store,
+    agent: &Agent,
+) -> PermissionPolicy {
+    if let Some(permission) = configured_permission(agent) {
+        return permission;
+    }
+    // A failed read cannot turn off a guard.
+    let Ok(runs) = store.list_runs().await else { return PermissionPolicy::Deny; };
+    for run in runs.into_iter().filter(|r| r.status == crossagents_core::RunStatus::Running) {
+        let Ok(tasks) = store.list_tasks(run.id).await else { return PermissionPolicy::Deny; };
+        if let Some(task) = tasks.into_iter().find(|t| t.assignee == Some(agent.id) || t.reviewer == Some(agent.id)) {
+            return permission_with_guard(agent, task.assignee == Some(agent.id) && run.config.policy.approvals == ApprovalPolicy::Guard);
+        }
+    }
+    permission_with_guard(agent, false)
+}
+
 impl Orchestrator {
     /// Effective permission for a prospective worker assignment when a policy is supplied.
     /// Otherwise uses the agent's current execution, where only workers inherit a run's guard.
@@ -220,17 +252,7 @@ impl Orchestrator {
         if prospective.is_some() {
             return permission_for(agent, prospective);
         }
-        if let Some(permission) = configured_permission(agent) {
-            return permission;
-        }
-        let guarded_run = match self.task_for_agent(agent.id).await {
-            Some((run, task)) => {
-                task.assignee == Some(agent.id)
-                    && run.config.policy.approvals == ApprovalPolicy::Guard
-            }
-            None => false,
-        };
-        permission_with_guard(agent, guarded_run)
+        effective_permission_from_store(self.store.as_ref(), agent).await
     }
 
     /// Puts `agent`'s dangerous request to the person and waits for the answer: `true` to
