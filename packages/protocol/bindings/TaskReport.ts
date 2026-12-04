@@ -5,6 +5,7 @@ import type { MessageId } from "./MessageId";
 import type { PassedChecks } from "./PassedChecks";
 import type { ReviewFinding } from "./ReviewFinding";
 import type { ReviewVerdict } from "./ReviewVerdict";
+import type { VerificationReceipt } from "./VerificationReceipt";
 
 /**
  * What is known about a task's outcome so far.
@@ -104,4 +105,4 @@ finding_seq?: number,
 /**
  * The worker's answers to the findings of the last review, as its last report gave them.
  */
-answers?: Array<FindingAnswer>, };
+answers?: Array<FindingAnswer>, receipt?: VerificationReceipt | null, merged_sha?: string | null, merge_base?: string | null, };

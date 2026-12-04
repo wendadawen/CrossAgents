@@ -15,7 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Utc;
-use crossagents_core::{Agent, CoreError, Run, Task, TaskId, TaskReport};
+use crossagents_core::{Agent, CoreError, Run, Task, TaskId, TaskReport, TaskStatus};
 use serde_json::{Value, json};
 
 use crate::engine::Orchestrator;
@@ -46,6 +46,16 @@ pub(super) fn checks_ok(report: &TaskReport) -> Option<bool> {
     } else {
         Some(report.checks.iter().all(|c| c.passed))
     }
+}
+
+/// Every effective acceptance command ran and succeeded, in declaration order.
+pub(super) fn checks_match(checks: &[crossagents_core::CheckResult], commands: &[String]) -> bool {
+    !commands.is_empty()
+        && checks.len() == commands.len()
+        && checks
+            .iter()
+            .zip(commands)
+            .all(|(check, command)| check.passed && &check.command == command)
 }
 
 /// A verification that reruns only some of the checks (`task_verify` with `only_failed`): the
@@ -87,6 +97,94 @@ pub(super) struct TaskChecks {
 }
 
 impl Orchestrator {
+    /// Collect why the current contract has no plain-accept evidence.
+    pub(super) async fn unverified_reasons(
+        &self,
+        run: &Run,
+        task: &Task,
+        base: &str,
+        dir: Option<&Path>,
+    ) -> Result<Vec<String>, CoreError> {
+        let verified = task
+            .report
+            .verified_sha
+            .clone()
+            .filter(|sha| !sha.is_empty());
+        let ws = self.ws_for(run);
+        let mut unchecked = Vec::new();
+        let reviewer = task.reviewer_template.or(run.config.reviewer);
+        if task.report.interrupted {
+            unchecked.push("the hub restarted before its checks finished".into());
+        }
+        if task.report.failure.is_some() {
+            unchecked.push("its verification is incomplete or failed".into());
+        }
+        if task.status == TaskStatus::Stalled {
+            unchecked.push("it is stalled: its worker never reported".into());
+        }
+        if task.spec.acceptance.is_empty() {
+            unchecked.push("it has no checks (spec.acceptance is empty)".into());
+        }
+        let receipt_current = verified
+            .as_deref()
+            .is_some_and(|sha| task.receipt_matches(sha, reviewer));
+        if !receipt_current {
+            unchecked.push("its verification receipt is missing or stale".into());
+        }
+        if !task
+            .report
+            .receipt
+            .as_ref()
+            .is_some_and(|receipt| checks_match(&task.report.checks, &receipt.commands))
+        {
+            unchecked.push("its checks did not all run and pass".into());
+        }
+        if reviewer.is_some() || task.report.review_attempt > 0 {
+            let approved = task.report.verdict
+                == Some(crossagents_core::model::ReviewVerdict::Merge)
+                && task.report.reviewed_sha.is_some()
+                && task.report.reviewed_sha == verified
+                && receipt_current;
+            if !approved {
+                unchecked.push("its review did not approve this commit".into());
+            }
+        }
+        if let Some(dir) = dir
+            && let Some(sha) = &verified
+        {
+            if ws.head(dir).await?.as_str() != sha.as_str() {
+                unchecked.push("it changed after its checks".into());
+            }
+            let dirty = ws.uncommitted(dir).await?;
+            if !dirty.is_empty() {
+                unchecked.push(format!(
+                    "it has uncommitted changes since its checks: {}",
+                    dirty.join(", ")
+                ));
+            }
+            // After an already-completed merge the diff against the base may be
+            // empty. Its verified receipt and ancestry establish that recovery.
+            if !run.versioned()
+                || !ws
+                    .contains_commit(&run.repo, base, sha)
+                    .await
+                    .unwrap_or(false)
+            {
+                let plan = self.task_checks(run, task, dir, base).await;
+                if !task
+                    .report
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|receipt| receipt.commands == plan.declared)
+                {
+                    unchecked.push("its effective acceptance commands changed".into());
+                }
+            }
+        }
+
+        Ok(unchecked)
+    }
+
     /// [`TaskChecks`] for `task`, whose worktree is `dir` and whose changes are against
     /// `base`. A `crossagents.toml` that does not parse adds nothing here: the run's own
     /// checks refuse it before landing, with the reason.
@@ -146,7 +244,16 @@ pub(super) fn task_json(task: &Task) -> Value {
         "key": task.key,
         "title": task.title,
         "status": task.status,
-        "checks_ok": checks_ok(&task.report),
+        "checks_ok": checks_ok(&task.report).map(|ok| {
+            ok && matches!(task.status, TaskStatus::Passed | TaskStatus::Reviewing | TaskStatus::Merged)
+                && !task.report.interrupted && task.report.failure.is_none() && task.report.forced.is_none()
+                && task.report.verified_sha.as_ref().is_some_and(|sha| {
+                    task.report.receipt.as_ref().is_some_and(|receipt| {
+                        receipt.sha == *sha && receipt.spec == task.spec
+                            && checks_match(&task.report.checks, &receipt.commands)
+                    })
+                })
+        }),
         "issuer": task.issuer,
         "assignee": task.assignee,
         "depends_on": task.depends_on,

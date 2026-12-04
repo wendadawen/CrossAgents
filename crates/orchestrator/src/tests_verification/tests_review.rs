@@ -136,6 +136,7 @@ async fn a_reviewed_task_is_accepted_plainly_only_on_the_commit_its_review_appro
     task.report.verdict = Some(crossagents_core::model::ReviewVerdict::Merge);
     // The review read another commit than the one the checks verified.
     task.report.reviewed_sha = Some("bbbbbbb".into());
+    task.record_verification_receipt("aaaaaaa".into(), task.spec.acceptance.clone(), None);
     f.store.update_task(&task).await.unwrap();
     *f.ws.head.lock().await = Some("aaaaaaa".into());
 
@@ -482,4 +483,38 @@ async fn the_leads_send_back_opens_a_new_session_too() {
     assert!(opening.contains("new session:"), "{opening}");
     assert!(opening.contains("keep the old name `a`"), "{opening}");
     assert_eq!(opening.matches("rename it to b").count(), 1, "{opening}");
+}
+
+#[tokio::test]
+async fn a_required_review_that_never_opened_cannot_be_accepted_plainly() {
+    let f = Fixture::new(&["cargo test"]).await;
+    let reviewer = agent("critic", f._home.path());
+    let mut task = f.task().await;
+    task.status = TaskStatus::Passed;
+    task.reviewer_template = Some(reviewer.id);
+    task.report.verified_sha = Some("1111111".into());
+    task.report.checks = vec![crossagents_core::CheckResult {
+        command: "cargo test".into(),
+        exit_code: Some(0),
+        passed: true,
+        output: String::new(),
+    }];
+    task.record_verification_receipt(
+        "1111111".into(),
+        task.spec.acceptance.clone(),
+        Some(reviewer.id),
+    );
+    f.store.update_task(&task).await.unwrap();
+    *f.ws.head.lock().await = Some("1111111".into());
+    let err = f
+        .orchestrator
+        .task_accept(&f.lead, json!({ "task": "a" }))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("its review did not approve this commit"),
+        "{err}"
+    );
+    assert!(f.ws.merged().await.is_empty());
 }
