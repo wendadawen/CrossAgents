@@ -78,7 +78,16 @@ test("ConnectionPage LocalHubCard keeps static explanation in hover InfoTip only
     false,
     "ConnectionPage.tsx must not render verbose not-installed prose visibly under title",
   );
-  assert.equal(connPage.includes("InfoTip"), true, "ConnectionPage.tsx should provide local hub explanation via hover InfoTip");
+  const start = connPage.indexOf("function LocalHubCard(");
+  const end = connPage.indexOf("\nfunction ", start + 1);
+  assert.ok(start !== -1 && end > start, "LocalHubCard must be covered by the source guard");
+  const card = connPage.slice(start, end);
+  const tip = card.match(/const localHubTip =[^;]*\? "([^"]+)"\s*:\s*"([^"]+)";/);
+  assert.ok(tip, "Both local hub states supply an explanation");
+  for (const copy of tip.slice(1)) assert.equal(card.split(copy).length, 2, "Explanation copy must not be duplicated visibly");
+  assert.match(card, /<SettingRow\s+label=\{<>[\s\S]*?<\/>\}\s+descriptionTip=\{localHubTip\}/);
+  assert.equal(card.match(/\blocalHubTip\b/g)?.length, 2, "The local hub explanation belongs only to the row's description tip");
+  assert.match(readSrc("ui/SettingRow.tsx"), /\{descriptionTip && <InfoTip text=\{descriptionTip\} \/>\}/);
 });
 
 test("HostGuide avoids always-visible idle explanatory paragraphs", () => {
