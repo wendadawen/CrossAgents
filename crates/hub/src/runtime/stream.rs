@@ -112,40 +112,55 @@ async fn next_turn(
     notices: &NoticeState,
 ) -> Option<(MessageId, Prompt)> {
     loop {
+        let handle = Runtime {
+            inner: runtime.upgrade()?,
+        };
+        match handle
+            .refresh_team_permission(id, generation, worker_permission)
+            .await
         {
-            let runtime = Runtime { inner: runtime.upgrade()? };
-            match runtime.refresh_team_permission(id, generation, worker_permission).await {
-                Ok(true) => return None,
-                Ok(false) => {},
-                Err(err) => {
-                    tracing::warn!(agent = %id, error = %err, "cannot verify worker permission before turn");
-                    let _ = runtime.stop(id).await;
-                    return None;
-                }
+            Ok(true) => return None,
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(agent = %id, error = %err, "cannot verify worker permission before turn");
+                let _ = handle.stop(id).await;
+                return None;
             }
         }
         enum Step {
             Closed,
             Wait,
+            Withdrawn,
             Ready((MessageId, Prompt)),
         }
         let step = {
+            // A driver steer may take time. Acquire its per-session barrier before the
+            // global notice gate, then take admission in the same order as notice senders.
             let _steering = inbox.steering.lock().await;
+            let _gate = notices.gate.lock().await;
             let _admission = inbox.admit.lock().await;
-            let _turn = crate::lock_unpoisoned(&notices.turn);
-            if let Some(message) = inbox.pop_turn() {
-                notices.mark_inflight(message.0);
-                Step::Ready(message)
+            if let Some((message, mut prompt)) = inbox.pop_turn() {
+                // Claim and explicit waiting are ordered by the same gate. No invalid
+                // continuation text leaves this boundary, even when cleanup failed.
+                if handle.prepare_notice_prompt(id, message, &mut prompt).await {
+                    Step::Ready((message, prompt))
+                } else {
+                    inbox.finish_turn();
+                    handle.withdraw_obsolete_prompt(id, message).await;
+                    Step::Withdrawn
+                }
             } else if inbox.is_closed() {
                 Step::Closed
             } else {
                 Step::Wait
             }
         };
+        drop(handle);
         match step {
             Step::Closed => return None,
             Step::Ready(message) => return Some(message),
             Step::Wait => inbox.wait_for_message().await,
+            Step::Withdrawn => continue,
         }
     }
 }
@@ -574,6 +589,9 @@ async fn handle_session_event(
                     .map(|(m, _)| m)
                     .collect();
                 for message_id in waiting {
+                    if let Some(inner) = runtime.upgrade() {
+                        inner.notice_state.clear_digest_if(id, message_id);
+                    }
                     // A person's message carries notices without being the digest. The
                     // process is gone, so the turn will not finish and release them.
                     if let Err(err) = bus.store().settle_carried_notices(message_id, false).await {

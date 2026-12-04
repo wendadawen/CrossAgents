@@ -13,7 +13,9 @@ use crossagents_core::{
 };
 use crossagents_core::exec::{AgentExecution, EXECUTABLE_ENV, Executor, RESOURCES_ENV};
 use crossagents_orchestrator::workspace::worktree_env;
-use crossagents_orchestrator::{AgentHost, RouteDecision, RouteMode};
+use crossagents_orchestrator::{
+    AgentHost, ContinuationDecision, ContinuationIntent, RouteDecision, RouteMode,
+};
 use crossagents_plugins::PluginRegistry;
 
 use crate::collab::{TOKEN_ENV, URL_ENV};
@@ -366,6 +368,21 @@ impl AgentHost for HubHost {
         class: crossagents_core::NoticeClass,
     ) -> Result<(), CoreError> {
         self.runtime.notify(agent, topic, line, class).await
+    }
+
+    async fn notify_continuation(
+        &self,
+        intent: ContinuationIntent,
+        line: &str,
+    ) -> Result<(), CoreError> {
+        self.runtime.notify_continuation(intent, line).await
+    }
+
+    async fn commit_continuation(
+        &self,
+        decision: ContinuationDecision<'_>,
+    ) -> Result<(), CoreError> {
+        self.runtime.commit_continuation(decision).await
     }
 
     async fn route(

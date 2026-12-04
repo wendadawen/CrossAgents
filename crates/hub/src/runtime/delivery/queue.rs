@@ -221,8 +221,14 @@ impl Runtime {
                 .as_ref()
                 .map(|c| c.lines.clone())
                 .unwrap_or_default();
+            // The durable carrier identity precedes a digest's receipt. A restart can
+            // identify that input as an obsolete/rebuildable wake even after row deletion.
+            if !digest.is_empty() {
+                self.persist_carried(stored.id, message_id, digest).await?;
+            }
             // Published before the message can start a turn, so clients see the input first.
-            self.inner
+            let accepted = self
+                .inner
                 .bus
                 .publish(EventKind::AgentInput {
                     id: stored.id,
@@ -237,7 +243,13 @@ impl Runtime {
                     notices,
                     queued_reason,
                 })
-                .await?;
+                .await;
+            if let Err(err) = accepted {
+                if let Some(withdrawn) = carried.as_ref().and_then(|carrier| carrier.withdrawn) {
+                    self.release_notice_carrier(withdrawn).await;
+                }
+                return Err(err);
+            }
             let spawn_token = if matches!(active_target, DeliveryTarget::Pending(_)) {
                 let mut starting = self
                     .inner
@@ -260,17 +272,14 @@ impl Runtime {
             }
             // What changed since the last message (model, effort, name) is told before it; the
             // conversation shows it as a note of its own (e.g. `agent.model_changed`).
-            let mut text = self.with_notices(stored.id, text).await;
-            // The notices go after the person's words, as the agent reads them.
+            let text = self.with_notices(stored.id, text).await;
+            // Pending notice versions stay separate from the person's text until claim.
             if let Some(carried) = &carried {
-                if !carried.text.is_empty() {
-                    text = format!("{text}\n\n{}", carried.text);
-                }
                 self.mark_carried(stored.id, message_id, &carried.rows)
                     .await;
-            }
-            if !digest.is_empty() {
-                self.publish_carried(stored.id, message_id, digest).await;
+                if let Some(withdrawn) = carried.withdrawn {
+                    self.release_notice_carrier(withdrawn).await;
+                }
             }
             // A stop or process exit may remove this live session while the input is
             // being persisted. Order the final enqueue against that removal so it can
@@ -309,6 +318,9 @@ impl Runtime {
                     },
                 )
                 .await;
+                self.inner
+                    .notice_state
+                    .clear_digest_if(stored.id, message_id);
                 if let Err(err) = self.store().settle_carried_notices(message_id, false).await {
                     tracing::warn!(%message_id, error = %err, "cannot release notices from withdrawn input");
                 }

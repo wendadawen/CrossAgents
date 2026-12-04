@@ -481,6 +481,14 @@ pub trait Store: Send + Sync {
         let _ = agent;
         Ok(Vec::new())
     }
+    /// Invalidates exactly this pending version, regardless of its carrier. A replacement
+    /// on the same topic is left alone.
+    async fn delete_pending_notice(&self, notice: &PendingNotice) -> Result<(), CoreError> {
+        let _ = notice;
+        Err(CoreError::Unsupported(
+            "deleting a pending notice version".into(),
+        ))
+    }
     /// The message `message` is now carrying these versions. A newer replacement is left alone.
     async fn mark_notices_carried(
         &self,
@@ -490,6 +498,14 @@ pub trait Store: Send + Sync {
     ) -> Result<(), CoreError> {
         let _ = (agent, versions, message);
         Ok(())
+    }
+    /// Returns all still-owned versions from a canceled, unclaimed carrier to the pending
+    /// pool without charging a delivery failure.
+    async fn release_notice_carrier(&self, message: MessageId) -> Result<(), CoreError> {
+        let _ = message;
+        Err(CoreError::Unsupported(
+            "releasing a pending notice carrier".into(),
+        ))
     }
     /// The turn that carried `message` ended. Success deletes those rows. Failure clears
     /// the carry and counts one failed automatic wake.

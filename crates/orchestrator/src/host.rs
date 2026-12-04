@@ -5,8 +5,8 @@ use std::path::Path;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    AccountCandidate, Agent, AgentId, CoreError, Envelope, MessageId, MessageSource, RunId,
-    SegmentPlan, SegmentSession,
+    AccountCandidate, Agent, AgentId, CoreError, Envelope, MessageId, MessageSource, NoticeClass,
+    PendingNotice, Run, RunId, RunStatus, SegmentPlan, SegmentSession, Store,
 };
 use serde_json::Value;
 
@@ -78,6 +78,67 @@ impl ExpiringQuota {
     }
 }
 
+/// Identity of one durably reserved continuation wake. Delivery may move the notice
+/// between carriers, but only the run's current decision can authorize that version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContinuationIntent {
+    pub run: RunId,
+    pub owner: AgentId,
+    pub version: DateTime<Utc>,
+}
+
+impl ContinuationIntent {
+    pub fn topic(self) -> String {
+        format!("continuation:{}", self.run)
+    }
+
+    pub fn from_notice(notice: &PendingNotice) -> Option<Self> {
+        Some(Self {
+            run: notice.topic.strip_prefix("continuation:")?.parse().ok()?,
+            owner: notice.agent,
+            version: notice.updated_at,
+        })
+    }
+
+    pub fn is_valid_for(self, run: &Run) -> bool {
+        run.id == self.run
+            && run.planner == self.owner
+            && matches!(run.status, RunStatus::Planning | RunStatus::Running)
+            && run.config.policy.continuation.is_some()
+            && run.continuation.as_deref().is_some_and(|state| {
+                state.owner == self.owner
+                    && !state.is_waiting_for_user()
+                    && !state.health.is_paused()
+                    && state.last_attempt_at == Some(self.version)
+            })
+    }
+}
+
+/// A continuation decision prepared by the orchestrator, already under its run lock.
+/// The host can order its durable write against inbox admission without owning policy.
+pub struct ContinuationDecision<'a> {
+    store: &'a dyn Store,
+    run: &'a Run,
+}
+
+impl<'a> ContinuationDecision<'a> {
+    pub(crate) fn new(store: &'a dyn Store, run: &'a Run) -> Self {
+        Self { store, run }
+    }
+
+    pub fn run_id(&self) -> RunId {
+        self.run.id
+    }
+
+    pub fn owner(&self) -> AgentId {
+        self.run.planner
+    }
+
+    pub async fn commit(self) -> Result<(), CoreError> {
+        self.store.update_run(self.run).await
+    }
+}
+
 #[async_trait]
 pub trait AgentHost: Send + Sync {
     /// Delivers a message to an agent, starting it if needed.
@@ -108,6 +169,23 @@ pub trait AgentHost: Send + Sync {
         line: &str,
         class: crossagents_core::NoticeClass,
     ) -> Result<(), CoreError>;
+    /// Records a reserved continuation wake using its durable version as notice identity.
+    async fn notify_continuation(
+        &self,
+        intent: ContinuationIntent,
+        line: &str,
+    ) -> Result<(), CoreError> {
+        self.notify(intent.owner, &intent.topic(), line, NoticeClass::Decide)
+            .await
+    }
+    /// Persists an explicit continuation decision. Hosts that own a live inbox serialize
+    /// this write with claiming a wake, and reconcile their pending carriers afterwards.
+    async fn commit_continuation(
+        &self,
+        decision: ContinuationDecision<'_>,
+    ) -> Result<(), CoreError> {
+        decision.commit().await
+    }
     /// Where the work of `template` should run, given what the accounts have left
     /// and what it is (`mode`). `team` are the run's teammates to
     /// fall back on; `limited` is an agent whose account just hit its limit. The decision

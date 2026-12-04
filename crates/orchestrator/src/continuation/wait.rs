@@ -47,6 +47,7 @@ impl Orchestrator {
         if run.is_waiting_for_user()
             && run.continuation.as_deref().is_some_and(|state| state.next_step == reason)
         {
+            self.commit_continuation(&run).await?;
             return Ok(json!({ "waiting_for_user": true, "reason": reason }));
         }
         if self.store.list_human_items(true).await?.iter().any(|item| {
@@ -57,6 +58,7 @@ impl Orchestrator {
         let mut state = run.continuation.as_deref().cloned()
             .unwrap_or_else(|| ContinuationState::new(run.planner));
         state.wait_for_user(reason.into());
+        state.last_attempt_at = None;
         self.record_wait_transition(&mut run, state).await?;
         Ok(json!({ "waiting_for_user": true, "reason": reason }))
     }
@@ -85,6 +87,7 @@ impl Orchestrator {
         state.attempts = 0;
         state.exhausted_notified = false;
         state.next_at = None;
+        state.last_attempt_at = None;
         if run.config.policy.continuation.is_none() {
             state.phase = "disabled".into();
             state.next_step.clear();
@@ -108,13 +111,16 @@ impl Orchestrator {
         run: &mut Run,
         state: ContinuationState,
     ) -> Result<(), CoreError> {
-        if run.continuation.as_deref() == Some(&state) {
-            return Ok(());
+        let changed = run.continuation.as_deref() != Some(&state);
+        if changed {
+            run.continuation = Some(Box::new(state.clone()));
+            run.updated_at = Utc::now();
         }
-        run.continuation = Some(Box::new(state.clone()));
-        run.updated_at = Utc::now();
-        self.store.update_run(run).await?;
-        self.publish(EventKind::RunContinuationChanged { id: run.id, state }).await;
+        self.commit_continuation(run).await?;
+        if changed {
+            self.publish(EventKind::RunContinuationChanged { id: run.id, state })
+                .await;
+        }
         Ok(())
     }
 }

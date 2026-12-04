@@ -7,7 +7,10 @@ use crossagents_core::{
     HumanItemKind, HumanItemStatus, Run, RunId, RunStatus, TaskStatus,
 };
 
-use crate::Orchestrator;
+use crate::{
+    Orchestrator,
+    host::{ContinuationDecision, ContinuationIntent},
+};
 
 mod wait;
 
@@ -20,6 +23,13 @@ struct Step {
 }
 
 impl Orchestrator {
+    /// Commits a caller's explicit continuation decision under its existing run lock.
+    pub async fn commit_continuation(&self, run: &Run) -> Result<(), CoreError> {
+        self.host
+            .commit_continuation(ContinuationDecision::new(self.store.as_ref(), run))
+            .await
+    }
+
     /// Called every few ticks by the hub clock. Each run is isolated: an error
     /// reading or delivering one run must not prevent supervision of another.
     pub async fn continue_runs(&self) {
@@ -299,11 +309,13 @@ impl Orchestrator {
             );
             let delivered = self
                 .host
-                .notify(
-                    run.planner,
-                    &format!("continuation:{}", run.id),
+                .notify_continuation(
+                    ContinuationIntent {
+                        run: run.id,
+                        owner: run.planner,
+                        version: now,
+                    },
                     &line,
-                    crossagents_core::NoticeClass::Decide,
                 )
                 .await;
             // Every wakeup is a run of this automation; the breaker counts it whichever way it
@@ -344,21 +356,15 @@ impl Orchestrator {
                 }
                 return Err(error);
             }
-            let mut changed = tripped.is_some();
-            if state.delivery_error_notified {
-                // Delivered after all: a later failure is a new fact worth one notice.
-                state.delivery_error_notified = false;
-                changed = true;
-            }
-            if changed {
-                run.continuation = Some(Box::new(state.clone()));
-                self.store.update_run(&run).await?;
-                self.publish(EventKind::RunContinuationChanged {
-                    id,
-                    state: state.clone(),
-                })
-                .await;
-            }
+            // Every successful delivery is also a sample in the breaker's persisted history.
+            state.delivery_error_notified = false;
+            run.continuation = Some(Box::new(state.clone()));
+            self.store.update_run(&run).await?;
+            self.publish(EventKind::RunContinuationChanged {
+                id,
+                state: state.clone(),
+            })
+            .await;
             if let Some(reason) = tripped {
                 self.report_automation_pause(&run, &state, &reason).await?;
             }
