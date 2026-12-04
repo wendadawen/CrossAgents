@@ -1,4 +1,4 @@
-.timeline, .notice, .body, .heading, .disclosure, .diagnostic, .detail {
+.timeline, .notice, .body, .heading, .disclosure {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -23,18 +23,6 @@
 .info { background: var(--surface-sunk); color: var(--muted); }
 
 .disclosure { color: var(--muted); font-size: var(--text-xs); }
-.disclosure > summary {
-  cursor: pointer;
-  width: fit-content;
-  max-width: 100%;
-  min-height: var(--hit);
-  align-content: center;
-}
-.diagnostic { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
-.diagnostic + .diagnostic { margin-top: var(--space-2); border-top: 1px solid var(--border); padding-top: var(--space-2); }
-.detail { align-self: stretch; margin: 0; white-space: pre-wrap; font: inherit; font-family: var(--font-mono); user-select: text; }
-.control { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--hit); }
-
 .dock {
   width: calc(100% - 2 * var(--space-5));
   max-width: 780px;

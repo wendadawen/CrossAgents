@@ -16,6 +16,7 @@ import { useVendorPlugins } from "./useVendorPlugins";
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../../lib/installState";
 import { vendorLabel } from "../../lib/models";
 import { AdaptiveSheet } from "../../ui/AdaptiveSheet";
+import { DetailDisclosure } from "../../ui/DetailDisclosure";
 import { ErrorBox, Icon, OneLine, VendorMark } from "../../ui";
 import { CopyCommand } from "../../ui/CopyControls";
 import { IconButton } from "../../ui/IconButton";
@@ -189,7 +190,12 @@ export function VendorCliSection({
                   label={<>
                     <VendorMark plugin={p.name} size={16} />
                     <span>{vendorLabel(p.name)}</span>
-                    <span className={`cli-dot ${health.tone}`} role="img" aria-label={health.word} title={[health.word, check.detail, CLI_SOURCE[cli.source ?? ""]].filter(Boolean).join("\n")} />
+                    {!check.line && check.detail && cli.installed && !cli.below_minimum && cli.version_status !== "protocol_failed" ? (
+                      <DetailDisclosure mode="sheet" triggerClassName="ghost icon small" label={health.word}
+                        summary={<span className={`cli-dot ${health.tone}`} aria-hidden="true" />} detail={[check.detail, CLI_SOURCE[cli.source ?? ""]].filter(Boolean).join("\n")} />
+                    ) : (
+                      <span className={`cli-dot ${health.tone}`} role="img" aria-label={health.word} title={[health.word, CLI_SOURCE[cli.source ?? ""]].filter(Boolean).join("\n")} />
+                    )}
                   </>}
                   value={cli.installed ? { kind: "mono", text: cli.probing ? "检测中…" : cli.version ?? "版本未知" } : undefined}
                   control={<>
@@ -290,6 +296,7 @@ function SelfCheckStatus({ cli, health, checking, check }: {
     detail = check.detail;
   } else if (cli.version_status === "untried" || cli.unverified) text = "这个版本还没在这里跑过";
   else if (cli.installed_via === "npm") text = "npm 版已弃用，可运行 claude install 迁到原生安装";
+  if (!checking && !detail && (!cli.installed || cli.below_minimum)) detail = check.detail;
   if (!text) return null;
   const tone = health.tone === "bad" ? "danger" : health.tone === "warn" ? "warn" : "ok";
   return (

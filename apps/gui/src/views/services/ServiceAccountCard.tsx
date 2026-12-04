@@ -7,6 +7,7 @@ import { parseModelList, relayHint } from "../../lib/accounts";
 import { vendorName } from "../../lib/brands";
 import { planLabel } from "../../lib/quota";
 import { useArmed } from "../../lib/useArmed";
+import { DetailDisclosure } from "../../ui/DetailDisclosure";
 import { ErrorBox, Field, Icon, OneLine } from "../../ui";
 import { MoreMenu, type MoreItem } from "../../ui/Menu";
 import { presentSelfCheck } from "../../ui/selfCheck";
@@ -227,7 +228,12 @@ export function ServiceAccountCard({
   return (
     <article className={`${styles.serviceAccountCard}${atRisk ? ` ${styles.serviceAccountRisk}` : blocked ? ` ${styles.serviceAccountBlocked}` : ""}`}>
       <div className={styles.serviceAccountHead}>
-        <span className={`${styles.serviceAccountDot} ${DOT_TONES[statusTone] ?? ""}`.trim()} role="img" aria-label={statusText} title={check.detail ? `${statusText}\n${check.detail}` : statusText} />
+        {!check.line && check.detail ? (
+          <DetailDisclosure mode="sheet" triggerClassName="ghost icon small" label={statusText}
+            summary={<span className={`${styles.serviceAccountDot} ${DOT_TONES[statusTone] ?? ""}`.trim()} aria-hidden="true" />} detail={check.detail} />
+        ) : (
+          <span className={`${styles.serviceAccountDot} ${DOT_TONES[statusTone] ?? ""}`.trim()} role="img" aria-label={statusText} title={statusText} />
+        )}
         <strong className={styles.serviceAccountName}>{displayName}</strong>
         <span className={styles.serviceAccountActs}>
           {canLogin && (
@@ -247,7 +253,7 @@ export function ServiceAccountCard({
       {atRisk && (
         <div className="account-alert danger">
           <span className="account-alert-title">风控暂停，不会自动重试</span>
-          <span className="account-alert-text">{atRisk}</span>
+          <DetailDisclosure summary="查看原因" detail={atRisk} />
           <span className="account-alert-actions">
             <button
               type="button"
@@ -264,7 +270,7 @@ export function ServiceAccountCard({
       {blocked && (
         <div className="account-alert warn">
           <span className="account-alert-title">出口变了，等你确认</span>
-          <span className="account-alert-text">{blocked}</span>
+          <DetailDisclosure summary="查看原因" detail={blocked} />
         </div>
       )}
 
@@ -341,7 +347,7 @@ export function ServiceAccountCard({
               ，登录好后这里会自动变成已登录。
             </>
           ) : (
-            <span title={login.command}>已在你的浏览器里打开授权页，完成授权后这里会自动变成已登录。</span>
+            <DetailDisclosure summary="已打开授权页，完成授权后会自动变成已登录。" detail={login.command} />
           )}
         </div>
       )}

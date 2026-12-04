@@ -7,10 +7,11 @@ import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
 import type { HandoffKind } from "@bindings/HandoffKind";
 import type { HandoffOutcome } from "@bindings/HandoffOutcome";
+import { DetailDisclosure } from "./DetailDisclosure";
 import { Avatar } from "./Avatar";
 import { List } from ".";
 import { Prose } from "./Prose";
-import { displayName } from "../lib/text";
+import { displayName, firstSentence } from "../lib/text";
 import { full as time } from "../lib/time";
 import { clock } from "../lib/time";
 import rw from "./RunWidgets.module.css";
@@ -89,7 +90,9 @@ export function HandoffCard({ handoff: h, agents }: { handoff: Handoff; agents?:
       {h.reason && (
         <section className={`${rw.tcSection} ${h.kind === "reroute" ? rw.warn : ""}`}>
           <h4>为什么换手</h4>
-          <div className="small">{h.reason}</div>
+          {h.reason.length <= 60 && h.reason === firstSentence(h.reason)
+            ? <div className="small">{h.reason}</div>
+            : <DetailDisclosure summary="查看原因" detail={h.reason} />}
         </section>
       )}
       <section className={rw.tcSection}>
@@ -152,7 +155,7 @@ export function HandoffChain({ handoffs, agents, open: initial }: { handoffs: Ha
               className={`chip ${KIND_TONE[h.kind]} ${open === h.id ? "active" : ""}`}
               onClick={() => setOpen(open === h.id ? undefined : h.id)}
               aria-expanded={open === h.id}
-              title={h.reason ?? KIND_LABEL[h.kind]}
+              title={KIND_LABEL[h.kind]}
             >
               {teammate(agents, h.to) ? displayName(teammate(agents, h.to)!) : h.to_name}
               <span className={rw.handKind}>{KIND_LABEL[h.kind]}</span>
