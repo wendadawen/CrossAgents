@@ -11,6 +11,7 @@ use crossagents_core::{
     Agent, AgentId, CoreError, EGRESS_ENV, Envelope, EventBus, EventKind, McpServerSpec, MessageId,
     MessageSource, RunId, SessionDomain,
 };
+use crossagents_core::exec::{AgentExecution, EXECUTABLE_ENV, Executor, RESOURCES_ENV};
 use crossagents_orchestrator::workspace::worktree_env;
 use crossagents_orchestrator::{AgentHost, RouteDecision, RouteMode};
 use crossagents_plugins::PluginRegistry;
@@ -29,6 +30,8 @@ pub(crate) struct CollabSetup {
     pub plugins: PluginRegistry,
     /// Command that runs the MCP server, e.g. `["/path/crossagents", "mcp"]`.
     pub mcp_command: Vec<String>,
+    /// The Hub's own executable, independent of the MCP server configuration.
+    pub executor: Executor,
     /// Further MCP servers from `[mcp.<name>]`, mounted into every session besides the
     /// collaboration one.
     pub extra_mcp: Vec<McpServerSpec>,
@@ -45,15 +48,20 @@ pub(crate) struct CollabSetup {
 }
 
 impl CollabSetup {
+    fn execution(&self, agent: &Agent) -> Result<AgentExecution, CoreError> {
+        worktree_env(&self.worktrees, &agent.cwd, &self.executor, &self.tool_dirs)
+            .map_err(CoreError::Conflict)
+    }
+
     /// The account's environment, plus what the project declares for an agent in a run
     /// worktree; the account's wins.
-    async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
+    async fn agent_env(
+        &self,
+        agent: &Agent,
+        project_env: Vec<(String, String)>,
+    ) -> Result<Vec<(String, String)>, CoreError> {
         let account = self.accounts.agent_env(agent).await?;
-        let mut env = with_project_env(
-            account,
-            worktree_env(&self.worktrees, &agent.cwd, &self.tool_dirs)
-                .map_err(CoreError::Conflict)?,
-        );
+        let mut env = with_project_env(account, project_env);
         // Agent executors must compete in the same hub lock namespace as acceptance checks.
         if let Some(home) = self.worktrees.parent() {
             env.retain(|(name, _)| !name.eq_ignore_ascii_case(crate::HUB_HOME_ENV));
@@ -99,8 +107,8 @@ fn with_project_env(
         // a differently cased name must not slip past the hub's own value anywhere.
         if name.eq_ignore_ascii_case(EGRESS_ENV) {
             tracing::warn!(%name, "the hub sets it; the project's value is not used");
-        } else if name.eq_ignore_ascii_case(crossagents_core::exec::RESOURCES_ENV) {
-            // A configured checkout's resource identities belong to the executor.
+        } else if name.eq_ignore_ascii_case(RESOURCES_ENV) || name.eq_ignore_ascii_case(EXECUTABLE_ENV) {
+            // Executor location and resolved resource identities belong to the Hub.
             account.retain(|(key, _)| !key.eq_ignore_ascii_case(&name));
             account.push((name, value));
         } else if is_proxy_override(&name) && account_sets_proxy {
@@ -117,7 +125,7 @@ fn with_project_env(
 #[async_trait]
 impl SessionSetup for CollabSetup {
     async fn environment(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
-        self.agent_env(agent).await
+        self.agent_env(agent, self.execution(agent)?.environment).await
     }
 
     async fn prepare(&self, agent: &Agent) -> Result<SessionExtras, CoreError> {
@@ -127,7 +135,9 @@ impl SessionSetup for CollabSetup {
         // before.
         crate::plugins::version_gate::check(agent, &self.plugins).await?;
         self.accounts.verify_session_exit(agent).await?;
-        let agent_env = self.agent_env(agent).await?;
+        let execution = self.execution(agent)?;
+        let execution_guide = execution_guide(&execution)?;
+        let agent_env = self.agent_env(agent, execution.environment).await?;
         self.accounts.check_fingerprint(agent, &agent_env).await?;
         let (permission, permissions) = self.permissions(agent).await;
         let store = self.accounts.store();
@@ -143,12 +153,16 @@ impl SessionSetup for CollabSetup {
             return Err(CoreError::Conflict("restore the work group first".into()));
         }
         let team = work.is_some();
-        let guide = if team {
+        let mut guide = if team {
             crossagents_orchestrator::agent_guide(self.orchestrator.get().map(Arc::as_ref), agent)
                 .await
         } else {
             String::new()
         };
+        if !guide.is_empty() {
+            guide.push_str("\n\n");
+        }
+        guide.push_str(&execution_guide);
         let instructions = instructions(agent, &guide);
         let supports_mcp = self
             .plugins
@@ -255,6 +269,35 @@ impl SessionSetup for CollabSetup {
             .then_some(guard as Arc<dyn crossagents_core::PermissionHandler>);
         (Some(permission), handler)
     }
+}
+
+/// The exact native argv survives spaces and platform path separators. The agent chooses
+/// quoting for the shell its command tool actually uses.
+fn execution_guide(execution: &AgentExecution) -> Result<String, CoreError> {
+    let prefix = serde_json::to_string(&execution.executor.project_argv())
+        .map_err(|e| CoreError::Agent(format!("cannot encode executor argv: {e}")))?;
+    let names = match execution.resources.as_deref() {
+        None => "No managed worktree execution configuration for this working directory.".to_owned(),
+        Some([]) => "No project resources are declared for this checkout.".to_owned(),
+        Some(resources) => {
+            let names = resources
+                .iter()
+                .map(|r| format!("{} ({})", r.name, r.access.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Declared project resources: {names}.")
+        }
+    };
+    Ok(format!(
+        "Execution contract for your working directory. {names}\n\
+         Executor argv prefix (JSON): `{prefix}`. Append the command and its arguments as \
+         separate argv elements. The executable's absolute path is also supplied as {EXECUTABLE_ENV}. \
+         For a shell-only tool, use its actual shell syntax. For example, the executable can \
+         be invoked as `\"${EXECUTABLE_ENV}\"` in a POSIX shell, `& $env:{EXECUTABLE_ENV}` in \
+         PowerShell, or `\"%{EXECUTABLE_ENV}%\"` in cmd.exe. Follow that with the remaining argv \
+         elements, quoting each as needed. The executor acquires the declared resources in their \
+         configured modes before running the command."
+    ))
 }
 
 /// Who the agent is (name, model, card), then how it works with the hub (its role's guide),
@@ -554,12 +597,14 @@ mod tests {
         let task = root.join("ab12cd34").join("auth");
         let integration = root.join("ab12cd34").join("integration");
         let other = root.join("ff00ee11").join("integration");
+        let executor = Executor::new(&dir.path().join("CrossAgents App/crossagents")).unwrap();
         for checkout in [&task, &integration, &other] {
             std::fs::create_dir_all(checkout).unwrap();
             std::fs::write(checkout.join("package.json"), "{}").unwrap();
             std::fs::write(checkout.join("crossagents.toml"), "[run.env]\nOUTPUT_DIR = \"{build}/assets\"\n[resources]\nassets = { path = \"{build}/assets\" }\n").unwrap();
         }
-        let env = |checkout: &Path| worktree_env(&root, checkout, &[]).unwrap();
+        let execution = |checkout: &Path| worktree_env(&root, checkout, &executor, &[]).unwrap();
+        let env = |checkout: &Path| execution(checkout).environment;
         let value = |env: &[(String, String)], name: &str| {
             env.iter().find(|(k, _)| k == name).unwrap().1.clone()
         };
@@ -570,15 +615,26 @@ mod tests {
             serde_json::from_str(&value(&task_env, "CROSSAGENTS_RESOURCES")).unwrap();
         assert_eq!(resources[0]["name"], "assets");
         assert_eq!(resources[0]["path"], target);
+        let subdir = task.join("src");
+        std::fs::create_dir_all(&subdir).unwrap();
+        assert_eq!(env(&subdir), task_env);
+        let instructions = execution_guide(&execution(&subdir)).unwrap();
+        let prefix = serde_json::to_string(&executor.project_argv()).unwrap();
+        assert!(instructions.contains(&prefix), "{instructions}");
+        assert!(instructions.contains("assets (exclusive)"), "{instructions}");
+        assert!(!instructions.contains("--resource build"), "{instructions}");
+        assert_eq!(value(&task_env, EXECUTABLE_ENV), executor.program());
         assert_ne!(value(&env(&integration), "OUTPUT_DIR"), target);
         assert_ne!(value(&env(&other), "OUTPUT_DIR"), target);
-        assert!(env(dir.path()).is_empty());
-        assert!(env(&root).is_empty());
-        assert!(env(&root.join("ab12cd34")).is_empty());
-        assert!(env(Path::new(&target)).is_empty());
+        for outside in [dir.path(), &root, &root.join("ab12cd34"), Path::new(&target)] {
+            assert_eq!(value(&env(outside), RESOURCES_ENV), "[]");
+            assert_eq!(value(&env(outside), EXECUTABLE_ENV), executor.program());
+            assert!(execution_guide(&execution(outside)).unwrap().contains("No managed worktree"));
+        }
         std::fs::remove_file(other.join("crossagents.toml")).unwrap();
         std::fs::write(other.join("Cargo.toml"), "").unwrap();
-        assert_eq!(env(&other), [("CROSSAGENTS_RESOURCES".into(), "[]".into())]);
+        assert_eq!(value(&env(&other), RESOURCES_ENV), "[]");
+        assert!(execution_guide(&execution(&other)).unwrap().contains("No project resources"));
     }
 
     #[test]
@@ -587,11 +643,13 @@ mod tests {
         let root = dir.path().join("worktrees");
         let task = root.join("ab12cd34").join("auth");
         let tools = dir.path().join("tools");
+        let executor = Executor::new(&dir.path().join("crossagents")).unwrap();
         std::fs::create_dir_all(&task).unwrap();
         std::fs::create_dir_all(&tools).unwrap();
         let path = |extra: &[PathBuf]| {
-            worktree_env(&root, &task, extra)
+            worktree_env(&root, &task, &executor, extra)
                 .unwrap()
+                .environment
                 .into_iter()
                 .find(|(key, _)| key == "PATH")
                 .map(|(_, path)| path)
@@ -630,6 +688,16 @@ mod tests {
                 pair("OUTPUT_DIR", "/b")
             ]
         );
+    }
+
+    #[test]
+    fn executor_contract_wins_over_account_overrides() {
+        let pair = |n: &str, v: &str| (n.to_owned(), v.to_owned());
+        let env = with_project_env(
+            vec![pair("crossagents_executable", "other"), pair(RESOURCES_ENV, "forged")],
+            vec![pair(EXECUTABLE_ENV, "actual"), pair(RESOURCES_ENV, "[]")],
+        );
+        assert_eq!(env, [pair(EXECUTABLE_ENV, "actual"), pair(RESOURCES_ENV, "[]")]);
     }
 
     #[test]
@@ -729,6 +797,7 @@ mod tests {
             accounts,
             plugins: PluginRegistry::with_config(&BTreeMap::new()),
             mcp_command: vec!["crossagents".into(), "mcp".into()],
+            executor: Executor::new(&dir.path().join("CrossAgents App/crossagents")).unwrap(),
             extra_mcp: Vec::new(),
             url: OnceLock::from("http://127.0.0.1:1".to_owned()),
             worktrees: dir.path().join("worktrees"),
@@ -759,6 +828,12 @@ mod tests {
         let solo_extras = setup.prepare(&solo).await.unwrap();
         assert_eq!(solo_extras.mcp_servers[0].name, "crossagents");
         assert_eq!(setup.adoption_credential(&solo).await.unwrap(), solo_extras.credential);
+        assert_eq!(solo_extras.env, setup.environment(&solo).await.unwrap());
+        assert!(solo_extras.env.contains(&(EXECUTABLE_ENV.into(), setup.executor.program().into())));
+        assert!(solo_extras.instructions.as_ref().unwrap().contains(
+            &serde_json::to_string(&setup.executor.project_argv()).unwrap()
+        ));
+        assert_eq!(solo_extras.mcp_servers[0].command, Path::new("crossagents"));
 
         // 2. Team Antigravity session (recruited / part of a team) -> attaches `crossagents`.
         //    The driver registers that server in agy's global file and keeps the session

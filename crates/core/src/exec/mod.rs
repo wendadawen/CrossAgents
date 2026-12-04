@@ -107,6 +107,50 @@ pub use run::{
 /// The explicitly declared resources of a project, as a JSON array in child environments.
 pub const RESOURCES_ENV: &str = "CROSSAGENTS_RESOURCES";
 
+/// Absolute path of the Hub's CrossAgents executable in an agent's environment.
+pub const EXECUTABLE_ENV: &str = "CROSSAGENTS_EXECUTABLE";
+
+/// The local executor selected by the Hub. Both the launch environment and instructions
+/// use this path; it is independent of the configured MCP command or the agent's PATH.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Executor {
+    program: String,
+}
+
+impl Executor {
+    pub fn new(program: &Path) -> Result<Self, String> {
+        if !program.is_absolute() {
+            return Err(format!("executor path is not absolute: {}", program.display()));
+        }
+        let program = program
+            .to_str()
+            .ok_or_else(|| "executor path cannot be represented in agent instructions".to_owned())?;
+        Ok(Self {
+            program: program.to_owned(),
+        })
+    }
+
+    pub fn program(&self) -> &str {
+        &self.program
+    }
+
+    /// Native argv, including the executable. The caller appends the program and its
+    /// arguments after the delimiter; shell quoting belongs to the caller's actual shell.
+    pub fn project_argv(&self) -> [&str; 4] {
+        [&self.program, "exec", "--all-resources", "--"]
+    }
+}
+
+/// The resolved execution contract supplied when an agent opens in a working directory.
+/// `resources` is absent outside managed worktrees; an empty list is a managed worktree
+/// without declared resources. `environment` is the corresponding process environment.
+#[derive(Debug, Clone)]
+pub struct AgentExecution {
+    pub executor: Executor,
+    pub resources: Option<Vec<Resource>>,
+    pub environment: Vec<(String, String)>,
+}
+
 /// Exit code for "could not get the lock in time" (BSD `EX_TEMPFAIL`).
 pub const EXIT_TEMPFAIL: i32 = 75;
 

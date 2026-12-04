@@ -1,7 +1,7 @@
 //! `crossagents exec`: run a command under the local resource locks of this machine
 //!
 //! ```text
-//! crossagents exec [--resource NAME[:shared|:exclusive]]… [--timeout 10m] -- <command> …
+//! crossagents exec [--all-resources | --resource NAME[:shared|:exclusive] …] [--timeout 10m] -- <command> …
 //! ```
 //!
 //! A named resource comes from `CROSSAGENTS_RESOURCES`, the JSON array the hub puts in every
@@ -13,6 +13,7 @@
 //!
 //! `--resource NAME=PATH[:access]` names a path directly, for use outside a run. The command
 //! is executed as given — no shell in between, so quoting and exit codes are the caller's.
+//! `--all-resources` acquires the complete project declaration, including its access modes.
 //!
 //! Exit codes: the command's own, `75` (`EX_TEMPFAIL`) when the lock did not come in time, and
 //! `1` for a request the outer `exec` cannot serve (a resource it does not hold, an upgrade).
@@ -34,6 +35,11 @@ pub struct ExecArgs {
     #[arg(long = "resource", value_name = "NAME[:ACCESS]")]
     pub resource: Vec<String>,
 
+    /// Hold every resource declared in CROSSAGENTS_RESOURCES using its declared access.
+    /// Requires an explicit declaration; an empty array means no resource locks are needed.
+    #[arg(long, conflicts_with = "resource")]
+    pub all_resources: bool,
+
     /// How long to wait for the resources before giving up (exit code 75).
     #[arg(
         long,
@@ -53,7 +59,7 @@ pub async fn run_cli(args: ExecArgs) -> Result<i32> {
     let Some(program) = args.command.first() else {
         bail!("no command: crossagents exec [--resource NAME]… -- <command> …");
     };
-    let resources = resources(&args.resource)?;
+    let resources = resources(&args.resource, args.all_resources)?;
     let locks_dir = locks_dir()?;
 
     let mut request = Request::new(args.command.join(" "), resources);
@@ -106,8 +112,18 @@ fn env_non_empty(name: &str) -> Option<String> {
 }
 
 /// `--resource` entries resolved against `CROSSAGENTS_RESOURCES`.
-fn resources(specs: &[String]) -> Result<Vec<Resource>> {
+fn resources(specs: &[String], all: bool) -> Result<Vec<Resource>> {
     let declared = declared()?;
+    if all {
+        return Ok(declared
+            .with_context(|| {
+                format!("{RESOURCES_ENV} is missing; the project execution contract was not supplied")
+            })?
+            .into_iter()
+            .map(|r| Resource::new(r.name, r.path, r.access.unwrap_or_default()))
+            .collect());
+    }
+    let declared = declared.unwrap_or_default();
     let mut resources = Vec::with_capacity(specs.len());
     for spec in specs {
         let resource = match parse_spec(spec)? {
@@ -143,11 +159,13 @@ fn resources(specs: &[String]) -> Result<Vec<Resource>> {
     Ok(resources)
 }
 
-fn declared() -> Result<Vec<Declared>> {
+fn declared() -> Result<Option<Vec<Declared>>> {
     match std::env::var(RESOURCES_ENV) {
         Ok(text) if !text.trim().is_empty() => serde_json::from_str(&text)
+            .map(Some)
             .with_context(|| format!("{RESOURCES_ENV} is not a JSON array of resources")),
-        _ => Ok(Vec::new()),
+        Ok(_) | Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("cannot read {RESOURCES_ENV}")),
     }
 }
 
