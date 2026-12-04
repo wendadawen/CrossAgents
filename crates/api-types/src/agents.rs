@@ -35,8 +35,9 @@ pub struct CreateAgentRequest {
 }
 
 /// Whether the native Cursor driver can select ACP for an MCP-equipped session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum CursorMcpStatus {
     Controlled,
     ExplicitBypassRequired,
@@ -52,7 +53,7 @@ pub enum CursorMcpStatus {
 #[ts(export)]
 pub struct ListAgentsResponse {
     #[ts(
-        type = "Array<import('./Agent').Agent & { session_domain: 'solo' | 'team', team_work_id: string | null, last_activity_at: string | null, unusable?: string, unguarded: boolean, cursor_mcp?: 'controlled' | 'explicit_bypass_required' | 'headless_history' | 'invalid_acp_id' | 'acp_resume_restricted' | 'acp_eligible', delivery: import('./DeliveryStatus').DeliveryStatus, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
+        type = "Array<import('./Agent').Agent & { session_domain: 'solo' | 'team', team_work_id: string | null, last_activity_at: string | null, unusable?: string, unguarded: boolean, cursor_mcp?: import('./CursorMcpStatus').CursorMcpStatus, delivery: import('./DeliveryStatus').DeliveryStatus, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
     )]
     pub agents: Vec<Agent>,
     #[ts(skip)]
