@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
@@ -129,21 +129,73 @@ models = ["mock-codex"]
     assert.ok(result.status >= 200 && result.status < 300, `${method} ${path}: ${result.status} ${result.text}`);
     return result.text ? result.json() : undefined;
   };
+  // The Rust native integration harness seeds an isolated account too. Account
+  // detection is disabled here, and managed Codex sessions cannot start without one.
+  const account = await call("POST", "/v1/accounts", { id: "approval-fixture", provider: "codex" });
+  // This account launches only the local JSON-RPC fixture. Do not depend on a
+  // public IP probe to start it in the CLI Hub; tool approval remains guarded.
+  await call("POST", `/v1/accounts/${account.id}/egress`, { egress: "allow_direct" });
   async function agent(name, policy) {
     const cwd = join(hub.home, name);
     mkdirSync(cwd);
     // Solo conversation titles are topics, independent of the agent's runtime name.
     const topic = `Approval ${name}`;
-    const created = await call("POST", "/v1/agents", { name, topic, cwd, plugin: "codex", model: "mock-codex", config: { permission: "guard", policy } });
+    const created = await call("POST", "/v1/agents", { name, topic, cwd, plugin: "codex", model: "mock-codex", config: { account: account.id, permission: "guard", policy } });
     assert.equal(created.topic, topic);
+    assert.equal(created.config.account, account.id);
     return created;
   }
   const guarded = await agent("guarded", { human_ask: "timeout", ask_timeout_minutes: 3 });
   const expiring = await agent("expiring", { human_ask: "timeout", ask_timeout_minutes: 0.1 });
   const policy = await agent("policy", { human_ask: "deny" });
   const marker = agent => join(agent.cwd, ".github", "approval-marker");
-  const send = (agent, text = "[tool-marker]") => call("POST", `/v1/agents/${agent.id}/messages`, { text });
+  let currentRequest;
+  const send = async (agent, text = "[tool-marker]") => {
+    currentRequest = { agent, text };
+    const sent = await call("POST", `/v1/agents/${agent.id}/messages`, { text });
+    assert.ok(sent.message_id);
+    currentRequest.messageId = sent.message_id;
+    return sent;
+  };
   const read = agent => call("GET", `/v1/agents/${agent.id}/transcript`);
+  async function diagnose({ agent, text, messageId }) {
+    // Use the actual transcript, event stream and read-only durable records.
+    // The raw tables also distinguish a missing callback from a card hidden by
+    // the public endpoint because its live waiter is gone.
+    const results = await Promise.allSettled([
+      read(agent),
+      (async () => {
+        const replay = await hubRequest(hub.port, "GET", `/v1/events?since=0&agent=${agent.id}&follow=false`, { token: hub.token });
+        return { status: replay.status, text: replay.text };
+      })(),
+      call("GET", "/v1/questions?all=true"),
+      (async () => {
+        const db = new DatabaseSync(join(hub.home, "state.db"), { readOnly: true });
+        try {
+          return {
+            approvals: db.prepare("SELECT pending, data FROM approval_records").all()
+              .map(row => ({ pending: row.pending, record: JSON.parse(row.data) }))
+              .filter(row => row.record.receipt.key.agent_id === agent.id),
+            humanItems: db.prepare("SELECT data FROM human_items").all()
+              .map(row => JSON.parse(row.data)).filter(item => item.from === agent.id),
+          };
+        } finally { db.close(); }
+      })(),
+      (async () => {
+        const dir = join(account.home, "mock-threads");
+        if (!existsSync(dir)) return [];
+        return readdirSync(dir).filter(file => file.endsWith(".json")).map(file => {
+          const { id, cwd, model, approvalPolicy, turns } = JSON.parse(readFileSync(join(dir, file), "utf8"));
+          return { id, cwd, model, approvalPolicy, turns };
+        });
+      })(),
+    ]);
+    console.error("Real approval failure", { agent: agent.id, text, messageId, markerExists: existsSync(marker(agent)) });
+    for (const [index, label] of ["transcript", "SSE replay", "questions (including terminal)", "SQLite receipts and cards", "Codex fixture threads"].entries()) {
+      const result = results[index];
+      console.error(label, result.status === "fulfilled" ? JSON.stringify(result.value) : result.reason);
+    }
+  }
   async function until(read, predicate, label) {
     const deadline = Date.now() + 12_000;
     let value;
@@ -154,8 +206,16 @@ models = ["mock-codex"]
     }
     assert.fail(`${label}: ${JSON.stringify(value)}`);
   }
-  const questions = agent => async () => (await call("GET", "/v1/questions")).items.filter(item => item.from === agent.id && item.action === "approval");
-  const waiting = async agent => (await until(questions(agent), items => items.length === 1, "real pending approval"))[0];
+  const questions = async agent => (await call("GET", "/v1/questions")).items.filter(item => item.from === agent.id && item.action === "approval");
+  const waiting = async (agent, messageId) => (await until(async () => {
+    const items = await questions(agent);
+    if (items.length === 0) {
+      const state = await read(agent);
+      const turn = state.entries.find(entry => entry.kind === "turn" && entry.message_id === messageId);
+      assert.ok(state.agent.status !== "error" && !turn?.completed_at, "approval turn failed or completed without a pending request");
+    }
+    return items;
+  }, items => items.length === 1, "real pending approval"))[0];
   const late = async item => {
     const response = await hubRequest(hub.port, "POST", `/v1/questions/${item.id}/answer`, { token: hub.token, body: { answer: "允许" } });
     assert.equal(response.status, 409, response.text);
@@ -192,8 +252,11 @@ models = ["mock-codex"]
 
     const rows = "Array.from(document.querySelectorAll('[data-approval]'))";
     const buttons = "Array.from(document.querySelectorAll('.asks .ask-options button'))";
-    const pending = async agent => {
-      const item = await waiting(agent);
+    const pending = async (agent, messageId) => {
+      const item = await waiting(agent, messageId);
+      assert.equal(item.status, "open");
+      assert.deepEqual(item.options, ["允许", "拒绝"]);
+      assert.equal(item.default, "拒绝");
       await ready(`${buttons}.some(b => b.textContent.trim() === "允许") && ${buttons}.some(b => b.textContent.trim() === "拒绝")`, "pending request offers the original permission controls");
       assert.equal(await page.evaluate(`${buttons}.some(b => b.textContent.includes('改答'))`), false);
       return item;
@@ -208,6 +271,7 @@ models = ["mock-codex"]
       assert.equal(entry.receipt.delivery.action, expected.kind === "allowed" ? "allow" : "deny");
       const turn = state.entries.find(e => e.kind === "turn" && e.message_id === messageId);
       assert.deepEqual(entry.link?.call, turn.items.find(i => i.type === "tool_call").key);
+      assert.deepEqual(entry.link?.related, { kind: "approval", key: entry.receipt.key });
       const row = `document.querySelector('[data-approval][data-entry="${entry.seq}"]')`;
       await ready(`${row}?.dataset.delivery === 'written' && ${row}.innerText.includes(${JSON.stringify(label)}) && ${rows}.length === ${count} && ${buttons}.length === 0`, label);
       assert.equal(await page.evaluate(`document.querySelectorAll('[data-turn] [data-approval]').length`), 0);
@@ -215,7 +279,7 @@ models = ["mock-codex"]
     };
 
     const denied = await send(guarded);
-    const deniedItem = await pending(guarded);
+    const deniedItem = await pending(guarded, denied.message_id);
     assert.equal(await page.evaluate(`${rows}.length`), 0);
     assert.ok(!existsSync(marker(guarded)));
     if (width >= 720) {
@@ -232,7 +296,7 @@ models = ["mock-codex"]
     await late(deniedItem);
 
     const allowed = await send(guarded);
-    const allowedItem = await pending(guarded);
+    const allowedItem = await pending(guarded, allowed.message_id);
     assert.equal(await page.evaluate(`${rows}.length`), 1);
     await page.evaluate(`${buttons}.find(b => b.textContent.trim() === "允许").click()`);
     const allowedReceipt = await verifyReceipt(guarded, allowed.message_id, { kind: "allowed", reason: "human", scope: "once" }, "人工允许", 2);
@@ -242,8 +306,8 @@ models = ["mock-codex"]
     await late(allowedItem);
     rmSync(marker(guarded));
 
-    await send(guarded);
-    const cancelledItem = await pending(guarded);
+    const cancelledSend = await send(guarded);
+    const cancelledItem = await pending(guarded, cancelledSend.message_id);
     await call("POST", `/v1/agents/${guarded.id}/cancel`, {});
     const cancelled = await until(() => read(guarded), state => state.entries.some(entry => entry.kind === "approval" && entry.receipt.resolution?.kind === "cancelled"), "cancelled approval persisted");
     const cancelledEntry = cancelled.entries.find(entry => entry.kind === "approval" && entry.receipt.resolution?.kind === "cancelled");
@@ -254,7 +318,7 @@ models = ["mock-codex"]
 
     await open(expiring);
     const expiry = await send(expiring);
-    const expiryItem = await pending(expiring);
+    const expiryItem = await pending(expiring, expiry.message_id);
     await verifyReceipt(expiring, expiry.message_id, { kind: "denied", reason: "expired" }, "审批已到期", 1);
     await late(expiryItem);
     assert.ok(!existsSync(marker(expiring)));
@@ -269,6 +333,9 @@ models = ["mock-codex"]
     assert.equal(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth`), true);
     assert.deepEqual(errors, [], errors.join("\n"));
     console.log(`[PASS] Real approval callback + Chromium ${web ? "web" : width}: pending, human decision, policy, expiry, delivery, cancellation, actual marker and late-answer denial`);
+  } catch (error) {
+    if (currentRequest) await diagnose(currentRequest);
+    throw error;
   } finally {
     await page?.close();
     await proxy.close();
