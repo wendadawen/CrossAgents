@@ -45,6 +45,7 @@ test("one sidebar renders team context on either width and owns the team's appro
   assert.match(work, /<TeamQuestions/);
   assert.match(panel, /<RoundSettings/);
   assert.equal(exists("features/session/InlineNeeds.tsx"), false);
+  assert.doesNotMatch(read("styles/session.css"), /\.(inline-needs|in-head)\b/);
   assert.doesNotMatch(work + read("views/WorkRoundEnding.tsx"), /place="top"|bottom=\{bottom\}/);
   assert.doesNotMatch(read("features/session/WorkSide.module.css"), /\.dock\b|\.convo\b/);
 });
