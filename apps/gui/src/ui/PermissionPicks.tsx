@@ -1,8 +1,5 @@
 import type { RefObject } from "react";
-import type { PermissionPolicy } from "@bindings/PermissionPolicy";
-import { useHubInfo } from "../state/hub";
-import { useOperation } from "../lib/features";
-import { CURSOR_GUARD_REFUSED, PERMISSION_OPTIONS, cursorCannotGuard, cursorMcpPermissionHint, permissionHint, type PermissionChoice } from "../lib/permission";
+import { PERMISSION_OPTIONS, cursorMcpPermissionHint, permissionHint, type PermissionCapabilities, type PermissionChoice, type PermissionEditAccess } from "../lib/permission";
 import { InfoTip } from "./InfoTip";
 import type { MenuItem } from "./Menu";
 import styles from "./PermissionPicks.module.css";
@@ -11,28 +8,25 @@ import styles from "./PermissionPicks.module.css";
 export function permissionMenuItems({
   value,
   onChange,
-  plugin,
-  cursorNative = false,
+  capabilities,
   header = "权限",
 }: {
   value: PermissionChoice;
   onChange: (choice: PermissionChoice) => void;
-  plugin?: string;
-  cursorNative?: boolean;
+  capabilities: PermissionCapabilities;
   header?: string;
 }): MenuItem[] {
-  const blocked = cursorCannotGuard(cursorNative || plugin === "cursor");
+  const { cursorNative, guardReason } = capabilities;
   return [
     { kind: "header", key: "permission", label: header },
     ...PERMISSION_OPTIONS.map((option): MenuItem => {
-      const cursorOff = option.value === "guard" && blocked;
-      const tip = cursorOff ? CURSOR_GUARD_REFUSED : permissionHint(option.value, cursorNative);
+      const cursorOff = option.value === "guard" && !!guardReason;
       return {
         kind: "item",
         key: `perm:${option.value ?? "default"}`,
         label: option.short,
-        tip: cursorOff ? undefined : tip,
-        disabledReason: cursorOff ? tip : undefined,
+        tip: cursorOff ? undefined : permissionHint(option.value, cursorNative),
+        disabledReason: cursorOff ? guardReason : undefined,
         searchText: `${option.label} ${option.short}`,
         disabled: cursorOff,
         on: option.value === value,
@@ -51,22 +45,19 @@ export function permissionMenuItems({
 export function PermissionPicks({
   value,
   onChange,
-  plugin,
-  cursorNative,
+  capabilities,
+  access,
   cursorWarning,
   variant = "stack",
   label = "权限",
   disabled = false,
   groupRef,
   radioName = "permission",
-  scope = "agent",
 }: {
   value: PermissionChoice | "unconfirmed";
   onChange: (choice: PermissionChoice) => void;
-  /** The agent (or the plugin a new agent would run on): Cursor on Windows cannot guard. */
-  plugin?: string;
-  /** Resolved driver or a draft containing at least one native Cursor teammate. */
-  cursorNative?: boolean;
+  capabilities: PermissionCapabilities;
+  access: PermissionEditAccess;
   /** A stored session's particular limitation (for example, a headless conversation). */
   cursorWarning?: string;
   variant?: "stack" | "compact";
@@ -74,32 +65,28 @@ export function PermissionPicks({
   disabled?: boolean;
   groupRef?: RefObject<HTMLDivElement | null>;
   radioName?: string;
-  scope?: "agent" | "work" | "draft";
 }) {
-  const cursor = cursorNative ?? plugin === "cursor";
-  const hubInfo = useHubInfo();
-  const blocked = cursorCannotGuard(cursor, scope === "agent" ? undefined : hubInfo.data?.machine?.os === "windows");
-  // Since #retier the setting is admin (access.rs): a write device's 403 greys the picker and
-  // says which level is missing, instead of failing when the form is saved.
-  const settings = useOperation(scope === "work" ? "work.team_permission" : "agent.settings");
-  const denied = scope !== "draft" && settings.refused
-    ? `修改权限需要「管理」（admin）级别。${settings.reason ?? ""}`
-    : undefined;
-  const off = disabled || !!denied;
-  const cursorDetail = cursor && (value !== "unconfirmed" || cursorWarning)
+  const { cursorNative, guardReason } = capabilities;
+  const denied = access.allowed ? undefined : access.reason;
+  const off = disabled || !access.allowed;
+  const hint = denied ?? guardReason;
+  const cursorDetail = cursorNative && (value !== "unconfirmed" || cursorWarning)
     ? cursorWarning ?? cursorMcpPermissionHint(value === "unconfirmed" ? null : value)
     : undefined;
-  const detail = [denied, blocked ? CURSOR_GUARD_REFUSED : undefined, cursorDetail].filter(Boolean).join("\n");
+  const detail = [denied, guardReason, cursorDetail].filter(Boolean).join("\n");
 
   if (variant === "compact") {
     return (
       <span className="permission-compact">
         <select
           aria-label={label}
-          title={denied ?? (blocked ? CURSOR_GUARD_REFUSED : value === "unconfirmed" ? "队员权限尚未统一，请选择" : permissionHint(value, cursor))}
+          title={denied ?? guardReason ?? (value === "unconfirmed" ? "队员权限尚未统一，请选择" : permissionHint(value, cursorNative))}
           value={value ?? ""}
           disabled={off}
-          onChange={(e) => onChange(e.target.value === "" ? null : (e.target.value as PermissionPolicy))}
+          onChange={(e) => {
+            const option = PERMISSION_OPTIONS.find((choice) => (choice.value ?? "") === e.target.value);
+            if (option) onChange(option.value);
+          }}
         >
           {value === "unconfirmed" && (
             <option value="unconfirmed" disabled>
@@ -107,13 +94,13 @@ export function PermissionPicks({
             </option>
           )}
           {PERMISSION_OPTIONS.map((option) => {
-            const cursorOff = option.value === "guard" && blocked;
+            const cursorOff = option.value === "guard" && !!guardReason;
             return (
               <option
                 key={option.value ?? "default"}
                 value={option.value ?? ""}
                 disabled={cursorOff}
-                title={cursorOff ? CURSOR_GUARD_REFUSED : permissionHint(option.value, cursor)}
+                title={cursorOff ? guardReason : permissionHint(option.value, cursorNative)}
               >
                 {option.short}
               </option>
@@ -127,12 +114,12 @@ export function PermissionPicks({
   }
   return (
     <div className={`permission-picks ${styles.picks}`} role="radiogroup" aria-label={label} ref={groupRef}>
-      {(denied || blocked) && <span className="setting-hint">
-        {denied ? "需要管理权限" : "部分选项不可用"} <InfoTip text={denied ?? CURSOR_GUARD_REFUSED} />
+      {hint && <span className="setting-hint">
+        {denied ? "需要管理权限" : "部分选项不可用"} <InfoTip text={hint} />
       </span>}
       {PERMISSION_OPTIONS.map((option) => {
-        const cursorOff = option.value === "guard" && blocked;
-        const why = cursorOff ? CURSOR_GUARD_REFUSED : permissionHint(option.value, cursor);
+        const cursorOff = option.value === "guard" && !!guardReason;
+        const why = cursorOff ? guardReason : permissionHint(option.value, cursorNative);
         return (
           <label
             key={option.value ?? "default"}

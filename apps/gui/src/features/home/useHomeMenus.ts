@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { t } from "../../lib/i18n";
-import { PERMISSION_OPTIONS, type PermissionChoice } from "../../lib/permission";
+import { PERMISSION_OPTIONS, type PermissionCapabilities, type PermissionChoice } from "../../lib/permission";
 import { PRESETS, type Preset } from "../../lib/policy";
 import { reasoningChoices, reasoningText } from "../../lib/reasoning";
 import type { Choice } from "../../lib/team";
@@ -32,6 +32,7 @@ export function useHomeMenus(opts: {
   preset: Preset;
   setPreset: (p: Preset) => void;
   chatPermission: PermissionChoice;
+  chatPermissionCapabilities: PermissionCapabilities;
   setChatPerm: (p: PermissionChoice) => void;
   lead: Lead | undefined;
   chooseLead: (c: Choice) => void;
@@ -62,6 +63,7 @@ export function useHomeMenus(opts: {
     preset,
     setPreset,
     chatPermission,
+    chatPermissionCapabilities,
     setChatPerm,
     lead,
     chooseLead,
@@ -101,8 +103,7 @@ export function useHomeMenus(opts: {
   const chatPermItems = permissionMenuItems({
     value: chatPermission,
     onChange: setChatPerm,
-    plugin: chatModel?.plugin,
-    cursorNative: activePlugin?.driver === "cursor-native",
+    capabilities: chatPermissionCapabilities,
     header: t("home.permission"),
   });
 

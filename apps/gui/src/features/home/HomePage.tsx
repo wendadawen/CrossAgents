@@ -43,6 +43,7 @@ export function HomePage() {
           <HomeWorkOptions
             plugins={ctrl.pluginsData}
             permission={ctrl.workPerm ?? null}
+            capabilities={ctrl.workPermissionCapabilities}
             onPermission={ctrl.setWorkPerm}
             team={ctrl.team}
             fallback={ctrl.defaults[0]}
