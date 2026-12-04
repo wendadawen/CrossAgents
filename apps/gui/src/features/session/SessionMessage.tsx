@@ -26,10 +26,13 @@ export const fromPerson = (turn: TranscriptTurn) => typedByPerson(turn.from);
 /** Inserts selected assistant text as a markdown quote into the session composer. */
 export const CiteContext = createContext<((text: string) => void) | undefined>(undefined);
 
-export function PersonMessage({ children }: { children: ReactNode }) {
+export function PersonMessage({ children, sentAt }: { children: ReactNode; sentAt?: string }) {
   return (
     <div className={styles.personMessage}>
-      <div className={styles.personMessageContent}>{children}</div>
+      <div className={styles.personMessageContent}>
+        {children}
+        {sentAt && <MessageTimestamp at={sentAt} kind="sent" />}
+      </div>
     </div>
   );
 }

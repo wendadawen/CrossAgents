@@ -13,7 +13,6 @@ import { TurnFoot, WaitingTurn } from "./LiveStatus";
 import { LiveLine } from "./LiveTurn";
 import { Steps } from "./ToolSteps";
 import { TurnItem } from "./TurnItem";
-import { MessageTimestamp } from "./MessageTimestamp";
 import { ShownLive, ToolTurnContext } from "./sessionContext";
 import styles from "./Session.module.css";
 
@@ -59,10 +58,9 @@ export const TurnRow = memo(function TurnRow({
     <div className="turn" data-turn={turn.message_id}>
       {fromPerson(turn) ? (
         <>
-          <PersonMessage>
+          <PersonMessage sentAt={turn.sent_at}>
             {(turn.input || !turn.attachments?.length) && <Bubble turn={turn} tree={tree} />}
             <TurnFiles agent={agent.id} files={turn.attachments ?? []} />
-            <MessageTimestamp at={turn.sent_at} kind="sent" />
           </PersonMessage>
           {!turn.started_at &&
             (turn.withdrawn ? (
@@ -72,10 +70,9 @@ export const TurnRow = memo(function TurnRow({
             ))}
         </>
       ) : answered ? (
-        <>
+        <PersonMessage sentAt={turn.sent_at}>
           <AnswerNote answer={answered} at={turn.sent_at} />
-          <MessageTimestamp at={turn.sent_at} kind="sent" />
-        </>
+        </PersonMessage>
       ) : (
         <PeerMessage turn={turn} agents={agents} tree={tree} />
       )}
