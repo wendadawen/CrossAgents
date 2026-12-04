@@ -290,6 +290,13 @@ pub(super) async fn call_tool(
             .ok_or_else(|| AppError::bad_request("invalid MCP request id"))?,
         None => McpRequestId::new(),
     };
+    let wire_id = serde_json::to_value(request_id)
+        .map_err(|err| CoreError::Storage(format!("cannot serialize MCP request id: {err}")))?;
+    let wire_id = wire_id.as_str().ok_or_else(|| {
+        CoreError::Storage("MCP request id did not serialize as a string".into())
+    })?;
+    let request_header = HeaderValue::from_str(wire_id)
+        .map_err(|err| CoreError::Storage(format!("cannot encode MCP request id: {err}")))?;
     let input = body.map(|Json(v)| v).unwrap_or(serde_json::Value::Null);
     let key = McpRequestKey {
         agent_id: agent.id,
@@ -300,21 +307,25 @@ pub(super) async fn call_tool(
         .mcp_evidence
         .call(state.orchestrator.clone(), agent, key, name, input)
         .await;
-    let mut response = match result {
-        Ok(value) => Json(value).into_response(),
+    let outcome_header = serde_json::to_string(&outcome)
+        .map_err(|err| CoreError::OutcomeUnknown(format!("cannot serialize MCP outcome: {err}")))
+        .and_then(|wire| {
+            HeaderValue::from_str(&wire).map_err(|err| {
+                CoreError::OutcomeUnknown(format!("cannot encode MCP outcome: {err}"))
+            })
+        });
+    let mut response = match outcome_header {
+        Ok(header) => {
+            let mut response = match result {
+                Ok(value) => Json(value).into_response(),
+                Err(error) => AppError::from(error).into_response(),
+            };
+            response.headers_mut().insert(OUTCOME_HEADER, header);
+            response
+        }
         Err(error) => AppError::from(error).into_response(),
     };
-    let wire_id = serde_json::to_value(request_id).expect("MCP request id serializes");
-    response.headers_mut().insert(
-        REQUEST_ID_HEADER,
-        HeaderValue::from_str(wire_id.as_str().expect("MCP request id is a string"))
-            .expect("UUID fits a header"),
-    );
-    response.headers_mut().insert(
-        OUTCOME_HEADER,
-        HeaderValue::from_str(&serde_json::to_string(&outcome).expect("tool outcome serializes"))
-            .expect("typed outcome fits a header"),
-    );
+    response.headers_mut().insert(REQUEST_ID_HEADER, request_header);
     Ok(response)
 }
 

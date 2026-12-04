@@ -508,6 +508,8 @@ fn first_started_observation_applies_output_and_detail_payload() {
     let message_id = MessageId::new();
     let session = SessionInstanceId::new();
     let key = tool_key(id, session, message_id, "combined");
+    let delta_key = tool_key(id, session, message_id, "delta-only");
+    let target = ToolDetailTarget::Key { key: key.clone() };
     let mut fold = Fold::default();
     let mut started = start(
         key.clone(),
@@ -530,7 +532,7 @@ fn first_started_observation_applies_output_and_detail_payload() {
         ..Default::default()
     });
     let mut delta_only = start(
-        tool_key(id, session, message_id, "delta-only"),
+        delta_key.clone(),
         "Delta call".into(),
         Some("execute".into()),
         ToolLifecycle::Running,
@@ -551,15 +553,17 @@ fn first_started_observation_applies_output_and_detail_payload() {
     fold.push(&ev(1, EventKind::AgentTurnStarted { id, message_id }));
     fold.push(&ev(2, started));
 
-    let first = fold.tool_call(message_id, "combined").expect("started call");
+    let first = fold.tool_call(&target).expect("started call");
     assert_eq!(first.output.as_deref(), Some("snapshot"));
     assert_eq!(first.detail.unwrap().command.as_deref(), Some("printf log"));
     fold.push(&ev(3, delta(key, "+tail".into())));
-    let updated = fold.tool_call(message_id, "combined").expect("updated call");
+    let updated = fold.tool_call(&target).expect("updated call");
     assert_eq!(updated.output.as_deref(), Some("snapshot+tail"));
     assert_eq!(updated.detail.unwrap().output.as_deref(), Some("snapshot+tail"));
     fold.push(&ev(4, delta_only));
-    let delta_call = fold.tool_call(message_id, "delta-only").expect("delta call");
+    let delta_call = fold
+        .tool_call(&ToolDetailTarget::Key { key: delta_key })
+        .expect("delta call");
     assert_eq!(delta_call.output.as_deref(), Some("first delta"));
     assert_eq!(delta_call.detail.unwrap().command.as_deref(), Some("printf delta"));
     let (entries, _, _) = fold.page(None, None, false);
