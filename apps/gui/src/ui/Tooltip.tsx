@@ -35,6 +35,8 @@ export function TooltipLayer() {
     let timer: number | undefined;
     let hideTimer: number | undefined;
     let stashed: HTMLElement | null = null;
+    let mousePoint: { x: number; y: number } | undefined;
+    let hoverBlocked = false;
 
     const end = () => {
       window.clearTimeout(timer);
@@ -83,6 +85,9 @@ export function TooltipLayer() {
 
     const onOver = (event: PointerEvent) => {
       if (event.pointerType !== "mouse") return;
+      if (hoverBlocked && mousePoint && mousePoint.x === event.clientX && mousePoint.y === event.clientY) return;
+      hoverBlocked = false;
+      mousePoint = { x: event.clientX, y: event.clientY };
       if (bubble.current?.contains(event.target as Node)) {
         window.clearTimeout(hideTimer);
         return;
@@ -94,6 +99,20 @@ export function TooltipLayer() {
         return;
       }
       begin(host, "hover");
+    };
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return;
+      if (hoverBlocked) {
+        // The new route may already be under the cursor, so no pointerover is required
+        // for the first intentional movement on it.
+        onOver(event);
+      } else mousePoint = { x: event.clientX, y: event.clientY };
+    };
+    const onRouteChange = () => {
+      // Replacing a page can produce pointerover without moving the physical mouse.
+      // End the outgoing anchor and don't turn that boundary event into a new tip.
+      hoverBlocked = !!mousePoint;
+      end();
     };
     const onOut = (event: PointerEvent) => {
       if (event.pointerType !== "mouse" || mode !== "hover" || !anchor ||
@@ -138,20 +157,24 @@ export function TooltipLayer() {
       if (event.key === "Escape") end();
     };
     document.addEventListener("pointerover", onOver);
+    document.addEventListener("pointermove", onMove);
     document.addEventListener("pointerout", onOut);
     document.addEventListener("focusin", onFocusIn);
     document.addEventListener("focusout", onFocusOut);
     document.addEventListener("pointerdown", onPress, true);
     document.addEventListener("click", onClick, true);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("hashchange", onRouteChange);
     return () => {
       document.removeEventListener("pointerover", onOver);
+      document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerout", onOut);
       document.removeEventListener("focusin", onFocusIn);
       document.removeEventListener("focusout", onFocusOut);
       document.removeEventListener("pointerdown", onPress, true);
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("hashchange", onRouteChange);
       end();
     };
   }, [id]);
