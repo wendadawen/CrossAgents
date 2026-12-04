@@ -91,6 +91,7 @@ use serde::{Deserialize, Serialize};
 
 mod holders;
 mod lock;
+mod outcome;
 mod path;
 mod run;
 
@@ -99,9 +100,14 @@ mod tests;
 
 pub use holders::{Cleanup, Holder, cleanup, holders, predecessor_alive};
 pub use lock::{FileId, LockFile, file_id, path_id};
+pub use outcome::{
+    Completion, ExecutionId, ExecutionOutcome, ExecutionPhase, ExecutionReceipt, NotStartedReason,
+    RootExit, TreeDisposition, UnknownReason,
+};
 pub use path::{holders_dir, identity, lock_name, lock_path};
 pub use run::{
-    HELD_ENV, Inherited, LEFTOVER_GRACE, end_tree, inherited_holds, run, spawn, wait_tree_empty,
+    HELD_ENV, Inherited, LEFTOVER_GRACE, StopReason, end_tree, finish_observed, inherited_holds,
+    run, run_observed, spawn, spawn_observed, stop_observed, wait_tree_empty,
 };
 
 /// The explicitly declared resources of a project, as a JSON array in child environments.

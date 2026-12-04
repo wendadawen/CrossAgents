@@ -7,8 +7,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crossagents_core::exec::{
-    Access, ExecError, Holder, LockFile, Request, Resource, acquire, end_tree, holders_dir,
-    inherited_holds, lock_name, lock_path, process_created, spawn, wait_tree_empty,
+    Access, Completion, ExecError, ExecutionOutcome, ExecutionPhase, Holder, LockFile, Request,
+    Resource, RootExit, StopReason, TreeDisposition, acquire, end_tree, finish_observed,
+    holders_dir, inherited_holds, lock_name, lock_path, process_created, spawn, stop_observed,
+    wait_tree_empty,
 };
 use tempfile::TempDir;
 
@@ -420,9 +422,24 @@ async fn exec_what_a_command_leaves_running_is_ended_after_the_grace() {
     assert_eq!(status.code(), Some(0));
 
     let started = Instant::now();
-    let ended = end_tree(&mut tree, millis(300))
-        .await
-        .expect("the tree is ended");
+    let (outcome, ended) = finish_observed(
+        tree.pid(),
+        RootExit::from(status),
+        Completion::Finished,
+        &mut tree,
+        millis(300),
+    )
+    .await;
+    let ended = ended.expect("the tree is ended");
+    assert!(matches!(
+        outcome,
+        ExecutionOutcome::Started {
+            pid: Some(_),
+            root: RootExit::Exited { code: 0 },
+            tree: TreeDisposition::Terminated,
+            completion: Completion::Finished,
+        }
+    ));
     assert!(
         ended >= 1,
         "the grandchild was still running and had to be ended"
@@ -472,4 +489,88 @@ async fn exec_a_tree_that_ends_within_the_grace_is_left_alone() {
         0,
         "the grandchild ended by itself"
     );
+}
+
+/// A deadline and an explicit cancellation must survive the root's actual termination status.
+#[tokio::test]
+async fn exec_controlled_stops_keep_the_real_root_and_tree() {
+    let dir = temp();
+    let locks = dir.path().join("locks");
+    let build = resource(dir.path(), "build");
+    let mut held = acquire(
+        &locks,
+        &request("helper", &build, Access::Exclusive, millis(5000)),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    for (reason, expected) in [
+        (
+            StopReason::TimedOut,
+            Completion::TimedOut {
+                phase: ExecutionPhase::Running,
+            },
+        ),
+        (
+            StopReason::Cancelled,
+            Completion::Cancelled {
+                phase: ExecutionPhase::Running,
+            },
+        ),
+    ] {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_exec_sleeper"));
+        cmd.arg("60000");
+        let (mut child, mut tree) = spawn(&mut held, &mut cmd).unwrap();
+        if reason == StopReason::TimedOut {
+            assert!(
+                tokio::time::timeout(millis(25), child.wait())
+                    .await
+                    .is_err()
+            );
+        }
+        let (outcome, drained) = stop_observed(&mut child, &mut tree, reason).await;
+        assert!(drained.is_ok());
+        assert!(matches!(outcome, ExecutionOutcome::Started {
+            pid: Some(_), root: RootExit::Exited { .. } | RootExit::Signalled { .. },
+            tree: TreeDisposition::Empty | TreeDisposition::Terminated, completion,
+        } if completion == expected));
+        assert!(!outcome.passed());
+    }
+}
+
+#[tokio::test]
+async fn exec_unobservable_tree_does_not_erase_root_exit_or_pass() {
+    let dir = temp();
+    let locks = dir.path().join("locks");
+    let build = resource(dir.path(), "build");
+    let mut held = acquire(
+        &locks,
+        &request("helper", &build, Access::Exclusive, millis(5000)),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_exec_sleeper"));
+    cmd.arg("10");
+    let (mut child, mut tree) = spawn(&mut held, &mut cmd).unwrap();
+    let status = child.wait().await.unwrap();
+    tree.kill(); // supervision handle is no longer available to confirm convergence
+    let (outcome, drained) = finish_observed(
+        tree.pid(),
+        RootExit::from(status),
+        Completion::Finished,
+        &mut tree,
+        millis(10),
+    )
+    .await;
+    assert!(drained.is_err());
+    assert_eq!(outcome.exit_code(), Some(0));
+    assert!(!outcome.passed());
+    assert!(matches!(
+        outcome,
+        ExecutionOutcome::Started {
+            tree: TreeDisposition::Unknown,
+            ..
+        }
+    ));
 }

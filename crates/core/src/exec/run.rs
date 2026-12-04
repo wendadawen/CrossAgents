@@ -24,8 +24,14 @@ use std::path::Path;
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use super::{Access, ExecError, Held, Holder, LockFile, Request, Resource, acquire, lock_name};
-use crate::process::{Tree, in_recorded_tree, spawn_tree_strict};
+use super::{
+    Access, Completion, ExecError, ExecutionOutcome, ExecutionPhase, ExecutionReceipt, Held,
+    Holder, LockFile, Request, Resource, RootExit, TreeDisposition, UnknownReason, acquire,
+    lock_name,
+};
+use crate::process::{
+    SpawnEvidence, SpawnFailure, SpawnStage, Tree, in_recorded_tree, spawn_tree_strict,
+};
 
 /// The environment variable that carries the outer `exec`'s holds into its children
 pub const HELD_ENV: &str = "CROSSAGENTS_HELD";
@@ -183,7 +189,7 @@ fn check_inherited(
 ///
 /// Before the spawn: `CROSSAGENTS_HELD` goes into the child environment.
 /// After it: the holder records get the root PID, its creation time and
-/// the tree (job or process group). The command runs in a strict tree ([`spawn_tree_strict`]):
+/// the tree (job or process group). The command runs in a strict tree:
 /// when the platform will not give it one the process is killed and nothing is run, because
 /// the locks could not then be held until the tree ends (§4.3).
 ///
@@ -194,16 +200,35 @@ pub fn spawn(
     held: &mut Held,
     cmd: &mut tokio::process::Command,
 ) -> io::Result<(tokio::process::Child, Tree)> {
-    held.prepare_process()?;
+    spawn_observed(held, cmd).map_err(|failure| failure.error)
+}
+
+/// Starts the same supervised command, preserving launch evidence on failure.
+pub fn spawn_observed(
+    held: &mut Held,
+    cmd: &mut tokio::process::Command,
+) -> Result<(tokio::process::Child, Tree), SpawnFailure> {
+    held.prepare_process().map_err(|error| {
+        SpawnFailure::new(SpawnStage::Prepare, SpawnEvidence::NotStarted, error)
+    })?;
     cmd.env(HELD_ENV, held_value(held));
     let (mut child, tree) = spawn_tree_strict(cmd, held.exec_id())?;
-    let Some(pid) = child.id() else {
+    let pid = tree.pid();
+    let Some(pid) = pid else {
         let _ = child.start_kill();
-        return Err(io::Error::other("the started process has no pid"));
+        return Err(SpawnFailure::new(
+            SpawnStage::Supervision,
+            SpawnEvidence::Started { pid: None },
+            io::Error::other("the started process has no pid"),
+        ));
     };
     if let Err(error) = held.set_process(pid, &tree.record()) {
         let _ = child.start_kill();
-        return Err(error);
+        return Err(SpawnFailure::new(
+            SpawnStage::Publish,
+            SpawnEvidence::Started { pid: Some(pid) },
+            error,
+        ));
     }
     Ok((child, tree))
 }
@@ -230,6 +255,11 @@ fn held_value(held: &Held) -> String {
 /// left the group, or a child that broke out of the job, is outside the tree on Unix, as §5
 /// records.
 pub async fn wait_tree_empty(tree: &Tree) -> io::Result<()> {
+    if !tree.is_supervised() {
+        return Err(io::Error::other(
+            "the command's process tree cannot be observed",
+        ));
+    }
     loop {
         if tree.is_empty()? {
             return Ok(());
@@ -251,7 +281,10 @@ pub async fn end_tree(tree: &mut Tree, grace: Duration) -> io::Result<u32> {
         return Ok(0);
     }
     let left = tree.active_processes()?;
-    tree.end();
+    if let Err(error) = tree.try_end() {
+        tree.kill();
+        return Err(error);
+    }
     match tokio::time::timeout(END_WAIT, wait_tree_empty(tree)).await {
         Ok(waited) => waited.map(|()| left),
         Err(_) => Err(io::Error::other(format!(
@@ -261,27 +294,156 @@ pub async fn end_tree(tree: &mut Tree, grace: Duration) -> io::Result<u32> {
     }
 }
 
+/// Completes the tree phase while retaining the independently observed root status and
+/// completion cause. A timeout/cancellation is supplied only by a caller that observed its
+/// own deadline or cancellation request. The caller must reap the root (including after a
+/// controlled stop), and keep any locks until the tree has been collected.
+pub async fn finish_observed(
+    pid: Option<u32>,
+    root: RootExit,
+    completion: Completion,
+    tree: &mut Tree,
+    grace: Duration,
+) -> (ExecutionOutcome, io::Result<u32>) {
+    let grace = if matches!(completion, Completion::Finished) {
+        grace
+    } else {
+        Duration::ZERO
+    };
+    let result = end_tree(tree, grace).await;
+    (completed_outcome(pid, root, completion, &result), result)
+}
+
+/// The observed cause for requesting an immediate process-tree stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    Cancelled,
+    TimedOut,
+}
+
+/// Ends a running command after the caller observed a cancellation or deadline. Reaps the
+/// root while waiting for the tree, since an unreaped root can keep a Unix group present.
+/// Callers must continue to hold their locks throughout this operation.
+pub async fn stop_observed(
+    child: &mut tokio::process::Child,
+    tree: &mut Tree,
+    reason: StopReason,
+) -> (ExecutionOutcome, io::Result<u32>) {
+    let pid = tree.pid().or_else(|| child.id());
+    if !tree.is_supervised() {
+        let _ = child.start_kill();
+    }
+    let (root, result) = tokio::join!(
+        tokio::time::timeout(END_WAIT, child.wait()),
+        end_tree(tree, Duration::ZERO),
+    );
+    let root = match root {
+        Ok(Ok(status)) => RootExit::from(status),
+        _ => RootExit::Unknown,
+    };
+    let completion = match reason {
+        StopReason::Cancelled => Completion::Cancelled {
+            phase: ExecutionPhase::Running,
+        },
+        StopReason::TimedOut => Completion::TimedOut {
+            phase: ExecutionPhase::Running,
+        },
+    };
+    (completed_outcome(pid, root, completion, &result), result)
+}
+
+fn completed_outcome(
+    pid: Option<u32>,
+    root: RootExit,
+    mut completion: Completion,
+    result: &io::Result<u32>,
+) -> ExecutionOutcome {
+    let tree = match result {
+        Ok(0) => TreeDisposition::Empty,
+        Ok(_) => TreeDisposition::Terminated,
+        Err(_) => {
+            if completion == Completion::Finished {
+                completion = Completion::Unknown {
+                    phase: ExecutionPhase::Drain,
+                    reason: UnknownReason::TreeFailure,
+                };
+            }
+            TreeDisposition::Unknown
+        }
+    };
+    if completion == Completion::Finished && root == RootExit::Unknown {
+        completion = Completion::Unknown {
+            phase: ExecutionPhase::Running,
+            reason: UnknownReason::ExitStatusUnknown,
+        };
+    }
+    ExecutionOutcome::Started {
+        pid,
+        root,
+        tree,
+        completion,
+    }
+}
+
 /// Takes the locks, runs `cmd` under them and returns the command's exit status.
-///
-/// Waiting notices go to stderr; the CLI is the caller that wants them. A request the outer
-/// exec already covers runs without taking the locks again (§4.5); everything else goes
-/// through [`acquire`], [`spawn`] and [`end_tree`].
+/// This is the shell-facing projection of [`run_observed`].
 pub async fn run(
     locks_dir: &Path,
     req: &Request,
     cmd: &mut tokio::process::Command,
 ) -> Result<ExitStatus, ExecError> {
+    run_observed(locks_dir, req, cmd).await.1
+}
+
+/// The native executor's receipt and its existing shell-facing result. Waiting notices and
+/// diagnostics still use stderr. A nested invocation covered by the outer exec runs under
+/// that tree; every other one uses the same acquisition and strict supervision as `run`.
+pub async fn run_observed(
+    locks_dir: &Path,
+    req: &Request,
+    cmd: &mut tokio::process::Command,
+) -> (ExecutionReceipt, Result<ExitStatus, ExecError>) {
+    let (outcome, result) = run_command(locks_dir, req, cmd).await;
+    (ExecutionReceipt::new(outcome), result)
+}
+
+async fn run_command(
+    locks_dir: &Path,
+    req: &Request,
+    cmd: &mut tokio::process::Command,
+) -> (ExecutionOutcome, Result<ExitStatus, ExecError>) {
     let start = std::time::Instant::now();
     if let Ok(value) = std::env::var(HELD_ENV) {
         loop {
-            match check_inherited(locks_dir, &value, &req.resources)? {
-                Context::Held(_) => {
-                    // The outer executor's tree already covers this process. The child
-                    // inherits its context and remains in that tree.
-                    let mut child = cmd.spawn()?;
-                    return Ok(child.wait().await?);
+            match check_inherited(locks_dir, &value, &req.resources) {
+                Err(error) => return (ExecutionOutcome::from_acquire_error(&error), Err(error)),
+                Ok(Context::Held(_)) => {
+                    // The outer executor supervises and drains this tree. This invocation
+                    // has evidence only of the child it spawned and waited for.
+                    let mut child = match cmd.spawn() {
+                        Ok(child) => child,
+                        Err(error) => {
+                            return spawn_failed(SpawnFailure::new(
+                                SpawnStage::Spawn,
+                                SpawnEvidence::NotStarted,
+                                error,
+                            ));
+                        }
+                    };
+                    let pid = child.id();
+                    let status = child.wait().await;
+                    let (root, completion) = observed_status(&status);
+                    return (
+                        ExecutionOutcome::Started {
+                            pid,
+                            root,
+                            tree: TreeDisposition::Inherited,
+                            completion,
+                        },
+                        status.map_err(Into::into),
+                    );
                 }
-                Context::Starting if start.elapsed() < req.timeout => {
+                Ok(Context::Starting) if start.elapsed() < req.timeout => {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 _ => break,
@@ -290,18 +452,62 @@ pub async fn run(
     }
     let mut remaining = req.clone();
     remaining.timeout = req.timeout.saturating_sub(start.elapsed());
-    let mut held = acquire(locks_dir, &remaining, |line| eprintln!("{line}")).await?;
-    let (mut child, mut tree) = spawn(&mut held, cmd)?;
-    let status = child.wait().await?;
-    let ended = end_tree(&mut tree, LEFTOVER_GRACE).await?;
-    if ended > 0 {
-        eprintln!(
-            "crossagents: the command finished, but {ended} process(es) it started were still \
-             running {}s later; ended them to let the lock go",
-            LEFTOVER_GRACE.as_secs()
-        );
+    let mut held = match acquire(locks_dir, &remaining, |line| eprintln!("{line}")).await {
+        Ok(held) => held,
+        Err(error) => return (ExecutionOutcome::from_acquire_error(&error), Err(error)),
+    };
+    let (mut child, mut tree) = match spawn_observed(&mut held, cmd) {
+        Ok(spawned) => spawned,
+        Err(failure) => return spawn_failed(failure),
+    };
+    let pid = tree.pid();
+    let status = child.wait().await;
+    let (root, completion) = observed_status(&status);
+    let (outcome, ended) = finish_observed(pid, root, completion, &mut tree, LEFTOVER_GRACE).await;
+    // Retain the old precedence and shell-facing error if the wait or drain failed.
+    let result = status.and_then(|status| {
+        let ended = ended?;
+        if ended > 0 {
+            eprintln!(
+                "crossagents: the command finished, but {ended} process(es) it started were still \
+                 running {}s later; ended them to let the lock go",
+                LEFTOVER_GRACE.as_secs()
+            );
+        }
+        Ok(status)
+    });
+    (outcome, result.map_err(Into::into))
+}
+
+fn spawn_failed(failure: SpawnFailure) -> (ExecutionOutcome, Result<ExitStatus, ExecError>) {
+    (
+        ExecutionOutcome::from_spawn_failure(&failure),
+        Err(failure.error.into()),
+    )
+}
+
+fn observed_status(status: &io::Result<ExitStatus>) -> (RootExit, Completion) {
+    match status {
+        Ok(status) => {
+            let root = RootExit::from(*status);
+            let completion = if root == RootExit::Unknown {
+                Completion::Unknown {
+                    phase: ExecutionPhase::Running,
+                    reason: UnknownReason::ExitStatusUnknown,
+                }
+            } else {
+                Completion::Finished
+            };
+            (root, completion)
+        }
+        Err(_) => (
+            RootExit::Unknown,
+            Completion::Unknown {
+                phase: ExecutionPhase::Running,
+                reason: UnknownReason::WaitFailure,
+            },
+        ),
     }
-    Ok(status)
 }
 
 #[cfg(test)]
