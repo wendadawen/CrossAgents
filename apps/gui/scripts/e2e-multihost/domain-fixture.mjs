@@ -9,26 +9,29 @@ import { RENDERING_TURN, ROUND_STARTED } from "./transcript-fixture.mjs";
  * @param {string | null} topic
  * @param {string} cwd
  * @param {string} now
+ * @param {string} createdAt
  * @returns {Agent}
  */
-function makeAgent(id, name, topic, cwd, now) {
+function makeAgent(id, name, topic, cwd, now, createdAt = now) {
   return {
     id, name, name_source: "chosen", topic, archived_at: null,
     plugin: "claude", driver: null, model: "claude-sonnet-4-5", home: cwd, cwd,
-    config: {}, status: "idle", created_at: now, updated_at: now,
+    config: {}, status: "idle", created_at: createdAt, updated_at: now,
   };
 }
 
 /**
  * @param {Agent} agent
  * @param {string | null} workId
+ * @param {string | null} lastActivityAt
  * @returns {RosterAgent}
  */
-function rosterAgent(agent, workId) {
+function rosterAgent(agent, workId, lastActivityAt = null) {
   return {
     ...agent,
     session_domain: workId === null ? "solo" : "team",
     team_work_id: workId,
+    last_activity_at: lastActivityAt,
     unguarded: false,
     delivery: { state: "idle", queued: 0 },
     now: null,
@@ -37,14 +40,14 @@ function rosterAgent(agent, workId) {
 
 export function proDomain(now = new Date().toISOString()) {
   const repo = "/Users/dev/pro-repo";
-  const solo = makeAgent("a-pro-1", "Pro-Coder", "优化 MacBook Pro 构建链路", repo, now);
+  const solo = makeAgent("a-pro-1", "Pro-Coder", "优化 MacBook Pro 构建链路", repo, now, RENDERING_TURN.sent_at);
   const title = "多端统一时间线与架构重构专项任务";
-  const lead = makeAgent("a-lead-1", "Team-Lead", title, repo, now);
-  const worker = makeAgent("a-pro-worker", "Pro-Team-Worker", null, repo, now);
+  const lead = makeAgent("a-lead-1", "Team-Lead", title, repo, now, ROUND_STARTED.at);
+  const worker = makeAgent("a-pro-worker", "Pro-Team-Worker", null, repo, now, ROUND_STARTED.at);
   /** @type {import("../../../../packages/protocol/bindings/Work").Work} */
   const work = {
     id: "w-pro-1", title, repo, lead: lead.id, team: [worker.id],
-    team_permission: "default", created_at: now, updated_at: now,
+    team_permission: "default", created_at: ROUND_STARTED.at, updated_at: now,
   };
   /** @type {import("../../../../packages/protocol/bindings/Run").Run} */
   const run = {
@@ -61,10 +64,10 @@ export function proDomain(now = new Date().toISOString()) {
     repo, base_branch: "main", branch: "ca/r-pro-1",
     mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
     note: null, plan: [], lead_note: null, landed: null, summary: null,
-    checks: [], checks_state: null, nothing_to_land: false, created_at: now, updated_at: now,
+    checks: [], checks_state: null, nothing_to_land: false, created_at: ROUND_STARTED.at, updated_at: now,
   };
   return {
-    agents: [rosterAgent(solo, null), rosterAgent(lead, work.id), rosterAgent(worker, work.id)],
+    agents: [rosterAgent(solo, null, RENDERING_TURN.completed_at), rosterAgent(lead, work.id, RENDERING_TURN.completed_at), rosterAgent(worker, work.id)],
     works: [work],
     runs: [run],
     transcripts: {
