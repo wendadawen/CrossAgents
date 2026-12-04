@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { verifyMobileComposerLayout } from "./composer-geometry.mjs";
 import { seedMarkdownOverflow, verifyMarkdownCodeOverflow } from "./markdown-overflow.mjs";
 import { createKeyboardScrollFixture, keyboardScrollReplayHook, verifyKeyboardScroll } from "./keyboard-scroll.mjs";
+import { createMessageTimestampFixture, verifyMessageTimestamps } from "./message-timestamp.mjs";
 import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import {
@@ -391,6 +392,7 @@ export async function verifyPdfChrome(page, errors = [], expectedPdf) {
 export async function runTest3RealChromeDom(hub, initialInfo, agent) {
   seedMarkdownOverflow(hub, agent);
   const keyboardFixture = await createKeyboardScrollFixture(hub, agent.cwd);
+  const timestampFixture = await createMessageTimestampFixture(hub, agent.cwd);
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
   let workContext;
   try {
@@ -671,6 +673,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         }
       }
 
+      await verifyMessageTimestamps(page, timestampFixture, 1280, consoleErrors);
       await verifyKeyboardScroll(page, hub, keyboardFixture, false, consoleErrors);
       workContext = await createWorkContext(hub);
       await verifyConversationActivity(page, workContext, agent, uiSrv, consoleErrors);
@@ -789,6 +792,15 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
             assert.equal(check.text.includes(bannedUi), false, `[mobile 390px ${hash}] Deleted UI '${bannedUi}' must not appear`);
           }
         }
+      }
+      await verifyMessageTimestamps(phone, timestampFixture, 390, mobileErrors);
+      await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
+      try {
+        await waitUntil(phone, "innerWidth === 320", "320px compact timestamp viewport", 5_000, mobileErrors);
+        await verifyMessageTimestamps(phone, timestampFixture, 320, mobileErrors);
+      } finally {
+        await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
+        await waitUntil(phone, "innerWidth === 390", "390px timestamp viewport restored", 5_000, mobileErrors);
       }
       await verifyKeyboardScroll(phone, hub, keyboardFixture, true, mobileErrors);
       await verifyWorkContext(phone, workContext, agent, true, mobileErrors);

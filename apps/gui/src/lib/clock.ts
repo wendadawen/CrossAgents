@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 export const CLOCK_TICK_MS = 1000;
 
@@ -110,4 +110,10 @@ export function useClockTick(enabled = true): number {
     sharedClock.getNow,
     sharedClock.getNow,
   );
+}
+
+/** Share the same clock but update a text consumer only when its formatted value changes. */
+export function useClockText(select: (now: number) => string): string {
+  const snapshot = useCallback(() => select(sharedClock.getNow()), [select]);
+  return useSyncExternalStore(sharedClock.subscribe, snapshot, snapshot);
 }
