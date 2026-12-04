@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { hubRequest, sleep, waitUntil } from "./harness.mjs";
+import { hubRequest, openTeamRail, sleep, TEAM_PANEL_CONTROL, TEAM_RAIL, waitUntil } from "./harness.mjs";
 import { verifyTitleEditor } from "./title-editor.mjs";
 import { verifyTeamPermission } from "./team-permission.mjs";
 
@@ -189,12 +189,10 @@ export async function verifyWorkContext(page, fixture, solo, narrow, consoleErro
     await waitUntil(page, `!!document.querySelector('.ca-chat-head')`, `Conversation ${hash} loaded`, 10_000, consoleErrors);
   };
   const task = async (title, close = true) => {
-    await waitUntil(page, `!!document.querySelector('button[aria-label^="上下文"], button[aria-label^="收起上下文"]')`, "Team session exposes progress", 10_000, consoleErrors);
-    // Other E2E steps may leave the tools dock open. The progress rail can dock once it closes.
-    await page.evaluate(`(() => { const button = document.querySelector('button[aria-label="工具与浏览器"][aria-pressed="true"]'); button?.click(); })()`);
-    await page.evaluate(`if (!document.querySelector('aside[aria-label="上下文"]')) document.querySelector('button[aria-label^="上下文"]')?.click()`);
-    await waitUntil(page, `!!document.querySelector('ul[aria-label="任务"]') && document.querySelector('ul[aria-label="任务"]').innerText.includes(${JSON.stringify(title)})`, `Hub task ${title} shown in member session rail`, 10_000, consoleErrors);
-    if (close) await page.evaluate(`document.querySelector('.rail-drawer button[aria-label="收起侧栏"]')?.click()`);
+    await openTeamRail(page, consoleErrors);
+    const taskList = `${TEAM_RAIL} ul[aria-label="任务"]`;
+    await waitUntil(page, `document.querySelector(${JSON.stringify(taskList)})?.innerText.includes(${JSON.stringify(title)})`, `Hub task ${title} shown in member session rail`, 10_000, consoleErrors);
+    if (close) await page.evaluate(`document.querySelector(${JSON.stringify(`${TEAM_RAIL}.rail-drawer button[aria-label="收起侧栏"]`)})?.click()`);
   };
   await open(`#/s/${member.id}`); // same destination as a system notice or member link
   await task(tasks[1].title, false);
@@ -250,7 +248,7 @@ export async function verifyWorkContext(page, fixture, solo, narrow, consoleErro
   assert.equal(await page.evaluate(`document.querySelectorAll('aside[aria-label="上下文"]').length`), 0, "Opening tools folds context sidebar");
   await page.evaluate(`document.querySelector('button[aria-label="收起工具列"]').click()`);
   await page.evaluate(`location.hash = ${JSON.stringify(`#/s/${member.id}/round/${first.id}`)}; location.hash = ${JSON.stringify(`#/s/${solo.id}`)}`);
-  await waitUntil(page, `document.querySelector('.ca-chat-title')?.innerText === ${JSON.stringify(solo.topic || "新对话")} && !document.querySelector('button[aria-label^="上下文"], button[aria-label^="收起上下文"], aside[aria-label="上下文"]')`, "Solo has no team progress after rapid navigation", 10_000, consoleErrors);
+  await waitUntil(page, `document.querySelector('.ca-chat-title')?.innerText === ${JSON.stringify(solo.topic || "新对话")} && !!document.querySelector('.topbar .ctx-pop-topbar button[aria-haspopup="dialog"]') && !document.querySelector(${JSON.stringify(`${TEAM_PANEL_CONTROL}, ${TEAM_RAIL}`)})`, "Solo retains context usage and has no team progress after rapid navigation", 10_000, consoleErrors);
   console.log(`[PASS] Real-Hub ${narrow ? "narrow" : "wide"} work context — member, round selection, reload, links and isolated solo`);
   await verifyTitleEditor(page, fixture, solo, narrow, consoleErrors);
   await verifyTeamPermission(page, fixture.hub, narrow, consoleErrors);

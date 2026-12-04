@@ -22,6 +22,28 @@ const exeName = process.platform === "win32" ? "crossagents.exe" : "crossagents"
 export const noSandbox = Boolean(process.env.CA_SHOT_NO_SANDBOX || process.env.CI);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+export const TEAM_RAIL = 'aside.rail[aria-label="上下文"]';
+// SessionHeader's side toggle and the narrow team ProgressStrip both open this rail.
+// The adjacent ContextUsageButton is a separate dialog with its own aria-expanded.
+export const TEAM_PANEL_CONTROL = [
+  '.topbar button.view-toggle[aria-pressed][aria-label="上下文"]',
+  '.topbar button.view-toggle[aria-pressed][aria-label="收起上下文"]',
+  '.topbar .ca-chat-titles button[aria-expanded][aria-label^="上下文 · "]',
+  '.topbar .ca-chat-titles button[aria-expanded][aria-label^="收起上下文 · "]',
+].join(", ");
+
+export async function openTeamRail(page, consoleErrors = []) {
+  const rail = `document.querySelector(${JSON.stringify(TEAM_RAIL)})`;
+  const control = `document.querySelector(${JSON.stringify(TEAM_PANEL_CONTROL)})`;
+  const tools = `document.querySelector('.topbar button[aria-label="工具与浏览器"][aria-pressed]')`;
+  await waitUntil(page, `!!${tools}`, "Conversation header rendered", 10_000, consoleErrors);
+  // With the tools dock closed, a wide viewport may dock the rail automatically.
+  await page.evaluate(`if (${tools}?.getAttribute('aria-pressed') === 'true') ${tools}.click()`);
+  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'false' && !!(${rail} || ${control})`, "Team progress is available with tools closed", 10_000, consoleErrors);
+  await page.evaluate(`if (!${rail}) ${control}?.click()`);
+  await waitUntil(page, `!!${rail}`, "Team context rail opened", 10_000, consoleErrors);
+}
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
