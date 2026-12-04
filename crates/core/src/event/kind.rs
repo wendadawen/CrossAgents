@@ -52,6 +52,10 @@ pub enum EventKind {
     AgentDeliveryChanged {
         id: AgentId,
         delivery: DeliveryStatus,
+        /// Actual inbox order. Absent in events written before queue snapshots.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        pending: Option<Vec<MessageId>>,
     },
     /// A message for the agent was accepted; `queued` if it waits for the current turn.
     #[serde(rename = "agent.input")]

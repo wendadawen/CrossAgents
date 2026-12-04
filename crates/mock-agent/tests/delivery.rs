@@ -157,7 +157,11 @@ async fn a_message_steers_into_the_running_turn() {
         .find(|item| item["type"] == "steer")
         .unwrap_or_else(|| panic!("no steer item in {items:#?}"));
     assert_eq!(steer["message_id"], json!(id));
-    assert_eq!(steer["read"], true, "{steer}");
+    assert_eq!(steer["parent_message_id"], json!(parent));
+    assert_eq!(steer["accepted_at"], json!(accepted.ts));
+    assert_eq!(steer["read_at"], json!(read.ts));
+    assert_eq!(steer["from"]["kind"], "human");
+    assert_eq!(steer["seq"], accepted.seq);
 }
 
 /// A driver that cannot steer (ACP) queues a `steer: true` message behind the running
@@ -462,6 +466,11 @@ async fn send_now_promotes_the_waiting_message_in_place() {
         "the promoted message keeps its id: {body}"
     );
 
+    w.find("promotion changes the persisted waiting order", |e| {
+        matches!(&e.kind, EventKind::AgentDeliveryChanged { id, pending: Some(pending), .. }
+            if *id == agent.id && pending.as_slice() == [third_id, message_id(&second)])
+    }).await;
+
     // The running turn is interrupted, and the promoted message is the next turn: it runs
     // before the one that was ahead of it.
     w.output_with("THIRD PLUM").await;
@@ -485,7 +494,7 @@ async fn send_now_promotes_the_waiting_message_in_place() {
         .unwrap()
         .iter()
         .filter(|e| e["kind"] == "turn")
-        .find(|turn| turn["input"] == "THIRD PLUM")
+        .find(|turn| turn["message_id"] == json!(third_id))
         .unwrap_or_else(|| panic!("no promoted turn in {transcript:#?}"));
     assert_eq!(promoted["message_id"], json!(third_id), "{promoted}");
     assert!(promoted["started_at"].is_string(), "{promoted}");
@@ -631,12 +640,18 @@ async fn twelve_waiting_messages_have_exact_pending_and_terminal_events() {
         assert_eq!(sent["queued"], true);
         ids.push(message_id(&sent));
         w.until("pending admission", |e| {
-            matches!(e.kind,
-            EventKind::AgentDeliveryChanged { id, delivery }
-            if id == agent.id && delivery.state == DeliveryState::Turn && delivery.queued == n)
+            matches!(&e.kind,
+            EventKind::AgentDeliveryChanged { id, delivery, pending: Some(pending) }
+            if *id == agent.id && delivery.state == DeliveryState::Turn && delivery.queued == n
+                && pending.as_slice() == &ids[1..])
         })
         .await;
     }
+    let transcript_path = format!("/v1/agents/{}/transcript?limit=2&slim=true", agent.id);
+    let snapshot: Value = t.get(&transcript_path).await.json().await.unwrap();
+    assert_eq!(snapshot["pending"], json!(&ids[1..]));
+    assert_eq!(snapshot["messages"].as_array().unwrap().len(), 13);
+    assert_eq!(snapshot["active_turn"]["message_id"], json!(first));
     let path = format!("/v1/agents/{}/cancel", agent.id);
     for (index, message) in ids.iter().enumerate() {
         assert_eq!(t.post(&path, json!({})).await.status(), 204);
@@ -652,22 +667,54 @@ async fn twelve_waiting_messages_have_exact_pending_and_terminal_events() {
             })
             .await;
             w.until("next pending count", |e| {
-                matches!(e.kind,
-                EventKind::AgentDeliveryChanged { id, delivery }
-                if id == agent.id && delivery.state == DeliveryState::Turn
-                && delivery.queued == ids.len() - index - 2)
+                matches!(&e.kind,
+                EventKind::AgentDeliveryChanged { id, delivery, pending: Some(pending) }
+                if *id == agent.id && delivery.state == DeliveryState::Turn
+                && delivery.queued == ids.len() - index - 2
+                && pending.as_slice() == &ids[index + 2..])
             })
             .await;
             w.output_with("working").await;
+            let snapshot: Value = t.get(&transcript_path).await.json().await.unwrap();
+            assert_eq!(snapshot["pending"], json!(&ids[index + 2..]));
+            assert_eq!(snapshot["delivery"]["state"], "turn");
+            assert_eq!(snapshot["delivery"]["queued"], ids.len() - index - 2);
+            let entries = snapshot["entries"].as_array().unwrap();
+            assert_eq!(entries.last().unwrap()["message_id"], json!(next));
+            assert_eq!(entries.last().unwrap()["kind"], "turn");
+            assert!(snapshot["messages"].as_array().unwrap().iter().any(|m| m["message_id"] == json!(next)));
         }
     }
     w.until("fully idle", |e| {
-        matches!(e.kind,
-        EventKind::AgentDeliveryChanged { id, delivery }
-        if id == agent.id && delivery.state == DeliveryState::Idle && delivery.queued == 0)
+        matches!(&e.kind,
+        EventKind::AgentDeliveryChanged { id, delivery, pending: Some(pending) }
+        if *id == agent.id && delivery.state == DeliveryState::Idle && delivery.queued == 0 && pending.is_empty())
     })
     .await;
     let replay = t.events("").await;
+    let final_snapshot: Value = t.get(&format!("/v1/agents/{}/transcript", agent.id)).await.json().await.unwrap();
+    assert_eq!(final_snapshot["pending"], json!([]));
+    assert_eq!(final_snapshot["delivery"]["state"], "idle");
+    assert!(final_snapshot["active_turn"].is_null());
+    let entries = final_snapshot["entries"].as_array().unwrap();
+    assert_eq!(entries.iter().filter(|e| e["kind"] == "receipt" || e["kind"] == "turn").count(), 26);
+    assert!(entries.windows(2).all(|pair| pair[0]["seq"].as_u64() < pair[1]["seq"].as_u64()));
+    let mut before = u64::MAX;
+    let mut paged_entries = Vec::new();
+    loop {
+        let page: Value = t.get(&format!("/v1/agents/{}/transcript?limit=3&before={before}", agent.id))
+            .await.json().await.unwrap();
+        let page_entries = page["entries"].as_array().unwrap();
+        if let Some(first) = page_entries.first() {
+            before = first["seq"].as_u64().unwrap();
+        }
+        paged_entries.splice(0..0, page_entries.iter().cloned());
+        if page["has_more"] == false {
+            break;
+        }
+    }
+    assert_eq!(&paged_entries, entries);
+
     for message in ids {
         let events: Vec<_> = replay
             .iter()
@@ -686,5 +733,64 @@ async fn twelve_waiting_messages_have_exact_pending_and_terminal_events() {
             EventKind::AgentTurnCompleted { .. }
         ));
         assert!(events.iter().all(|event| w.seen.contains(event)));
+        let receipt = final_snapshot["messages"].as_array().unwrap().iter()
+            .find(|r| r["message_id"] == json!(message)).unwrap();
+        assert_eq!(receipt["accepted_seq"], events[0].seq);
+        assert_eq!(receipt["accepted_at"], json!(events[0].ts));
+        let turn = entries.iter().find(|e| e["kind"] == "turn" && e["message_id"] == json!(message)).unwrap();
+        assert_eq!(turn["seq"], events[1].seq);
+        assert_eq!(turn["started_at"], json!(events[1].ts));
+        assert_eq!(turn["completed_at"], json!(events[2].ts));
     }
+}
+
+/// A peer message and a watch digest reach the same real inbox via the MCP and notice
+/// paths. A tiny history page still contains both pending receipts and their true sources.
+#[tokio::test]
+async fn peer_and_notice_queue_members_are_independent_of_the_history_page() {
+    let t = TestHub::start().await;
+    let owner = t.add_team_agent("Owner", None).await;
+    let peer = t.add_team_agent("Peer", None).await;
+    t.hub.bus.store().insert_work(&crossagents_core::Work {
+        id: crossagents_core::WorkId::new(),
+        title: "Queue sources".into(),
+        repo: owner.home.clone(),
+        lead: owner.id,
+        team: vec![peer.id],
+        team_permission: None,
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        archived_at: None,
+    }).await.unwrap();
+    let mut w = t.watch().await;
+    t.send(owner.id, &format!(r#"[call watch {{"agent":"{}","on":["done"]}}]"#, peer.id)).await;
+    w.until("watch installed", |e| matches!(e.kind,
+        EventKind::AgentTurnCompleted { id, .. } if id == owner.id)).await;
+    let running = message_id(&t.send(owner.id, "[slow]").await);
+    w.until("owner executing", |e| matches!(e.kind,
+        EventKind::AgentTurnStarted { message_id, .. } if message_id == running)).await;
+
+    t.send(peer.id, &format!(r#"[call agent_send {{"to":"{}","text":"peer pending"}}]"#, owner.id)).await;
+    let peer_input = w.find("peer receipt", |e| matches!(&e.kind,
+        EventKind::AgentInput { id, from: Some(MessageSource::Agent { agent_id }), .. }
+        if *id == owner.id && *agent_id == peer.id)).await;
+    let EventKind::AgentInput { message_id: peer_id, .. } = peer_input.kind else { unreachable!() };
+    let notice = w.find("watch digest receipt", |e| matches!(&e.kind,
+        EventKind::AgentInput { id, from: Some(MessageSource::Notice), .. } if *id == owner.id)).await;
+    let EventKind::AgentInput { message_id: notice_id, .. } = notice.kind else { unreachable!() };
+    w.find("both queue members", |e| matches!(&e.kind,
+        EventKind::AgentDeliveryChanged { id, pending: Some(pending), .. }
+        if *id == owner.id && pending.as_slice() == [peer_id, notice_id])).await;
+    let snapshot: Value = t.get(&format!("/v1/agents/{}/transcript?limit=1", owner.id))
+        .await.json().await.unwrap();
+    assert_eq!(snapshot["pending"], json!([peer_id, notice_id]));
+    assert_eq!(snapshot["delivery"]["queued"], 2);
+    assert_eq!(snapshot["active_turn"]["message_id"], json!(running));
+    let receipts = snapshot["messages"].as_array().unwrap();
+    let peer_receipt = receipts.iter().find(|r| r["message_id"] == json!(peer_id)).unwrap();
+    assert_eq!(peer_receipt["from"], json!({"kind":"agent","agent_id":peer.id}));
+    let notice_receipt = receipts.iter().find(|r| r["message_id"] == json!(notice_id)).unwrap();
+    assert_eq!(notice_receipt["from"], json!({"kind":"notice"}));
+    assert!(notice_receipt["input"].as_str().unwrap().contains("finished a turn"));
+    assert_eq!(t.post(&format!("/v1/agents/{}/cancel", owner.id), json!({})).await.status(), 204);
 }

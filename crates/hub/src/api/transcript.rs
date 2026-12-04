@@ -71,7 +71,22 @@ pub(super) async fn transcript(
     let initial = super::agent_by_key(&state, &key).await?;
     // Fold first so `slot.scanned` defines a single consistent snapshot ceiling; then read
     // agent state and delivery consistent with the folded timeline.
-    let slot = fold_agent(&state, initial.id).await?;
+    let mut last_attempt = None;
+    let (slot, delivery, pending) = loop {
+        let slot = fold_agent(&state, initial.id).await?;
+        let current = state.store().get_agent(initial.id).await.unwrap_or_else(|_| initial.clone());
+        let (delivery, pending) = state.runtime.delivery_snapshot(&current).await;
+        // Admission persists the receipt before publishing the waiting message. If one
+        // arrived during the fold, read that suffix before returning its queue reference.
+        if pending.iter().all(|id| slot.fold.messages.contains_key(id)) {
+            break (slot, delivery, pending);
+        }
+        if last_attempt == Some(slot.scanned) {
+            return Err(CoreError::Storage("waiting message is missing its durable receipt".into()).into());
+        }
+        last_attempt = Some(slot.scanned);
+        drop(slot);
+    };
     let fold = &slot.fold;
     let last_seq = slot.scanned.max(fold.last_seq);
     let slim = query.slim.unwrap_or(false);
@@ -82,6 +97,9 @@ pub(super) async fn transcript(
     } else {
         (fold.entries.clone(), None, None)
     };
+    let active_turn = fold.active_outside_page(&entries);
+    let messages = fold.page_messages(&entries, &pending, active_turn.as_ref());
+    let early_steer_reads = fold.early_steer_reads();
     let usage = fold.usage.clone();
     drop(slot);
     // Round numbers come from the store, not from the `run.created` snapshot the fold kept.
@@ -125,13 +143,16 @@ pub(super) async fn transcript(
             .then(|| costs.iter().flatten().sum())
     };
     let capabilities = state.runtime.capabilities(&agent).await;
-    let delivery = state.runtime.delivery_state(&agent).await;
     Ok(Json(Transcript {
         agent,
         driver: driver_kind,
         capabilities,
         delivery,
         entries,
+        messages,
+        pending,
+        active_turn,
+        early_steer_reads,
         usage,
         conversation_cost_usd,
         work_id,

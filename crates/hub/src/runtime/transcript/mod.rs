@@ -4,12 +4,13 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use crossagents_api_types::{
-    AgentExit, TimelineEntry, TimelineNoticeLevel, TranscriptItem, TranscriptTurn, TranscriptUsage,
+    AgentExit, MessageReceipt, TimelineEntry, TimelineNoticeLevel, TranscriptItem, TranscriptTurn, TranscriptUsage,
     TurnDiffStat,
 };
 use crossagents_core::{AgentId, Event, EventKind, MessageId};
 
 mod cache;
+mod page;
 mod timeline;
 mod tool_calls;
 
@@ -21,6 +22,8 @@ use tool_calls::{find_tool_call_mut, merge_tool_call, merge_tool_detail};
 #[derive(Debug, Default)]
 pub(crate) struct Fold {
     pub entries: Vec<TimelineEntry>,
+    pub messages: HashMap<MessageId, MessageReceipt>,
+    execution_indices: HashMap<MessageId, usize>,
     pub usage: Option<TranscriptUsage>,
     pub last_seq: u64,
     /// Each turn's latest unified diff; the transcript carries only its stat.
@@ -30,7 +33,8 @@ pub(crate) struct Fold {
     pending_exit: Option<(AgentExit, String)>,
     /// Steers whose read came before their `agent.steered` (the driver reports the read and
     /// the runtime publishes the steer): the item starts out read.
-    read_early: HashSet<MessageId>,
+    read_early: HashMap<MessageId, DateTime<Utc>>,
+    steered: HashSet<MessageId>,
     /// The turn the agent is actively running right now.
     current: Option<MessageId>,
     lifecycle: timeline::LifecycleState,
@@ -47,58 +51,6 @@ impl Fold {
     /// Iterates over all turns in chronological order.
     pub(crate) fn turns(&self) -> impl DoubleEndedIterator<Item = &TranscriptTurn> {
         self.entries.iter().filter_map(TimelineEntry::as_turn)
-    }
-
-    /// A page of `self.entries` for progressive loading: `limit` entries with `seq < before_seq`,
-    /// or the latest `limit` entries when `before_seq` is `None`.
-    /// Only the page is cloned, so a cached fold serves it without being mutated. When `slim`
-    /// is true, heavy tool `output`/`detail` payloads in completed turns are omitted and
-    /// `has_detail: Some(true)` says a client can fetch them lazily. Returns `(entries, total_entries, has_more)`.
-    pub(crate) fn page(
-        &self,
-        limit: Option<usize>,
-        before_seq: Option<u64>,
-        slim: bool,
-    ) -> (Vec<TimelineEntry>, usize, bool) {
-        let total = self.entries.len();
-        let end = match before_seq {
-            Some(cursor) => self
-                .entries
-                .iter()
-                .position(|entry| entry.seq() >= cursor)
-                .unwrap_or(total),
-            None => total,
-        };
-        let start = match limit {
-            Some(n) => end.saturating_sub(n),
-            None => 0,
-        };
-        let mut entries = self.entries[start..end].to_vec();
-        if slim {
-            for entry in &mut entries {
-                // The live turn is still receiving deltas. Its snapshot must contain the
-                // complete prefix so clients can continue folding subsequent events.
-                if let TimelineEntry::Turn(turn) = entry
-                    && turn.completed_at.is_some()
-                {
-                    for item in &mut turn.items {
-                        if let TranscriptItem::ToolCall {
-                            output,
-                            detail,
-                            has_detail,
-                            ..
-                        } = item
-                        {
-                            let had = output.is_some() || detail.is_some();
-                            *output = None;
-                            *detail = None;
-                            *has_detail = had.then_some(true);
-                        }
-                    }
-                }
-            }
-        }
-        (entries, total, start > 0)
     }
 
     /// The full `(output, detail)` of a single tool call in the addressed turn.
@@ -156,11 +108,12 @@ impl Fold {
             .iter()
             .map(|entry| match entry {
                 TimelineEntry::Turn(t) => {
-                    256 + t.input.len() + t.items.iter().map(item).sum::<usize>()
+                    256 + t.items.iter().map(item).sum::<usize>()
                 }
                 other => timeline::non_turn_approx_bytes(other),
             })
             .sum::<usize>()
+            + self.messages.values().map(|m| 256 + m.input.len()).sum::<usize>()
             + self.diffs.values().map(String::len).sum::<usize>()
     }
 
@@ -187,39 +140,45 @@ impl Fold {
                 queued_reason,
                 ..
             } => {
-                // Deduplicate identical message_id so retried/replayed input events never create
-                // duplicate turns.
-                if self.turn_mut(*message_id).is_some() {
+                if self.messages.contains_key(message_id) {
                     return;
                 }
-                self.entries.push(TimelineEntry::Turn(Box::new(TranscriptTurn {
-                    seq: event.seq,
+                self.messages.insert(*message_id, MessageReceipt {
+                    accepted_seq: event.seq,
+                    accepted_at: event.ts,
+                    execution_seq: None,
                     message_id: *message_id,
                     input: text.clone(),
                     from: from.clone(),
                     reply_to: *reply_to,
                     thread: *thread,
                     reply_excerpt: reply_excerpt.clone(),
-                    sent_at: event.ts,
-                    started_at: None,
-                    completed_at: None,
-                    last_output_at: None,
-                    stop_reason: None,
-                    items: Vec::new(),
-                    diff: None,
                     attachments: attachments.clone(),
                     notices: notices.clone(),
                     queued_reason: *queued_reason,
                     withdrawn: None,
-                })));
+                });
+                self.entries.push(TimelineEntry::Receipt {
+                    seq: event.seq,
+                    at: event.ts,
+                    message_id: *message_id,
+                });
             }
-            EventKind::AgentInputUpdated {
-                message_id, text, ..
-            } => {
-                if let Some(turn) = self.turn_mut(*message_id)
-                    && turn.started_at.is_none()
+            EventKind::AgentInputRefused { message_id, text, from, reason, .. } => {
+                self.entries.push(TimelineEntry::InputRefused {
+                    seq: event.seq,
+                    at: event.ts,
+                    message_id: *message_id,
+                    text: text.clone(),
+                    from: from.clone(),
+                    reason: *reason,
+                });
+            }
+            EventKind::AgentInputUpdated { message_id, text, .. } => {
+                if self.turn_mut(*message_id).is_none()
+                    && let Some(receipt) = self.messages.get_mut(message_id)
                 {
-                    turn.input.clone_from(text);
+                    receipt.input.clone_from(text);
                 }
             }
             EventKind::AgentModelChanged {
@@ -238,18 +197,31 @@ impl Fold {
                 from_effort: from_effort.clone(),
             }),
             EventKind::AgentInputWithdrawn { message_id, .. } => {
-                if let Some(turn) = self.turn_mut(*message_id)
-                    && turn.started_at.is_none()
+                if self.turn_mut(*message_id).is_none()
+                    && let Some(receipt) = self.messages.get_mut(message_id)
                 {
-                    turn.withdrawn = Some(true);
+                    receipt.withdrawn = Some(true);
                 }
             }
             EventKind::AgentTurnStarted { message_id, .. } => {
-                self.current = Some(*message_id);
-                if let Some(turn) = self.turn_mut(*message_id) {
-                    turn.started_at = Some(event.ts);
-                    turn.last_output_at = Some(event.ts);
+                if self.turn_mut(*message_id).is_some() {
+                    return;
                 }
+                self.current = Some(*message_id);
+                if let Some(receipt) = self.messages.get_mut(message_id) {
+                    receipt.execution_seq = Some(event.seq);
+                }
+                self.execution_indices.insert(*message_id, self.entries.len());
+                self.entries.push(TimelineEntry::Turn(Box::new(TranscriptTurn {
+                    seq: event.seq,
+                    message_id: *message_id,
+                    started_at: event.ts,
+                    completed_at: None,
+                    last_output_at: Some(event.ts),
+                    stop_reason: None,
+                    items: Vec::new(),
+                    diff: None,
+                })));
             }
             EventKind::AgentTurnCompleted {
                 message_id,
@@ -259,7 +231,9 @@ impl Fold {
                 if self.current == Some(*message_id) {
                     self.current = None;
                 }
-                if let Some(turn) = self.turn_mut(*message_id) {
+                if let Some(turn) = self.turn_mut(*message_id)
+                    && turn.completed_at.is_none()
+                {
                     turn.completed_at = Some(event.ts);
                     turn.stop_reason = Some(*stop_reason);
                 }
@@ -336,8 +310,7 @@ impl Fold {
                     (Some(id), _) | (None, Some(id)) => Some(id),
                     (None, None) => self
                         .turns()
-                        .rev()
-                        .find(|t| t.started_at.is_some())
+                        .next_back()
                         .map(|t| t.message_id),
                 };
                 if let Some(target_id) = target_id
@@ -432,35 +405,57 @@ impl Fold {
             }
             EventKind::AgentSteered {
                 message_id,
+                parent_message_id,
+                from,
                 text,
                 attachments,
                 ..
             } => {
-                let read = self.read_early.remove(message_id);
-                if let Some(turn) = self.active_turn_mut() {
+                if !self.steered.insert(*message_id) {
+                    return;
+                }
+                // Old events lack the parent. Only use execution order known at this event.
+                let parent = parent_message_id.or(self.current).or_else(|| {
+                    self.turns().next_back().map(|turn| turn.message_id)
+                });
+                let read_at = self.read_early.remove(message_id);
+                if let Some(turn) = parent.and_then(|id| self.turn_mut(id)) {
                     turn.items.push(TranscriptItem::Steer {
                         message_id: *message_id,
+                        parent_message_id: *parent_message_id,
+                        text: text.clone(),
+                        from: from.clone(),
+                        attachments: attachments.clone(),
+                        seq: event.seq,
+                        accepted_at: event.ts,
+                        read_at,
+                    });
+                } else {
+                    self.entries.push(TimelineEntry::UnattachedSteer {
+                        seq: event.seq,
+                        at: event.ts,
+                        message_id: *message_id,
+                        parent_message_id: *parent_message_id,
+                        from: from.clone(),
                         text: text.clone(),
                         attachments: attachments.clone(),
-                        read,
+                        read_at,
                     });
                 }
             }
             EventKind::AgentSteerRead { message_id, .. } => {
-                let found = self
-                    .entries
-                    .iter_mut()
-                    .rev()
-                    .filter_map(TimelineEntry::as_turn_mut)
-                    .flat_map(|turn| turn.items.iter_mut())
-                    .find(|item| {
-                        matches!(item, TranscriptItem::Steer { message_id: id, .. } if id == message_id)
-                    });
-                match found {
-                    Some(TranscriptItem::Steer { read, .. }) => *read = true,
-                    _ => {
-                        self.read_early.insert(*message_id);
-                    }
+                let found = self.entries.iter_mut().rev().find_map(|entry| match entry {
+                    TimelineEntry::Turn(turn) => turn.items.iter_mut().find_map(|item| match item {
+                        TranscriptItem::Steer { message_id: id, read_at, .. } if id == message_id => Some(read_at),
+                        _ => None,
+                    }),
+                    TimelineEntry::UnattachedSteer { message_id: id, read_at, .. } if id == message_id => Some(read_at),
+                    _ => None,
+                });
+                if let Some(read_at) = found {
+                    read_at.get_or_insert(event.ts);
+                } else {
+                    self.read_early.entry(*message_id).or_insert(event.ts);
                 }
             }
             EventKind::AgentExited {
@@ -541,11 +536,8 @@ impl Fold {
     }
 
     fn turn_mut(&mut self, id: MessageId) -> Option<&mut TranscriptTurn> {
-        self.entries
-            .iter_mut()
-            .rev()
-            .filter_map(TimelineEntry::as_turn_mut)
-            .find(|t| t.message_id == id)
+        let index = *self.execution_indices.get(&id)?;
+        self.entries.get_mut(index)?.as_turn_mut()
     }
 
     /// Strictly the currently running turn (`self.current`), never a previously completed turn.
@@ -560,8 +552,7 @@ impl Fold {
             Some(id) => id,
             None => self
                 .turns()
-                .rev()
-                .find(|t| t.started_at.is_some())?
+                .next_back()?
                 .message_id,
         };
         self.turn_mut(id)

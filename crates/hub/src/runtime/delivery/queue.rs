@@ -383,6 +383,9 @@ impl Runtime {
             ));
         };
         let interrupt = *crate::lock_unpoisoned(&inbox.running);
+        // Promotion changes order even when the pending count is unchanged.
+        // Persist that order before the next turn can take a message.
+        self.announce_delivery(agent.id).await;
         drop(admission);
         if let (Some(parent), Some(live)) = (interrupt, live) {
             self.interrupt_delivery_turn(agent.id, &live, parent).await;

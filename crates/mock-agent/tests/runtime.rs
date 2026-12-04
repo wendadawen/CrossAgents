@@ -135,22 +135,18 @@ async fn queued_messages_can_be_withdrawn_or_sent_now() {
         .json()
         .await
         .unwrap();
-    let turns: Vec<&Value> = transcript["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e["kind"] == "turn")
-        .collect();
-    let inputs: Vec<&str> = turns
+    let receipts = transcript["messages"].as_array().unwrap();
+    let inputs: Vec<&str> = receipts
         .iter()
         .map(|turn| turn["input"].as_str().unwrap())
         .collect();
     // Taken back before it started: the row stays where it was sent and says so, instead of
     // vanishing on a reload.
     assert_eq!(inputs, ["[slow] first", "second", "third", "urgent"]);
-    assert_eq!(turns[1]["withdrawn"], true);
-    assert!(turns[1]["started_at"].is_null());
-    assert_eq!(turns[3]["from"]["kind"], "human");
+    assert_eq!(receipts[1]["withdrawn"], true);
+    assert!(!transcript["entries"].as_array().unwrap().iter().any(|entry|
+        entry["kind"] == "turn" && entry["message_id"] == receipts[1]["message_id"]));
+    assert_eq!(receipts[3]["from"]["kind"], "human");
 }
 
 #[tokio::test]
@@ -284,7 +280,7 @@ async fn a_model_switch_is_noted_and_told_to_the_agent() {
             .map(|i| i["text"].as_str().unwrap())
             .collect()
     };
-    assert_eq!(turns[1]["input"], "second");
+    assert_eq!(transcript["messages"][1]["input"], "second");
     assert!(
         said(1).contains(
             "[CrossAgents] From this message on you run on model mock-haiku (was mock-opus)"
@@ -390,7 +386,7 @@ async fn transcript_groups_the_conversation_by_turn() {
         .collect();
     assert_eq!(turns.len(), 1, "{transcript}");
     assert_eq!(turns[0]["message_id"], sent["message_id"]);
-    assert_eq!(turns[0]["input"], "first");
+    assert_eq!(transcript["messages"][0]["input"], "first");
     assert_eq!(turns[0]["stop_reason"], "end_turn");
     let text: String = turns[0]["items"]
         .as_array()

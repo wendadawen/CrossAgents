@@ -63,12 +63,12 @@ fn slices_timeline_entries_and_slims_tool_details() {
     };
 
     let fold = build_fold();
-    let (latest, total, has_more) = fold.page(Some(2), None, true);
-    assert_eq!(total, 5);
+    let (latest, total, has_more) = fold.page(Some(4), None, true);
+    assert_eq!(total, 10);
     assert!(has_more);
-    assert_eq!(latest.len(), 2);
-    let latest_0 = latest[0].as_turn().expect("turn 3");
-    let latest_1 = latest[1].as_turn().expect("turn 4");
+    assert_eq!(latest.len(), 4);
+    let latest_0 = latest[1].as_turn().expect("turn 3");
+    let latest_1 = latest[3].as_turn().expect("turn 4");
     assert_eq!(latest_0.message_id, msgs[3]);
     assert_eq!(latest_1.message_id, msgs[4]);
     match &latest_0.items[0] {
@@ -85,29 +85,29 @@ fn slices_timeline_entries_and_slims_tool_details() {
         other => panic!("expected ToolCall, got {other:?}"),
     }
     // The fold itself is untouched: a cached fold serves every page.
-    assert_eq!(fold.entries.len(), 5);
+    assert_eq!(fold.entries.len(), 10);
     assert!(matches!(
-        &fold.entries[3].as_turn().unwrap().items[0],
+        &fold.entries[7].as_turn().unwrap().items[0],
         TranscriptItem::ToolCall {
             output: Some(_),
             ..
         }
     ));
 
-    let (older, total2, has_more2) = fold.page(Some(2), Some(latest_0.seq), true);
-    assert_eq!(total2, 5);
+    let (older, total2, has_more2) = fold.page(Some(4), Some(latest[0].seq()), true);
+    assert_eq!(total2, 10);
     assert!(has_more2);
-    assert_eq!(older[0].as_turn().unwrap().message_id, msgs[1]);
-    assert_eq!(older[1].as_turn().unwrap().message_id, msgs[2]);
+    assert_eq!(older[1].as_turn().unwrap().message_id, msgs[1]);
+    assert_eq!(older[3].as_turn().unwrap().message_id, msgs[2]);
 
     let (oldest, _, has_more3) = fold.page(Some(5), Some(older[0].seq()), false);
     assert!(!has_more3);
-    assert_eq!(oldest.len(), 1);
-    assert_eq!(oldest[0].as_turn().unwrap().message_id, msgs[0]);
+    assert_eq!(oldest.len(), 2);
+    assert_eq!(oldest[1].as_turn().unwrap().message_id, msgs[0]);
 
     // Everything before a cursor (no limit), and a cursor at seq 0 is an empty page.
-    let (before, _, more) = fold.page(None, Some(latest_0.seq), false);
-    assert_eq!(before.len(), 3);
+    let (before, _, more) = fold.page(None, Some(latest[0].seq()), false);
+    assert_eq!(before.len(), 6);
     assert!(!more);
     let (none, _, _) = fold.page(Some(2), Some(0), false);
     assert!(none.is_empty());
@@ -324,7 +324,7 @@ fn repeated_tool_starts_fold_into_one_call_per_turn() {
         }
 
         let (active, _, _) = fold.page(None, None, true);
-        let items = &active[0].as_turn().unwrap().items;
+        let items = &active[1].as_turn().unwrap().items;
         assert_eq!(items.len(), 2);
         let TranscriptItem::ToolCall {
             title,
@@ -351,7 +351,7 @@ fn repeated_tool_starts_fold_into_one_call_per_turn() {
         }));
         fold.push(&ev(completed + 6, output(id, "late\n")));
         let (slim, _, _) = fold.page(None, None, true);
-        let items = &slim[0].as_turn().unwrap().items;
+        let items = &slim[1].as_turn().unwrap().items;
         assert_eq!(items.len(), 2);
         assert!(matches!(&items[0], TranscriptItem::ToolCall {
             status: ToolStatus::Failed, output: None, detail: None, has_detail: Some(true), ..
@@ -363,7 +363,7 @@ fn repeated_tool_starts_fold_into_one_call_per_turn() {
         let next = MessageId::new();
         fold.push(&ev(completed + 7, input(next)));
         fold.push(&ev(completed + 8, start(id, "Late start after turn", None)));
-        assert!(fold.turns().last().unwrap().items.is_empty());
+        assert!(fold.turns().all(|turn| turn.message_id != next));
         fold.push(&ev(completed + 9, EventKind::AgentTurnStarted { id, message_id: next }));
         fold.push(&ev(completed + 10, start(id, "New turn", Some("read"))));
         fold.push(&ev(completed + 11, output(id, "new turn")));

@@ -292,7 +292,7 @@ impl Inbox {
 
     /// What a client should see: the same facts `is_idle` and `busy_with` read, in one
     /// answer.
-    pub(super) fn delivery(&self) -> DeliveryStatus {
+    pub(super) fn delivery(&self) -> (DeliveryStatus, Vec<MessageId>) {
         // Same lock order as `next` and `is_idle`: waiting, then the turn flags.
         let waiting = crate::lock_unpoisoned(&self.waiting);
         let queued = waiting.len();
@@ -305,7 +305,7 @@ impl Inbox {
         } else {
             DeliveryState::Idle
         };
-        DeliveryStatus { state, queued }
+        (DeliveryStatus { state, queued }, waiting.iter().map(|(id, _)| *id).collect())
     }
 
     pub(super) fn mark_started(&self, message: MessageId) {

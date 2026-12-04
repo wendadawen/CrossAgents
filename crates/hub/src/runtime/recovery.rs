@@ -19,6 +19,9 @@ struct Unfinished {
     running: Option<MessageId>,
     /// Messages delivered that never started, in order.
     waiting: Vec<Waiting>,
+    /// Waiting members observed in a snapshot before a possible pop.
+    announced: HashSet<MessageId>,
+    seen_inputs: HashSet<MessageId>,
 }
 
 #[derive(Debug)]
@@ -191,12 +194,31 @@ impl Runtime {
                         from,
                         ..
                     } => {
-                        out.entry(id).or_default().waiting.push(Waiting {
-                            id: message_id,
-                            prompt: Prompt { text, attachments },
-                            from,
-                            digest: false,
-                        });
+                        let unfinished = out.entry(id).or_default();
+                        if unfinished.seen_inputs.insert(message_id) {
+                            unfinished.waiting.push(Waiting {
+                                id: message_id,
+                                prompt: Prompt { text, attachments },
+                                from,
+                                digest: false,
+                            });
+                        }
+                    }
+                    EventKind::AgentDeliveryChanged { id, pending: Some(pending), .. } => {
+                        if let Some(u) = out.get_mut(&id) {
+                            // An unstarted message already taken from the previous
+                            // snapshot was next; an input persisted before admission
+                            // must instead wait behind the announced order.
+                            let announced = &u.announced;
+                            u.waiting.sort_by_key(|waiting| {
+                                pending.iter().position(|id| *id == waiting.id)
+                                    .map_or_else(
+                                        || if announced.contains(&waiting.id) { 0 } else { pending.len() + 1 },
+                                        |index| index + 1,
+                                    )
+                            });
+                            u.announced.extend(pending);
+                        }
                     }
                     EventKind::AgentInputUpdated {
                         id,

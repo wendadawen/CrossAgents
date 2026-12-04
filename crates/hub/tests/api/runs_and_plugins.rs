@@ -502,14 +502,14 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
 
     // 1. Progressive slim page: latest 2 turns, tool details stripped with `has_detail: Some(true)`.
     let page1: Transcript = t
-        .get(&format!("/v1/agents/{}/transcript?limit=2&slim=true", agent.id))
+        .get(&format!("/v1/agents/{}/transcript?limit=4&slim=true", agent.id))
         .send()
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    assert_eq!(page1.total_entries, Some(4));
+    assert_eq!(page1.total_entries, Some(8));
     assert_eq!(page1.has_more, Some(true));
     let p1_turns: Vec<_> = page1.turns().collect();
     assert_eq!(p1_turns.len(), 2);
@@ -535,8 +535,8 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     // 2. Older page via `before` seq cursor.
     let page2: Transcript = t
         .get(&format!(
-            "/v1/agents/{}/transcript?limit=2&before={}&slim=true",
-            agent.id, p1_turns[0].seq
+            "/v1/agents/{}/transcript?limit=4&before={}&slim=true",
+            agent.id, page1.entries[0].seq()
         ))
         .send()
         .await
@@ -544,7 +544,7 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
         .json()
         .await
         .unwrap();
-    assert_eq!(page2.total_entries, Some(4));
+    assert_eq!(page2.total_entries, Some(8));
     assert_eq!(page2.has_more, Some(false));
     let p2_turns: Vec<_> = page2.turns().collect();
     assert_eq!(p2_turns.len(), 2);
