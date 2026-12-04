@@ -467,4 +467,35 @@ async fn work_permission_projection_is_shared_by_reads_and_config_writes() {
             independent_config
         );
     }
+
+    // An unresolved Work leaves a returning worker's local setting intact.
+    work.team.push(worker.id);
+    work.team_permission = None;
+    store.update_work(&work).await.unwrap();
+    assert_eq!(store.get_agent(worker.id).await.unwrap().config, independent_config);
+    let permission: Option<String> = sqlx::query_scalar("SELECT team_permission FROM works WHERE id = ?")
+        .bind(work.id.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(permission, None);
+
+    // Explicit Default is still a shared choice, including across stale config writes.
+    work.team_permission = Some(TeamPermission::Default);
+    store.update_work(&work).await.unwrap();
+    store.update_agent_config(worker.id, &snapshot).await.unwrap();
+    let permission: Option<String> = sqlx::query_scalar("SELECT team_permission FROM works WHERE id = ?")
+        .bind(work.id.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(permission.as_deref(), Some("default"));
+    let stored: String = sqlx::query_scalar("SELECT config FROM agents WHERE id = ?")
+        .bind(worker.id.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&stored).unwrap(), json!({"account": "O'Reilly"}));
+    assert_eq!(store.get_agent(worker.id).await.unwrap().config, json!({"account": "O'Reilly"}));
+    assert_eq!(store.list_agents().await.unwrap().pop().unwrap().config, json!({"account": "O'Reilly"}));
 }
