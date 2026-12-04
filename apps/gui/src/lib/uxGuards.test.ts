@@ -21,6 +21,30 @@ function walkFiles(dir: string): string[] {
   return out;
 }
 
+test("workspace display never derives a name from the execution directory", () => {
+  const pane = readGui("features/files/FilesPanePage.tsx");
+  const tree = readGui("features/files/TreeView.tsx");
+  const viewer = readGui("features/files/FileViewerPage.tsx");
+  const workspace = readGui("features/files/useScopeWorkspace.ts");
+  const notes = readGui("features/session/ConversationNotes.tsx");
+  const terminal = readGui("shell/terminal.tsx");
+
+  assert.match(pane, /useScopeWorkspaceName\(scope\)/);
+  assert.match(pane, /workspaceName=\{workspaceName \?\?/);
+  assert.match(pane, /root=\{b\.root\}/);
+  assert.match(tree, /\{workspaceName\}/);
+  assert.doesNotMatch(tree, /rootLabel|\{root\}/);
+  assert.match(viewer, /useScopeWorkspaceName\(scope\)/);
+  assert.match(viewer, /\{workspaceName && <> · \{workspaceName\}/);
+  assert.doesNotMatch(viewer, /\{root &&|· \{root\}/);
+  assert.match(workspace, /scopeWorkspacePath\(scope, agent, detail\.data\?\.run\)/);
+  assert.doesNotMatch(notes, /agent\.cwd/);
+  assert.match(notes, /wsName\(projectPath\)/);
+  assert.match(terminal, /api\.filesTree\(\{ kind: "run", run: target\.run \}\)/);
+  assert.match(terminal, /createTerminal\(\{ cwd, project: target\.project,/);
+  assert.doesNotMatch(terminal, /cwd\s*=\s*repo/);
+});
+
 test("Usage view uses unified InfoTip instead of local Info popover", () => {
   const usageTsx = readGui("views/Quota.tsx");
   const servicesCss = readGui("views/services/Services.module.css");

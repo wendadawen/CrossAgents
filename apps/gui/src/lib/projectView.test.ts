@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Agent } from "@bindings/Agent";
 import type { Task } from "@bindings/Task";
 import type { RunDetail } from "@bindings/RunDetail";
-import { executorOf, projectMembers, sessionWork, standaloneSessions } from "./projectView.ts";
+import { executorOf, homeOf, projectMembers, projectPathOf, sessionWork, standaloneSessions, wsName } from "./projectView.ts";
 
 const agent = (id: string, home = "/repo", created_at = id): Agent => ({ id, name: id, name_source: "chosen", topic: null, archived_at: null, plugin: "claude", driver: null, model: null, home, cwd: home, config: {}, status: "idle", created_at, updated_at: created_at });
 const task = (fields: Partial<Task>): Task => ({ id: "task", key: "A", title: "Build", created_at: "1", assignee: null, reviewer: null, worker_template: null, reviewer_template: null, worker_fresh: false, reviewer_fresh: false, ...fields } as Task);
@@ -42,6 +42,25 @@ test("standalone sessions use the established home and chat rules", () => {
   const projectChat = { ...agent("chat"), topic: "Hello" };
   assert.deepEqual(standaloneSessions([projectChat, alone]), [alone]);
   assert.equal(projectMembers([projectChat, alone], []).get("/repo")![0].agent.id, "chat");
+});
+
+test("project identity stays at home while the session works in a round or task checkout", () => {
+  const home = "/Users/dev/Projects/CrossAgents";
+  for (const cwd of [
+    "/Users/dev/.crossagents/worktrees/a9b4dc52/integration",
+    "/Users/dev/.crossagents/worktrees/a9b4dc52/workspace-label-copy",
+  ]) {
+    const member = { ...agent("member", home), cwd };
+    assert.equal(projectPathOf(member), home);
+    assert.equal(wsName(projectPathOf(member)!), "CrossAgents");
+    assert.equal(member.cwd, cwd);
+    assert.deepEqual([...projectMembers([member], []).keys()], [home.toLowerCase()]);
+  }
+  assert.equal(projectPathOf(agent("solo", "/Users/dev/.crossagents/chats/solo")), undefined);
+  assert.equal(homeOf({ ...agent("unknown", ""), cwd: "/Users/dev/.crossagents/worktrees/a9b4dc52/integration" }), "");
+  assert.equal(wsName(projectPathOf(agent("real", "C:\\projects\\integration"))!), "integration");
+  assert.equal(wsName("/Users/dev/CrossAgents/"), "CrossAgents");
+  assert.equal(wsName("C:\\work\\repo\\"), "repo");
 });
 
 test("member ordering uses pins and stable creation keys, not status or input order", () => {

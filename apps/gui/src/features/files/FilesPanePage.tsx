@@ -14,6 +14,7 @@ import { FileCrumbs, FileTabs } from "./FilesPaneHeader";
 import { addTab, closeTabState, loadedOf, type FileScope } from "./model";
 import { openFile, openHtmlOrFallback, useCopyNotice } from "./store";
 import { FilesTree } from "./TreeView";
+import { useScopeWorkspaceName } from "./useScopeWorkspace";
 import { useWorkspaceFiles } from "./useWorkspaceFiles";
 
 const WIDE_PANE = 660;
@@ -149,6 +150,7 @@ function usePaneBrowser(scope: FileScope, saved?: PaneSaved) {
 /** The 文件 pane: tabs and content beside the tree when it is wide enough, otherwise in turn. */
 export function FilesPane({ scope }: { scope: FileScope }) {
   const key = scopeKey(scope);
+  const workspaceName = useScopeWorkspaceName(scope);
   const [saved] = useState(() => remembered.get(key));
   const b = usePaneBrowser(scope, saved);
   const [wide, setWide] = useState(false);
@@ -240,6 +242,7 @@ export function FilesPane({ scope }: { scope: FileScope }) {
 
   const tree = (
     <FilesTree
+      workspaceName={workspaceName ?? "文件"}
       root={b.root}
       showAll={b.showAll}
       onShowAll={b.setShowAll}

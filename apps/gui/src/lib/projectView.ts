@@ -6,14 +6,21 @@ import { runState } from "./taskState.ts";
 
 export const CHATS = "__chats";
 
-export const homeOf = (agent: Agent) => agent.home || agent.cwd;
+export const homeOf = (agent: Pick<Agent, "home">) => agent.home;
 export const wsKey = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 export const wsName = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() || path;
 
-export function isChat(agent: Agent): boolean {
+type WorkspaceAgent = Pick<Agent, "id" | "name" | "home">;
+
+export function isChat(agent: WorkspaceAgent): boolean {
   const parts = homeOf(agent).replace(/\\/g, "/").replace(/\/+$/, "").split("/");
   const [home, chats, last] = parts.slice(-3);
   return chats === "chats" && (home === ".crossagents" || last === agent.id || last.toLowerCase() === agent.name.toLowerCase());
+}
+
+/** The user's project, independent of the session's current execution directory. */
+export function projectPathOf(agent: WorkspaceAgent): string | undefined {
+  return isChat(agent) ? undefined : homeOf(agent) || undefined;
 }
 
 /** The run this session leads now, and the task it last took or reviewed; what its row can add. */
@@ -67,7 +74,7 @@ export function projectMembers(agents: Agent[], runs: RunDetail[], pinned: Reado
   return new Map([...groups].sort(([a], [b]) => a.localeCompare(b)).map(([key, members]) => [key, [...members.values()].sort((a, b) => Number(pinned.has(b.agent.id)) - Number(pinned.has(a.agent.id)) || a.agent.created_at.localeCompare(b.agent.created_at) || a.agent.id.localeCompare(b.agent.id))]));
 }
 
-/** Sessions outside any project: chats, and records with no home or cwd, which belong nowhere else. */
+/** Sessions outside any project: chats and records with no home. */
 export function standaloneSessions(agents: Agent[]): Agent[] {
   return agents.filter((a) => isChat(a) || !homeOf(a)).slice().sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 }

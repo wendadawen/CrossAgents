@@ -8,7 +8,7 @@ import {
   formatBytes,
   loadedOf,
   parentDirs,
-  rootLabel,
+  scopeWorkspacePath,
   scopeLabel,
 } from "./model.ts";
 
@@ -41,10 +41,18 @@ test("loadedOf filters null, loading and error file states", () => {
   assert.equal(loadedOf(ok), ok);
 });
 
-test("rootLabel extracts final segment across POSIX and Windows separators", () => {
-  assert.equal(rootLabel("/Users/dev/CrossAgents/"), "CrossAgents");
-  assert.equal(rootLabel("C:\\work\\repo\\"), "repo");
-  assert.equal(rootLabel(""), "文件");
+test("file scope labels use the owning project for both integration and task worktrees", () => {
+  const repo = "/Users/dev/Projects/CrossAgents";
+  const run = { id: "run", repo };
+  const agent = { id: "lead", home: repo, cwd: "/Users/dev/.crossagents/worktrees/a9b4dc52/integration", name: "Lead" };
+  const taskAgent = { ...agent, cwd: "/Users/dev/.crossagents/worktrees/a9b4dc52/task-files" };
+  assert.equal(scopeWorkspacePath({ kind: "agent", agent: "lead" }, agent, undefined), repo);
+  assert.equal(scopeWorkspacePath({ kind: "agent", agent: "lead" }, taskAgent, undefined), repo);
+  assert.equal(scopeWorkspacePath({ kind: "run", run: "run" }, undefined, run), repo);
+  assert.equal(scopeWorkspacePath({ kind: "task", run: "run", task: "task-files" }, undefined, run), repo);
+  assert.equal(scopeWorkspacePath({ kind: "run", run: "next" }, agent, run), undefined);
+  assert.equal(scopeWorkspacePath({ kind: "agent", agent: "next" }, agent, run), undefined);
+  assert.equal(scopeWorkspacePath({ kind: "run", run: "run" }, undefined, { ...run, repo: "/projects/integration" }), "/projects/integration");
 });
 
 test("addTab deduplicates and closeTabState picks adjacent tab", () => {

@@ -13,6 +13,7 @@ import styles from "./FileViewer.module.css";
 import { formatBytes, loadedOf, scopeKey, scopeLabel, type FileScope } from "./model";
 import { closeFile, openFile, useCopyNotice, useCurrentFile, type CurrentOpenFile } from "./store";
 import { EMPTY_MARKS, TreeLevel } from "./TreeView";
+import { useScopeWorkspaceName } from "./useScopeWorkspace";
 import { useWorkspaceFiles } from "./useWorkspaceFiles";
 
 type FileTarget = { path: string; line?: number; nonce: number };
@@ -141,6 +142,7 @@ function applyRectVars(el: HTMLElement | null, rect: FloatingRect) {
 
 function FileViewer({ target }: { target: CurrentOpenFile }) {
   const { scope } = target;
+  const workspaceName = useScopeWorkspaceName(scope);
   const { showAll, setShowAll, dirs, open, root, path, line, setLine, file, toggle, pick, openExternal } = useFileBrowser(scope, target);
   const [copied, setCopied] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
@@ -290,9 +292,9 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
               ))}
               {line && <span className={fs.fvLineTag}>第 {line} 行</span>}
             </div>
-            <div className={fs.fvSub}>
+            <div className={fs.fvSub} title={root || undefined} data-testid="file-viewer-workspace">
               {scopeLabel(scope)}
-              {root && <> · {root}</>}
+              {workspaceName && <> · {workspaceName}</>}
               {loaded && (
                 <>
                   {" "}
