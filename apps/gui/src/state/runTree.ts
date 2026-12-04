@@ -72,7 +72,7 @@ export function foldRunTreeEvent(list: readonly RunDetail[], e: HubEvent): RunDe
       return list.filter((d) => d.run.id !== e.data.run_id);
     case "run.status_changed":
       return list.map((d) =>
-        d.run.id === e.data.id ? { ...d, run: { ...d.run, status: e.data.to, note: e.data.note } } : d,
+        d.run.id === e.data.id ? { ...d, run: { ...d.run, status: e.data.to, note: e.data.note, delivery: null, pending_since: null } } : d,
       );
     case "run.continuation_changed":
       return list.map((d) =>
@@ -80,7 +80,7 @@ export function foldRunTreeEvent(list: readonly RunDetail[], e: HubEvent): RunDe
       );
     case "run.landed":
       return list.map((d) =>
-        d.run.id === e.data.id ? { ...d, run: { ...d.run, landed: e.data.landing } } : d,
+        d.run.id === e.data.id ? { ...d, run: { ...d.run, landed: e.data.landing, delivery: null, pending_since: null } } : d,
       );
     case "task.status_changed":
       return list.map((d) =>

@@ -60,7 +60,7 @@ pub use ids::{AgentId, HandoffId, MessageId, RunId, SessionId, TaskId, WorkId};
 pub use model::{
     Agent, AgentStatus, CONTEXT_LOST, CheckResult, ChecksState, ContinuationState,
     FindingAnswer, FindingStatus, Health, HistoryTask, LandMode, Landing, LeadPlace, NameSource,
-    PassedChecks, PlannedTask, Retention, RoundPlace, RoundSeat, Run, RunConfig, RunHistory,
+    PassedChecks, PlannedTask, Retention, RoundPlace, RoundSeat, Run, RunConfig, RunDelivery, RunDeliveryState, RunVerification, RunHistory,
     RunMode, RunRecord, RunStatus, Scope, Task, TaskReport, TaskRun, TaskRunOutcome, TaskSpec,
     Work, WorkspaceOwner, WorkspaceVcs, round_places, seats_of, validate_agent_name,
     validate_slug,

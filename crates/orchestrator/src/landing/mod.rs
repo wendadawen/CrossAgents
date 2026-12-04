@@ -7,7 +7,7 @@ mod merge;
 use chrono::Utc;
 use crossagents_core::{
     Agent, CheckResult, ChecksState, CoreError, EventKind, HumanItem, HumanItemKind,
-    HumanItemStatus, Landing, Run, RunId, RunStatus, Task, TaskId, TaskReport, TaskSpec,
+    HumanItemStatus, Landing, Run, RunDeliveryState, RunId, RunStatus, RunVerification, Task, TaskId, TaskReport, TaskSpec,
     TaskStatus,
 };
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,7 @@ pub(super) const LAND_ATTEMPTS: usize = 3;
 pub(super) fn passed_on(run: &Run, commit: &str, commands: &[String]) -> bool {
     run.checks_state == Some(ChecksState::Ran)
         && run.checks_commit.as_deref() == Some(commit)
+        && run.checks_expected.as_deref() == Some(commands)
         && CheckResult::matches_commands(&run.checks, commands)
 }
 
@@ -207,10 +208,11 @@ impl Orchestrator {
             .unwrap_or_else(|| first_line(&a.summary, 72));
         self.commit_lead(&run, &message).await?;
         self.require_run_checks(&run, "run_finish").await?;
-        let run = self.finish(run.id, Some(a.summary), a.cancel_open).await?;
+        let run = self.finish_with_verification(run.id, Some(a.summary), a.cancel_open, true).await?;
         Ok(json!({
             "status": run.status,
             "landed": run.landed,
+            "delivery": run.delivery,
             "checks": brief::verification(&run),
         }))
     }
@@ -228,7 +230,17 @@ impl Orchestrator {
         summary: Option<String>,
         cancel_open: bool,
     ) -> Result<Run, CoreError> {
-        let (run, finished) = self.finish_locked(id, summary, cancel_open).await?;
+        self.finish_with_verification(id, summary, cancel_open, false).await
+    }
+
+    async fn finish_with_verification(
+        &self,
+        id: RunId,
+        summary: Option<String>,
+        cancel_open: bool,
+        lead: bool,
+    ) -> Result<Run, CoreError> {
+        let (mut run, finished) = self.finish_locked(id, summary, cancel_open, lead).await?;
         if finished && run.status.is_terminal() {
             self.remove_finished_targets(&run).await;
             if run.landed.is_some() {
@@ -239,6 +251,9 @@ impl Orchestrator {
         //. Idempotent: a second close writes nothing.
         if run.status.is_terminal() {
             self.apply_in_place_after_finish(&run).await;
+            if run.leads_in_place() {
+                run.delivery = Some(self.project_delivery(&run).await);
+            }
             let tasks = self.store.list_tasks(id).await.unwrap_or_default();
             self.evict_run_maps(&run, &tasks, true).await;
         }
@@ -250,6 +265,7 @@ impl Orchestrator {
         id: RunId,
         summary: Option<String>,
         cancel_open: bool,
+        lead: bool,
     ) -> Result<(Run, bool), CoreError> {
         // The count of open tasks, their cancellation and the close itself are one decision:
         // under the run's lock, no task can be added or finished between them.
@@ -308,11 +324,13 @@ impl Orchestrator {
             .await?;
         let tasks = self.store.list_tasks(id).await?;
         // A landed branch may no longer differ from its base, but it delivered work.
-        let changed = run.landed.is_some() || self.has_changes(&run, &tasks).await?;
-        run.nothing_to_land = !changed && run.works_in_checkout();
-        // Closing is the person's usual way out, and it does not run the checks itself: a
-        // result about other content cannot close the run.
-        self.require_checks_current(&run).await?;
+        let changed = run.landed.is_some() || self.has_changes(&run).await?;
+        let delivery = self.project_delivery(&run).await;
+        if lead && changed && run.landed.is_none() {
+            self.require_checks_current(&run).await?;
+        }
+        run.nothing_to_land = run.works_in_checkout() && delivery.state == RunDeliveryState::NoChanges;
+        run.delivery = Some(delivery);
         self.finish_run(&mut run, &tasks, changed).await?;
 
         // The closing note for the person: the lead's words, then what the hub knows.
@@ -340,36 +358,26 @@ impl Orchestrator {
                 text.push_str(&format!("{cancelled} 个取消，"));
             }
         }
-        match &run.landed {
-            _ if run.leads_in_place() && changed => {
-                text.push_str(&format!("改动已直接写在 {}", run.repo.display()))
-            }
-            Some(l) => text.push_str(&format!("已落地到 {}（{}）", run.base_branch, l.reference)),
-            None if changed => text.push_str(&format!("结果在 {}，{AWAITING_LAND}", run.branch)),
-            None => text.push_str("没有改动"),
+        let delivery = run.delivery.as_ref().expect("delivery recorded when finishing");
+        match delivery.state {
+            RunDeliveryState::InPlace if changed => text.push_str(&format!("改动已直接写在 {}", run.repo.display())),
+            RunDeliveryState::Merged | RunDeliveryState::Squashed => text.push_str(&format!("已合并到 {}（{}）", delivery.target.as_deref().unwrap_or(&run.base_branch), delivery.reference.as_deref().unwrap_or_default())),
+            RunDeliveryState::PrOpened => text.push_str(&format!("已创建 PR：{}", delivery.reference.as_deref().unwrap_or_default())),
+            RunDeliveryState::Pending => text.push_str(&format!("结果在 {}，{AWAITING_LAND}", run.branch)),
+            RunDeliveryState::Unknown => text.push_str("交付状态未知"),
+            _ => text.push_str("没有改动"),
         }
-        match run.checks_state {
-            Some(ChecksState::NotConfigured) => text.push_str(&format!(
-                "\n验收：{} 没有声明检查，未执行验证",
-                project::FILE
-            )),
-            Some(ChecksState::NotApplicable { declared }) => text.push_str(&format!(
-                "\n验收：这次的改动不涉及 {} 里声明的 {declared} 项检查，未执行验证",
-                project::FILE
-            )),
-            _ if changed && run.checks.is_empty() => text.push_str("\n验收：未执行验证"),
-            _ => {}
-        }
-        if !run.checks.is_empty() {
-            let passed = run.checks.iter().filter(|c| c.passed()).count();
-            text.push_str(&format!(
-                "\n验收（{}）：{passed}/{} 通过",
-                project::FILE,
-                run.checks.len()
-            ));
-            if let Some(bad) = run.checks.iter().find(|c| !c.passed()) {
-                text.push_str(&format!("，没通过的是 `{}`", bad.command));
+        match delivery.verification {
+            RunVerification::Verified | RunVerification::Failed => {
+                let passed = run.checks.iter().filter(|c| c.passed()).count();
+                text.push_str(&format!("\n验收（{}）：{passed}/{} 通过", project::FILE, run.checks.len()));
+                if let Some(bad) = run.checks.iter().find(|c| !c.passed()) {
+                    text.push_str(&format!("，没通过的是 `{}`", bad.command));
+                }
             }
+            RunVerification::Stale => text.push_str("\n验收：旧版本有检查记录，当前版本未验证"),
+            RunVerification::Unverified if changed || run.checks_state.is_some() => text.push_str("\n验收：未执行验证"),
+            RunVerification::Unverified => {}
         }
         let defaults = self.defaulted_decisions(id).await?;
         if !defaults.is_empty() {
@@ -449,8 +457,7 @@ impl Orchestrator {
             let after = self
                 .commit_lead(&run, &format!("crossagents: {} (after the run)", run.title))
                 .await?;
-            let tasks = self.store.list_tasks(run.id).await?;
-            let waiting = after || (run.landed.is_none() && self.has_changes(&run, &tasks).await?);
+            let waiting = after || (!run.merged_into_base() && self.has_changes(&run).await?);
             let branch = (!waiting).then_some(run.branch.as_str());
             // Windows lets go of a directory a moment after the process that had it ends, and
             // the agent was archived just now: a working copy that cannot be removed yet is

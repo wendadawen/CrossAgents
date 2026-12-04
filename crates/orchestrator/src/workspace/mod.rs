@@ -123,6 +123,15 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
         let _ = (path, base);
         Ok(Vec::new())
     }
+    /// Resolve a historical landing reference to its full commit identity.
+    async fn resolve_commit(&self, _repo: &Path, _reference: &str) -> Result<String, CoreError> {
+        Err(CoreError::Conflict("commit identity unavailable".into()))
+    }
+
+    /// Full commit identity of the named branch, independent of any checked-out branch.
+    async fn branch_head(&self, _repo: &Path, _branch: &str) -> Result<String, CoreError> {
+        Err(CoreError::Conflict("branch identity unavailable".into()))
+    }
     /// The commit checked out at `path`; empty where there are no commits.
     async fn head(&self, path: &Path) -> Result<String, CoreError> {
         let _ = path;

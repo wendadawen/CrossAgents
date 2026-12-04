@@ -11,7 +11,7 @@ pub use agent::{
 pub use continuation::{ContinuationState, Health, RunRecord};
 pub use run::{
     ChecksState, HistoryTask, LandMode, Landing, LeadPlace, Retention, RoundPlace, RoundSeat, Run,
-    RunConfig, RunHistory, RunMode, RunStatus, Work, WorkspaceOwner, WorkspaceVcs, round_places,
+    RunConfig, RunDelivery, RunDeliveryState, RunVerification, RunHistory, RunMode, RunStatus, Work, WorkspaceOwner, WorkspaceVcs, round_places,
     seats_of,
 };
 pub use task::{

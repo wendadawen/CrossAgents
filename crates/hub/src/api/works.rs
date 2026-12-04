@@ -117,7 +117,8 @@ pub(super) async fn start_round(
     let work = state.store().get_work(id).await?;
     let lead = state.store().get_agent(work.lead).await?;
     let attachments = super::transcript::store_uploads(&state, &lead, req.attachments).await?;
-    let run = state.orchestrator.start_work_round(id, req.request, req.title, attachments).await?;
+    let mut run = state.orchestrator.start_work_round(id, req.request, req.title, attachments).await?;
+    run.delivery = Some(state.orchestrator.project_delivery(&run).await);
     Ok((axum::http::StatusCode::CREATED, Json(run)))
 }
 
@@ -145,6 +146,9 @@ pub(super) async fn get_work(
         .filter(|r| r.work_id == Some(id))
         .collect();
     runs.sort_by_key(|run| places.get(&run.id).map_or(u32::MAX, |place| place.round));
+    for run in &mut runs {
+        run.delivery = Some(state.orchestrator.project_delivery(run).await);
+    }
     // Its rounds that ended, including the ones since deleted: what the group did outlives
     // the runs in it.
     let history: Vec<_> = all_history

@@ -214,11 +214,11 @@ impl Orchestrator {
             RunMode::in_place(WorkspaceVcs::None)
         };
         let base_branch = if let Some(old) = previous.as_ref().filter(|r| r.works_in_checkout()) {
-            let tasks = self.store.list_tasks(old.id).await?;
             if !from_base
-                && old.landed.is_none()
+                && !old.merged_into_base()
                 && matches!(old.status, RunStatus::Completed | RunStatus::Failed)
-                && self.has_changes(old, &tasks).await?
+                && self.ws_for(old).has_branch(&old.repo, &old.branch).await
+                && self.has_changes(old).await?
             {
                 old.branch.clone()
             } else {
@@ -268,6 +268,9 @@ impl Orchestrator {
             checks_snapshot: None,
             checks_commit: None,
             nothing_to_land: false,
+            checks_expected: None,
+            delivery: None,
+            pending_since: None,
             created_at: now,
             updated_at: now,
         };
@@ -368,6 +371,7 @@ impl Orchestrator {
         if copied {
             run.lead_note = Some(COPIED_LEAD_NOTE.into());
         }
+        run.delivery = Some(self.project_delivery(&run).await);
         if let Err(err) = self.store.insert_run(&run).await {
             if reused {
                 self.store.release_agent(planner.id, run.id).await?;

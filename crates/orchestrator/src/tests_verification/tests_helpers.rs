@@ -189,7 +189,10 @@ impl WorkspaceProvider for FakeWorkspaces {
         Ok(String::new())
     }
     async fn branch_diff(&self, _: &Path, _: &str, _: &str) -> Result<String, CoreError> {
-        Ok(String::new())
+        Ok(self.changed.lock().await.join("\n"))
+    }
+    async fn branch_head(&self, path: &Path, _: &str) -> Result<String, CoreError> {
+        self.head(path).await
     }
     async fn merge(&self, _: &Path, branch: &str, _: &str) -> Result<(), CoreError> {
         self.merged.lock().await.push(branch.to_owned());
@@ -356,6 +359,9 @@ impl Fixture {
             checks_snapshot: None,
             checks_commit: None,
             nothing_to_land: false,
+            checks_expected: None,
+            delivery: None,
+            pending_since: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };

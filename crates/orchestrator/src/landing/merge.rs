@@ -1,7 +1,7 @@
 use chrono::Utc;
 use crossagents_core::{
     Agent, CoreError, EventKind, HumanItemKind, LandMode, LandPolicy, Landing, Run, RunId,
-    RunStatus,
+    RunDelivery, RunStatus, RunVerification,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -95,14 +95,17 @@ impl Orchestrator {
                 if self.head_of(&run).await? != checked {
                     continue;
                 }
-                let verified = brief::verification(&run);
                 let (outcome, landed_ids) =
-                    self.merge_run(run, mode, &caller.name, message).await?;
-                (verified, outcome, landed_ids)
+                    self.merge_run(run.clone(), mode, &caller.name, message).await?;
+                let landed_run = self.store.get_run(run.id).await?;
+                (brief::verification(&landed_run), outcome, landed_ids)
             };
             self.dismiss_landed_notices(&landed_ids).await?;
             let mut out = json(outcome);
             out["checks"] = verified.into();
+            let landed_run = self.store.get_run(run.id).await?;
+            out["delivery"] = serde_json::to_value(self.project_delivery(&landed_run).await)
+                .map_err(|err| CoreError::Storage(err.to_string()))?;
             return Ok(out);
         }
         Err(CoreError::Conflict(format!(
@@ -232,7 +235,7 @@ impl Orchestrator {
             .await?;
         let mut compared = run.clone();
         compared.base_branch = baseline.clone();
-        if !self.has_changes(&compared, &tasks).await? {
+        if !self.has_changes(&compared).await? {
             return Err(CoreError::Conflict(
                 "the run branch changes nothing, so there is nothing to land".into(),
             ));
@@ -280,6 +283,11 @@ impl Orchestrator {
                 self.workspaces
                     .remove(&run.repo, &integration, None)
                     .await?;
+            }
+            // The target may already contain an equivalent change (e.g. a cherry-pick).
+            // Syncing its current content can reduce the run's contribution to zero.
+            if !self.has_changes(&compared).await? {
+                return Err(CoreError::Conflict("the synchronized run changes nothing, so there is nothing to land".into()));
             }
         }
         Ok(None)
@@ -331,6 +339,7 @@ impl Orchestrator {
         // the checks above. Landing refuses rather than merge there.
         let holder = self.dir_holder(&run.repo).await?;
         let holder = holder.filter(|h| h.id != id);
+        let source_before = self.ws_for(&run).branch_head(&run.repo, &run.branch).await.ok();
         let reference = self
             .ws_for(&run)
             .land_held(
@@ -348,7 +357,19 @@ impl Orchestrator {
             reference,
             at: Utc::now(),
         };
+        // A PR receipt names the actual pushed version separately from its URL.
+        let source_after = self.ws_for(&run).branch_head(&run.repo, &run.branch).await.ok();
+        let source = source_before.filter(|before| source_after.as_ref() == Some(before));
+        run.delivery = Some(RunDelivery {
+            state: mode.delivery_state(),
+            reference: Some(landing.reference.clone()),
+            target: Some(run.base_branch.clone()),
+            version: if mode == LandMode::Pr { source } else { Some(landing.reference.clone()) },
+            verification: RunVerification::Unverified,
+        });
         run.landed = Some(landing.clone());
+        run.delivery = Some(self.project_delivery(&run).await);
+        run.pending_since = None;
         if run
             .note
             .as_deref()
@@ -375,7 +396,11 @@ impl Orchestrator {
                 by: format!("随第 {} 轮落地", number(id)),
                 ..landing.clone()
             };
+            // A carried round shares the actual receipt and version of the delivery.
+            parent.delivery = run.delivery.clone();
             parent.landed = Some(carried_landing.clone());
+            parent.delivery = Some(self.project_delivery(&parent).await);
+            parent.pending_since = None;
             if parent
                 .note
                 .as_deref()

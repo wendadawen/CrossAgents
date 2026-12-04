@@ -18,9 +18,10 @@ const human = (id: string, extra: Partial<HumanItem> = {}): HumanItem => ({
   run_id: null, task_id: null, detail: null, options: [], default: null,
   timeout_at: null, answer: null, answered_at: null, action: null, created_at: at(4), ...extra,
 });
+const pending = { state: "pending", reference: "round", target: "main", version: "sha", verification: "unverified" } as const;
 const run = (extra: Partial<Run> = {}): Run =>
   ({ id: "r1", planner: "theo", title: "登录页", status: "running", created_at: at(1), updated_at: at(10), note: null, work_id: null,
-    base_branch: "main", landed: null, mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" }, summary: null, config: { auto_approve: false, policy: DEFAULT_POLICY }, ...extra }) as Run;
+    base_branch: "main", landed: null, mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" }, summary: null, config: { auto_approve: false, policy: DEFAULT_POLICY }, delivery: extra.status === "completed" ? pending : null, pending_since: null, ...extra }) as Run;
 const derive = (items: HumanItem[] = [], runs: WaitRun[] = [], extra: Partial<WaitInput> = {}) =>
   toWaitItems({ items, runs, agents, works, now, ...extra });
 
@@ -85,24 +86,26 @@ test("待批准的计划：只在策略要人批准时出现；有真正的审�
 });
 
 test("待合并的轮：做完、没合并；已合并、原目录里做的、其他状态都不是", () => {
-  const done = run({ status: "completed", base_branch: "main" });
+  const done = run({ status: "completed", base_branch: "main", pending_since: at(7) });
   const [merge] = derive([], [{ run: done, tasks: [] }]);
   assert.equal(merge.kind, "merge");
   assert.equal(merge.text, "第 1 轮做完了，等你合并");
   assert.equal(merge.doneWord, "已合并到 main");
-  assert.equal(merge.since, at(10));
-  assert.deepEqual(derive([], [{ run: { ...done, landed: { mode: "merge", by: "person", reference: "abc", at: at(11) } }, tasks: [] }]), []);
-  assert.deepEqual(derive([], [{ run: { ...done, mode: { lead: "in_place", vcs: "none", owner: "person", retain: "keep" } }, tasks: [] }]), []);
-  assert.deepEqual(derive([], [{ run: { ...done, nothing_to_land: true }, tasks: [] }]), []);
+  assert.equal(merge.since, at(7));
+  assert.deepEqual(derive([], [{ run: { ...done, delivery: { ...pending, state: "merged" }, landed: { mode: "merge", by: "person", reference: "abc", at: at(11) } }, tasks: [] }]), []);
+  assert.deepEqual(derive([], [{ run: { ...done, delivery: { ...pending, state: "in_place" }, mode: { lead: "in_place", vcs: "none", owner: "person", retain: "keep" } }, tasks: [] }]), []);
+  assert.deepEqual(derive([], [{ run: { ...done, delivery: { ...pending, state: "no_changes" }, nothing_to_land: true }, tasks: [] }]), []);
   for (const status of ["running", "failed", "paused", "cancelled", "planning"] as const) {
     assert.deepEqual(derive([], [{ run: run({ status }), tasks: [] }]), []);
   }
-  assert.equal(derive([], [{ run: { ...done, base_branch: "dev" }, tasks: [] }])[0].doneWord, "已合并到 dev");
+  assert.equal(derive([], [{ run: { ...done, delivery: { ...pending, target: "dev" } }, tasks: [] }])[0].doneWord, "已合并到 dev");
+  assert.equal(derive([], [{ run: { ...done, status: "failed" }, tasks: [] }])[0].text, "第 1 轮失败，仍有改动待合并");
+  assert.deepEqual(derive([], [{ run: { ...done, delivery: { ...pending, state: "pr_opened" } }, tasks: [] }]), []);
 });
 
 test("团队对话：轮号按同一个 work 的创建时间排；对话标题和路由用 work", () => {
-  const first = run({ id: "a", work_id: "w1", status: "completed", created_at: at(1), updated_at: at(6) });
-  const second = run({ id: "b", work_id: "w1", status: "completed", created_at: at(5), updated_at: at(9) });
+  const first = run({ id: "a", work_id: "w1", status: "completed", created_at: at(1), updated_at: at(6), pending_since: at(6) });
+  const second = run({ id: "b", work_id: "w1", status: "completed", created_at: at(5), updated_at: at(9), pending_since: at(9) });
   const runs = [{ run: second, tasks: [], round: 2 }, { run: first, tasks: [], round: 1 }];
   const out = derive([], runs);
   assert.deepEqual(out.map((i) => i.text), ["第 1 轮做完了，等你合并", "第 2 轮做完了，等你合并"]);
@@ -135,6 +138,10 @@ test("最久的在前；pending_since 优先；坏时间排在 now 的位置；�
   const out = derive([q, old, q, bad], [{ run: manual, tasks: [] }]);
   assert.deepEqual(out.map((i) => i.id), ["old", "r1", "q", "bad"]);
   assert.equal(waitCount(out), 4);
+  const unknown = run({ id: "unknown", status: "awaiting_approval", created_at: at(0), updated_at: at(1) });
+  const sorted = derive([q], [{ run: unknown, tasks: [] }, { run: manual, tasks: [] }]);
+  assert.deepEqual(sorted.map((i) => i.id), ["r1", "q", "unknown"]);
+  assert.equal(sorted[2].since, null);
 });
 
 test("visibleWaits：折叠与展开，坏 cap 用 3", () => {

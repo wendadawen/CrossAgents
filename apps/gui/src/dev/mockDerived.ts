@@ -2,7 +2,7 @@
 import type { Agent } from "@bindings/Agent";
 import type { RosterEntry } from "@bindings/RosterEntry";
 import { turnStat } from "../lib/diff";
-import { worksInCheckout } from "../lib/runMode";
+import { awaitsLanding } from "../features/session/runModel";
 import { turnsOf } from "../lib/transcriptFold";
 import type { MockState } from "./mockState";
 
@@ -38,7 +38,7 @@ export function activityCounts(s: MockState) {
       !approvalRunIds.has(r.id)
     ) {
       waitingRuns += 1;
-    } else if (r.status === "completed" && !r.landed && worksInCheckout(r) && !r.nothing_to_land) {
+    } else if (awaitsLanding(r)) {
       waitingRuns += 1;
     }
   }

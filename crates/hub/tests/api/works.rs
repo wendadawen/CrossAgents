@@ -749,6 +749,11 @@ async fn landed_round_with_dropped_tasks_and_no_hub_checks_is_completed() {
         serde_json::from_value(live.get(&format!("/v1/runs/{}", run.id)).await).unwrap();
     assert_eq!(detail.run.status, RunStatus::Completed);
     assert!(detail.run.landed.is_some());
+    let delivery = detail.run.delivery.as_ref().unwrap();
+    assert_eq!(delivery.state, crossagents_core::RunDeliveryState::Merged);
+    assert_eq!(delivery.reference.as_deref(), detail.run.landed.as_ref().map(|l| l.reference.as_str()));
+    assert_eq!(delivery.verification, crossagents_core::RunVerification::Unverified);
+    assert!(detail.run.pending_since.is_none());
     assert!(!detail.run.nothing_to_land);
     assert_eq!(detail.run.checks_state, Some(ChecksState::NotConfigured));
     assert!(detail.run.checks.is_empty());
