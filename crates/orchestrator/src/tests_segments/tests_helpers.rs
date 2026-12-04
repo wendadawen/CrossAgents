@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 use crate::engine::{Orchestrator, OrchestratorConfig};
 use crate::host::AgentHost;
 use crate::verify::Verifier;
-use crate::workspace::{Synced, WorkspaceProvider};
+use crate::workspace::{GitWorkspaces, Synced, WorkspaceProvider};
 
 // ---------------------------------------------------------------------------------------
 // Doubles
@@ -35,6 +35,7 @@ pub(super) struct RecordingHost {
     pub(super) notices: Mutex<Vec<String>>,
     pub(super) clones: std::sync::atomic::AtomicUsize,
     pub(super) busy: std::sync::atomic::AtomicBool,
+    pub(super) queued: std::sync::atomic::AtomicBool,
     /// A driver that cannot resume a session in another directory (`move_cwd: false`).
     pub(super) pinned: std::sync::atomic::AtomicBool,
     /// What routing says to every dispatch (quota): as planned unless a test says otherwise.
@@ -143,6 +144,9 @@ impl AgentHost for RecordingHost {
     }
     async fn is_busy(&self, _: AgentId) -> bool {
         self.busy.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    async fn has_queued(&self, _: AgentId) -> bool {
+        self.queued.load(std::sync::atomic::Ordering::SeqCst)
     }
     async fn can_move(&self, _: &Agent) -> bool {
         !self.pinned.load(std::sync::atomic::Ordering::SeqCst)
@@ -275,6 +279,36 @@ pub(super) fn agent(name: &str, home: &Path) -> Agent {
 
 impl Fixture {
     pub(super) async fn new() -> Self {
+        Self::with_workspaces(Arc::new(NoopWorkspaces)).await
+    }
+
+    pub(super) async fn with_git() -> Self {
+        let f = Self::with_workspaces(Arc::new(GitWorkspaces)).await;
+        let output = tokio::process::Command::new(crossagents_core::process::git_program())
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(&f.run.repo)
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        std::fs::write(f.run.repo.join("README"), "base\n").unwrap();
+        GitWorkspaces
+            .commit_all(&f.run.repo, "base")
+            .await
+            .unwrap();
+        GitWorkspaces
+            .create(
+                &f.run.repo,
+                &f.run.branch,
+                &f.run.base_branch,
+                &f.orchestrator.integration_path(&f.run),
+            )
+            .await
+            .unwrap();
+        f
+    }
+
+    async fn with_workspaces(workspaces: Arc<dyn WorkspaceProvider>) -> Self {
         let home = tempfile::tempdir().unwrap();
         let repo = home.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -286,6 +320,7 @@ impl Fixture {
             notices: Mutex::default(),
             clones: Default::default(),
             busy: Default::default(),
+            queued: Default::default(),
             pinned: Default::default(),
             route: Default::default(),
         });
@@ -293,7 +328,7 @@ impl Fixture {
             store.clone(),
             Arc::new(EventBus::new(store.clone())),
             host.clone(),
-            Arc::new(NoopWorkspaces),
+            workspaces,
             Arc::new(NoChecks),
             OrchestratorConfig {
                 worktrees: home.path().join("worktrees"),
