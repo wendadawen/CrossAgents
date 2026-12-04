@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
-import { verifyCommandLogChrome, verifyMarkdownCodeOverflow, verifyPdfChrome } from "./chrome-tests.mjs";
+import { verifyCommandLogChrome, verifyPdfChrome } from "./chrome-tests.mjs";
+import { verifyMarkdownCodeOverflow } from "./markdown-overflow.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import { hubRequest, noSandbox, startGuiProxyServer, waitUntil } from "./harness.mjs";
 
