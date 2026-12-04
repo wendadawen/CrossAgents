@@ -27,6 +27,7 @@ pub mod segment;
 pub mod state;
 pub mod store;
 pub mod tool;
+pub mod tool_lifecycle;
 
 pub use account::{
     API_KEY_FILE, Account, AccountApi, AccountProvider, AccountStatus, Credits,
