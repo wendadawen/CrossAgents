@@ -85,7 +85,7 @@ export function SessionHeader({
           id: x.task_id,
           key: x.task_key,
           href: taskRun ? runHash(taskRun, x.task_id) : undefined,
-          word: assignedTask && taskDetail ? taskWord(assignedTask, taskDetail.tasks, taskDetail.task_activity?.[assignedTask.id]) : activityWord(undefined),
+          word: assignedTask && taskDetail ? taskWord(assignedTask, taskDetail.tasks, taskDetail.task_activity?.[assignedTask.id], taskDetail.task_verification?.[assignedTask.id]) : activityWord(undefined),
         }
       : undefined;
 

@@ -542,6 +542,10 @@ pub struct RunDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub task_activity: Option<std::collections::BTreeMap<crossagents_core::TaskId, ExecutionActivity>>,
+    /// Current verification evidence for tasks with passing checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task_verification: Option<std::collections::BTreeMap<crossagents_core::TaskId, crossagents_core::model::TaskVerification>>,
 }
 
 /// What the person settles with the approval. Every field is

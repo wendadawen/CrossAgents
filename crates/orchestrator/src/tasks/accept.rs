@@ -295,7 +295,7 @@ impl Orchestrator {
         if let Some(sha) = &merged_sha {
             // Recovery after persisting the merge but before finalizing the task.
             if task.report.merge_base.as_deref() != Some(base.as_str())
-                || !ws.contains_commit(&run.repo, &base, sha).await?
+                || !self.verified_integration(&run, &base, sha).await?
             {
                 return Err(CoreError::Conflict(
                     "the recorded merge is absent from the integration branch".into(),
@@ -311,7 +311,7 @@ impl Orchestrator {
                 .verified_sha
                 .clone()
                 .filter(|sha| !sha.is_empty());
-            unchecked = self.unverified_reasons(&run, &task, &base, dir).await?;
+            unchecked = self.unverified_reasons(&run, &task, &base, dir).await?.reasons;
 
             let reason = a
                 .reason
@@ -379,7 +379,7 @@ impl Orchestrator {
                         "the task checkout is missing and its integration cannot be proven".into(),
                     ));
                 };
-                if !run.versioned() || !ws.contains_commit(&run.repo, &base, &target).await? {
+                if !self.verified_integration(&run, &base, &target).await? {
                     return Err(CoreError::Conflict("the task checkout is missing and its commit is absent from the integration branch".into()));
                 }
                 merged_sha = Some(target);

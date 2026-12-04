@@ -5,7 +5,7 @@ import type { CrossAgentsBridge } from "../bridge";
 import { notifyHostScopeChange, resetHostScopeForTests } from "../lib/hostScope.ts";
 import { hubEventBus } from "../hubEvents.ts";
 import { hubStore, peekHubResource } from "./hubCacheStore.ts";
-import { startRunTreeEvents, stopProjectRun } from "./runTree.ts";
+import { foldRunTreeEvent, startRunTreeEvents, stopProjectRun } from "./runTree.ts";
 
 const g = globalThis as Record<string, unknown>;
 g.__BUILD__ ??= { dev: false, target: "desktop" };
@@ -177,4 +177,24 @@ test("turn completion revalidates round activity even when lifecycle stays runni
   } finally {
     Reflect.deleteProperty(globalThis, "window");
   }
+});
+
+test("task events invalidate only that task's old verification projection until RunDetail refreshes", () => {
+  const run: RunDetail = {
+    ...makeDetail("run-a"),
+    task_verification: { "task-a": "current", "task-b": "current" },
+  };
+  const event = {
+    seq: 1, id: "ev-1", ts: "2026-12-01T00:00:01Z", schema: 1,
+    type: "task.status_changed" as const,
+    data: { run_id: "run-a", id: "task-a", key: "a", from: "passed" as const, to: "verifying" as const, assignee: null },
+  };
+  const [changed] = foldRunTreeEvent([run], event);
+  assert.deepEqual(changed.task_verification, { "task-b": "current" });
+  assert.deepEqual(run.task_verification, { "task-a": "current", "task-b": "current" });
+  const [checked] = foldRunTreeEvent([changed], {
+    ...event, type: "task.checked",
+    data: { run_id: "run-a", id: "task-b", key: "b", expected_commands: [], checks: [] },
+  });
+  assert.deepEqual(checked.task_verification, {});
 });

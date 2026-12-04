@@ -5,6 +5,7 @@
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { Task } from "@bindings/Task";
+import type { TaskVerification } from "@bindings/TaskVerification";
 import type { TaskStatus } from "@bindings/TaskStatus";
 import type { CheckResult } from "@bindings/CheckResult";
 import { executionOutcome, verificationOutcome, type VerificationTask } from "./executionOutcome.ts";
@@ -27,13 +28,13 @@ type Sibling = Pick<Task, "key" | "status">;
 /** What a state needs of a task: reports are optional in sparse task lists. */
 type Reported = Pick<Task, "status" | "attempts" | "depends_on"> & VerificationTask;
 
-function reportedState(task: Reported): State {
-  const evidence = verificationOutcome(task);
+function reportedState(task: Reported, current?: TaskVerification): State {
+  const evidence = verificationOutcome(task, current);
   return s("○", evidence.word, evidence.tone, "waiting");
 }
 
 /** `siblings` (the run's tasks) lets a pending task say which dependencies it still waits for. */
-export function taskState(task: Reported, siblings?: Sibling[], activity?: ExecutionActivity): State {
+export function taskState(task: Reported, siblings?: Sibling[], activity?: ExecutionActivity, current?: TaskVerification): State {
   const reported = ["passed", "merged", "failed", "cancelled"].includes(task.status);
   if (!reported && activity === "stalled") return s("○", "卡住", "warn", "waiting");
   if (!reported && activity === "retrying") return s("○", "待重试", "warn", "waiting");
@@ -58,11 +59,11 @@ export function taskState(task: Reported, siblings?: Sibling[], activity?: Execu
     case "reviewing":
       return s("●", "审查中", "accent", "active", true);
     case "passed":
-      return reportedState(task);
+      return reportedState(task, current);
     case "stalled":
       return s("○", "卡住", "warn", "waiting");
     case "merged": {
-      const evidence = verificationOutcome(task);
+      const evidence = verificationOutcome(task, current);
       if (task.report && (task.report.forced || task.report.checks.length || task.report.unchecked || task.report.interrupted || task.report.receipt || task.report.verified_sha || task.report.summary || task.report.failure) && evidence.kind !== "passed") {
         return s("✓", `完成 · ${evidence.word}`, evidence.tone, "ended");
       }

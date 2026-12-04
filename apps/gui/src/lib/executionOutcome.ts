@@ -6,6 +6,7 @@ import type { NotStartedReason } from "@bindings/NotStartedReason";
 import type { UnknownReason } from "@bindings/UnknownReason";
 import type { ExecutionPhase } from "@bindings/ExecutionPhase";
 import type { Task } from "@bindings/Task";
+import type { TaskVerification } from "@bindings/TaskVerification";
 
 type Tone = "ok" | "warn" | "danger";
 type ExecutionKind = "passed" | "failed" | "not_started" | "cancelled" | "timed_out" | "unknown";
@@ -66,40 +67,22 @@ export function checkGroupOutcome({ checks, expected_commands }: Pick<CheckTrace
   return result("passed", "检查通过", "ok");
 }
 
-export type VerificationTask = Partial<Pick<Task, "report" | "spec" | "reviewer_template" | "reviewer_fresh" | "status">>;
+export type VerificationTask = Partial<Pick<Task, "report" | "status">>;
 
-// The same specification can have different object key order in a JSON schema.
-function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const left = Object.entries(a).filter(([, v]) => v !== undefined);
-  const right = Object.entries(b).filter(([, v]) => v !== undefined);
-  return left.length === right.length && left.every(([key, value]) => Object.hasOwn(b, key) && sameValue(value, (b as Record<string, unknown>)[key]));
-}
-
-/** A task receipt covers its checked commit, specification and complete effective command list. */
-export function verificationOutcome(task: VerificationTask): Projection<VerificationKind> {
+/** Historical executions explain the report; only the Hub can attest to its current acceptance. */
+export function verificationOutcome(task: VerificationTask, current?: TaskVerification): Projection<VerificationKind> {
   const report = task.report;
   if (!report) return result("unchecked", "待检查", "warn");
   if (report.forced) return result("forced", "强制验收", "warn", report.forced);
   if (report.interrupted) return result("interrupted", "验收中断", "warn");
   if (report.unchecked) return result("unchecked", task.status === "merged" ? "未验收" : "未验 · 待接收", "warn");
-  const receipt = report.receipt;
-  if (receipt && (
-    !receipt.sha || report.verified_sha !== receipt.sha ||
-    (report.merged_sha && report.merged_sha !== receipt.sha) ||
-    (task.spec && !sameValue(task.spec, receipt.spec)) ||
-    (task.reviewer_template && receipt.reviewer !== task.reviewer_template) ||
-    (task.reviewer_fresh !== undefined && receipt.reviewer_fresh !== task.reviewer_fresh)
-  )) return result("stale", "验收已过期", "warn");
-  const group = checkGroupOutcome({ checks: report.checks, expected_commands: receipt?.commands ?? [] });
+  const group = checkGroupOutcome({ checks: report.checks, expected_commands: report.receipt?.commands ?? [] });
   if (group.kind !== "passed" && group.kind !== "unchecked") return group;
+  if (current === "stale") return result("stale", "验收已过期", "warn");
   if (report.failure) return result("unchecked", "验收未完成", "warn", report.failure);
-  if (!receipt) {
-    if (report.verified_sha || report.checks.length) return result("stale", "验收凭据缺失", "warn");
-    return report.summary ? result("unchecked", "未验收", "warn") : result("unchecked", "待检查", "warn");
-  }
-  if (group.kind !== "passed") return group;
-  return result("passed", group.word, group.tone, receipt.sha);
+  if (current === "current") return result("passed", "检查通过", "ok", report.receipt?.sha);
+  if (current === "unchecked") return result("unchecked", "验收未完成", "warn");
+  if (current === "unknown" || report.verified_sha || report.checks.length)
+    return result("unknown", "验收当前性未知", "warn");
+  return report.summary ? result("unchecked", "未验收", "warn") : result("unchecked", "待检查", "warn");
 }

@@ -311,6 +311,17 @@ pub struct VerificationReceipt {
     pub reviewer_fresh: bool,
 }
 
+/// Current verification of a task with historical passing checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TaskVerification {
+    Current,
+    Stale,
+    Unchecked,
+    Unknown,
+}
+
 /// What is known about a task's outcome so far.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

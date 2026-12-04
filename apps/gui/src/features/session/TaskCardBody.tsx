@@ -2,15 +2,16 @@ import { type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
+import type { TaskVerification } from "@bindings/TaskVerification";
 import { executionOutcome, verificationOutcome } from "../../lib/executionOutcome";
 import { runHash } from "../../lib/routes";
 import { displayName, sessionHref } from "../../lib/text";
 import { FileScopeProvider, Prose } from "../../ui/Prose";
 import rw from "../../ui/RunWidgets.module.css";
 
-export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Run; owner?: Agent; agents: Agent[] }) {
+export function TaskCardBody({ task, run, owner, agents, verification }: { task: Task; run: Run; owner?: Agent; agents: Agent[]; verification?: TaskVerification }) {
   const report = task.report;
-  const evidence = verificationOutcome(task);
+  const evidence = verificationOutcome(task, verification);
   const reviewer = task.reviewer ? agents.find((a) => a.id === task.reviewer) : undefined;
   return (
     <FileScopeProvider value={task.worktree ? { kind: "task", run: run.id, task: task.id } : { kind: "run", run: run.id }}>

@@ -28,14 +28,14 @@ export function deriveSessionViewState({
   const pendingPlans = runs.filter(
     (d) => d.run.planner === agent.id && d.run.status === "awaiting_approval" && planWaitsForPerson(d.run),
   );
-  const associated = [...new Map([...runs, ...led].map((d) => [d.run.id, d])).values()];
+  const associated = [...new Map([...runs, ...led.filter(d => !runs.some(row => row.run.id === d.run.id))].map((d) => [d.run.id, d])).values()];
   const tasks = associated.flatMap((d) =>
     d.tasks.filter((t) => t.assignee === agent.id || t.reviewer === agent.id).map((t) => ({ run: d.run, task: t })),
   );
   const segments = segmentsOf(agent.id, associated).map((segment) => {
     const detail = associated.find((entry) => entry.run.id === segment.run_id);
     const task = detail?.tasks.find((task) => task.id === segment.id);
-    return task && detail ? { ...segment, word: taskWord(task, detail.tasks, detail.task_activity?.[task.id]) } : segment;
+    return task && detail ? { ...segment, word: taskWord(task, detail.tasks, detail.task_activity?.[task.id], detail.task_verification?.[task.id]) } : segment;
   });
   const queued = pendingReceipts(transcript);
   const poisoned = moderationTurn(turns, agent.status, latestErr?.message);
@@ -54,6 +54,7 @@ export function deriveSessionViewState({
               run: workingTask.run,
               siblings: associated.find((d) => d.run.id === workingTask.run.id)?.tasks,
               taskActivity: associated.find((d) => d.run.id === workingTask.run.id)?.task_activity,
+              taskVerification: associated.find((d) => d.run.id === workingTask.run.id)?.task_verification?.[workingTask.task.id],
             }
           : {}),
       }

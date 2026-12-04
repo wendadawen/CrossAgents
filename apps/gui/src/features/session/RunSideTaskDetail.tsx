@@ -29,7 +29,8 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
   };
   const ref = useRef<HTMLDivElement>(null);
   const task = detail.data?.tasks.find((t) => t.id === taskId || t.key === taskId);
-  const evidence = task ? verificationOutcome(task) : undefined;
+  const current = task ? detail.data?.task_verification?.[task.id] : undefined;
+  const evidence = task ? verificationOutcome(task, current) : undefined;
   const historyAgents = [...new Set((task?.runs ?? []).map((attempt) => attempt.agent).filter((agent): agent is string => Boolean(agent)))];
   const workerTranscript = useTaskTranscript(task?.assignee ?? undefined);
 
@@ -45,7 +46,7 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
         <FileScopeProvider value={task.worktree ? { kind: "task", run: detail.data!.run.id, task: task.id } : { kind: "run", run: detail.data!.run.id }}>
           <div className={`row ${rw.gap}`}>
             <code>#{task.key}</code>
-            <StateWord state={taskState(task, detail.data?.tasks)} />
+            <StateWord state={taskState(task, detail.data?.tasks, undefined, current)} />
           </div>
           <h3 className={rw.title}>{task.title}</h3>
           {historyAgents.length > 0 && <div className="row small">

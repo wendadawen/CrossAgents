@@ -45,6 +45,7 @@ export function runIdFromEvent(e: HubEvent): string | undefined {
     case "task.handed_off":
     case "task.progress":
     case "task.checked":
+    case "task.command":
       return e.data.run_id;
     default:
       return undefined;
@@ -60,6 +61,14 @@ export function mergeRunDetail(list: readonly RunDetail[], detail: RunDetail): R
   const idx = list.findIndex((d) => d.run.id === detail.run.id);
   const next = idx < 0 ? [detail, ...list] : list.map((d, i) => (i === idx ? detail : d));
   return recentOrActive(next, (detail) => detail.run);
+}
+
+/** A task event can retire the current evidence before its full RunDetail arrives. */
+function withoutTaskVerification(detail: RunDetail, id: string): RunDetail {
+  if (!detail.task_verification || !(id in detail.task_verification)) return detail;
+  const taskVerification = { ...detail.task_verification };
+  delete taskVerification[id];
+  return { ...detail, task_verification: taskVerification };
 }
 
 export function foldRunTreeEvent(list: readonly RunDetail[], e: HubEvent): RunDetail[] {
@@ -86,13 +95,19 @@ export function foldRunTreeEvent(list: readonly RunDetail[], e: HubEvent): RunDe
       return list.map((d) =>
         d.run.id === e.data.run_id
           ? {
-              ...d,
+              ...withoutTaskVerification(d, e.data.id),
               tasks: d.tasks.map((t) =>
                 t.id === e.data.id ? { ...t, status: e.data.to, assignee: e.data.assignee } : t,
               ),
             }
           : d,
       );
+    case "task.checked":
+    case "task.command":
+    case "task.progress":
+      return list.map(d => d.run.id === e.data.run_id ? withoutTaskVerification(d, e.data.id) : d);
+    case "task.handed_off":
+      return list.map(d => d.run.id === e.data.run_id ? withoutTaskVerification(d, e.data.handoff.task_id) : d);
     default:
       return list as RunDetail[];
   }
@@ -163,6 +178,7 @@ async function flushPendingRuns() {
 }
 
 function scheduleRunRefresh(runId: string) {
+  refreshGeneration.set(runId, (refreshGeneration.get(runId) ?? 0) + 1);
   pendingRunIds.add(runId);
   if (refreshTimer !== undefined) {
     clearTimeout(refreshTimer);
