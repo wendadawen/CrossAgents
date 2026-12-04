@@ -95,7 +95,7 @@ test("persisted SSE activity survives stale roster reads, while host switches is
         rosterReads++;
         return new Promise<ReturnType<typeof json>>(resolve => pendingRosters.push(resolve));
       }
-      if (path === "/v1/info") return json({ api: "v3", features: [] });
+      if (path === "/v1/info") return json({ api: "v4", features: [] });
       return json({ plugins: [], items: [] });
     },
     startEvents() {},
