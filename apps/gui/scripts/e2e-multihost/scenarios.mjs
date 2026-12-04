@@ -299,17 +299,18 @@ export async function runDesktopTests(desktopUrl) {
       const topbar = document.querySelector(".topbar");
       const composer = document.querySelector(".composer");
       const textarea = composer?.querySelector("textarea");
-      const bar = composer?.querySelector(".bar");
-      const sendBtn = bar?.querySelector("button.send");
-      const firstBarChild = bar?.firstElementChild;
+      const sendBtn = composer?.querySelector("button.send");
+      const leading = textarea?.nextElementSibling;
+      const trailing = sendBtn?.parentElement;
       const titleEl = [...(topbar?.querySelectorAll("h1, h2, .ca-chat-titles, .title, button, span") || [])]
         .find((el) => (el.textContent || "").includes("多端统一时间线与架构重构专项任务"));
       const paneCs = pane ? getComputedStyle(pane) : null;
       const compCs = composer ? getComputedStyle(composer) : null;
       const taCs = textarea ? getComputedStyle(textarea) : null;
-      const barCs = bar ? getComputedStyle(bar) : null;
+      const leadingCs = leading ? getComputedStyle(leading) : null;
+      const trailingCs = trailing ? getComputedStyle(trailing) : null;
       const topRect = topbar?.getBoundingClientRect();
-      const firstRect = firstBarChild?.getBoundingClientRect();
+      const firstRect = leading?.getBoundingClientRect();
       const sendRect = sendBtn?.getBoundingClientRect();
       return {
         overflow: document.documentElement.scrollWidth > window.innerWidth,
@@ -323,8 +324,11 @@ export async function runDesktopTests(desktopUrl) {
         composerRadius: compCs ? parseFloat(compCs.borderTopLeftRadius) : 0,
         taBorderStyle: taCs?.borderTopStyle,
         taResize: taCs?.resize,
-        barDisplay: barCs?.display,
-        barRowDelta: firstRect && sendRect ? Math.abs(Math.round(firstRect.top - sendRect.top)) : 999,
+        leadingDisplay: leadingCs?.display,
+        trailingDisplay: trailingCs?.display,
+        leadingWrap: leadingCs?.flexWrap,
+        trailingWrap: trailingCs?.flexWrap,
+        controlRowDelta: firstRect && sendRect ? Math.abs(Math.round(firstRect.top - sendRect.top)) : 999,
         sendRightOfChips: !!(firstRect && sendRect && sendRect.left > firstRect.left),
       };
     })()`);
@@ -341,14 +345,17 @@ export async function runDesktopTests(desktopUrl) {
       wideTeamCheck.topbarTop >= 0 && wideTeamCheck.topbarTop < 120 && wideTeamCheck.topbarHeight >= 36,
       `Wide team .topbar missing or scrolled off-screen: ${JSON.stringify(wideTeamCheck)}`,
     );
-    assert.equal(wideTeamCheck.composerDisplay, "flex", `Wide team .composer lost card CSS: ${JSON.stringify(wideTeamCheck)}`);
+    assert.equal(wideTeamCheck.composerDisplay, "grid", `Wide team .composer lost card layout: ${JSON.stringify(wideTeamCheck)}`);
     assert.ok(wideTeamCheck.composerRadius >= 12, `Wide team .composer lost border-radius: ${JSON.stringify(wideTeamCheck)}`);
     assert.equal(wideTeamCheck.taBorderStyle, "none", `Wide team .composer textarea has native border: ${JSON.stringify(wideTeamCheck)}`);
     assert.equal(wideTeamCheck.taResize, "none", `Wide team .composer textarea has native resize handle: ${JSON.stringify(wideTeamCheck)}`);
-    assert.equal(wideTeamCheck.barDisplay, "flex", `Wide team .composer .bar lost horizontal flex: ${JSON.stringify(wideTeamCheck)}`);
+    assert.equal(wideTeamCheck.leadingDisplay, "flex", `Wide team leading controls lost horizontal flex: ${JSON.stringify(wideTeamCheck)}`);
+    assert.equal(wideTeamCheck.trailingDisplay, "flex", `Wide team trailing controls lost horizontal flex: ${JSON.stringify(wideTeamCheck)}`);
+    assert.equal(wideTeamCheck.leadingWrap, "nowrap", `Wide team leading controls wrapped vertically: ${JSON.stringify(wideTeamCheck)}`);
+    assert.equal(wideTeamCheck.trailingWrap, "nowrap", `Wide team trailing controls wrapped vertically: ${JSON.stringify(wideTeamCheck)}`);
     assert.ok(
-      wideTeamCheck.barRowDelta <= 16 && wideTeamCheck.sendRightOfChips,
-      `Wide team .composer .bar controls stacked vertically: ${JSON.stringify(wideTeamCheck)}`,
+      wideTeamCheck.controlRowDelta <= 16 && wideTeamCheck.sendRightOfChips,
+      `Wide team composer controls collapsed onto separate rows: ${JSON.stringify(wideTeamCheck)}`,
     );
     // The unified team tool must occupy the frame's resizable right column.
     await openTeamPane(page);
