@@ -27,7 +27,7 @@ export function App() {
         c={state.c}
         redirect={state.redirect}
         context={state.context}
-        routeTask={state.routeTask}
+        toolControl={state.toolControl}
         shellHeader={state.shellHeader}
       />
       {state.below && state.tools && <BottomDock tools={state.tools} />}

@@ -2,6 +2,7 @@ import { dockOf, type Docks } from "../lib/docks.ts";
 import type { PaneKind, TabId } from "./paneTypes.ts";
 
 const LABELS: Record<PaneKind, string> = {
+  team: "团队",
   files: "文件",
   events: "事件流",
   graph: "提交图",
@@ -11,7 +12,7 @@ const LABELS: Record<PaneKind, string> = {
 /** Raw hub events: shown by the dev server and `preview:mock`, not by a packaged build. */
 export const DEBUG_PANES = __BUILD__.dev || __MOCK__;
 
-/** What the tool column's menu offers, in order. */
+/** Supported tool kinds, in display order. */
 export const PANE_KINDS: { kind: PaneKind; label: string }[] = (Object.keys(LABELS) as PaneKind[])
   .filter((k) => (k !== "events" || DEBUG_PANES))
   .map((kind) => ({ kind, label: LABELS[kind] }));
@@ -19,7 +20,7 @@ export const PANE_KINDS: { kind: PaneKind; label: string }[] = (Object.keys(LABE
 /** Any current tool kind. */
 const isKind = (k: unknown): k is PaneKind => typeof k === "string" && Object.hasOwn(LABELS, k);
 
-/** Whether this build offers `kind` in a dock's + menu (事件流 only where debugging is on). */
+/** Whether this build supports the pane kind (事件流 only where debugging is on). */
 export const offered = (k: PaneKind) => PANE_KINDS.some((p) => p.kind === k);
 
 /**
@@ -29,7 +30,7 @@ export const offered = (k: PaneKind) => PANE_KINDS.some((p) => p.kind === k);
 export const isTab = (k: unknown): k is TabId =>
   (typeof k === "string" && (k.startsWith("term:") || k.startsWith("web:"))) || (isKind(k) && offered(k));
 
-/** Whether this build offers `kind` in its menu. */
+/** Whether the tab names a non-terminal, non-browser pane. */
 export const isPaneKind = isKind;
 
 /** What a tab is called. */
@@ -39,4 +40,4 @@ export const paneLabel = (k: PaneKind) => LABELS[k];
 export const FRESH_TABS: TabId[] = PANE_KINDS.map((p) => p.kind).filter((k) => k !== "events");
 
 /** Kinds with no tab now, for a dock's + menu. */
-export const closedKinds = (docks: Docks<TabId>) => PANE_KINDS.filter((p) => !dockOf(docks, p.kind));
+export const closedKinds = (docks: Docks<TabId>) => PANE_KINDS.filter((p) => p.kind !== "team" && !dockOf(docks, p.kind));

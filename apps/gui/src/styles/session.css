@@ -1,4 +1,4 @@
-/* Shared session, right-rail, inline-ask, and tool-image layout primitives.
+/* Shared session, inline-ask, and tool-image layout primitives.
  * Plain stylesheet imported from main.tsx so Vite 8 production builds never tree-shake
  * cross-component global layout rules (never wrap global-only rules in side-effect .module.css). */
 
@@ -15,11 +15,6 @@
 .pill.warn { color: var(--warn-text); background: var(--warn-bg); }
 .pill.danger { color: var(--danger-text); background: var(--danger-bg); }
 
-/* ---- Right inspector rail & drawer (unified with Team right rail) ------------------ */
-.rail-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rail-dim { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--muted); display: inline-flex; align-items: center; gap: var(--space-1); }
-.rail-context { display: flex; align-items: baseline; gap: var(--space-2); padding: 0 var(--space-1) var(--space-1-5); font-size: var(--text-xs); }
-
 /* ---- Session tools & bottom dock --------------------------------------------------- */
 .session-work-context { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4); font-size: var(--text-xs); }
 .session-work-context details { position: relative; }
@@ -28,7 +23,7 @@
 .session-plan { padding: var(--space-3); }
 body.collapse-bottom .bottom-dock { opacity: 0.35; transition: opacity 0.12s; }
 
-/* ---- Context sidebar question and approval cards ---------------------------------- */
+/* ---- Team pane question and approval cards ---------------------------------- */
 .ia { display: flex; flex-direction: column; gap: var(--space-1-5); padding: var(--space-2) var(--space-2-5); border: 1px solid var(--warn); border-radius: var(--radius-lg); background: var(--warn-bg); }
 .ia-head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); }
 .ia-who { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--text); text-decoration: none; font-weight: 500; }

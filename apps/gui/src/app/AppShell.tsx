@@ -62,7 +62,8 @@ export function AppShell(p: AppShellProps) {
   useBackHandler(covering, p.onClosePanel);
   // Focus stays in the panel while it covers the conversation.
   useEffect(() => {
-    if (covering) panelRef.current?.focus({ preventScroll: true });
+    const panel = panelRef.current;
+    if (covering && panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
   }, [covering]);
 
   const swipe = useSwipeBack({ enabled: narrow && p.screen === "main" && !p.panelOpen, resetKey: p.pageKey, onBack: p.onBack });

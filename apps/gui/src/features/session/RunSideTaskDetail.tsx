@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import { useTaskTranscript } from "../../lib/useTaskTranscript";
-import { useSideSlot } from "./sessionContext";
+import { parseHash, replaceNavigate } from "../../state/router";
 import { taskTone } from "../../lib/status";
 import { agentName, sessionHref } from "../../lib/text";
 import { full as time, when as ago } from "../../lib/time";
@@ -17,7 +17,10 @@ import rw from "../../ui/RunWidgets.module.css";
 
 /** A task's details: who, attempts, failure, question, review, summary, changes, checks, spec. */
 export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail: { data?: RunDetail | null; error?: string }; agents?: Agent[] }) {
-  const { dismissRequest } = useSideSlot();
+  const dismissRequest = () => {
+    const route = parseHash(window.location.hash);
+    replaceNavigate(...route.slice(0, route[0] === "work" ? 3 : 4));
+  };
   const ref = useRef<HTMLDivElement>(null);
   const task = detail.data?.tasks.find((t) => t.id === taskId || t.key === taskId);
   const historyAgents = [...new Set((task?.runs ?? []).map((attempt) => attempt.agent).filter((agent): agent is string => Boolean(agent)))];

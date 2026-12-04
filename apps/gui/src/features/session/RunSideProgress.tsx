@@ -3,12 +3,12 @@ import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
-import { Icon } from "../../ui";
+import { usePlatform } from "../../platform";
+import { Dot } from "../../ui/Dot";
 import { firstSentence } from "../../lib/text";
 import { stClass, type Word } from "../../lib/taskWord";
 import { RailSection } from "./RailSection";
 import { linesOf, roundProgress, terminalRunNote } from "./runModel";
-import { useSideSlot } from "./sessionContext";
 import type { Line } from "./types";
 import workStyles from "./WorkSide.module.css";
 
@@ -24,8 +24,8 @@ const SEGMENT_TONE: Record<Word["tone"], string> = {
 
 function StateWordV3({ word }: { word: Word }) {
   return (
-    <span className={`v3-st ${stClass(word.tone)}`} title={word.detail}>
-      {word.word}
+    <span className={`v3-st ${stClass(word.tone)}`} title={word.detail} role="status" aria-label={word.word}>
+      {word.tone === "act" ? <Dot status="doing" label={word.word} /> : word.word}
     </span>
   );
 }
@@ -44,7 +44,7 @@ function ProgressSegments({ lines, linked = false }: { lines: Line[]; linked?: b
         return linked && line.href ? (
           <a key={line.key} className={className} href={line.href} title={label} aria-label={label} />
         ) : (
-          <span key={line.key} className={className} title={linked ? label : undefined} />
+          <span key={line.key} className={className} title={linked ? label : undefined} role={linked ? "img" : undefined} aria-label={linked ? label : undefined} />
         );
       })}
     </span>
@@ -94,7 +94,7 @@ export function Progress({
   );
 }
 
-/** Narrow progress strip under the header that toggles the RunSide drawer. */
+/** Compact progress summary under the narrow conversation title. */
 export function ProgressStrip({
   run,
   tasks,
@@ -110,25 +110,22 @@ export function ProgressStrip({
   inline?: boolean;
   waiting?: boolean;
 }) {
-  const { narrow, open, toggle } = useSideSlot();
-  if (!narrow) return null;
+  const { layout } = usePlatform();
+  if (layout !== "narrow") return null;
   const lines = linesOf(run, tasks, agents, taskActivity);
   const progress = roundProgress(tasks, run.plan.length);
   const you = waiting || lines.some((line) => line.word.tone === "you");
   const label = `${progress.label ?? "进度"}${you ? " · 等你" : ""}`;
   return (
-    <button
-      type="button"
+    <span
       className={`${workStyles.workStrip} ${inline ? workStyles.workStripInline : ""}`.trim()}
-      onClick={toggle}
-      aria-expanded={open}
-      aria-label={`${open ? "收起上下文" : "上下文"} · ${label}`}
+      role="img"
+      aria-label={label}
       title={label}
     >
       <ProgressSegments lines={lines} />
       {progress.label ? <ProgressCount progress={progress} /> : <span>进度</span>}
       {you && <span className={workStyles.workStripYou} aria-hidden="true" />}
-      <Icon name="chevron" size={inline ? 12 : 14} />
-    </button>
+    </span>
   );
 }

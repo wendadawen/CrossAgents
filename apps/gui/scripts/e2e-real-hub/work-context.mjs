@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { activeDocumentStream, eventDocument, hubRequest, openTeamRail, TEAM_PANEL_CONTROL, TEAM_RAIL, waitForEventWire, waitUntil } from "./harness.mjs";
+import { activeDocumentStream, eventDocument, hubRequest, openTeamPane, TEAM_PANE, TEAM_TAB, TOOL_CONTROL, waitForEventWire, waitUntil } from "./harness.mjs";
 import { verifyTitleEditor } from "./title-editor.mjs";
 import { verifyTeamPermission } from "./team-permission.mjs";
 
@@ -30,14 +30,18 @@ export async function createWorkContext(hub) {
     text: "Historical work context question", status: "answered", answer: "Confirmed",
     created_at: tasks[0].created_at, answered_at: tasks[0].updated_at,
   };
+  const waitingQuestion = {
+    id: randomUUID(), kind: "question", from: member.id, run_id: second.id,
+    text: "Open team question", options: ["确认本轮"], status: "open", created_at: tasks[1].created_at,
+  };
   // Same persistence boundary as command log fixture. The Hub serves these real rows over HTTP.
   const db = new DatabaseSync(join(hub.home, "state.db"));
   try {
     db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
     const insert = db.prepare("INSERT INTO tasks (id, run_id, status, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?)");
     for (const task of tasks) insert.run(task.id, task.run_id, task.status, task.created_at, task.updated_at, JSON.stringify(task));
-    db.prepare("INSERT INTO human_items (id, status, created_at, data) VALUES (?, ?, ?, ?)")
-      .run(question.id, question.status, question.created_at, JSON.stringify(question));
+    const insertQuestion = db.prepare("INSERT INTO human_items (id, status, created_at, data) VALUES (?, ?, ?, ?)");
+    for (const item of [question, waitingQuestion]) insertQuestion.run(item.id, item.status, item.created_at, JSON.stringify(item));
     db.exec("COMMIT");
   } finally {
     db.close();
@@ -49,7 +53,8 @@ export async function createWorkContext(hub) {
   assert.equal(detail.tasks[0].status, "pending");
   const questions = await call("GET", "/v1/questions?all=true");
   assert.equal(questions.items.find(item => item.id === question.id)?.run_id, first.id);
-  return { hub, lead, member, work: first.work_id, first, second, tasks, question };
+  assert.equal(questions.items.find(item => item.id === waitingQuestion.id)?.status, "open");
+  return { hub, lead, member, work: first.work_id, first, second, tasks, question, waitingQuestion };
 }
 
 /** The actual GUI sidebar consumes persisted activity and live SSE even with roster HTTP held. */
@@ -188,16 +193,19 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
 }
 
 export async function verifyWorkContext(page, fixture, solo, narrow, consoleErrors = []) {
-  const { lead, member, work, first, second, tasks, question } = fixture;
+  const { hub, lead, member, work, first, second, tasks, question, waitingQuestion } = fixture;
   const open = async (hash) => {
     await page.evaluate(`location.hash = ${JSON.stringify(hash)}`);
     await waitUntil(page, `!!document.querySelector('.ca-chat-head')`, `Conversation ${hash} loaded`, 10_000, consoleErrors);
   };
   const task = async (title, close = true) => {
-    await openTeamRail(page, consoleErrors);
-    const taskList = `${TEAM_RAIL} ul[aria-label="任务"]`;
-    await waitUntil(page, `document.querySelector(${JSON.stringify(taskList)})?.innerText.includes(${JSON.stringify(title)})`, `Hub task ${title} shown in member session rail`, 10_000, consoleErrors);
-    if (close) await page.evaluate(`document.querySelector(${JSON.stringify(`${TEAM_RAIL}.rail-drawer button[aria-label="收起侧栏"]`)})?.click()`);
+    await openTeamPane(page, consoleErrors);
+    const taskList = `${TEAM_PANE} ul[aria-label="任务"]`;
+    await waitUntil(page, `document.querySelector(${JSON.stringify(taskList)})?.innerText.includes(${JSON.stringify(title)})`, `Hub task ${title} shown in the selected team tab`, 10_000, consoleErrors);
+    assert.equal(await page.evaluate(`document.querySelectorAll('.frame-panel .tool-column').length`), 1);
+    assert.equal(await page.evaluate(`document.querySelectorAll('.ca-chat-head button.view-toggle').length`), 1);
+    assert.equal(await page.evaluate(`document.querySelectorAll('aside.rail, .rail-drawer').length`), 0);
+    if (close && narrow) await page.evaluate(`document.querySelector('.tool-column button[aria-label="收起工具列"]')?.click()`);
   };
   await open(`#/s/${member.id}`); // same destination as a system notice or member link
   await task(tasks[1].title, false);
@@ -212,27 +220,44 @@ export async function verifyWorkContext(page, fixture, solo, narrow, consoleErro
   await open(`#/s/${member.id}/questions/${question.id}`);
   await waitUntil(page, `location.hash === ${JSON.stringify(`#/s/${member.id}/round/${first.id}`)}`, "Handled question keeps its historical round", 10_000, consoleErrors);
   await task(tasks[0].title);
+  await openTeamPane(page, consoleErrors);
+  await page.evaluate(`document.querySelector('.frame-panel [data-tab="files"] [role="tab"]').click()`);
+  await waitUntil(page, `!!document.querySelector('.frame-panel section[aria-label="文件"]')`, "Files tab selected before the task deep link", 10_000, consoleErrors);
   await open(`#/work/${work}/${first.id}/${tasks[0].id}`);
-  await waitUntil(page, `document.querySelectorAll('aside[aria-label="上下文"]').length === 1 && !!document.querySelector('[data-task-detail="${tasks[0].id}"]')`, "Task deep link opens the single context sidebar", 10_000, consoleErrors);
+  await waitUntil(page, `document.querySelectorAll('.tool-column section[aria-label="团队"]').length === 1 && !!document.querySelector('[data-task-detail="${tasks[0].id}"]')`, "Task deep link opens the single team tool tab", 10_000, consoleErrors);
   assert.equal(await page.evaluate(`document.querySelector('[data-task-detail="${tasks[0].id}"]').innerText.includes(${JSON.stringify(tasks[0].title)})`), true);
+  await page.evaluate(`document.querySelector('.frame-panel button[aria-label="收起工具列"]').click()`);
+  await waitUntil(page, `location.hash === ${JSON.stringify(`#/work/${work}/${first.id}`)} && !document.querySelector('.frame-panel .tool-column')`, "Closing a deep link returns to its round", 10_000, consoleErrors);
+  await open(`#/work/${work}/${first.id}/${tasks[0].id}`);
+  await waitUntil(page, `!!document.querySelector('[data-task-detail="${tasks[0].id}"]')`, "Reopening the same task works", 10_000, consoleErrors);
   await page.evaluate(`Array.from(document.querySelectorAll('[data-task-detail] button')).find(button => button.innerText === '返回任务列表').click()`);
-  await waitUntil(page, `location.hash === ${JSON.stringify(`#/work/${work}/${first.id}`)} && !document.querySelector('[data-task-detail]')`, "Task selection clears without a tool tab", 10_000, consoleErrors);
+  await waitUntil(page, `location.hash === ${JSON.stringify(`#/work/${work}/${first.id}`)} && !document.querySelector('[data-task-detail]')`, "Task selection clears while staying in the team tab", 10_000, consoleErrors);
   await task(tasks[0].title);
   await open(`#/s/${member.id}/round/${first.id}/${tasks[0].id}`);
   await waitUntil(page, `!!document.querySelector('[data-task-detail="${tasks[0].id}"]')`, "Member task deep link stays in its conversation", 10_000, consoleErrors);
   await page.evaluate(`Array.from(document.querySelectorAll('[data-task-detail] button')).find(button => button.innerText === '返回任务列表').click()`);
   await waitUntil(page, `location.hash === ${JSON.stringify(`#/s/${member.id}/round/${first.id}`)}`, "Task detail returns to selected member round", 10_000, consoleErrors);
   await task(tasks[0].title);
+  await open(`#/s/${member.id}/questions/${waitingQuestion.id}`);
+  const questionCard = `${TEAM_PANE} [data-context-question="${waitingQuestion.id}"]`;
+  const focusedQuestion = `document.querySelector(${JSON.stringify(questionCard)})`;
+  await waitUntil(page, `!!${focusedQuestion} && ${focusedQuestion}.contains(document.activeElement) && !document.querySelector('.dock-asks [data-question="${waitingQuestion.id}"]')`, "Open question deep link selects and focuses the single team pane", 10_000, consoleErrors);
+  await page.evaluate(`Array.from(${focusedQuestion}.querySelectorAll('button')).find(button => button.innerText === '确认本轮').click()`);
+  await waitUntil(page, `location.hash === ${JSON.stringify(`#/s/${member.id}/round/${second.id}`)} && !${focusedQuestion}`, "Answer returns to the same member round", 10_000, consoleErrors);
+  const answered = await hubRequest(hub.port, "GET", "/v1/questions?all=true", { token: hub.token });
+  assert.equal(answered.status, 200);
+  assert.equal(answered.json().items.find(item => item.id === waitingQuestion.id)?.answer, "确认本轮");
   await open(`#/s/${member.id}/segment/${tasks[0].id}`);
   await task(tasks[0].title);
   await open(`#/s/${member.id}/segment/${tasks[1].id}/${second.id}`);
   await task(tasks[1].title);
   await open(`#/work/${work}/${first.id}`);
   await task(tasks[0].title, false);
-  const memberLink = `aside[aria-label="上下文"] a[href="#/s/${member.id}/round/${first.id}"]`;
+  const memberLink = `.tool-column section[aria-label="团队"] a[href="#/s/${member.id}/round/${first.id}"]`;
   await waitUntil(page, `!!document.querySelector(${JSON.stringify(memberLink)})`, "Historical team member link keeps the round", 10_000, consoleErrors);
   await page.evaluate(`document.querySelector(${JSON.stringify(memberLink)}).click()`);
   await waitUntil(page, `location.hash === ${JSON.stringify(`#/s/${member.id}/round/${first.id}`)}`, "Member link navigates to historical round", 10_000, consoleErrors);
+  await waitUntil(page, `document.querySelector(${JSON.stringify(TEAM_TAB)})?.getAttribute('aria-selected') === 'true'`, "Team-to-member route preserves the open team tab", 10_000, consoleErrors);
   await task(tasks[0].title);
   await open(`#/work/${work}/${second.id}`);
   await task(tasks[1].title);
@@ -245,16 +270,53 @@ export async function verifyWorkContext(page, fixture, solo, narrow, consoleErro
   await page.evaluate(`document.querySelector(${JSON.stringify(groupLink)}).click()`);
   await waitUntil(page, `location.hash === ${JSON.stringify(`#/work/${work}`)}`, "Sidebar enters the work group", 10_000, consoleErrors);
   await task(tasks[1].title);
-  await page.evaluate(`document.querySelector('button[aria-label="工具与浏览器"]').click()`);
-  await waitUntil(page, `!!document.querySelector('.tool-column')`, "Context tools open", 10_000, consoleErrors);
-  const toolLabels = await page.evaluate(`Array.from(document.querySelectorAll('.tool-head button')).map(button => button.innerText.trim() || button.title)`);
-  assert.ok(toolLabels.some(label => label.includes("提交图")), "Commit graph is reachable from the tool dock");
+  await openTeamPane(page, consoleErrors);
+  const tools = `document.querySelector(${JSON.stringify(TOOL_CONTROL)})`;
+  const teamTab = `document.querySelector(${JSON.stringify(TEAM_TAB)})`;
+  const toolLabels = await page.evaluate(`Array.from(document.querySelectorAll('.frame-panel [role="tab"]')).map(button => button.innerText.trim())`);
+  for (const label of ["团队", "文件", "提交图", "后台"]) assert.ok(toolLabels.includes(label), `Missing shared tool tab ${label}`);
   assert.ok(!toolLabels.includes("任务") && !toolLabels.includes("改动"), "Obsolete tool tabs are absent");
-  assert.equal(await page.evaluate(`document.querySelectorAll('aside[aria-label="上下文"]').length`), 0, "Opening tools folds context sidebar");
-  await page.evaluate(`document.querySelector('button[aria-label="收起工具列"]').click()`);
+
+  // A verifying task projects real working activity in the Hub, without requiring a live
+  // model account. Reload the shared resources before checking the active header and pane.
+  const verifying = { ...tasks[1], id: randomUUID(), key: "active-status", title: "Active verification", status: "verifying" };
+  const db = new DatabaseSync(join(hub.home, "state.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000");
+    db.prepare("INSERT INTO tasks (id, run_id, status, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?)").run(
+      verifying.id, verifying.run_id, verifying.status, verifying.created_at, verifying.updated_at, JSON.stringify(verifying));
+  } finally { db.close(); }
+  const projected = await hubRequest(hub.port, "GET", `/v1/runs/${second.id}`, { token: hub.token });
+  assert.equal(projected.status, 200);
+  assert.equal(projected.json().activity, "working", "Real Hub must project working round activity");
+  assert.equal(projected.json().task_activity[verifying.id], "working");
+  await page.send("Page.reload");
+  await openTeamPane(page, consoleErrors);
+  await waitUntil(page, `!!document.querySelector('.ca-chat-head [role="img"][aria-label="在做"]') && !!document.querySelector(${JSON.stringify(`${TEAM_PANE} [role="img"][aria-label="在做"]`)})`, "Accessible active work dots appear in the header and team pane", 10_000, consoleErrors);
+  assert.equal(await page.evaluate(`document.querySelector('.ca-chat-head').innerText.includes("在做") || document.querySelector(${JSON.stringify(TEAM_PANE)}).innerText.includes("在做")`), false);
+  await page.evaluate(`document.querySelector('.frame-panel [data-tab="files"] [role="tab"]').click()`);
+  await waitUntil(page, `!!document.querySelector('.frame-panel section[aria-label="文件"]') && !document.querySelector(${JSON.stringify(TEAM_PANE)})`, "Files replace team in the same tool column", 10_000, consoleErrors);
+  await page.evaluate(`${teamTab}.click()`);
+  await waitUntil(page, `${teamTab}?.getAttribute('aria-selected') === 'true'`, "Team tab stays in the shared row", 10_000, consoleErrors);
+  await page.evaluate(`document.querySelector('.frame-panel button[aria-label="收起工具列"]').click()`);
+  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.frame-panel .tool-column')`, "Shared tool switch closes the whole panel", 10_000, consoleErrors);
+  const shortcut = `window.dispatchEvent(new KeyboardEvent('keydown', {key: 'i', ctrlKey: true, bubbles: true, cancelable: true}))`;
+  await page.evaluate(shortcut);
+  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'true' && ${teamTab}?.getAttribute('aria-selected') === 'true'`, "Ctrl+I opens the same team panel", 10_000, consoleErrors);
+  await page.evaluate(shortcut);
+  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.frame-panel .tool-column')`, "Ctrl+I closes the same panel", 10_000, consoleErrors);
   await page.evaluate(`location.hash = ${JSON.stringify(`#/s/${member.id}/round/${first.id}`)}; location.hash = ${JSON.stringify(`#/s/${solo.id}`)}`);
-  await waitUntil(page, `document.querySelector('.ca-chat-title')?.innerText === ${JSON.stringify(solo.topic || "新对话")} && !!document.querySelector('.topbar .ctx-pop-topbar button[aria-haspopup="dialog"]') && !document.querySelector(${JSON.stringify(`${TEAM_PANEL_CONTROL}, ${TEAM_RAIL}`)})`, "Solo retains context usage and has no team progress after rapid navigation", 10_000, consoleErrors);
-  console.log(`[PASS] Real-Hub ${narrow ? "narrow" : "wide"} work context — member, round selection, reload, links and isolated solo`);
+  await waitUntil(page, `document.querySelector('.ca-chat-title')?.innerText === ${JSON.stringify(solo.topic || "新对话")} && !!document.querySelector('.topbar .ctx-pop-topbar button[aria-haspopup="dialog"]')`, "Solo keeps context usage after rapid navigation", 10_000, consoleErrors);
+  await page.evaluate(`${tools}.click()`);
+  await waitUntil(page, `!!document.querySelector('.frame-panel .tool-column') && !${teamTab}`, "Solo tool column has no team tab", 10_000, consoleErrors);
+  await page.evaluate(`document.querySelector('.frame-panel button[aria-label="收起工具列"]').click()`);
+  await page.evaluate(`document.querySelector('.ca-chat-head button[aria-label="更多操作"]').click()`);
+  await waitUntil(page, `!!document.querySelector('[role="menu"]')`, "Conversation actions opened", 10_000, consoleErrors);
+  const menuText = await page.evaluate(`document.querySelector('[role="menu"]').innerText`);
+  assert.equal(await page.evaluate(`document.querySelectorAll('[role="menu"] kbd').length`), 0);
+  assert.ok(!menuText.includes("置顶") && !menuText.includes("Esc") && !menuText.includes("Ctrl+") && !menuText.includes("⌘"), "Duplicate menu shortcut and pin labels are absent");
+  await page.evaluate(`document.querySelector('.ca-chat-head button[aria-label="更多操作"]').click()`);
+  console.log(`[PASS] Real-Hub ${narrow ? "narrow" : "wide"} unified tool column — team routes, tab selection and solo isolation`);
   await verifyTitleEditor(page, fixture, solo, narrow, consoleErrors);
   await verifyTeamPermission(page, fixture.hub, narrow, consoleErrors);
 }

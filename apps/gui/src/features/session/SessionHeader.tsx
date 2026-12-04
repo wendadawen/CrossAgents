@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AppWindow, PanelRight } from "lucide-react";
+import { AppWindow } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import { activityWord, taskWord } from "../../lib/taskWord";
@@ -12,10 +12,11 @@ import { relationKind } from "../../lib/relations";
 import { runHash } from "../../lib/routes";
 import { useArmed } from "../../lib/useArmed";
 import { NarrowBackButton } from "../../shell/BackButton";
-import { ErrorBox, Icon } from "../../ui";
+import { ErrorBox } from "../../ui";
 import { SessionHeaderTitle } from "./SessionHeaderTitle";
 import { SessionMoreMenu } from "./SessionMoreMenu";
 import { ResumePanel } from "./SessionResume";
+import type { ToolControl } from "../../state/paneTypes";
 import type { Execution } from "./types";
 import { useViewItems, type HeaderExtras } from "./viewItems";
 import styles from "./Session.module.css";
@@ -44,6 +45,7 @@ export function SessionHeader({
   onInterruptTask,
   onStopAgent,
   extras,
+  toolControl,
 }: {
   agent: Agent;
   capabilities: Capabilities | null;
@@ -64,12 +66,12 @@ export function SessionHeader({
   onInterruptTask: () => Promise<unknown>;
   onStopAgent: () => Promise<unknown>;
   extras?: HeaderExtras;
+  toolControl: ToolControl;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const stop = useArmed();
-  const pin = extras?.pin ?? `s:${agent.id}`;
-  const { narrow, toggles, items: view } = useViewItems(pin, Boolean(extras?.sub));
+  const { narrow, items: view } = useViewItems();
   const kind = relationKind(agent);
   const leading = kind ? kind === "lead" : x?.role === "lead";
   const taskDetail = x ? runs.find((d) => d.run.id === x.run_id) : undefined;
@@ -112,26 +114,17 @@ export function SessionHeader({
           waitsForPerson={waitsForPerson}
           onRenameAgent={onRenameAgent}
         />
-        <ContextUsageButton agent={agent} usage={usage} variant="topbar" />
-        {toggles.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            className={`v3-ib view-toggle ${t.on ? "on" : ""}`}
-            onClick={t.onPick}
-            title={t.tip}
-            aria-label={t.tip}
-            aria-pressed={t.on}
-          >
-            {t.key === "rail" ? (
-              <PanelRight size={16} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className="icon" />
-            ) : t.key === "tools" ? (
-              <AppWindow size={16} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className="icon" />
-            ) : (
-              <Icon name={t.icon} size={16} />
-            )}
-          </button>
-        ))}
+        <ContextUsageButton agent={agent} usage={usage} />
+        <button
+          type="button"
+          className={`v3-ib view-toggle ${toolControl.open ? "on" : ""}`}
+          onClick={toolControl.toggle}
+          title="工具与浏览器"
+          aria-label="工具与浏览器"
+          aria-pressed={toolControl.open}
+        >
+          <AppWindow size={16} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className="icon" />
+        </button>
         <SessionMoreMenu
           view={view}
           busy={busy}

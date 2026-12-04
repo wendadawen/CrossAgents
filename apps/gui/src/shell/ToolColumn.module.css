@@ -17,6 +17,7 @@
 .tabRow { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: stretch; gap: 1px; overflow-x: auto; scrollbar-width: none; }
 .tabRow::-webkit-scrollbar { display: none; }
 .dockTab { position: relative; flex: none; display: inline-flex; align-items: center; gap: var(--space-0-5); padding: 0 var(--space-1) 0 var(--space-2-5); font-size: var(--text-xs); color: var(--text-2); cursor: default; user-select: none; touch-action: none; white-space: nowrap; }
+:global(.tool-column.narrow) .dockTab { touch-action: pan-x; }
 .dockTab:hover { color: var(--text); }
 .active {}
 .dragged {}
@@ -35,6 +36,8 @@
 .dropMarker { position: fixed; z-index: var(--z-modal); pointer-events: none; width: 2px; background: var(--accent); }
 :global(body.tab-dragging), :global(body.tab-dragging *) { cursor: grabbing !important; user-select: none; }
 :global(.tool-body) { flex: 1; overflow: auto; padding: var(--space-3) var(--space-3-5) var(--space-4); min-height: 0; }
+
+:global(.tool-body-team) { padding: 0; }
 
 /* A terminal's screen: the xterm itself lives on in terminal.tsx and is moved here. */
 .termPane { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface); }

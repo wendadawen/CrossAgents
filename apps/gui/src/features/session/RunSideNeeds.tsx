@@ -9,7 +9,8 @@ import { ErrorBox } from "../../ui";
 import { firstSentence } from "../../lib/text";
 import { HumanItemCard } from "../../ui/HumanItemCard";
 import { canReset, isExhausted, isWaitingForUser } from "../../lib/continuation";
-import { useSideSlot } from "./sessionContext";
+import { usePlatform } from "../../platform";
+import { closeTools } from "../../state/panes";
 import workStyles from "./WorkSide.module.css";
 
 function LeaderStopped({ run, onContinue }: { run: Run; onContinue: () => Promise<void> }) {
@@ -95,7 +96,11 @@ export function RunNeedsView({
   onAnswer: (itemId: string, value: string) => Promise<void>;
   onDismiss: (itemId: string) => Promise<void>;
 }) {
-  const { reply } = useSideSlot();
+  const { layout } = usePlatform();
+  const reply = () => {
+    if (layout !== "wide") closeTools();
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".ca-chat .dock .composer textarea")?.focus());
+  };
   const paused = run.status === "paused";
   const allowApply = !["cancelled", "failed"].includes(run.status);
   return (

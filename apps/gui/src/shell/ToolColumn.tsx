@@ -9,6 +9,7 @@ import { usePlatform } from "../platform";
 import { ToolDockBody } from "./ToolPaneBody";
 import { TabRow } from "./tabs";
 import { useTabShows } from "./terminal";
+import type { TeamPaneTarget } from "../views/useWorkPageData";
 import { Icon } from "../ui";
 import tc from "./ToolColumn.module.css";
 
@@ -21,7 +22,7 @@ export function useToolsFloat() {
  * `dock`: which dock this is. `follow`: the conversation the tabs follow (session routes).
  * `run`: the routed round. `onClose` folds the right dock.
  */
-export function ToolColumn({ dock, follow, viewer, run, onClose }: { dock: DockId; follow?: string; viewer: BrowserOwner | null; run?: string; onClose: () => void }) {
+export function ToolColumn({ dock, follow, viewer, run, team, onClose }: { dock: DockId; follow?: string; viewer: BrowserOwner | null; run?: string; team: TeamPaneTarget | null; onClose: () => void }) {
   const { state, scope, floatTab } = useLayout();
   const narrow = useToolsFloat();
   const { right, bottom } = state.docks;
@@ -30,7 +31,7 @@ export function ToolColumn({ dock, follow, viewer, run, onClose }: { dock: DockI
   // Another project's terminals keep their place in the row, out of sight.
   const shows = useTabShows();
   // A browser tab is only in the toolbar of the conversation it belongs to (lib/browserTabs.ts).
-  const shown = visibleDock(all, scope, viewer, (t) => isWebTab(t) ? state.web[t]?.owner : undefined, shows);
+  const shown = visibleDock(all, scope, viewer, (t) => isWebTab(t) ? state.web[t]?.owner : undefined, (tab) => (tab !== "team" || !!team) && shows(tab));
   const kind = shownTab(shown);
   return (
     <div className={`tool-column ${narrow ? "narrow" : ""}`} data-tabdock={dock}>
@@ -47,7 +48,7 @@ export function ToolColumn({ dock, follow, viewer, run, onClose }: { dock: DockI
             </button>
           )}
         </header>
-        {kind && <ToolDockBody kind={kind} dock={dock} follow={follow} routeRun={run} />}
+        {kind && <ToolDockBody kind={kind} dock={dock} follow={follow} routeRun={run} team={team} />}
       </section>
     </div>
   );

@@ -4,8 +4,8 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
 import type { BrowserOwner, BrowserScope } from "../lib/browserTabs.ts";
 import { dockOf, moveTab, showTab } from "../lib/docks.ts";
 import { PANE_KINDS } from "./paneKinds.ts";
-import { paneStore, ownsWeb, setViewer, viewerOwnerNow } from "./paneStore.ts";
-import { isWebTab, type PaneKind, type TabId } from "./paneTypes.ts";
+import { paneStore, setViewer } from "./paneStore.ts";
+import type { PaneKind, TabId } from "./paneTypes.ts";
 
 /** Shows `kind` wherever its tab is (on the right if it has none). */
 export function openTool(kind: PaneKind) {
@@ -14,16 +14,15 @@ export function openTool(kind: PaneKind) {
   paneStore.setDocks(showTab(paneStore.getState().docks, kind));
 }
 
-/** The right dock's switch. Empty, it starts again with a closed tab, or the bottom dock's first. */
-export function toggleTools() {
+/** Open the right dock with the tabs visible to the current route. */
+export function openTools(rightTabs: readonly TabId[], bottomTabs: readonly TabId[]) {
   const docks = paneStore.getState().docks;
-  const { right, bottom } = docks;
-  if (right.open) return closeTools();
-  const owner = viewerOwnerNow();
-  const visible = (tab: TabId) => !isWebTab(tab) || (!!owner && ownsWeb(tab, owner));
-  if (right.tabs.some(visible)) return paneStore.setDocks({ ...docks, right: { ...right, open: true } });
-  const closed = PANE_KINDS.find((p) => !dockOf(docks, p.kind))?.kind ?? bottom.tabs.find(visible);
-  if (closed) paneStore.setDocks(moveTab(docks, closed, "right"));
+  if (rightTabs.length) {
+    paneStore.setDocks({ ...docks, right: { ...docks.right, open: true } });
+    return;
+  }
+  const next = PANE_KINDS.find((p) => p.kind !== "team" && !dockOf(docks, p.kind))?.kind ?? bottomTabs[0];
+  if (next) paneStore.setDocks(moveTab(docks, next, "right"));
 }
 
 export function closeTools() {

@@ -1,3 +1,5 @@
+import { WorkTeamPane } from "../views/Work";
+import type { TeamPaneTarget } from "../views/useWorkPageData";
 import { CommitGraphView } from "../views/widgets/commitgraph";
 import { BrowserBody } from "./browserDock";
 import { FilesPane } from "../features/files";
@@ -12,14 +14,17 @@ export function ToolDockBody({
   dock,
   follow,
   routeRun,
+  team,
 }: {
   kind: TabId;
   dock: DockId;
   follow?: string;
   routeRun?: string;
+  team: TeamPaneTarget | null;
 }) {
   if (isTermTab(kind)) return <TerminalBody tab={kind} dock={dock} />;
   if (isWebTab(kind)) return <BrowserBody key={kind} tab={kind} />;
+  if (kind === "team") return team && <div className="tool-body tool-body-team"><WorkTeamPane key={team.context.target.workId} {...team} /></div>;
   return <PaneBody kind={kind} follow={follow} routeRun={routeRun} />;
 }
 
@@ -28,7 +33,7 @@ function PaneBody({
   follow,
   routeRun,
 }: {
-  kind: PaneKind;
+  kind: Exclude<PaneKind, "team">;
   follow?: string;
   routeRun?: string;
 }) {

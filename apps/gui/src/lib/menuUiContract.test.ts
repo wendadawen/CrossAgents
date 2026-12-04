@@ -107,3 +107,13 @@ test("permission pickers render resolved capabilities and access without reading
   assert.match(home, /onPermission=\{ctrl\.setWorkPermission\}/);
   assert.match(read("features/home/HomeWorkOptions.tsx"), /capabilities=\{capabilities\} access=\{\{ allowed: true \}\}/);
 });
+
+test("conversation more menu has no duplicate pin or shortcut badges", () => {
+  const view = read("features/session/viewItems.ts");
+  const menu = read("features/session/SessionMoreMenu.tsx");
+  const header = read("features/session/SessionHeader.tsx");
+  assert.doesNotMatch(view, /togglePinned|usePinned|shortcut:|key: "rail"/);
+  assert.doesNotMatch(menu, /shortcut:|<kbd>|置顶/);
+  assert.doesNotMatch(header, /PanelRight|key === "rail"/);
+  assert.equal((header.match(/className=\{`v3-ib view-toggle/g) ?? []).length, 1);
+});

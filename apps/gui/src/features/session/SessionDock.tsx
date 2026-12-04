@@ -35,7 +35,7 @@ export function SessionDock({
   cite,
   questionId,
   questionRoundId,
-  hasSide,
+  teamPane,
   narrow,
   onPlanDone,
   onUnarchive,
@@ -60,7 +60,7 @@ export function SessionDock({
   cite?: { n: number; text: string };
   questionId?: string;
   questionRoundId?: string;
-  hasSide: boolean;
+  teamPane: boolean;
   narrow: boolean;
   onPlanDone: () => void;
   onUnarchive: () => Promise<unknown> | void;
@@ -131,7 +131,7 @@ export function SessionDock({
 
   return (
     <div className={`dock ${styles.dock}`}>
-      {!hasSide && (
+      {!teamPane && (
         <div className="dock-asks" ref={questionArea}>
           <QuestionCards
             items={questions.data?.items ?? []}
