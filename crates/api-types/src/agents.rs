@@ -52,13 +52,16 @@ pub enum CursorMcpStatus {
 #[ts(export)]
 pub struct ListAgentsResponse {
     #[ts(
-        type = "Array<import('./Agent').Agent & { session_domain: 'solo' | 'team', team_work_id: string | null, unusable?: string, unguarded: boolean, cursor_mcp?: 'controlled' | 'explicit_bypass_required' | 'headless_history' | 'invalid_acp_id' | 'acp_resume_restricted' | 'acp_eligible', delivery: import('./DeliveryStatus').DeliveryStatus, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
+        type = "Array<import('./Agent').Agent & { session_domain: 'solo' | 'team', team_work_id: string | null, last_activity_at: string | null, unusable?: string, unguarded: boolean, cursor_mcp?: 'controlled' | 'explicit_bypass_required' | 'headless_history' | 'invalid_acp_id' | 'acp_resume_restricted' | 'acp_eligible', delivery: import('./DeliveryStatus').DeliveryStatus, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
     )]
     pub agents: Vec<Agent>,
     #[ts(skip)]
     pub domains: Vec<crossagents_core::SessionDomain>,
     #[ts(skip)]
     pub team_work_ids: Vec<Option<crossagents_core::WorkId>>,
+    /// The latest persisted session interaction, absent for a conversation with no activity yet.
+    #[ts(skip)]
+    pub last_activity_at: Vec<Option<DateTime<Utc>>>,
     #[ts(skip)]
     pub unusable: Vec<Option<String>>,
     #[ts(skip)]
@@ -80,6 +83,7 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
             agent: Agent,
             session_domain: crossagents_core::SessionDomain,
             team_work_id: Option<crossagents_core::WorkId>,
+            last_activity_at: Option<DateTime<Utc>>,
             #[serde(default)]
             unusable: Option<String>,
             #[serde(default)]
@@ -99,6 +103,7 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
             agents: Vec::new(),
             domains: Vec::new(),
             team_work_ids: Vec::new(),
+            last_activity_at: Vec::new(),
             unusable: Vec::new(),
             unguarded: Vec::new(),
             cursor_mcp: Vec::new(),
@@ -109,6 +114,7 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
             out.agents.push(e.agent);
             out.domains.push(e.session_domain);
             out.team_work_ids.push(e.team_work_id);
+            out.last_activity_at.push(e.last_activity_at);
             out.unusable.push(e.unusable);
             out.unguarded.push(e.unguarded);
             out.cursor_mcp.push(e.cursor_mcp);
@@ -127,6 +133,7 @@ impl Serialize for ListAgentsResponse {
             agent: &'a Agent,
             session_domain: crossagents_core::SessionDomain,
             team_work_id: Option<crossagents_core::WorkId>,
+            last_activity_at: Option<DateTime<Utc>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             unusable: Option<&'a str>,
             unguarded: bool,
@@ -142,6 +149,9 @@ impl Serialize for ListAgentsResponse {
         if self.domains.len() != self.agents.len() || self.team_work_ids.len() != self.agents.len() {
             return Err(serde::ser::Error::custom("agent roster is missing session identity"));
         }
+        if self.last_activity_at.len() != self.agents.len() {
+            return Err(serde::ser::Error::custom("agent roster is missing session activity"));
+        }
         let agents = self
             .agents
             .iter()
@@ -150,6 +160,7 @@ impl Serialize for ListAgentsResponse {
                 agent,
                 session_domain: self.domains[i],
                 team_work_id: self.team_work_ids[i],
+                last_activity_at: self.last_activity_at[i],
                 unusable: self.unusable.get(i).and_then(Option::as_deref),
                 unguarded: self.unguarded.get(i).copied().unwrap_or(false),
                 cursor_mcp: self.cursor_mcp.get(i).copied().flatten(),

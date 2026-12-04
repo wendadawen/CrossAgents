@@ -432,6 +432,13 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
   const { port } = server.address();
   return {
     url: `http://127.0.0.1:${port}`,
+    disconnectEventStreams() {
+      for (const entry of activeProxies) {
+        if (entry.req.url?.split("?")[0] !== "/v1/events") continue;
+        entry.upstreamReq.destroy();
+        entry.res.destroy();
+      }
+    },
     close: async () => {
       for (const entry of [...activeProxies]) {
         try {

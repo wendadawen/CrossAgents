@@ -18,10 +18,11 @@ import {
   prefetchHubResource,
   useSharedHubResource,
 } from "./hubCacheStore.ts";
-import { API_VERSION, hubEventBus, noteKnownSeq, onHubEvent, type ConnectionStatus, type HubEvent } from "../hubEvents.ts";
+import { API_VERSION, conversationActivityAgent, hubEventBus, noteKnownSeq, onHubEvent, type ConnectionStatus, type HubEvent } from "../hubEvents.ts";
 import { clearRefusals, forgetHub, noteHub } from "../lib/features.ts";
 import { notifyHostScopeChange } from "../lib/hostScope.ts";
 import { HostSnapshotPark, hostCacheIdentity } from "../lib/hosts.ts";
+import { compareInstants } from "../lib/listTime.ts";
 
 export { useHubData } from "./hubCacheStore.ts";
 
@@ -58,6 +59,23 @@ const loadWorks = async (): Promise<Work[]> => {
 const loadQuestions = (): Promise<ListQuestionsResponse> => api.questions(true);
 
 type ListedAgent = Awaited<ReturnType<typeof api.listAgents>>["agents"][number];
+// Hold the newest SSE clock even before the first roster arrives (or when a new agent is
+// still absent from an in-flight roster). Reset with the hub identity, not a transient reconnect.
+const activityClocks = new Map<string, string>();
+onHubReset(() => activityClocks.clear());
+
+function newerActivity(current: string | null, incoming: string | null | undefined): string | null {
+  return incoming && (!current || compareInstants(incoming, current) > 0) ? incoming : current;
+}
+
+function mergeAgentActivity(current: ListedAgent[] | undefined, incoming: ListedAgent[]): ListedAgent[] {
+  const cached = new Map<string, string | null>(current?.map((agent) => [agent.id, agent.last_activity_at]));
+  return incoming.map((agent) => {
+    const last_activity_at = newerActivity(newerActivity(agent.last_activity_at, cached.get(agent.id)), activityClocks.get(agent.id));
+    return last_activity_at === agent.last_activity_at ? agent : { ...agent, last_activity_at };
+  });
+}
+
 const agentsLoadedListeners = new Set<(agents: readonly ListedAgent[], seq: number) => void>();
 export function onAgentsLoaded(listener: (agents: readonly ListedAgent[], seq: number) => void): () => void {
   agentsLoadedListeners.add(listener);
@@ -67,6 +85,7 @@ export function onAgentsLoaded(listener: (agents: readonly ListedAgent[], seq: n
 const loadAgents = (): Promise<ListedAgent[]> => {
   const seq = hubEventBus.getLatestSeq();
   const epoch = hubEventBus.getEpoch();
+  hubStore.cache.peek<ListedAgent[]>(HUB_KEYS.agents)?.setRefreshMerge(mergeAgentActivity);
   return api.listAgents(true).then((r) => {
     const agents = r.agents;
     if (hubEventBus.getEpoch() === epoch) agentsLoadedListeners.forEach((l) => {
@@ -337,6 +356,27 @@ export function patchWorkInCache(work: Work): void {
 }
 
 onHubEvent((event) => {
+  const activeAgent = conversationActivityAgent(event);
+  if (activeAgent) {
+    const previous = activityClocks.get(activeAgent);
+    if (!previous || compareInstants(event.ts, previous) > 0) {
+      activityClocks.set(activeAgent, event.ts);
+      patchHubResource<ListedAgent[]>(HUB_KEYS.agents, (list) => {
+        if (!list) return undefined;
+        const idx = list.findIndex((agent) => agent.id === activeAgent);
+        if (idx < 0) return undefined;
+        const agent = list[idx];
+        const last_activity_at = newerActivity(agent.last_activity_at, event.ts);
+        if (last_activity_at === agent.last_activity_at) return undefined;
+        const next = list.slice();
+        next[idx] = { ...agent, last_activity_at };
+        return next;
+      });
+    }
+    // Streaming output and tool deltas already carry the authoritative persisted time.
+    // They need no full roster HTTP request; normal metadata changes retain their debounce.
+    return;
+  }
   // Fold agent and work SSE payloads directly into shared caches for 0ms sidebar/panel updates.
   switch (event.type) {
     case "agent.created":
@@ -354,6 +394,7 @@ onHubEvent((event) => {
       });
       break;
     case "agent.removed":
+      activityClocks.delete(event.data.id);
       patchHubResource<Agent[]>(HUB_KEYS.agents, (list) => {
         if (!list) return undefined;
         const next = list.filter((a) => a.id !== event.data.id);

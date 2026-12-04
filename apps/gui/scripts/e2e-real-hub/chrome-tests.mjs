@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { verifyMobileComposerLayout } from "./composer-geometry.mjs";
 import { createKeyboardScrollFixture, keyboardScrollReplayHook, verifyKeyboardScroll } from "./keyboard-scroll.mjs";
-import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
+import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import {
   assertNoLegacyCopy,
@@ -770,6 +770,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
 
       await verifyKeyboardScroll(page, hub, keyboardFixture, false, consoleErrors);
       workContext = await createWorkContext(hub);
+      await verifyConversationActivity(page, workContext, agent, uiSrv, consoleErrors);
       await verifyWorkContext(page, workContext, agent, false, consoleErrors);
       const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
       assert.deepEqual(pageErrors, [], `Unexpected uncaught page errors: ${pageErrors.join(" | ")}`);

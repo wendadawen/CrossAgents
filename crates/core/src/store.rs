@@ -136,6 +136,8 @@ pub trait Store: Send + Sync {
     }
     async fn get_agent(&self, id: AgentId) -> Result<Agent, CoreError>;
     async fn list_agents(&self) -> Result<Vec<Agent>, CoreError>;
+    /// Latest persisted conversation activity per existing agent. Agents without activity are absent.
+    async fn conversation_activity(&self) -> Result<std::collections::HashMap<AgentId, chrono::DateTime<chrono::Utc>>, CoreError>;
     async fn delete_agent(&self, id: AgentId) -> Result<(), CoreError>;
     async fn update_agent_status(&self, id: AgentId, status: AgentStatus) -> Result<(), CoreError>;
     /// Renames the agent; fails with [`CoreError::Conflict`] if another has the name

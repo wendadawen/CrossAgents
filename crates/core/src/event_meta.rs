@@ -4,6 +4,27 @@ use crate::event::EventKind;
 use crate::ids::{AgentId, RunId};
 
 impl EventKind {
+    /// Persisted session interactions and turn progress that advance conversation activity.
+    /// Roster/settings changes, process lifecycle, usage and derived accounting are excluded.
+    pub const CONVERSATION_ACTIVITY_TYPES: &'static [&'static str] = &[
+        "agent.input",
+        "agent.input_updated",
+        "agent.input_withdrawn",
+        "agent.steered",
+        "agent.steer_read",
+        "agent.turn_started",
+        "agent.output",
+        "agent.tool_call",
+        "agent.tool_call_updated",
+        "agent.tool_output",
+        "agent.tool_detail",
+        "agent.turn_diff",
+        "agent.permission",
+        "agent.compacted",
+        "agent.turn_completed",
+        "agent.tool_used",
+    ];
+
     /// The wire name, identical to the serialized `type` field.
     pub fn type_name(&self) -> &'static str {
         match self {

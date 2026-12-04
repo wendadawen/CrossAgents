@@ -1,5 +1,5 @@
 // Compact in-memory CrossAgentsBridge for `npm run preview:mock` and screenshot/browser regressions.
-import { API_VERSION, type HubEvent } from "../hubEvents";
+import { API_VERSION, conversationActivityAgent, type HubEvent } from "../hubEvents";
 import type { Account } from "@bindings/Account";
 import type { Agent } from "@bindings/Agent";
 import type { AgentSettingsRequest } from "@bindings/AgentSettingsRequest";
@@ -40,6 +40,7 @@ export class MockBridge implements CrossAgentsBridge {
   private hubName?: string;
   private appliedRuns = new Set<string>();
   private events = new Set<(data: string) => void>();
+  private activityClocks = new Map<string, string>();
   private statuses = new Set<(status: string) => void>();
   private timers: ReturnType<typeof setTimeout>[] = [];
   private started = false;
@@ -169,6 +170,9 @@ export class MockBridge implements CrossAgentsBridge {
 
   private fold(e: HubEvent) {
     const s = this.state;
+    const active = conversationActivityAgent(e);
+    const last = active ? this.activityClocks.get(active) : undefined;
+    if (active && (!last || Date.parse(e.ts) > Date.parse(last))) this.activityClocks.set(active, e.ts);
     if (e.type === "agent.status_changed") { const a = s.agents.find((x) => x.id === e.data.id); if (a) a.status = e.data.to; }
     else if (e.type === "task.status_changed") { const t = s.runs.flatMap((d) => d.tasks).find((x) => x.id === e.data.id); if (t) { t.status = e.data.to; t.updated_at = e.ts; } }
     else if (e.type === "run.status_changed") { const r = s.runs.find((d) => d.run.id === e.data.id); if (r) { r.run.status = e.data.to; r.run.updated_at = e.ts; } }
@@ -225,7 +229,9 @@ export class MockBridge implements CrossAgentsBridge {
         const cursor_mcp: CursorMcpStatus | undefined = (a.driver ?? driverOf(a.plugin)) === "cursor-native"
           ? (permission === "bypass" ? "acp_eligible" : permission === null ? "explicit_bypass_required" : "controlled")
           : undefined;
-        return { ...relationsFor(s, a), ...a, cursor_mcp, session_domain: work ? "team" : "solo", team_work_id: work?.id ?? null };
+        const activity = turnsOf(s.transcripts.get(a.id)).flatMap(t => [t.sent_at, t.started_at, t.last_output_at, t.completed_at]);
+        const last_activity_at = [...activity, this.activityClocks.get(a.id)].filter((ts): ts is string => !!ts).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null;
+        return { ...relationsFor(s, a), ...a, cursor_mcp, session_domain: work ? "team" : "solo", team_work_id: work?.id ?? null, last_activity_at };
       }) });
       if ((m = p.match(/^\/v1\/agents\/([^/]+)$/))) return this.agent(m[1]) ? json(200, this.agent(m[1])) : notFound("agent");
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/commands$/))) { const a = this.agent(m[1]); return a ? json(200, s.agentCommands?.[a.id] ?? { commands: [], known: false, note: "这个驱动不报告自带指令" }) : notFound("agent"); }

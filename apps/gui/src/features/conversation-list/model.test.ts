@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
 import { applyOrder, moveTo, selectGroupRows, toConversationListView, type ConversationListInput } from "./model.ts";
 
@@ -8,12 +9,26 @@ const iso = (d: string) => new Date(d).toISOString();
 type SessionAgent = ConversationListInput["agents"][number];
 const agent = (id: string, extra: Partial<SessionAgent> & Record<string, unknown> = {}): SessionAgent =>
   ({ id, name: id, plugin: "claude", model: null, home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", session_domain: "solo", team_work_id: null, topic: id, archived_at: null,
-    created_at: iso("2026-11-30T09:00:00"), ...extra }) as SessionAgent;
+    created_at: iso("2026-11-30T09:00:00"), last_activity_at: null, ...extra }) as SessionAgent;
 const base = (extra: Partial<ConversationListInput> = {}): ConversationListInput => ({
   agents: [], works: [], runs: [], waits: [], busyAgentIds: new Set(), failedAgentIds: new Set(),
   pinned: new Set(), order: { rows: [], groups: [] }, query: "", now, ...extra,
 });
 const titles = (v: ReturnType<typeof toConversationListView>) => v.groups.map((g) => [g.key, g.rows.map((r) => r.title)]);
+
+test("the SSE projection and persistent clock classify the same activity events", () => {
+  const rust = readFileSync(new URL("../../../../../crates/core/src/event_meta.rs", import.meta.url), "utf8");
+  const gui = readFileSync(new URL("../../hubEvents.ts", import.meta.url), "utf8");
+  const eventNames = (source: string) => source.match(/"agent\.[a-z_]+"/g)?.sort();
+  const persistent = eventNames(rust.split("CONVERSATION_ACTIVITY_TYPES:")[1].split("];", 1)[0]);
+  const realtime = eventNames(gui.split("const CONVERSATION_ACTIVITY_TYPES = [")[1].split("] as const", 1)[0]);
+  assert.ok(persistent?.length);
+  assert.deepEqual(realtime, persistent);
+  const state = readFileSync(new URL("../../state/hub.ts", import.meta.url), "utf8");
+  const refreshEvents = eventNames(state.split("const isAgentEvent =")[1].split("const isWorkEvent =", 1)[0]);
+  assert.ok(refreshEvents?.length);
+  assert.ok(realtime!.every(name => !refreshEvents!.includes(name)), "Activity events must use local updates instead of roster reloads");
+});
 
 test("分组：置顶、各项目、不在项目里；已归档单独在最底下默认收起；最新的在前", () => {
   const agents = [
@@ -72,7 +87,7 @@ test("没有对话标记也要出现：有等你的事的 agent", () => {
 });
 
 test("团队对话是一行普通对话，路由仍指向工作组页；Leader 本身不重复出现", () => {
-  const lead = agent("lead", { topic: "Leader 的话" });
+  const lead = agent("lead", { topic: "Leader 的话", session_domain: "team", team_work_id: "w1", last_activity_at: iso("2026-11-30T10:30:00") });
   const works = [{ id: "w1", title: "做登录页", repo: "/code/alpha", lead: "lead", created_at: iso("2026-11-30T07:00:00"), updated_at: iso("2026-11-30T10:30:00") }];
   const run = (id: string, status: string, at: string, landed: unknown = null, activity: import("@bindings/ExecutionActivity").ExecutionActivity = "working") => ({ activity, run: { id, work_id: "w1", planner: "lead", status, landed, created_at: iso(at) } as never, tasks: [] });
   let v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "running", "2026-11-30T08:00:00")] }));
@@ -95,6 +110,34 @@ test("团队对话是一行普通对话，路由仍指向工作组页；Leader �
   assert.equal(v.groups[0].rows[0].dot, "wait");
   v = toConversationListView(base({ agents: [lead], works: [{ ...works[0], title: " ", repo: "" }] }));
   assert.equal(v.groups[0].rows[0].title, "对话");
+});
+
+test("最近活动来自本组会话事件，元数据和其他组不改变时间或排序", () => {
+  const at = (hour: number) => iso(`2026-11-30T${String(hour).padStart(2, "0")}:00:00`);
+  const agents = [
+    agent("lead", { session_domain: "team", team_work_id: "w1", last_activity_at: at(8) }),
+    agent("member", { session_domain: "team", team_work_id: "w1", last_activity_at: at(10) }),
+    agent("other", { session_domain: "team", team_work_id: "w2", last_activity_at: at(11) }),
+    agent("solo", { home: "/code/alpha", last_activity_at: at(9), updated_at: at(12) }),
+    agent("empty", { home: "/code/alpha", created_at: at(7), updated_at: at(12) }),
+    agent("new-member", { session_domain: "team", team_work_id: "w1", created_at: at(12) }),
+    agent("unowned", { session_domain: "team", team_work_id: null, last_activity_at: at(12) }),
+    agent("wrong-domain", { home: "/code/alpha", session_domain: "solo", team_work_id: "w1", last_activity_at: at(12) }),
+  ];
+  const works = [
+    { id: "w1", lead: "lead", title: "team", repo: "/code/alpha", created_at: at(7), updated_at: at(12) },
+    { id: "w2", lead: "other", title: "other team", repo: "/code/alpha", created_at: at(6), updated_at: at(12) },
+    { id: "empty", lead: "absent", title: "empty team", repo: "/code/alpha", created_at: at(6), updated_at: at(12) },
+  ];
+  const rows = toConversationListView(base({ agents, works })).groups[0].rows;
+  assert.deepEqual(rows.map(({ key, activityAt, timeText }) => [key, activityAt, timeText]), [
+    ["agent:wrong-domain", at(12), "12:00"],
+    ["team:w2", at(11), "11:00"],
+    ["team:w1", at(10), "10:00"],
+    ["agent:solo", at(9), "09:00"],
+    ["agent:empty", at(7), "07:00"],
+    ["team:empty", at(6), "06:00"],
+  ]);
 });
 
 
@@ -178,10 +221,10 @@ test("团队对话归档后进已归档区且空项目从侧边栏消失", () =>
   assert.equal(v.archived.rows[0].dot, "none");
 });
 
-test("单人对话按 updated_at 排最新；「其他」分组默认在最后，拖动保存后可排到前面", () => {
+test("单人对话按真实活动排最新；「其他」分组默认在最后，拖动保存后可排到前面", () => {
   const agents = [
-    agent("a", { home: "/code/alpha", cwd: "/code/alpha", created_at: iso("2026-11-29T08:00:00"), updated_at: iso("2026-11-30T11:30:00") }),
-    agent("b", { home: "/code/alpha", cwd: "/code/alpha", created_at: iso("2026-11-30T10:00:00"), updated_at: iso("2026-11-30T10:00:00") }),
+    agent("a", { home: "/code/alpha", cwd: "/code/alpha", created_at: iso("2026-11-29T08:00:00"), last_activity_at: iso("2026-11-30T11:30:00") }),
+    agent("b", { home: "/code/alpha", cwd: "/code/alpha", created_at: iso("2026-11-30T10:00:00"), updated_at: iso("2026-11-30T12:00:00") }),
     agent("chat", { home: "/h/.crossagents/chats/chat", cwd: "/h/.crossagents/chats/chat", created_at: iso("2026-11-30T09:00:00") }),
   ];
   const def = toConversationListView(base({ agents, order: { rows: [], groups: ["project:/code/alpha"] } }));
