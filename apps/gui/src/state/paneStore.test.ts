@@ -79,7 +79,7 @@ test("paneStore isolates viewer, floating tab, and web tabs per host and purges 
 });
 
 test("restoring a dock drops removed task and changes panes but keeps current tools and owned browser tabs", () => {
-  storage.setItem("crossagents.panes@host-b", JSON.stringify({
+  storage.set("crossagents.panes@host-b", JSON.stringify({
     right: { tabs: ["task", "changes", "files", "graph", "web:tab-b", "toString"], active: "task", open: true },
     bottom: { tabs: ["changes", "term:term-b", "background"], active: "changes", open: true },
     web: { "web:tab-b": { url: "https://b.example", owner: "agent-b" } },

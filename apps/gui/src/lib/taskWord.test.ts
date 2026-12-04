@@ -4,7 +4,48 @@ import type { Task } from "@bindings/Task";
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import { taskWord } from "./taskWord.ts";
 
-const task = (status: Task["status"]): Task => ({ status, attempts: 1, depends_on: [] }) as Task;
+const task = (status: Task["status"]): Task => ({
+  id: "task-1",
+  run_id: "run-1",
+  key: "test",
+  title: "Test",
+  spec: { goal: "Test", scope: { allow: [], deny: [] }, interfaces: [], acceptance: [], references: [] },
+  depends_on: [],
+  issuer: null,
+  assignee: null,
+  reviewer: null,
+  worker_template: null,
+  reviewer_template: null,
+  worker_fresh: true,
+  worker_restore: false,
+  reviewer_fresh: true,
+  status,
+  attempts: 1,
+  runs: [],
+  nudges: 0,
+  branch: null,
+  worktree: null,
+  report: {
+    summary: null,
+    checks: [],
+    diff_stat: null,
+    failure: null,
+    question: null,
+    question_message: null,
+    review: null,
+    rework: [],
+    verification: null,
+    verified_sha: null,
+    interrupted: false,
+    unchecked: false,
+    forced: null,
+  },
+  parent: null,
+  progress: null,
+  handoffs: [],
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+});
 
 test("terminal task segments use the actual result even with stale live activity", () => {
   const activities: ExecutionActivity[] = ["working", "retrying", "waiting_human", "stalled"];
