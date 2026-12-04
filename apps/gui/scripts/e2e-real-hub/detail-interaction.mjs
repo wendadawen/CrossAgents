@@ -92,10 +92,20 @@ async function tipGeometry(page, text) {
 
 export async function verifyDetailInteraction(page, fixture, mobile, errors = []) {
   const ready = (expression, label) => waitUntil(page, `Boolean(${expression})`, label, 15_000, errors);
-  const original = await page.evaluate("({ hash: location.hash, width: innerWidth, height: innerHeight, origin: location.origin })");
-  if (mobile) await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
-  const metrics = (height) => page.send("Emulation.setDeviceMetricsOverride", { width: original.width, height, deviceScaleFactor: 1,
-    mobile: true, screenWidth: original.width, screenHeight: original.height });
+  const viewport = `({ width: innerWidth, height: innerHeight, visualWidth: visualViewport.width, visualHeight: visualViewport.height,
+    deviceScaleFactor: devicePixelRatio, screenWidth: screen.width, screenHeight: screen.height,
+    orientation: screen.orientation.type, angle: screen.orientation.angle,
+    touchPoints: navigator.maxTouchPoints, coarse: matchMedia("(pointer: coarse)").matches })`;
+  const original = await page.evaluate(`({ hash: location.hash, origin: location.origin,
+    title: document.querySelector(".ca-chat-title")?.textContent ?? null, viewport: ${viewport} })`);
+  assert.equal(original.viewport.coarse, mobile, "Real browser has the expected pointer mode");
+  if (mobile) assert.ok(original.viewport.touchPoints > 0, "Narrow browser supports touch input");
+  const { width, height, visualHeight, deviceScaleFactor, screenWidth, screenHeight, orientation, angle } = original.viewport;
+  const metrics = (nextHeight) => page.send("Emulation.setDeviceMetricsOverride", {
+    width, height: nextHeight, deviceScaleFactor, mobile: true, screenWidth, screenHeight,
+    screenOrientation: { type: orientation.replace(/-([a-z])/g, (_, char) => char.toUpperCase()), angle },
+  });
+  const tipVisible = text => `${tip}?.textContent === ${JSON.stringify(text)} && getComputedStyle(${tip}).visibility === "visible"`;
   try {
     await page.evaluate('location.hash = "#/settings/preferences"');
     await ready(info, "preferences short explanation from the built GUI");
@@ -105,13 +115,17 @@ export async function verifyDetailInteraction(page, fixture, mobile, errors = []
       const { x, y } = await point(page, info);
       await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     }
-    await ready(`${tip}?.textContent === ${JSON.stringify(infoText)}`, "InfoTip visible by pointer or touch");
+    await ready(tipVisible(infoText), "InfoTip visible by pointer or touch");
     const sharedStyle = await tipGeometry(page, infoText);
     if (mobile) {
-      await metrics(Math.min(original.height, 500));
-      await ready(`${tip}?.textContent === ${JSON.stringify(infoText)}`, "tip remains anchored at reduced viewport");
+      const reducedHeight = Math.min(height, 500);
+      assert.ok(reducedHeight < height, "Touch browser starts at a viewport tall enough to reduce");
+      await metrics(reducedHeight);
+      await ready(`innerHeight === ${reducedHeight} && visualViewport.height < ${visualHeight}`, "Real visual viewport shrank");
+      await ready(tipVisible(infoText), "tip remains anchored at reduced viewport");
       await tipGeometry(page, infoText);
-      await metrics(original.height);
+      await metrics(height);
+      await ready(`innerHeight === ${height} && visualViewport.height === ${visualHeight}`, "Original visual viewport restored");
       await press(page, info, true);
       await ready(`!${tip}`, "tapping InfoTip a second time closes it");
     } else {
@@ -119,13 +133,13 @@ export async function verifyDetailInteraction(page, fixture, mobile, errors = []
       await ready(`!${tip}`, "Escape closes pointer tip");
       await key(page, "Tab", 9);
       await page.evaluate(`${info}.focus()`);
-      await ready(`${tip}?.textContent === ${JSON.stringify(infoText)} && document.activeElement === ${info}`, "keyboard focus opens InfoTip");
+      await ready(`${tipVisible(infoText)} && document.activeElement === ${info}`, "keyboard focus opens InfoTip");
       await key(page, "Escape", 27);
       await ready(`!${tip}`, "Escape closes keyboard tip");
       const ordinary = `document.querySelector('[title="${nativeText}"]')`;
       const { x, y } = await point(page, ordinary);
       await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-      await ready(`${tip}?.textContent === ${JSON.stringify(nativeText)}`, "ordinary title uses rendered short tip");
+      await ready(tipVisible(nativeText), "ordinary title uses rendered short tip");
       assert.equal(await tipGeometry(page, nativeText), sharedStyle);
     }
 
@@ -169,9 +183,12 @@ export async function verifyDetailInteraction(page, fixture, mobile, errors = []
     assert.equal(await page.evaluate("navigator.clipboard.readText()"), fixture.raw);
     await press(page, summary, mobile);
     await ready(`!${notice}.querySelector('details').open`, "detail closes again");
-    console.log("[PASS] Real Hub detail interaction — shared short-tip style, full refused message, input scrolling and clipboard");
   } finally {
-    if (mobile) await metrics(original.height);
+    if (mobile) await metrics(height);
     await page.evaluate(`location.hash = ${JSON.stringify(original.hash)}`);
   }
+  await ready(`location.hash === ${JSON.stringify(original.hash)} &&
+    (document.querySelector(".ca-chat-title")?.textContent ?? null) === ${JSON.stringify(original.title)}`, "Original route restored after detail interaction");
+  await ready(`JSON.stringify(${viewport}) === ${JSON.stringify(JSON.stringify(original.viewport))}`, "Original viewport and touch mode restored");
+  console.log("[PASS] Real Hub detail interaction — shared short-tip style, full refused message, input scrolling and clipboard");
 }

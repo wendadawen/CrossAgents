@@ -5,7 +5,7 @@ import { TerminalHydrate, TerminalProblem, TerminalScope } from "../shell/termin
 import { TitleTipLayer } from "../shell/TitleTip";
 
 /** Page-level global host portals mounted once inside AppShell. */
-export function AppHosts({ tools }: { tools?: { follow?: string; run?: string } | null; desktop?: boolean }) {
+export function AppHosts({ tools }: { tools?: { follow?: string; run?: string } | null }) {
   return (
     <>
       <FileViewerHost />
