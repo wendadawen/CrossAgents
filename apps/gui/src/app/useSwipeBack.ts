@@ -63,6 +63,12 @@ export function useSwipeBack({ enabled, resetKey, onBack }: { enabled: boolean; 
   const onTouchMove = (e: ReactTouchEvent<HTMLDivElement>) => {
     const s = state.current;
     if (!s.tracking || e.touches.length !== 1) return;
+    if (hasActiveBackOverlay()) {
+      s.tracking = false;
+      s.active = false;
+      if (ref.current) rest(ref.current);
+      return;
+    }
     const touch = e.touches[0];
     const dx = touch.clientX - s.startX;
     const dy = touch.clientY - s.startY;
@@ -93,14 +99,14 @@ export function useSwipeBack({ enabled, resetKey, onBack }: { enabled: boolean; 
     const el = ref.current;
     if (!wasActive || !el) return;
     const threshold = Math.min(88, window.innerWidth * 0.25);
-    const done = dx >= threshold;
+    const done = !hasActiveBackOverlay() && dx >= threshold;
     el.style.transition = `transform ${done ? 150 : 220}ms cubic-bezier(0.32, 0.72, 0, 1)`;
     el.style.transform = done ? "translate3d(100%, 0, 0)" : "translate3d(0, 0, 0)";
     s.timer = window.setTimeout(
       () => {
         s.timer = null;
         if (ref.current) rest(ref.current);
-        if (done) back.current();
+        if (done && !hasActiveBackOverlay()) back.current();
       },
       done ? 135 : 220,
     );

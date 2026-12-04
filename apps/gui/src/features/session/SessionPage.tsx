@@ -65,7 +65,6 @@ export function SessionPage({
         name={name}
         error={data.error}
         agents={data.agents.data}
-        members={data.members}
         head={head}
         onReload={data.reload}
       />
@@ -104,13 +103,13 @@ export function SessionPage({
             driver={transcript.driver}
             execution={data.execution.data?.execution}
             runs={runs}
-            members={data.members}
+            identity={everyone.find((entry) => entry.id === agent.id)}
             cancelTeamRun={historyOnly ? undefined : data.cancelTeamRun}
             resumeOpen={data.resumeOpen}
             resumeData={data.resumeData}
             resumeError={data.resumeError}
             onToggleResume={data.toggleResume}
-            onRenameAgent={data.actions.renameAgent}
+            onRenameTitle={data.actions.renameTitle}
             onCancelTurn={data.actions.cancelTurn}
             onInterruptTask={data.actions.interruptTask}
             onStopAgent={data.actions.stopAgent}

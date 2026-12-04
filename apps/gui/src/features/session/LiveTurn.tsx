@@ -3,6 +3,7 @@ import { useClockTick } from "../../lib/clock";
 import { usePulse, useRateSamples } from "../../state/activity";
 import { runHash } from "../../lib/routes";
 import { checksPassed, progress, taskState } from "../../lib/taskState";
+import { verificationOutcome } from "../../lib/executionOutcome";
 import { formatRate, tokenRate } from "../../lib/tokenRate";
 import { QUIET_AFTER, duration, liveActivity, liveNow, quietSeconds } from "../../lib/workLive";
 import { StateWord } from "../../ui/StateWord";
@@ -23,7 +24,7 @@ export function LiveExtras({ agentId, task, run: activeRun, siblings, taskActivi
   const now = useClockTick();
   const rate = useTokenRate(agentId, now);
   const run = task && siblings?.length ? progress(siblings, taskActivity) : "";
-  const checks = task ? checksPassed(task.report.checks) : "";
+  const checks = task && (task.report.checks.length || task.report.receipt || task.report.unchecked || task.report.forced || task.report.interrupted || task.report.verified_sha || task.report.failure) ? verificationOutcome(task) : undefined;
   const taskHref = activeRun && task ? runHash(activeRun, task.id) : undefined;
   const runHref = activeRun ? runHash(activeRun) : undefined;
   if (!rate && !task) return null;
@@ -61,7 +62,7 @@ export function LiveExtras({ agentId, task, run: activeRun, siblings, taskActivi
             {run}
           </span>
         ))}
-      {checks && <span className={styles.liveChecks}>{checks}</span>}
+      {checks && <span className={styles.liveChecks} title={checks.detail}>{checks.kind === "passed" && task ? checksPassed(task.report.checks) : checks.word}</span>}
     </>
   );
 }

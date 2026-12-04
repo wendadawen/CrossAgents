@@ -5,6 +5,8 @@ import type { Run } from "@bindings/Run";
 import { planWaitsForPerson } from "../../lib/policy";
 import { PlanDock } from "./PlanDock";
 import { ApplyButton } from "./ApplyButton";
+import { DetailDisclosure } from "../../ui/DetailDisclosure";
+import { errorPresentation } from "../../lib/errors";
 import { ErrorBox } from "../../ui";
 import { firstSentence } from "../../lib/text";
 import { HumanItemCard } from "../../ui/HumanItemCard";
@@ -32,9 +34,11 @@ function LeaderStopped({ run, onContinue }: { run: Run; onContinue: () => Promis
     <div className={`v3-ask ${workStyles.workStopped}`}>
       <div className="q">
         <b>Leader 停下了</b>
-        <span title={error ?? run.continuation?.next_step ?? undefined}>
-          {error ?? "当前执行尚未完成，Leader 已暂停推进"}
-        </span>
+        {error ? (
+          <DetailDisclosure summary={errorPresentation(error).summary} detail={error} />
+        ) : run.continuation?.next_step ? (
+          <DetailDisclosure summary="当前执行尚未完成，Leader 已暂停推进" detail={run.continuation.next_step} />
+        ) : <span>当前执行尚未完成，Leader 已暂停推进</span>}
       </div>
       <button type="button" className="v3-btn primary" disabled={busy} onClick={() => void carryOn()}>
         继续
@@ -112,7 +116,7 @@ export function RunNeedsView({
           <div className="v3-ask">
             <div className="q">
               <b>已暂停</b>
-              <span title={run.note ?? undefined}>{firstSentence(run.note ?? "等你决定")}</span>
+              <StatusDetail text={run.note} fallback="等你决定" />
             </div>
           </div>
         )}
@@ -120,7 +124,7 @@ export function RunNeedsView({
           <div className="v3-ask">
             <div className="q">
               <b>等待指令</b>
-              <span title={run.continuation?.next_step}>{firstSentence(run.continuation?.next_step ?? "等待你的进一步指令")}</span>
+              <StatusDetail text={run.continuation?.next_step} fallback="等待你的进一步指令" />
             </div>
           </div>
         )}
@@ -131,4 +135,11 @@ export function RunNeedsView({
       </div>
     </section>
   );
+}
+
+function StatusDetail({ text, fallback }: { text?: string | null; fallback: string }) {
+  const short = firstSentence(text);
+  if (!text) return <span>{fallback}</span>;
+  if (short === text && text.length <= 60) return <span>{text}</span>;
+  return <DetailDisclosure summary={short.length <= 60 ? short : fallback} detail={text} />;
 }

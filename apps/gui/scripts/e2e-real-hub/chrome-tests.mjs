@@ -8,6 +8,8 @@ import { createMessageTimestampFixture, verifyMessageTimestamps } from "./messag
 import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";
 import { verifyCommitGraph } from "./commit-graph.mjs";
 import { verifyWorkspaceLabel } from "./workspace-label.mjs";
+import { verifyOverlayContract } from "./overlay-contract.mjs";
+import { createDetailInteractionFixture, verifyDetailInteraction } from "./detail-interaction.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import {
   activeDocumentStream,
@@ -474,6 +476,7 @@ export async function runWideChromeDom(hub, initialInfo, agent) {
   seedMarkdownOverflow(hub, agent);
   const keyboardFixture = await createKeyboardScrollFixture(hub, agent.cwd);
   const timestampFixture = await createMessageTimestampFixture(hub, agent.cwd);
+  const detailFixture = await createDetailInteractionFixture(hub, agent.cwd);
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
   try {
     const consoleErrors = [];
@@ -762,6 +765,8 @@ export async function runWideChromeDom(hub, initialInfo, agent) {
       await verifyWorkContext(page, workContext, agent, false, consoleErrors);
       await verifyCommitGraph(page, hub, consoleErrors);
       await verifyWorkspaceLabel(page, hub, consoleErrors);
+      await verifyOverlayContract(page, false, consoleErrors, workContext);
+      await verifyDetailInteraction(page, detailFixture, false, consoleErrors);
       const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
       assert.deepEqual(pageErrors, [], `Unexpected uncaught page errors: ${pageErrors.join(" | ")}`);
       assert.equal(
@@ -790,6 +795,7 @@ export async function runNarrowChromeDom(hub, agent) {
   seedMarkdownOverflow(hub, agent);
   const keyboardFixture = await createKeyboardScrollFixture(hub, agent.cwd);
   const timestampFixture = await createMessageTimestampFixture(hub, agent.cwd);
+  const detailFixture = await createDetailInteractionFixture(hub, agent.cwd);
   const renamed = await hubRequest(hub.port, "POST", "/v1/hub/name", {
     token: hub.token, body: { name: "Real-Hub-Alpha" },
   });
@@ -882,6 +888,8 @@ export async function runNarrowChromeDom(hub, agent) {
       await verifyWorkContext(phone, workContext, agent, true, mobileErrors);
       await verifyCommitGraph(phone, hub, mobileErrors);
       await verifyWorkspaceLabel(phone, hub, mobileErrors);
+      await verifyOverlayContract(phone, true, mobileErrors, workContext);
+      await verifyDetailInteraction(phone, detailFixture, true, mobileErrors);
       const uncaught = await phone.evaluate("window.__REAL_HUB_MOBILE_ERRORS__ || []");
       assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);
       assert.deepEqual(mobileErrors, [], `Unexpected mobile console errors: ${mobileErrors.join(" | ")}`);

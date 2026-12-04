@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::types::{
     AccountCandidate, BrowserAgent, CarriedNotice, DeliveryStatus, DiffSource, MessageSource,
-    QueuedReason, RoundNotice, RoundSource,
+    QueuedReason, RoundNotice, RoundSource, ToolOrphanReason,
 };
 use crate::account::Account;
 use crate::driver::{
@@ -14,6 +14,7 @@ use crate::ids::{AgentId, MessageId, RunId, TaskId};
 use crate::model::{Agent, AgentStatus, CheckResult, Landing, Run, RunStatus};
 use crate::note::NoteScope;
 use crate::state::TaskStatus;
+use crate::tool_lifecycle::{SessionInstanceId, ToolCallKey, ToolLifecycle};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -189,6 +190,46 @@ pub enum EventKind {
         id: AgentId,
         tool_call_id: String,
         detail: ToolDetail,
+    },
+    /// Durable Hub ownership and correlation for a physical session or a turn-scoped protocol connection.
+    #[serde(rename = "agent.tool_session")]
+    AgentToolSession {
+        id: AgentId,
+        session_instance_id: SessionInstanceId,
+        vendor_session_id: Option<String>,
+        message_id: Option<MessageId>,
+    },
+    /// An explicit driver prompt boundary binds a real vendor turn to a Hub message.
+    #[serde(rename = "agent.tool_turn")]
+    AgentToolTurn {
+        id: AgentId,
+        session_instance_id: SessionInstanceId,
+        message_id: MessageId,
+        vendor_turn_id: Option<String>,
+    },
+    /// One identity-matched observation, carrying only the Hub's settled lifecycle.
+    #[serde(rename = "agent.tool_observed")]
+    AgentToolObserved {
+        id: AgentId,
+        key: ToolCallKey,
+        started: bool,
+        title: Option<String>,
+        kind: Option<String>,
+        lifecycle: Option<ToolLifecycle>,
+        output_delta: Option<String>,
+        detail_snapshot: Option<ToolDetail>,
+    },
+    /// An unassignable observation or conflicting settlement. No display payload is copied.
+    #[serde(rename = "agent.tool_orphan")]
+    AgentToolOrphan {
+        id: AgentId,
+        session_instance_id: SessionInstanceId,
+        vendor_session_id: Option<String>,
+        vendor_turn_id: Option<String>,
+        vendor_call_id: Option<String>,
+        vendor_request_id: Option<String>,
+        reason: ToolOrphanReason,
+        lifecycle: Option<ToolLifecycle>,
     },
     /// Everything the current turn changed so far, as a unified diff; replaces the last one.
     #[serde(rename = "agent.turn_diff")]

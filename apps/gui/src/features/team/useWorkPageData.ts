@@ -1,17 +1,12 @@
 import { useMemo } from "react";
 import type { WorkRound } from "@bindings/WorkRound";
-import { api } from "../api";
-import { planWaitsForPerson } from "../lib/policy";
-import { lookupQuestion, pending } from "../lib/questionRoute";
-import type { WorkContext } from "../lib/useWorkContext";
-import { WORK_RENAMED_TOAST } from "../lib/workTitle";
-export type { WorkContext } from "../lib/useWorkContext";
-
-/** Team pane follows the same resolved route and keyed Hub resources as the conversation. */
-export type TeamPaneTarget = {
-  context: WorkContext;
-  selectedTask?: string;
-};
+import { api } from "../../api";
+import { planWaitsForPerson } from "../../lib/policy";
+import { lookupQuestion, pending } from "../../lib/questionRoute";
+import type { WorkContext } from "../../lib/useWorkContext";
+import { WORK_RENAMED_TOAST } from "../../lib/workTitle";
+import { saveSessionTitle, type SessionTitle } from "../../lib/sessionTitle";
+export type { WorkContext } from "../../lib/useWorkContext";
 
 export function useWorkPageData(context: WorkContext, questionId?: string) {
   const { detail, agents, selected, runDetail } = context;
@@ -66,8 +61,8 @@ export function useWorkPageData(context: WorkContext, questionId?: string) {
     runDetail.reload();
   };
 
-  const renameWork = async (id: string, next: string, onToast: (msg: string) => void): Promise<void> => {
-    await api.renameWork(id, next);
+  const renameWork = async (title: Extract<SessionTitle, { kind: "workTitle" }>, next: string, onToast: (msg: string) => void): Promise<void> => {
+    await saveSessionTitle(api, title, next);
     detail.reload();
     onToast(WORK_RENAMED_TOAST);
   };

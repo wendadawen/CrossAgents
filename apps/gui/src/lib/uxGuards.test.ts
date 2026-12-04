@@ -630,3 +630,21 @@ test("conversation presentation uses the canonical receipt, pending snapshot and
   assert.match(data, /useOutbox\(agentId, transcript\)/);
   assert.doesNotMatch(row, /turn\.(input|sent_at|from|withdrawn|queued_reason)/);
 });
+
+test("diagnostic entry points use the shared disclosure and preserve domain-provided detail", () => {
+  const disclosure = readGui("ui/DetailDisclosure.tsx");
+  assert.match(disclosure, /<CopyButton text=\{text\}/);
+  assert.match(disclosure, /data-detail-text/);
+  assert.doesNotMatch(disclosure, /lib\/errors|@bindings/);
+  const css = readGui("ui/DetailDisclosure.module.css");
+  assert.match(css, /overflow:\s*auto/);
+  assert.match(css, /overflow-wrap:\s*anywhere/);
+  for (const file of [
+    "features/session/TimelineNotice.tsx", "features/session/ModelPick.tsx",
+    "features/session/RunSideNeeds.tsx", "features/session/RunSideProgress.tsx",
+    "features/session/SessionHeaderTitle.tsx", "ui/TaskRowPicks.tsx",
+    "ui/Handoff.tsx", "ui/MermaidBlock.tsx", "ui/Badges.tsx", "views/Quota.tsx",
+    "views/services/ServiceAccountCard.tsx",
+  ]) assert.match(readGui(file), /DetailDisclosure/, file);
+  assert.doesNotMatch(readGui("views/services/VendorCliSection.tsx"), /title=\{\[health.word, check.detail/);
+});

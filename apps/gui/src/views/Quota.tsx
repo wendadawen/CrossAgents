@@ -8,6 +8,7 @@ import { relayHint } from "../lib/accounts";
 import { vendorName } from "../lib/brands";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
 import { prefetchQuota, useQuota } from "../lib/quotaStore";
+import { DetailDisclosure } from "../ui/DetailDisclosure";
 import { ErrorBox, VendorMark } from "../ui";
 import styles from "./Quota.module.css";
 
@@ -69,7 +70,7 @@ function QuotaMeter({ window: w, reached, group }: { window: RateWindow; reached
       <div className={`${styles.quotaBar} ${styles.accountMeterBar} ${styles[tone] ?? ""}`} role="progressbar" aria-label={name} aria-valuenow={value} aria-valuetext={amount}>
         <span ref={barRef} />
       </div>
-      {reset && <span className={styles.accountMeterReset} title={w.resets_at ?? undefined}>{reset}</span>}
+      {reset && w.resets_at && <DetailDisclosure mode="sheet" triggerClassName={styles.accountMeterReset} summary={reset} label="重置时间" detail={w.resets_at} />}
     </div>
   );
 }
@@ -107,7 +108,7 @@ function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
             <VendorMark plugin={account.provider} size={19} />
           </span>
           <div className={styles.accountIdentity}>
-            <h3 className={styles.accountName} title={name}>{name}</h3>
+            <h3 className={styles.accountName}>{name}</h3>
             <p className={styles.accountMeta}>
               {vendorName(account.provider)}
               {relay ? host && ` · ${host}` : plan && ` · ${plan}`}
@@ -117,14 +118,12 @@ function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
         </header>
 
         {atRisk && (
-          <p className={`${styles.accountAlertLine} ${styles.danger}`} title={atRisk}>
-            风控暂停：先在厂商那边完成验证，再到「设置 → AI 服务」点「重新启用」。
-          </p>
+          <DetailDisclosure mode="sheet" triggerClassName={`${styles.accountAlertLine} ${styles.danger}`}
+            summary="风控暂停：完成厂商验证后到「AI 服务」重新启用" label="风控暂停" detail={atRisk} />
         )}
         {blocked && !atRisk && (
-          <p className={`${styles.accountAlertLine} ${styles.warn}`} title={blocked}>
-            出口变了：在通知里选「允许」后，才会用这个出口启动会话。
-          </p>
+          <DetailDisclosure mode="sheet" triggerClassName={`${styles.accountAlertLine} ${styles.warn}`}
+            summary="出口变了：在通知里选择允许" label="出口待确认" detail={blocked} />
         )}
 
         {!relay && status.logged_in && hasWindows && (
@@ -137,7 +136,7 @@ function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
         )}
         {!relay && status.logged_in && !hasWindows && (
           <div className={styles.accountMissing}>
-            <span>{status.note ? "额度暂不可用" : "暂无额度数据"}</span>
+            {status.note ? <DetailDisclosure summary="额度暂不可用" detail={status.note} /> : <span>暂无额度数据</span>}
           </div>
         )}
         {!relay && status.logged_in && balance != null && (
@@ -151,7 +150,7 @@ function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
   );
 }
 
-/** "额度重置券 · 3 张可用 · 最早 11月21日 过期", the titles on hover. */
+/** "额度重置券 · 3 张可用 · 最早 11月21日 过期", with the original credit descriptions on demand. */
 function ResetCredits({ credits }: { credits: ResetCredit[] }) {
   const available = credits.filter((c) => c.status === "available");
   if (!available.length) return null;
@@ -161,9 +160,10 @@ function ResetCredits({ credits }: { credits: ResetCredit[] }) {
     .sort()[0];
   const date = soonest ? new Date(soonest) : undefined;
   return (
-    <div className={styles.accountBalance} title={available.map((c) => `${c.title}${c.description ? ` — ${c.description}` : ""}`).join("\n")}>
+    <div className={styles.accountBalance}>
       <div>
-        额度重置券
+        <DetailDisclosure mode="sheet" summary="额度重置券" label="额度重置券"
+          detail={available.map((c) => `${c.title}${c.description ? ` — ${c.description}` : ""}`).join("\n")} />
         <div className={styles.quotaSub}>用一张可以把限额清零，在 Codex 里使用</div>
       </div>
       <strong>

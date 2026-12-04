@@ -58,3 +58,13 @@ test("terminal task segments use the actual result even with stale live activity
   assert.equal(taskWord(task("running"), [], "waiting_human").word, "等你");
   assert.equal(taskWord(task("passed"), []).tone, "wait");
 });
+
+test("task words retain force and historical uncertainty across completed tasks", () => {
+  const forced = task("merged");
+  forced.report.forced = "manual decision";
+  assert.equal(taskWord(forced, []).word, "完成 · 强制验收");
+  const historical = task("passed");
+  historical.report.checks = [{ command: "test", execution_id: null, output: "old output", outcome: { kind: "unknown", phase: "unknown", reason: "evidence_unavailable", pid: null } }];
+  assert.equal(taskWord(historical, []).word, "历史结果未知");
+  assert.equal(taskWord(historical, [], "waiting_human").word, "历史结果未知");
+});

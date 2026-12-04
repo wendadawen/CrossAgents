@@ -309,3 +309,58 @@ fn create_work_distinguishes_default_from_omitted_team_permission() {
         assert_eq!(request.team_permission, Some(expected));
     }
 }
+
+#[test]
+fn tool_detail_and_transcript_use_the_same_lifecycle_contract() {
+    use crossagents_core::tool_lifecycle::{
+        SessionInstanceId, ToolCallKey, ToolLifecycle, ToolOutcome, UnknownEvidence,
+    };
+    use crossagents_core::{AgentId, MessageId};
+    let message_id = MessageId::new();
+    let key = ToolCallKey {
+        agent_id: AgentId::new(),
+        session_instance_id: SessionInstanceId::new(),
+        message_id,
+        vendor_call_id: "reused".into(),
+    };
+    let lifecycle = ToolLifecycle::Terminal {
+        outcome: ToolOutcome::Unknown {
+            evidence: UnknownEvidence::EventStreamLost,
+        },
+    };
+    let item = TranscriptItem::ToolCall {
+        key: Some(key.clone()),
+        tool_call_id: key.vendor_call_id.clone(),
+        title: "Read".into(),
+        kind: None,
+        lifecycle,
+        output: None,
+        detail: None,
+        has_detail: Some(true),
+    };
+    let detail = ToolCallDetailResponse {
+        message_id,
+        key: Some(key.clone()),
+        tool_call_id: key.vendor_call_id.clone(),
+        lifecycle,
+        output: Some("result".into()),
+        detail: None,
+    };
+    let summary = serde_json::to_value(item).unwrap();
+    let full = serde_json::to_value(detail).unwrap();
+    assert_eq!(summary["key"], full["key"]);
+    assert_eq!(summary["lifecycle"], full["lifecycle"]);
+    assert!(summary.get("status").is_none());
+    let cfg = ts_rs::Config::from_env();
+    let summary_binding = TranscriptItem::export_to_string(&cfg).unwrap();
+    let detail_binding = ToolCallDetailResponse::export_to_string(&cfg).unwrap();
+    for binding in [&summary_binding, &detail_binding] {
+        assert!(binding.contains("key: ToolCallKey | null"));
+        assert!(binding.contains("lifecycle: ToolLifecycle"));
+        assert!(!binding.contains("status: ToolStatus"));
+    }
+    let event_binding = Event::export_to_string(&cfg).unwrap();
+    assert!(event_binding.contains("agent.tool_observed"));
+    assert!(event_binding.contains("agent.tool_orphan"));
+
+}

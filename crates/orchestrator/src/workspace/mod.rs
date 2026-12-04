@@ -2,6 +2,7 @@
 //! for a directory outside version control, the directory itself.
 
 mod git;
+mod review;
 mod targets;
 #[cfg(test)]
 mod tests;
@@ -15,6 +16,7 @@ pub(crate) use git::GitWorkspaces;
 #[cfg(test)]
 pub(crate) use git::without_ai_attribution;
 pub(crate) use git::{NEVER_ADDED, author_args};
+pub(crate) use review::ReviewWorkspace;
 pub use targets::worktree_env;
 pub(crate) use targets::{
     SHARED_TARGETS, build_cache_size, process_env, prune_all_targets, prune_run_targets,
@@ -47,6 +49,22 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
         base: &str,
         path: &Path,
     ) -> Result<(), CoreError>;
+    /// Open a disposable detached checkout at the precise review commit.
+    async fn create_review(
+        &self,
+        _repo: &Path,
+        _review: &ReviewWorkspace,
+    ) -> Result<(), CoreError> {
+        Err(CoreError::Unsupported("isolated review workspace".into()))
+    }
+    /// Confirm the same checkout still descends from its issued commit.
+    async fn validate_review(
+        &self,
+        _repo: &Path,
+        _review: &ReviewWorkspace,
+    ) -> Result<(), CoreError> {
+        Err(CoreError::Unsupported("isolated review workspace".into()))
+    }
     /// Commits everything in `path`. Returns `false` if there was nothing to commit.
     async fn commit_all(&self, path: &Path, message: &str) -> Result<bool, CoreError>;
     /// Summary of what `path` changed relative to `base`.

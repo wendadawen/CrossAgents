@@ -384,6 +384,9 @@ pub struct TaskReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub reviewed_sha: Option<String>,
+    /// Independent checkout issued for this review attempt, retained as evidence after cleanup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_workspace: Option<PathBuf>,
     /// Review rounds opened on this task so far (1 for the first review).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub review_attempt: u32,

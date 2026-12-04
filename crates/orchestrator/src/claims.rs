@@ -10,6 +10,7 @@ use crossagents_core::{
 use crate::brief;
 use crate::engine::Orchestrator;
 use crate::host::{Route, RouteMode};
+use crate::workspace::ReviewWorkspace;
 
 impl Orchestrator {
     /// Drops claims left by runs and tasks that ended (or went) while no hub was there to
@@ -25,19 +26,34 @@ impl Orchestrator {
             let task_open = match claim.task_id {
                 None => true,
                 Some(task) => match self.store.get_task(task).await {
+                    Ok(task) if claim.role == ClaimRole::Reviewer => {
+                        task.status == TaskStatus::Reviewing
+                            && task.reviewer == Some(claim.agent_id)
+                            && task.report.review_workspace.is_some()
+                    }
                     Ok(task) => !task.status.is_terminal(),
                     Err(CoreError::NotFound { .. }) => false,
                     Err(err) => return Err(err),
                 },
             };
-            if !(run_open && task_open)
-                && self
+            if !(run_open && task_open) {
+                if claim.role == ClaimRole::Reviewer {
+                    // A crash can leave a placement reserved before its review was recorded.
+                    if self.let_go(claim.run_id, claim.agent_id).await.is_ok() {
+                        dropped += 1;
+                    }
+                } else if self
                     .store
                     .release_agent(claim.agent_id, claim.run_id)
                     .await?
-            {
-                dropped += 1;
+                {
+                    dropped += 1;
+                }
             }
+        }
+        for run in self.store.list_runs().await? {
+            let _guard = self.lock(run.id).await;
+            self.cleanup_closed_reviews(&run).await;
         }
         Ok(dropped)
     }
@@ -153,6 +169,11 @@ impl Orchestrator {
                 ))
             })?;
             self.segment_ended(&claim, ending).await;
+            if claim.role == ClaimRole::Reviewer
+                && let Ok(run) = self.store.get_run(run).await
+            {
+                self.cleanup_closed_reviews(&run).await;
+            }
             Ok(Some(LetGo::Home(name)))
         }
     }
@@ -369,7 +390,17 @@ impl Orchestrator {
                 )));
             }
         }
-        let dir = task.worktree.clone().unwrap_or_else(|| run.repo.clone());
+        let dir = match role {
+            ClaimRole::Reviewer => match ReviewWorkspace::issued(&self.review_root(run), run, task)
+            {
+                Ok(review) => review.path,
+                Err(err) => {
+                    let _ = self.store.release_agent(agent.id, run.id).await;
+                    return Err(err);
+                }
+            },
+            _ => task.worktree.clone().unwrap_or_else(|| run.repo.clone()),
+        };
         if let Err(err) = self.host.begin_segment(agent.id, &dir, plan).await {
             let _ = self.store.release_agent(agent.id, run.id).await;
             // It may have been moved before its session failed to resume: back home.
@@ -410,27 +441,47 @@ impl Orchestrator {
 pub(crate) async fn rejoin_segment(
     store: &dyn crossagents_core::Store,
     host: &dyn crate::host::AgentHost,
+    workspaces: &dyn crate::workspace::WorkspaceProvider,
+    root: &std::path::Path,
     agent: AgentId,
-) {
-    let Ok(Some(claim)) = store.claim_of(agent).await else {
-        return;
+) -> Result<(), CoreError> {
+    let Some(claim) = store.claim_of(agent).await? else {
+        return Ok(());
     };
     let (Some(task_id), false) = (claim.task_id, claim.fresh) else {
-        return;
+        return Ok(());
     };
-    let Ok(task) = store.get_task(task_id).await else {
-        return;
+    let task = store.get_task(task_id).await?;
+    let reviewing = claim.role == ClaimRole::Reviewer;
+    let (session, dir) = match claim.role {
+        ClaimRole::Reviewer => {
+            if task.status != TaskStatus::Reviewing || task.reviewer != Some(agent) {
+                return Err(CoreError::Conflict(
+                    "review placement is no longer active".into(),
+                ));
+            }
+            let run = store.get_run(claim.run_id).await?;
+            let review = ReviewWorkspace::issued(
+                &crate::workspace::worktree_path(root, &crate::engine::short(run.id), ""),
+                &run,
+                &task,
+            )?;
+            workspaces.validate_review(&run.repo, &review).await?;
+            (task.reviewer_session.clone(), Some(review.path))
+        }
+        ClaimRole::Worker => (task.worker_session.clone(), task.worktree.clone()),
+        ClaimRole::Lead => return Ok(()),
     };
-    let session = match claim.role {
-        ClaimRole::Reviewer => task.reviewer_session.clone(),
-        ClaimRole::Worker => task.worker_session.clone(),
-        ClaimRole::Lead => None,
+    let Some(dir) = dir else {
+        return Ok(());
     };
-    let (Some(session), Some(dir)) = (session, task.worktree.clone()) else {
-        return;
-    };
-    let Ok(record) = store.get_agent(agent).await else {
-        return;
+    let record = store.get_agent(agent).await?;
+    let Some(session) = session else {
+        if reviewing && record.cwd != dir {
+            host.begin_segment(agent, &dir, &SegmentPlan::new(SegmentSession::New))
+                .await?;
+        }
+        return Ok(());
     };
     let last = store.last_session_id(agent).await.ok().flatten();
     let pinned = record
@@ -444,13 +495,17 @@ pub(crate) async fn rejoin_segment(
         && pinned.as_ref().is_none_or(|p| *p == session)
         && last.as_deref() == Some(session.as_str());
     if there {
-        return;
+        return Ok(());
     }
     let plan = SegmentPlan::new(SegmentSession::Resume(session));
     if let Err(err) = host.begin_segment(agent, &dir, &plan).await {
-        // A teammate in the middle of a turn keeps it: the message waits behind it.
+        if reviewing {
+            return Err(err);
+        }
+        // Worker messages retain their existing queue semantics when a turn is running.
         tracing::warn!(%agent, task = %task.key, error = %err, "cannot rejoin the task's session");
     }
+    Ok(())
 }
 
 impl Orchestrator {
@@ -490,10 +545,7 @@ impl Orchestrator {
             let _ = self.store.release_agent(planner.id, run.id).await;
             return Err(err);
         }
-        Ok((
-            self.store.get_agent(planner.id).await?,
-            false,
-        ))
+        Ok((self.store.get_agent(planner.id).await?, false))
     }
 }
 

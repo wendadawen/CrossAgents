@@ -8,7 +8,8 @@ use crossagents_core::{
 };
 
 use crate::brief;
-use crate::engine::Orchestrator;
+use crate::engine::{Orchestrator, short};
+use crate::workspace::{ReviewWorkspace, worktree_path};
 
 /// What `task.progress` starts with while a task's review waits for its reviewer.
 pub(crate) const REVIEW_WAITS: &str = "review waits: ";
@@ -55,8 +56,19 @@ impl Orchestrator {
         let Ok(runs) = self.store.list_runs().await else {
             return;
         };
-        for run in runs.into_iter().filter(|r| r.status == RunStatus::Running) {
-            if !self.dispatch_roster(&run).await.is_ok_and(|roster| roster.admits(agent)) {
+        for run in runs {
+            {
+                let _guard = self.lock(run.id).await;
+                self.cleanup_closed_reviews(&run).await;
+            }
+            if run.status != RunStatus::Running {
+                continue;
+            }
+            if !self
+                .dispatch_roster(&run)
+                .await
+                .is_ok_and(|roster| roster.admits(agent))
+            {
                 continue;
             }
             let Ok(tasks) = self.store.list_tasks(run.id).await else {
@@ -139,5 +151,90 @@ impl Orchestrator {
             NoticeClass::Silent,
         )
         .await;
+    }
+}
+
+impl Orchestrator {
+    pub(crate) fn review_root(&self, run: &Run) -> std::path::PathBuf {
+        worktree_path(&self.config.worktrees, &short(run.id), "")
+    }
+
+    /// Remove a review tree only after all agent placements have been confirmed elsewhere.
+    pub(crate) async fn cleanup_review_checkout(&self, run: &Run, path: &std::path::Path) {
+        if !ReviewWorkspace::is_review_path(path)
+            || !self.checkout_unused(run, path).await.unwrap_or(false)
+        {
+            return;
+        }
+        if let Err(err) = self.ws_for(run).remove(&run.repo, path, None).await {
+            tracing::warn!(dir = %path.display(), error = %err, "cannot clean review checkout");
+            return;
+        }
+        if let Some(tree) = path.file_name().and_then(|name| name.to_str()) {
+            let root = self.config.worktrees.clone();
+            let key = short(run.id);
+            let tree = tree.to_owned();
+            tokio::task::spawn_blocking(move || {
+                crate::workspace::remove_target(&root, &key, &tree)
+            });
+        }
+    }
+
+    /// Reconcile retired or unfinished placements, including a crash just after the verdict
+    /// or after reserving a checkout. Active attempts are left exactly as the reviewer left them.
+    /// Called while the run is locked (or when releasing its reviewer under that lock).
+    pub(crate) async fn cleanup_closed_reviews(&self, run: &Run) {
+        if !run.versioned() {
+            return;
+        }
+        let dir = self.review_root(run);
+        let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+            return;
+        };
+        let mut paths = Vec::new();
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let path = entry.path();
+            if ReviewWorkspace::is_review_path(&path) {
+                paths.push(path);
+            }
+        }
+        if paths.is_empty() {
+            return;
+        }
+        let (Ok(tasks), Ok(claims), Ok(agents)) = (
+            self.store.list_tasks(run.id).await,
+            self.store.list_claims(Some(run.id)).await,
+            self.store.list_agents().await,
+        ) else {
+            return;
+        };
+        for path in paths {
+            let active = tasks.iter().any(|task| {
+                !run.status.is_terminal()
+                    && task.status == TaskStatus::Reviewing
+                    && task.report.review_workspace.as_ref() == Some(&path)
+                    && claims.iter().any(|claim| {
+                        claim.task_id == Some(task.id)
+                            && claim.role == ClaimRole::Reviewer
+                            && Some(claim.agent_id) == task.reviewer
+                    })
+            });
+            if active {
+                continue;
+            }
+            for agent in agents
+                .iter()
+                .filter(|agent| agent.cwd == path && agent.home() != path)
+            {
+                // send_home can defer until the turn ends. The next idle event retries
+                // this cleanup; after a restart the durable cwd is reconciled here too.
+                if matches!(self.store.claim_of(agent.id).await, Ok(None))
+                    && let Err(err) = self.host.send_home(agent.id).await
+                {
+                    tracing::warn!(agent = %agent.id, error = %err, "cannot return the reviewer home");
+                }
+            }
+            self.cleanup_review_checkout(run, &path).await;
+        }
     }
 }

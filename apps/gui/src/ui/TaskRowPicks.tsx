@@ -10,6 +10,8 @@ import { displayName } from "../lib/text";
 import { useModelChoices } from "./ModelChoices";
 import { ReasoningPicks } from "./ReasoningPicks";
 import { VendorMark } from ".";
+import { DetailDisclosure } from "./DetailDisclosure";
+import { errorPresentation } from "../lib/errors";
 import { Avatar } from "./Avatar";
 import { ChipMenu, type MenuItem } from "./Menu";
 import rw from "./RunWidgets.module.css";
@@ -22,7 +24,7 @@ function mcpStatus(agent?: Agent & { cursor_mcp?: CursorMcpStatus }): CursorMcpS
 }
 
 function mcpMark(warning?: string) {
-  return warning ? <span className="chip small warn" title={warning}>MCP 受限</span> : null;
+  return warning ? <DetailDisclosure mode="sheet" triggerClassName="chip small warn" summary="MCP 受限" label="MCP 受限" detail={warning} /> : null;
 }
 
 const unguardedMark = (
@@ -42,10 +44,11 @@ export function renderTaskApprovalRow(props: TaskApprovalRowProps): ReactNode {
       <span>
         {displayName(opt.agent)}
         {opt.unguarded && <> {unguardedMark}</>}
-        {mcpMark(cursorMcpWarning(mcpStatus(opt.agent), permissionOf(opt.agent), task.fresh))}
+        {cursorMcpWarning(mcpStatus(opt.agent), permissionOf(opt.agent), task.fresh) && <span className="chip small warn">MCP 受限</span>}
       </span>
     ),
     metadata: { text: opt.metadata, direction: "ltr" },
+    tip: cursorMcpWarning(mcpStatus(opt.agent), permissionOf(opt.agent), task.fresh),
     disabledReason: opt.why,
     icon: <Avatar agent={opt.agent} size={18} />,
     on: opt.on,
@@ -121,9 +124,9 @@ export function TaskApprovalRow({
       {unguarded && unguardedMark}
       {mcpMark(cursorMcpWarning(mcpStatus(who), who && permissionOf(who), task.fresh))}
       {refusal && (
-        <span className={rw.planRefused} title={refusal} role="alert">
-          <span className="chip small danger">hub 拒绝</span>
-          <span className={rw.planRefusedText}>{refusal}</span>
+        <span className={rw.planRefused} role="alert">
+          <DetailDisclosure mode="sheet" triggerClassName="chip small danger" summary="Hub 拒绝"
+            label={errorPresentation(refusal).summary} detail={refusal} />
         </span>
       )}
     </span>

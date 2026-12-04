@@ -2,6 +2,7 @@
 //!
 //! - `[write PATH=CONTENT]`  write a file (relative to the session cwd; `\n` for newlines)
 //! - `[call TOOL {JSON}]`    call a tool on the session's first MCP server
+//! - `[commit MESSAGE]`     commit the session's changes in its current Git checkout
 //!
 //! Qualifiers right after the keyword limit a directive: `@N` only on attempt N,
 //! `#MODEL` only when the session's model is MODEL (e.g. `[write@2 a.txt=ok]`).
@@ -13,6 +14,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Write { path: String, content: String },
+    Commit { message: String },
     Call { tool: String, args: Value },
 }
 
@@ -101,21 +103,20 @@ pub fn parse(text: &str, task_id: Option<&str>, attempt: u32) -> Vec<Directive> 
     let mut out = Vec::new();
     let mut pos = 0;
     while pos < text.len() {
-        let next_write = text[pos..].find("[write");
-        let next_call = text[pos..].find("[call");
-        let (start, is_call) = match (next_write, next_call) {
-            (Some(w), Some(c)) if c < w => (pos + c, true),
-            (Some(w), _) => (pos + w, false),
-            (None, Some(c)) => (pos + c, true),
-            (None, None) => break,
+        let Some((offset, keyword)) = ["[write", "[call", "[commit"]
+            .into_iter()
+            .filter_map(|keyword| text[pos..].find(keyword).map(|offset| (offset, keyword)))
+            .min_by_key(|(offset, _)| *offset)
+        else {
+            break;
         };
-        let body_start = start + if is_call { 5 } else { 6 };
+        let body_start = pos + offset + keyword.len();
         let Some((attempt_q, model_q, rest)) = qualifiers(&text[body_start..]) else {
             pos = body_start;
             continue;
         };
         let rest_offset = text.len() - rest.len();
-        if is_call {
+        if keyword == "[call" {
             let Some(space) = rest.find(' ') else {
                 pos = body_start;
                 continue;
@@ -146,7 +147,15 @@ pub fn parse(text: &str, task_id: Option<&str>, attempt: u32) -> Vec<Directive> 
         } else {
             let Some(end) = rest.find(']') else { break };
             let body = &rest[..end];
-            if let Some((path, content)) = body.split_once('=') {
+            if keyword == "[commit" {
+                out.push(Directive {
+                    action: Action::Commit {
+                        message: body.trim().to_owned(),
+                    },
+                    attempt: attempt_q,
+                    model: model_q,
+                });
+            } else if let Some((path, content)) = body.split_once('=') {
                 out.push(Directive {
                     action: Action::Write {
                         path: path.trim().to_owned(),

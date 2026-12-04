@@ -173,19 +173,20 @@ pub(super) async fn tool_call_detail(
         .parse()
         .map_err(|_| AppError::bad_request(format!("invalid message id: {message_id}")))?;
     let slot = fold_agent(&state, agent.id).await?;
-    let (output, detail) = slot.fold.tool_call(message_id, &tool_call_id).ok_or_else(|| {
-        AppError::new(
-            StatusCode::NOT_FOUND,
-            ErrorCode::NotFound,
-            format!("tool call {tool_call_id} not found in turn {message_id} of {}", agent.name),
-        )
-    })?;
-    Ok(Json(ToolCallDetailResponse {
-        message_id,
-        tool_call_id,
-        output,
-        detail,
-    }))
+    let detail = slot
+        .fold
+        .tool_call(message_id, &tool_call_id)
+        .ok_or_else(|| {
+            AppError::new(
+                StatusCode::NOT_FOUND,
+                ErrorCode::NotFound,
+                format!(
+                    "tool call {tool_call_id} not found in turn {message_id} of {}",
+                    agent.name
+                ),
+            )
+        })?;
+    Ok(Json(detail))
 }
 
 /// What one turn changed, as a unified diff.

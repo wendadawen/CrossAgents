@@ -34,7 +34,7 @@ function oauthRun(status: "running" | "awaiting_approval" | "completed") {
   const miaB = clone(mia, "b", status === "running" ? "running" : "idle", `${REPO}/.crossagents/worktrees/b`);
   const diffA = fileDiff("src/auth/oauth.ts", 0, [], ["export function verifyPkce(v: string) { return v.length > 16; }"]);
   const tasks = status === "awaiting_approval" ? [] : [
-    task(r, plan[0], { status: "merged", assignee: rexA, template: rex, minutesAgo: 28, summary: "已实现 PKCE 校验", diffStat: "1 file, +12", checks: [{ command: "npm test", passed: true, exit_code: 0, output: "12 passed" }] }),
+    task(r, plan[0], { status: "merged", assignee: rexA, template: rex, minutesAgo: 28, summary: "已实现 PKCE 校验", diffStat: "1 file, +12", checks: [{ command: "npm test", execution_id: "fixture-check-1", outcome: { kind: "started", pid: 123, root: { kind: "exited", code: 0 }, tree: "empty", completion: { kind: "finished" } }, output: "12 passed" }] }),
     task(r, plan[1], { status: status === "completed" ? "merged" : "running", assignee: miaB, template: mia, minutesAgo: 12, progress: status === "running" ? "正在写刷新锁" : undefined }),
     task(r, plan[2], { status: status === "completed" ? "merged" : "pending", template: rex, minutesAgo: 10 }),
   ];

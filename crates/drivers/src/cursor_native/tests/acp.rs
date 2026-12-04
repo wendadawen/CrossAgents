@@ -113,6 +113,9 @@ done
     let id = session.session_id().to_owned();
     assert_eq!(id, "cursor-acp:fixture-chat");
     assert!(
+        matches!(rx.try_recv().unwrap().kind, SessionEventKind::ToolScopeStarted { session_id, turn_scoped: false } if session_id == "fixture-chat")
+    );
+    assert!(
         matches!(rx.try_recv().unwrap().kind, SessionEventKind::Started { session_id } if session_id == id)
     );
     assert_eq!(
@@ -124,6 +127,9 @@ done
     let (second, mut rx) = make_spec("second-server", "rotated-token");
     let session = driver.resume(&id, second).await.unwrap();
     assert_eq!(session.session_id(), id);
+    assert!(
+        matches!(rx.try_recv().unwrap().kind, SessionEventKind::ToolScopeStarted { session_id, turn_scoped: false } if session_id == "fixture-chat")
+    );
     assert!(
         matches!(rx.try_recv().unwrap().kind, SessionEventKind::Started { session_id } if session_id == id)
     );

@@ -2,12 +2,12 @@
 
 .backdrop {
   position: fixed;
-  inset: 0;
+  box-sizing: border-box;
   z-index: var(--z-sheet);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-5);
+  padding: min(var(--space-5), 3%);
   background: var(--color-sheet-backdrop);
   backdrop-filter: blur(2px);
   animation: ca-backdrop-in 190ms ease-out both;
@@ -22,7 +22,8 @@
 
 .sheet {
   width: min(560px, 100%);
-  max-height: min(640px, calc(100dvh - var(--space-7)));
+  max-height: min(640px, 100%);
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: var(--color-raised);
@@ -73,20 +74,28 @@
 }
 
 .body {
-  flex: 1 1 0%;
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
 }
+
+.padded {
+  padding: var(--space-4);
+  gap: var(--space-2);
+}
+
+.padded > p { margin: 0; }
 
 .foot {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-3);
   padding: calc(var(--space-2) + var(--space-1) / 2) calc(var(--space-3) + var(--space-1) / 2);
   border-top: 1px solid var(--color-line);
@@ -100,7 +109,7 @@
 
 .backdrop[data-narrow="true"] .sheet {
   width: 100%;
-  max-height: min(86dvh, calc(100dvh - var(--safe-top) - var(--space-4)));
+  max-height: min(86%, calc(100% - var(--safe-top) - var(--space-4)));
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   border-bottom: 0;
   padding-bottom: var(--safe-bottom);

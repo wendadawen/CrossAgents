@@ -3,6 +3,7 @@
 // or a mistake) shows as source, and the source is always one click away.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { DetailDisclosure } from "./DetailDisclosure";
 
 type Mermaid = typeof import("mermaid").default;
 let loading: Promise<Mermaid> | undefined;
@@ -84,7 +85,10 @@ export function MermaidBlock({ text }: { text: string }) {
       {diagram ? (
         <div className="mermaid-diagram" dangerouslySetInnerHTML={{ __html: svg }} />
       ) : (
-        <pre title={error ? `mermaid 没能画出来：${error}` : undefined}>{text}</pre>
+        <>
+          {error && <DetailDisclosure summary="图表解析失败" detail={error} />}
+          <pre>{text}</pre>
+        </>
       )}
     </div>
   );

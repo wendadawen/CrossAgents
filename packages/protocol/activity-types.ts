@@ -13,6 +13,7 @@ export const CONVERSATION_ACTIVITY_TYPES = [
   "agent.tool_call_updated",
   "agent.tool_output",
   "agent.tool_detail",
+  "agent.tool_observed",
   "agent.turn_diff",
   "agent.permission",
   "agent.compacted",

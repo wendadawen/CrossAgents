@@ -42,6 +42,12 @@ pub enum SessionEventKind {
     Started {
         session_id: String,
     },
+    /// An actual tool-protocol session distinct from the public resume handle.
+    /// An image-only ACP connection belongs exclusively to its enclosing Hub prompt.
+    ToolScopeStarted {
+        session_id: String,
+        turn_scoped: bool,
+    },
     TurnStarted {
         turn_id: Option<String>,
     },

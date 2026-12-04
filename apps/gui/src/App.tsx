@@ -60,7 +60,7 @@ export function App() {
         ) : null
       }
     >
-      <AppHosts tools={state.tools} desktop={inDesktop} />
+      <AppHosts tools={state.tools} />
       <AddHostModal />
     </AppShell>
   );

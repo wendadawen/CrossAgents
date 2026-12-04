@@ -196,6 +196,20 @@ impl WorkspaceProvider for NoopWorkspaces {
     ) -> Result<String, CoreError> {
         Ok(repo.display().to_string())
     }
+    async fn create_review(
+        &self,
+        _: &Path,
+        _: &crate::workspace::ReviewWorkspace,
+    ) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn validate_review(
+        &self,
+        _: &Path,
+        _: &crate::workspace::ReviewWorkspace,
+    ) -> Result<(), CoreError> {
+        Ok(())
+    }
     async fn checkout(&self, _: &Path, _: &str, _: &Path) -> Result<(), CoreError> {
         Ok(())
     }
@@ -212,7 +226,7 @@ impl WorkspaceProvider for NoopWorkspaces {
         Ok(Vec::new())
     }
     async fn head(&self, _: &Path) -> Result<String, CoreError> {
-        Ok(String::new())
+        Ok("fake-head".into())
     }
 }
 

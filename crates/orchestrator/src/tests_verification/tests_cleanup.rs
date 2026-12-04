@@ -212,14 +212,8 @@ async fn a_repeated_review_is_refused_and_changes_nothing() {
     let f = Fixture::new(&[]).await;
     let reviewer = agent("critic", f._home.path());
     // A task in review round 1, reading the verified commit `abc`.
-    let mut task = f.task().await;
-    task.status = TaskStatus::Reviewing;
-    task.reviewer = Some(reviewer.id);
-    task.report.verified_sha = Some("abc".into());
-    task.report.reviewed_sha = Some("abc".into());
-    task.report.review_attempt = 1;
-    task.record_verification_receipt("abc".into(), task.spec.acceptance.clone(), None);
-    f.store.update_task(&task).await.unwrap();
+    f.fake_review(&reviewer, 1, "abc", true).await;
+    let task = f.task().await;
 
     // The first verdict lands.
     f.orchestrator

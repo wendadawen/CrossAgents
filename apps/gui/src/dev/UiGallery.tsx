@@ -8,7 +8,7 @@ import { Dot } from "../ui/Dot";
 import { IconButton } from "../ui/IconButton";
 import { Menu } from "../ui/Menu";
 import { STATUS_WORD, type Status } from "../ui/Status";
-import { Tooltip } from "../ui/Tooltip";
+import { Tooltip, TooltipLayer } from "../ui/Tooltip";
 import styles from "./UiGallery.module.css";
 
 const VARIANTS: { key: ButtonVariant; label: string }[] = [
@@ -47,6 +47,7 @@ export function UiGallery() {
   useEffect(() => { if (window.location.hash === "#menu") setTimeout(() => setMenuOpen(true), 300); }, []);
   return (
     <div className={styles.page}>
+      <TooltipLayer />
       <div className={styles.title}>基础组件</div>
       <div className={styles.sub}>ui/：Button、IconButton、Menu、Tooltip、Dot、Avatar</div>
       <div className={styles.grid}>

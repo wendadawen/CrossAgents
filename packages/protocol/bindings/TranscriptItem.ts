@@ -4,10 +4,15 @@ import type { MessageId } from "./MessageId";
 import type { MessageSource } from "./MessageSource";
 import type { OutputStream } from "./OutputStream";
 import type { PermissionDecision } from "./PermissionDecision";
+import type { ToolCallKey } from "./ToolCallKey";
 import type { ToolDetail } from "./ToolDetail";
-import type { ToolStatus } from "./ToolStatus";
+import type { ToolLifecycle } from "./ToolLifecycle";
 
-export type TranscriptItem = { "type": "output", stream: OutputStream, text: string, } | { "type": "tool_call", tool_call_id: string, title: string, kind: string | null, status: ToolStatus, 
+export type TranscriptItem = { "type": "output", stream: OutputStream, text: string, } | { "type": "tool_call", tool_call_id: string, title: string, kind: string | null, 
+/**
+ * Absent for historical events that did not persist a canonical identity.
+ */
+key: ToolCallKey | null, lifecycle: ToolLifecycle, 
 /**
  * Live output while it runs (e.g. a command's stdout).
  */

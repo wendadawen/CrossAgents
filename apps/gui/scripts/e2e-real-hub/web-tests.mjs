@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
 import { verifyCommitGraph } from "./commit-graph.mjs";
 import { verifyWorkspaceLabel } from "./workspace-label.mjs";
+import { verifyOverlayContract } from "./overlay-contract.mjs";
+import { createDetailInteractionFixture, verifyDetailInteraction } from "./detail-interaction.mjs";
 import { verifyCommandLogChrome, verifyPdfChrome } from "./chrome-tests.mjs";
 import { verifyMarkdownCodeOverflow } from "./markdown-overflow.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
@@ -11,6 +13,7 @@ import { hubRequest, noSandbox, startGuiProxyServer, waitUntil } from "./harness
 
 /** Exercise the actual PWA bundle and its direct HTTP/SSE transport with a real issued client. */
 export async function verifyWebClient(hub, agent) {
+  const detailFixture = await createDetailInteractionFixture(hub, agent.cwd);
   const issued = await hubRequest(hub.port, "POST", "/v1/devices", {
     token: hub.token,
     body: { name: "Web E2E", level: "admin", os: "other" },
@@ -46,6 +49,8 @@ export async function verifyWebClient(hub, agent) {
       await verifyWorkContext(page, workContext, agent, true, consoleErrors);
       await verifyCommitGraph(page, hub, consoleErrors);
       await verifyWorkspaceLabel(page, hub, consoleErrors);
+      await verifyOverlayContract(page, true, consoleErrors, workContext);
+      await verifyDetailInteraction(page, detailFixture, true, consoleErrors);
       await page.evaluate(`location.hash = '#/settings/device'`);
       await waitUntil(page, `document.body.innerText.includes('连接的客户端') && document.body.innerText.includes('共享 Hub')`, "Web connected-client list and Hub sharing rendered");
       assert.equal(await page.evaluate("document.documentElement.scrollWidth > innerWidth"), false);

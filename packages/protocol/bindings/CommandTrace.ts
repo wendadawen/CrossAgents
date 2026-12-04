@@ -2,12 +2,18 @@
 import type { AgentId } from "./AgentId";
 import type { ExecutionId } from "./ExecutionId";
 import type { ExecutionOutcome } from "./ExecutionOutcome";
+import type { ToolCallKey } from "./ToolCallKey";
+import type { ToolLifecycle } from "./ToolLifecycle";
 
 export type CommandTrace = { 
 /**
  * Who ran it: the agent itself, or a checker through `workspace_run`.
  */
-agent: AgentId, command: string, execution_id: ExecutionId | null, outcome: ExecutionOutcome, duration_ms: number | null, at: string, 
+agent: AgentId, command: string, 
+/**
+ * Vendor identity and lifecycle, when the command is a driver observation.
+ */
+tool_call_key: ToolCallKey | null, tool_lifecycle: ToolLifecycle | null, execution_id: ExecutionId | null, outcome: ExecutionOutcome, duration_ms: number | null, at: string, 
 /**
  * `true` for `workspace_run`.
  */

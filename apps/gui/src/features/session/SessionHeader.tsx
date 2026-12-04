@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { AppWindow } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
+import type { RosterEntry } from "@bindings/RosterEntry";
+import type { SessionTitle } from "../../lib/sessionTitle";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import { activityWord, taskWord } from "../../lib/taskWord";
 import type { Capabilities } from "@bindings/Capabilities";
@@ -34,13 +36,13 @@ export function SessionHeader({
   driver,
   execution: x,
   runs,
-  members,
+  identity,
   cancelTeamRun,
   resumeOpen,
   resumeData,
   resumeError,
   onToggleResume,
-  onRenameAgent,
+  onRenameTitle,
   onCancelTurn,
   onInterruptTask,
   onStopAgent,
@@ -55,13 +57,13 @@ export function SessionHeader({
   driver: string | null;
   execution?: Execution;
   runs: RunDetail[];
-  members: Set<string>;
+  identity?: RosterEntry;
   cancelTeamRun?: { stopping: boolean; onPick: () => Promise<unknown> };
   resumeOpen: boolean;
   resumeData?: ResumeCommandResponse | null;
   resumeError?: string;
   onToggleResume: () => void;
-  onRenameAgent: (name: string) => Promise<unknown>;
+  onRenameTitle: (title: SessionTitle, draft: string) => Promise<unknown>;
   onCancelTurn: () => Promise<unknown>;
   onInterruptTask: () => Promise<unknown>;
   onStopAgent: () => Promise<unknown>;
@@ -107,12 +109,12 @@ export function SessionHeader({
           agent={agent}
           driver={driver}
           narrow={narrow}
-          members={members}
+          identity={identity}
           extras={extras}
           task={task}
           delivery={delivery}
           waitsForPerson={waitsForPerson}
-          onRenameAgent={onRenameAgent}
+          onRenameTitle={onRenameTitle}
         />
         <ContextUsageButton agent={agent} usage={usage} />
         <button

@@ -416,16 +416,33 @@ async fn the_background_board_lists_reminders_and_watches_and_cancels_a_reminder
 #[tokio::test]
 async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     use crossagents_api_types::{ToolCallDetailResponse, Transcript, TranscriptItem};
-    use crossagents_core::{EventKind, MessageId, StopReason, ToolDetail, ToolStatus};
+    use crossagents_core::tool_lifecycle::{
+        SessionInstanceId, SuccessEvidence, ToolCallKey, ToolLifecycle, ToolOutcome,
+    };
+    use crossagents_core::{DriverKind, EventKind, MessageId, StopReason, ToolDetail};
 
     let t = TestHub::start().await;
     let agent: Agent = t.create("Luna").await.json().await.unwrap();
     let store = t.hub.bus.store();
 
     let mut msgs = Vec::new();
+    let instance = SessionInstanceId::new();
+    let lifecycle = ToolLifecycle::Terminal {
+        outcome: ToolOutcome::Succeeded {
+            evidence: SuccessEvidence::VendorCompleted {
+                driver: DriverKind::CodexNative,
+            },
+        },
+    };
     for i in 0..4 {
         let m = MessageId::new();
         msgs.push(m);
+        let key = ToolCallKey {
+            agent_id: agent.id,
+            message_id: m,
+            session_instance_id: instance,
+            vendor_call_id: "tool-shared".into(),
+        };
         store
             .append_event(EventKind::AgentInput {
                 id: agent.id,
@@ -450,43 +467,58 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
             .await
             .unwrap();
         store
-            .append_event(EventKind::AgentToolCall {
+            .append_event(EventKind::AgentToolObserved {
                 id: agent.id,
-                tool_call_id: "tool-shared".into(),
-                title: format!("exec {i}"),
+                key: key.clone(),
+                started: true,
+                title: Some(format!("exec {i}")),
                 kind: Some("bash".into()),
-                status: ToolStatus::InProgress,
+                lifecycle: Some(ToolLifecycle::Running),
+                output_delta: None,
+                detail_snapshot: None,
             })
             .await
             .unwrap();
         store
-            .append_event(EventKind::AgentToolDetail {
+            .append_event(EventKind::AgentToolObserved {
                 id: agent.id,
-                tool_call_id: "tool-shared".into(),
-                detail: ToolDetail {
+                key: key.clone(),
+                started: false,
+                title: None,
+                kind: None,
+                lifecycle: None,
+                output_delta: None,
+                detail_snapshot: Some(ToolDetail {
                     command: Some(format!("echo {i}")),
                     output: Some("x".repeat(400)),
                     ..ToolDetail::default()
-                },
+                }),
             })
             .await
             .unwrap();
         store
-            .append_event(EventKind::AgentToolCall {
+            .append_event(EventKind::AgentToolObserved {
                 id: agent.id,
-                tool_call_id: "tool-shared".into(),
-                title: format!("duplicate {i}"),
+                key: key.clone(),
+                started: true,
+                title: Some(format!("duplicate {i}")),
                 kind: None,
-                status: ToolStatus::InProgress,
+                lifecycle: Some(ToolLifecycle::Running),
+                output_delta: None,
+                detail_snapshot: None,
             })
             .await
             .unwrap();
         store
-            .append_event(EventKind::AgentToolCallUpdated {
+            .append_event(EventKind::AgentToolObserved {
                 id: agent.id,
-                tool_call_id: "tool-shared".into(),
+                key,
+                started: false,
                 title: None,
-                status: Some(ToolStatus::Completed),
+                kind: None,
+                lifecycle: Some(lifecycle),
+                output_delta: None,
+                detail_snapshot: None,
             })
             .await
             .unwrap();
@@ -519,12 +551,14 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     match &p1_turns[1].items[0] {
         TranscriptItem::ToolCall {
             tool_call_id,
+            lifecycle: actual,
             output,
             detail,
             has_detail,
             ..
         } => {
             assert_eq!(tool_call_id, "tool-shared");
+            assert_eq!(*actual, lifecycle);
             assert!(output.is_none());
             assert!(detail.is_none());
             assert_eq!(*has_detail, Some(true));
@@ -563,6 +597,8 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
             .unwrap();
         assert_eq!(tool_res.message_id, *message_id);
         assert_eq!(tool_res.tool_call_id, "tool-shared");
+        assert_eq!(tool_res.lifecycle, lifecycle);
+        assert_eq!(tool_res.key.as_ref().unwrap().message_id, *message_id);
         assert_eq!(
             tool_res.detail.as_ref().and_then(|d| d.command.as_deref()),
             Some(format!("echo {i}").as_str())

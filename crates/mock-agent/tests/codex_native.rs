@@ -11,10 +11,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use common::{MOCK_AGENT, pid_in, wait_limit};
+use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use crossagents_core::{
     Agent, AgentId, AgentStatus, CoreError, Driver, DriverSession, McpServerSpec, MessageId,
     OutputStream, PermissionDecision, PermissionHandler, PermissionPolicy, PermissionRequest,
-    Prompt, SessionEvent, SessionEventKind, SessionSpec, StopReason, ToolStatus, TurnOutcome,
+    Prompt, SessionEvent, SessionEventKind, SessionSpec, StopReason, TurnOutcome,
 };
 use crossagents_drivers::codex_native::CodexNativeDriver;
 use crossagents_drivers::locate::Cli;
@@ -393,18 +395,39 @@ async fn permission_requests_follow_policy_or_handler() {
         opts.permissions = handler;
         let (spec, mut rx) = spec(opts);
         let session = driver.open(spec).await.unwrap();
-        let (_, text, events) = turn(&*session, &mut rx, "[tool]").await;
+        let (turn_outcome, text, events) = turn(&*session, &mut rx, "[tool]").await;
         assert!(text.starts_with(&format!("permission={answer} ")), "{text}");
         assert!(kinds(&events).iter().any(|k| matches!(
             k,
             SessionEventKind::PermissionRequested { request, decision: d }
                 if *d == decision && request.title == "mock-tool --go" && request.turn_id.is_some()
         )));
-        let failed = matches!(answer, "decline");
-        assert!(kinds(&events).iter().any(|k| matches!(
-            k,
-            SessionEventKind::ToolCallUpdated { status: Some(s), .. }
-                if *s == if failed { ToolStatus::Failed } else { ToolStatus::Completed }
+        let kinds = kinds(&events);
+        let identity = kinds
+            .iter()
+            .find_map(|event| match event {
+                SessionEventKind::ToolObserved {
+                    observation:
+                        DriverToolObservation {
+                            identity,
+                            event: DriverToolEvent::Started { .. },
+                        },
+                } => Some(identity),
+                _ => None,
+            })
+            .expect("command start");
+        assert_eq!(identity.session_id.as_deref(), Some(session.session_id()));
+        assert_eq!(
+            identity.turn,
+            DriverTurnRef::Vendor {
+                turn_id: turn_outcome.turn_id.clone().expect("real turn id")
+            }
+        );
+        assert!(identity.call_id.is_some());
+        let refused = answer == "decline";
+        assert!(kinds.iter().any(|k| matches!(k,
+            SessionEventKind::ToolObserved { observation: DriverToolObservation { identity: actual, event: DriverToolEvent::Updated { lifecycle: Some(ToolLifecycle::Terminal { outcome }), .. } } }
+                if actual == identity && if refused { matches!(outcome, ToolOutcome::Refused { .. }) } else { matches!(outcome, ToolOutcome::Succeeded { .. }) }
         )));
         session.shutdown().await;
     }
@@ -521,7 +544,7 @@ async fn model_effort_and_diffs() {
     )));
     assert!(kinds.iter().any(|k| matches!(
         k,
-        SessionEventKind::ToolCall { kind: Some(kind), title, .. } if kind == "edit" && title.contains("a.txt")
+        SessionEventKind::ToolObserved { observation: DriverToolObservation { event: DriverToolEvent::Started { kind: Some(kind), title, .. }, .. } } if kind == "edit" && title.contains("a.txt")
     )));
     session.compact().await.unwrap();
     session.shutdown().await;

@@ -307,9 +307,7 @@ impl Witness {
                 self.runs.record_ok(&self.plugin, &self.path, &self.version);
                 Some(true)
             }
-            SessionEventKind::ToolCall { .. }
-            | SessionEventKind::ToolOutput { .. }
-            | SessionEventKind::ToolDetail { .. } => {
+            SessionEventKind::ToolObserved { .. } => {
                 self.done = true;
                 self.runs.record_ok(&self.plugin, &self.path, &self.version);
                 Some(true)

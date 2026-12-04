@@ -215,7 +215,12 @@ export async function verifyCommandLogPersistence(hub, agent) {
   begin();
   const snapshot = await hubRequest(hub.port, "GET", `${path}?limit=1&slim=true`, auth);
   assert.equal(snapshot.status, 200);
-  const running = snapshot.json().entries[0].items[0];
+  const activePage = snapshot.json();
+  assert.equal(activePage.entries.length, 1);
+  const activeTurn = activePage.entries[0];
+  assert.equal(activeTurn.kind, "turn");
+  assert.equal(activeTurn.message_id, message_id);
+  const running = activeTurn.items[0];
   assert.equal(running.title, command);
   assert.equal(running.status, "in_progress");
   assert.equal(running.output, prefix);
@@ -224,12 +229,41 @@ export async function verifyCommandLogPersistence(hub, agent) {
   finish();
   const newest = await hubRequest(hub.port, "GET", `${path}?limit=1`, auth);
   assert.equal(newest.status, 200);
-  assert.equal(newest.json().has_more, true);
-  const before = newest.json().entries[0].seq;
-  const older = await hubRequest(hub.port, "GET", `${path}?limit=1&before=${before}`, auth);
-  assert.equal(older.status, 200);
-  assert.equal(older.json().entries[0].items.length, 1);
-  const restored = older.json().entries[0].items[0];
+  const newestPage = newest.json();
+  assert.equal(newestPage.has_more, true);
+  assert.equal(newestPage.entries.length, 1);
+  const latestTurn = newestPage.entries[0];
+  assert.equal(latestTurn.kind, "turn");
+  assert.equal(latestTurn.message_id, laterMessage);
+  let before = latestTurn.seq;
+  let olderTurn;
+  let crossedLaterReceipt = false;
+  // A receipt has its own entry and consumes a page. Advance by each actual
+  // entry's exclusive seq cursor until the first command's execution is found.
+  for (;;) {
+    const older = await hubRequest(hub.port, "GET", `${path}?limit=1&before=${before}`, auth);
+    assert.equal(older.status, 200);
+    const page = older.json();
+    assert.equal(page.entries.length, 1);
+    const entry = page.entries[0];
+    assert.ok(Number.isSafeInteger(entry.seq) && entry.seq < before, "History cursor strictly decreases");
+    if (entry.kind === "turn" && entry.message_id === message_id) {
+      olderTurn = entry;
+      break;
+    }
+    if (entry.kind === "receipt" && entry.message_id === laterMessage) {
+      const receipt = page.messages.find(message => message.message_id === laterMessage);
+      assert.equal(receipt?.accepted_seq, entry.seq);
+      assert.equal(receipt?.execution_seq, latestTurn.seq);
+      crossedLaterReceipt = true;
+    }
+    assert.equal(page.has_more, true, "First command execution must exist on an older page");
+    before = entry.seq;
+  }
+  assert.ok(crossedLaterReceipt, "Later receipt occupies its own page between the two executions");
+  assert.equal(olderTurn.seq, activeTurn.seq, "Historical command preserves its execution anchor");
+  assert.equal(olderTurn.items.length, 1);
+  const restored = olderTurn.items[0];
   assert.equal(restored.output, run.stdout);
   assert.equal(restored.title, command);
   assert.equal(restored.detail.command, command);
@@ -237,7 +271,15 @@ export async function verifyCommandLogPersistence(hub, agent) {
   assert.equal(restored.detail.exit_code, 7);
   assert.equal(restored.status, "failed");
   const slim = await hubRequest(hub.port, "GET", `${path}?limit=1&before=${before}&slim=true`, auth);
-  assert.equal(slim.json().entries[0].items[0].has_detail, true);
+  assert.equal(slim.status, 200);
+  const slimPage = slim.json();
+  assert.equal(slimPage.entries.length, 1);
+  const slimTurn = slimPage.entries[0];
+  assert.equal(slimTurn.kind, "turn");
+  assert.equal(slimTurn.message_id, message_id);
+  assert.equal(slimTurn.seq, olderTurn.seq);
+  assert.equal(slimTurn.items.length, 1);
+  assert.equal(slimTurn.items[0].has_detail, true);
   const detail = await hubRequest(hub.port, "GET", `/v1/agents/${id}/turns/${message_id}/tools/${tool_call_id}`, auth);
   assert.equal(detail.status, 200);
   assert.equal(detail.json().message_id, message_id);

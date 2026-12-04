@@ -15,6 +15,7 @@ use crossagents_orchestrator::ContinuationIntent;
 use super::inbox::{Delivery, Inbox};
 use super::lifecycle::Live;
 use super::stream::{ForwardEvents, forward_events, run_turns};
+use super::tool_evidence::{SessionOrigin, ToolEvidence};
 use super::{Channels, Runtime, TurnSession, publish, set_status};
 use crate::runtime::stream_rules::{self, StreamRules};
 
@@ -211,16 +212,16 @@ impl Runtime {
     }
 
     /// Makes `session` the agent's live one: its events are published, its inbox served.
-    /// `adopted`: the message whose turn was running when the session was taken over.
+    /// An adopted idle session retains the same physical instance as an adopted running one.
     pub(super) async fn install(
         &self,
         id: AgentId,
         session: Arc<dyn DriverSession>,
         channels: Channels,
         diff_dir: Option<PathBuf>,
-        adopted: Option<MessageId>,
+        origin: SessionOrigin,
         steer: bool,
-    ) -> Arc<Inbox> {
+    ) -> Result<Arc<Inbox>, CoreError> {
         let Channels {
             account,
             events,
@@ -230,6 +231,18 @@ impl Runtime {
             credential,
             worker_permission,
         } = channels;
+        let adopted = match origin {
+            SessionOrigin::Opened => None,
+            SessionOrigin::Adopted { running } => running,
+        };
+        let tool_evidence = match ToolEvidence::open(&self.inner.bus, id, origin).await {
+            Ok(evidence) => evidence,
+            Err(error) => {
+                self.revoke_credential(credential.as_deref()).await;
+                session.shutdown().await;
+                return Err(error);
+            }
+        };
         // The stream rules of the agent's workspace, read as its session starts.
         let (rules, witness) = match self.store().get_agent(id).await {
             Ok(agent) => (
@@ -288,6 +301,7 @@ impl Runtime {
             witness,
             account,
             adopted,
+            tool_evidence,
         }));
         if adopted.is_none() && inbox.is_idle() {
             set_status(&self.inner.bus, id, AgentStatus::Idle).await;
@@ -307,7 +321,7 @@ impl Runtime {
             self.inner.notice_state.clone(),
             self.store().clone(),
         ));
-        inbox
+        Ok(inbox)
     }
 
     /// Delivers a message, starting the agent if needed.

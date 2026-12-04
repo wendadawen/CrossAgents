@@ -27,10 +27,11 @@ export function activityWord(activity: ExecutionActivity | undefined): Word {
 
 /** A task in one word: 排队 / 在做 / 检查 / 退回 / 完成, and 失败 / 取消 / 卡住 when it ended or stopped. */
 export function taskWord(task: Task, tasks: Task[], activity?: ExecutionActivity): Word {
-  const terminal = task.status === "merged" || task.status === "failed" || task.status === "cancelled";
-  if (!terminal && activity && activity !== "working") return activityWord(activity);
+  const reported = task.status === "passed" || task.status === "merged" || task.status === "failed" || task.status === "cancelled";
+  if (!reported && activity && activity !== "working") return activityWord(activity);
   if (activity === "working" && ["stalled", "retrying", "escalated"].includes(task.status)) return activityWord(activity);
-  const detail = taskState(task, tasks).word;
+  const state = taskState(task, tasks);
+  const detail = state.word;
   const w = (word: string, tone: Tone): Word => ({ word, tone, detail });
   switch (task.status) {
     case "pending":
@@ -47,13 +48,12 @@ export function taskWord(task: Task, tasks: Task[], activity?: ExecutionActivity
     case "reviewing":
       return w("检查", "check");
     case "passed": {
-      const failed = task.report?.interrupted || (task.report?.checks ?? []).some((c) => !c.passed);
-      return failed ? w("退回", "back") : w(detail, "wait");
+      return w(detail, state.tone === "danger" ? "back" : "wait");
     }
     case "stalled":
       return w("卡住", "back");
     case "merged":
-      return w("完成", "ok");
+      return w(detail, state.tone === "ok" ? "ok" : "back");
     case "failed":
       return w("失败", "back");
     case "cancelled":
