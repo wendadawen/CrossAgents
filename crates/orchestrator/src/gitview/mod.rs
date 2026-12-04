@@ -183,7 +183,7 @@ pub struct RepoGraph {
 impl Orchestrator {
     /// The project directories the Git view may read: where every agent works, and every
     /// run's repository, as the file system names them. A directory that is gone is skipped.
-    pub async fn git_roots(&self) -> Result<Vec<PathBuf>, CoreError> {
+    async fn git_roots(&self) -> Result<Vec<PathBuf>, CoreError> {
         let agents = self.store.list_agents().await?;
         let runs = self.store.list_runs().await?;
         tokio::task::spawn_blocking(move || {

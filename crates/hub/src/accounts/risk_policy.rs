@@ -2,28 +2,29 @@
 //! not a failure to retry. Retrying only deepens the profile the vendor is already wary of,
 //! so the account pauses here and a person decides what happens next.
 //!
-//! The shape is [`crate::breaker`]'s — a window, a threshold and a pause that only a person
+//! The shape is the orchestrator breaker's — a window, a threshold and a pause that only a person
 //! clears — but the metric is the count of risk signals in the window, not a failure rate:
 //! counting risk signals against all calls would let a noisy account hide the one signal
 //! that matters, so two signals in the window pause it whatever the call volume. The record
 //! is [`crossagents_core::Health`]: a run recorded with `ok: false` is one risk signal.
-//! This module is the policy over it; [`crate::breaker`] is left untouched.
+//! This module is the account risk policy over that record.
 
 use chrono::{Duration, Utc};
 use crossagents_core::{Health, RunRecord};
 
 /// The window the risk breaker looks at.
-pub(crate) const WINDOW_DAYS: i64 = 7;
+const WINDOW_DAYS: i64 = 7;
 /// This many risk signals in the window pause the account. Deliberately a raw count, not a
 /// share: one identity check is already one too many, and a busy account must not dilute it.
-pub(crate) const MIN_SIGNALS: usize = 2;
+const MIN_SIGNALS: usize = 2;
 
 /// The three things an account is not retried after.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Signal {
+pub(super) enum Signal {
     /// The vendor refused with KYC, identity verification, a captcha or a human check.
     IdentityCheck,
     /// An abnormal 401 or 403: the login is no longer accepted.
+    #[cfg(test)]
     Auth,
     /// The account went from `logged_in: true` to `false`.
     Logout,
@@ -31,9 +32,10 @@ pub enum Signal {
 
 impl Signal {
     /// For the reason a person reads.
-    pub(crate) fn as_str(self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
             Self::IdentityCheck => "an identity check (KYC / captcha / human verification)",
+            #[cfg(test)]
             Self::Auth => "an abnormal 401/403",
             Self::Logout => "the login dropped to logged out",
         }
@@ -71,23 +73,23 @@ impl Signal {
 
 /// A vendor refusal that names an identity check or a human check, if it does. A quota
 /// refusal ("rate limit", "overloaded") names none and is therefore not a risk signal.
-pub fn classify_refusal(text: &str) -> Option<Signal> {
+pub(super) fn classify_refusal(text: &str) -> Option<Signal> {
     Signal::in_refusal(text)
 }
 
 /// An abnormal 401/403, if `status` is one.
 #[cfg(test)]
-pub(crate) fn classify_status(status: u16) -> Option<Signal> {
+fn classify_status(status: u16) -> Option<Signal> {
     Signal::from_status(status)
 }
 
 /// A login that was there and is not any more, if that is the change.
-pub fn classify_login(was_logged_in: bool, logged_in: bool) -> Option<Signal> {
+pub(super) fn classify_login(was_logged_in: bool, logged_in: bool) -> Option<Signal> {
     Signal::from_login(was_logged_in, logged_in)
 }
 
 /// Risk signals still inside the window.
-pub(crate) fn signals(health: &Health, now: chrono::DateTime<Utc>) -> usize {
+fn signals(health: &Health, now: chrono::DateTime<Utc>) -> usize {
     let since = now - Duration::days(WINDOW_DAYS);
     health
         .runs
@@ -99,7 +101,11 @@ pub(crate) fn signals(health: &Health, now: chrono::DateTime<Utc>) -> usize {
 /// Records one risk signal and returns why the breaker tripped when it did. Tripping pauses
 /// the account; a paused account records nothing more and is never retried by this module —
 /// only a person re-arms it.
-pub fn record(health: &mut Health, now: chrono::DateTime<Utc>, signal: Signal) -> Option<String> {
+pub(super) fn record(
+    health: &mut Health,
+    now: chrono::DateTime<Utc>,
+    signal: Signal,
+) -> Option<String> {
     if health.is_paused() {
         return None;
     }

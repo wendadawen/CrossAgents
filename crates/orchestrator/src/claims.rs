@@ -2,6 +2,7 @@
 //! workspace, and a claim in the store says which run (and task) it works for now.
 
 
+use crossagents_core::model::{Route, RouteMode};
 use crossagents_core::{
     Agent, AgentClaim, AgentId, ClaimRole, CoreError, EventKind, NEW_SESSION, RESUME_SESSION, Run,
     RunId, SegmentPlan, SegmentSession, Task, TaskId, TaskStatus,
@@ -9,7 +10,6 @@ use crossagents_core::{
 
 use crate::brief;
 use crate::engine::Orchestrator;
-use crate::host::{Route, RouteMode};
 use crate::workspace::ReviewWorkspace;
 
 impl Orchestrator {

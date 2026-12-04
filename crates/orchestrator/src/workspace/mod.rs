@@ -2,6 +2,7 @@
 //! for a directory outside version control, the directory itself.
 
 mod git;
+mod git_command;
 mod review;
 mod targets;
 #[cfg(test)]
@@ -13,9 +14,7 @@ use async_trait::async_trait;
 use crossagents_core::{CoreError, LandMode};
 
 pub(crate) use git::GitWorkspaces;
-#[cfg(test)]
-pub(crate) use git::without_ai_attribution;
-pub(crate) use git::{NEVER_ADDED, author_args};
+pub(crate) use git_command::{NEVER_ADDED, author_args};
 pub(crate) use review::ReviewWorkspace;
 pub use targets::worktree_env;
 pub(crate) use targets::{

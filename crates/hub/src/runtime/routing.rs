@@ -11,7 +11,7 @@
 
 use chrono::{DateTime, Utc};
 use crossagents_core::{AccountCandidate, AgentId, CoreError};
-use crossagents_orchestrator::{ExpiringQuota, Route, RouteDecision, RouteMode};
+use crossagents_core::model::{ExpiringQuota, Route, RouteDecision, RouteMode};
 
 use crate::accounts::{Fit, Health};
 use crate::runtime::collab::HubHost;

@@ -14,6 +14,7 @@ use super::models::{
     cached_fresh_model_ids, clear_if_logged_out, is_model_read_loading, set_claude_default_model,
 };
 use super::risk::record_risk_signal;
+use super::risk_policy::{self, Signal};
 use super::{Accounts, OVERVIEW_PROBE_WAIT, Observation, STATUS_TTL, Statuses};
 
 impl Accounts {
@@ -80,7 +81,7 @@ impl Accounts {
         if let Some(signal) = limits
             .reached
             .as_deref()
-            .and_then(crossagents_orchestrator::risk::classify_refusal)
+            .and_then(risk_policy::classify_refusal)
         {
             // This stops the calling agent too, on the way out.
             self.record_risk(&id, signal).await;
@@ -464,7 +465,7 @@ pub(super) fn record_status(
 ) -> (
     AccountStatus,
     bool,
-    Option<crossagents_orchestrator::risk::Signal>,
+    Option<Signal>,
 ) {
     let mut statuses = crate::lock_unpoisoned(statuses);
     let previous = statuses.get(id).map(|(_, status)| status.clone());
@@ -474,7 +475,7 @@ pub(super) fn record_status(
         .as_ref()
         .filter(|_| !fresh.login_unknown)
         .and_then(|old| {
-            crossagents_orchestrator::risk::classify_login(old.logged_in, fresh.logged_in)
+            risk_policy::classify_login(old.logged_in, fresh.logged_in)
         });
     let status = keep_last_login(previous.as_ref(), fresh);
     let status = keep_last_quota(previous.as_ref(), status);

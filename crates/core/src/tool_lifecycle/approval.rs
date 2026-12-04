@@ -27,6 +27,21 @@ pub enum ApprovalResolution {
 }
 
 impl ApprovalResolution {
+    /// The fail-closed permission action for this recorded resolution.
+    pub fn permission_action(self) -> PermissionDecision {
+        match self {
+            Self::Allowed {
+                scope: ApprovalScope::Once,
+                ..
+            } => PermissionDecision::Allow,
+            Self::Allowed {
+                scope: ApprovalScope::Session,
+                ..
+            } => PermissionDecision::AllowForSession,
+            _ => PermissionDecision::Deny,
+        }
+    }
+
     fn is_confirmed(self) -> bool {
         !matches!(self, Self::Unknown { .. })
     }

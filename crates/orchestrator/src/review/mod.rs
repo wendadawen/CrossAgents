@@ -5,6 +5,7 @@
 //! needs a decision reaches the lead: the verdict to accept, a dispute, or a limit reached.
 
 mod flow;
+mod open;
 mod verdict;
 #[cfg(test)]
 mod tests;

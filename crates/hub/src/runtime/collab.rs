@@ -13,9 +13,9 @@ use crossagents_core::{
     MessageSource, RunId, SessionDomain,
 };
 use crossagents_orchestrator::workspace::worktree_env;
-use crossagents_orchestrator::{
-    AgentHost, ContinuationDecision, ContinuationIntent, RouteDecision, RouteMode,
-};
+use crossagents_core::model::{RouteDecision, RouteMode};
+use crossagents_core::notify::ContinuationIntent;
+use crossagents_orchestrator::{AgentHost, ContinuationDecision};
 use crossagents_plugins::PluginRegistry;
 
 use crate::collab::{TOKEN_ENV, URL_ENV};

@@ -3,6 +3,7 @@ use std::sync::{OnceLock, Weak};
 use chrono::Utc;
 use crossagents_core::{AgentStatus, EventBus, EventKind};
 
+use super::risk_policy::{self, Signal};
 use super::{Accounts, AgentStopper, Observation, RiskRecords, account_of};
 
 impl Accounts {
@@ -48,13 +49,13 @@ impl Accounts {
     }
 
     /// Records one risk signal for the account and pauses it when
-    /// [`crossagents_orchestrator::risk`] says the threshold is crossed. A paused account
+    /// [`super::risk_policy`] says the threshold is crossed. A paused account
     /// stops its agents and is never retried; this returns the reason on the call that
     /// tripped it, `None` otherwise.
-    pub(crate) async fn record_risk(
+    pub(super) async fn record_risk(
         &self,
         id: &str,
-        signal: crossagents_orchestrator::risk::Signal,
+        signal: Signal,
     ) -> Option<String> {
         record_risk_signal(&self.bus, &self.risk, &self.stopper, id, signal).await
     }
@@ -84,12 +85,12 @@ pub(super) async fn record_risk_signal(
     risk: &RiskRecords,
     stopper: &OnceLock<Weak<dyn AgentStopper>>,
     id: &str,
-    signal: crossagents_orchestrator::risk::Signal,
+    signal: Signal,
 ) -> Option<String> {
     let tripped = {
         let mut risk = crate::lock_unpoisoned(risk);
         let health = risk.entry(id.to_owned()).or_default();
-        crossagents_orchestrator::risk::record(health, Utc::now(), signal)
+        risk_policy::record(health, Utc::now(), signal)
     };
     if let Some(reason) = &tripped {
         pause_and_stop(bus, risk, stopper, id, reason).await;

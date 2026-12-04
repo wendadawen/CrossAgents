@@ -10,7 +10,7 @@ use crossagents_core::{
     Agent, AgentId, AgentStatus, CoreError, DeliveryState, DeliveryStatus, DriverSession, Envelope,
     EventKind, MessageId, MessageSource, NoticeClass, PendingNotice,
 };
-use crossagents_orchestrator::ContinuationIntent;
+use crossagents_core::notify::ContinuationIntent;
 
 use super::inbox::{Delivery, Inbox};
 use super::lifecycle::Live;

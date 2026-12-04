@@ -347,14 +347,6 @@ impl Orchestrator {
         lock.try_lock_owned().ok()
     }
 
-    /// The run's lock, for a change made outside the orchestrator that reads the run record
-    /// and writes it back (the person's policy change). Every continuation pass holds it around
-    /// its own read-modify-write; a rewrite outside it was undone a few milliseconds later by a
-    /// pass that had read the run just before and wrote that copy back.
-    pub async fn lock_run(&self, run: RunId) -> OwnedMutexGuard<()> {
-        self.lock(run).await
-    }
-
     #[cfg(test)]
     pub(crate) async fn has_lock(&self, run: RunId) -> bool {
         self.locks.lock().await.contains_key(&run)

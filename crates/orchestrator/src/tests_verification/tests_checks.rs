@@ -625,7 +625,7 @@ async fn concurrent_finish_is_idempotent_and_emits_one_notice() {
     f.store.update_task(&task).await.unwrap();
 
     // Hold the run lock while both finish calls pass the pre-lock check and queue at self.lock(id).
-    let guard = f.orchestrator.lock_run(f.run.id).await;
+    let guard = f.orchestrator.lock(f.run.id).await;
     let o1 = f.orchestrator.clone();
     let o2 = f.orchestrator.clone();
     let id = f.run.id;
@@ -665,7 +665,7 @@ async fn finish_counts_open_tasks_under_the_run_lock() {
 
     // `finish` queues at the run's lock while the task is still closed; the task reopens
     // before it gets the lock. Counting open tasks before locking would close the run over it.
-    let guard = f.orchestrator.lock_run(f.run.id).await;
+    let guard = f.orchestrator.lock(f.run.id).await;
     let o = f.orchestrator.clone();
     let id = f.run.id;
     let finishing = tokio::spawn(async move { o.finish(id, None, false).await });

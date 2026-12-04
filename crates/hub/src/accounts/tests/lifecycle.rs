@@ -15,6 +15,7 @@ use super::{
     status, wait_for, wait_for_login, worker_named, worker_on,
 };
 use crate::accounts::login::{find_url, page_address};
+use crate::accounts::risk_policy::Signal;
 use crate::accounts::status::record_status;
 use crate::accounts::{Accounts, Health, STATUS_TTL, Statuses};
 
@@ -46,7 +47,7 @@ fn a_read_without_the_quota_keeps_the_last_one() {
     // Logged out is believed, and the fall from `true` is a risk signal.
     let (out, _, signal) = record_status(&statuses, "claude", status(false, None, None));
     assert!(!out.logged_in && out.rate_limits.is_empty());
-    assert_eq!(signal, Some(crossagents_orchestrator::risk::Signal::Logout));
+    assert_eq!(signal, Some(Signal::Logout));
 }
 
 /// A read that timed out or could not run the CLI is not a logout: it neither counts as
@@ -69,7 +70,7 @@ fn a_read_that_cannot_tell_is_not_a_logout() {
     // The CLI saying it is logged out is a signal, as before.
     let (out, _, signal) = record_status(&statuses, "claude", status(false, None, None));
     assert!(!out.logged_in);
-    assert_eq!(signal, Some(crossagents_orchestrator::risk::Signal::Logout));
+    assert_eq!(signal, Some(Signal::Logout));
     // A first read that cannot tell is shown as it is.
     let fresh = Statuses::default();
     let mut first = status(false, None, Some("cannot run claude"));
@@ -485,10 +486,10 @@ async fn a_risk_hit_pauses_the_account_and_stops_its_agents() {
 
     // Two risk signals trip the account-level breaker.
     accounts
-        .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Auth)
+        .record_risk(&account.id, Signal::Auth)
         .await;
     let tripped = accounts
-        .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Logout)
+        .record_risk(&account.id, Signal::Logout)
         .await;
     assert!(tripped.is_some(), "the account-level breaker trips");
 
@@ -513,7 +514,7 @@ async fn a_risk_hit_pauses_the_account_and_stops_its_agents() {
         accounts
             .record_risk(
                 &account.id,
-                crossagents_orchestrator::risk::Signal::IdentityCheck,
+                Signal::IdentityCheck,
             )
             .await
             .is_none()
@@ -613,10 +614,10 @@ async fn an_at_risk_account_is_never_probed_or_retried() {
     let provider = Arc::new(FlipLogin::new(true));
     let (accounts, _bus, _dir, account) = accounts_with_any(provider.clone()).await;
     accounts
-        .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Auth)
+        .record_risk(&account.id, Signal::Auth)
         .await;
     accounts
-        .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Logout)
+        .record_risk(&account.id, Signal::Logout)
         .await;
     assert!(accounts.is_at_risk(&account.id));
     let reads = provider.reads.load(Ordering::SeqCst);
@@ -628,7 +629,7 @@ async fn an_at_risk_account_is_never_probed_or_retried() {
     // Another signal is ignored, not another try.
     assert!(
         accounts
-            .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Auth)
+            .record_risk(&account.id, Signal::Auth)
             .await
             .is_none()
     );
@@ -898,10 +899,10 @@ async fn pause_and_stop_invokes_agent_stopper_for_active_agents_on_paused_accoun
     let stopped = worker_named(&bus, &dir, &account, "worker-stopped", AgentStatus::Stopped).await;
 
     accounts
-        .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Auth)
+        .record_risk(&account.id, Signal::Auth)
         .await;
     let tripped = accounts
-        .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Logout)
+        .record_risk(&account.id, Signal::Logout)
         .await;
     assert!(tripped.is_some());
     let calls = stopper.0.lock().unwrap().clone();

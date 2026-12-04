@@ -623,22 +623,22 @@ async fn a_runs_repository_is_a_project() {
     let run: Run = created.json().await.unwrap();
     assert_eq!(run.repo, dunce::canonicalize(repo.path()).unwrap());
 
-    // The run's repository is one of the directories the view may read.
-    let roots = t.hub.orchestrator.git_roots().await.unwrap();
-    assert!(
-        roots.contains(&dunce::canonicalize(&run.repo).unwrap()),
-        "{roots:?}"
-    );
-
-    // The run's repository is read, and the run's branches are part of it.
+    // The run's repository is one of the directories the authorized view may read.
+    // Its branches are part of it.
     let branches: GitBranchesResponse = t
         .git_get("/v1/git/branches", &run.repo)
         .send()
         .await
         .unwrap()
+        .error_for_status()
+        .unwrap()
         .json()
         .await
         .unwrap();
+    assert_eq!(
+        Path::new(&branches.root),
+        dunce::canonicalize(&run.repo).unwrap()
+    );
     assert_eq!(branches.head_sha.as_deref(), Some(root.as_str()));
     assert!(
         branches

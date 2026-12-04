@@ -42,12 +42,15 @@ impl Orchestrator {
         let roster = self.dispatch_roster(run).await?;
         // Explicit intent survives removal. No worktree or quota routing is started for it;
         // the issuer can give it to a current teammate with task_assign.
-        for pending in tasks.iter().filter(|task| {
-            task.status == TaskStatus::Pending
-                && task.worker_template.is_some_and(|id| !roster.admits(id))
-        }) {
+        let removed_assignments = tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Pending)
+            .filter_map(|task| {
+                let member = task.worker_template.filter(|&id| !roster.admits(id))?;
+                Some((task, member))
+            });
+        for (pending, member) in removed_assignments {
             let mut task = pending.clone();
-            let member = task.worker_template.expect("filtered explicit assignment");
             let name = self.name_of(member).await.unwrap_or_else(|| member.to_string());
             let why = format!("{name} is no longer on this run's team; task_assign it to someone else");
             let progress = format!("{}{why}", crate::segments::NOT_STARTED);

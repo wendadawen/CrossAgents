@@ -148,7 +148,8 @@ impl RunPolicy {
 #[serde(default)]
 pub struct ContinuationPolicy {
     pub max_attempts: u32,
-    pub interval_seconds: u32,}
+    pub interval_seconds: u32,
+}
 
 impl Default for ContinuationPolicy {
     fn default() -> Self {
@@ -157,6 +158,24 @@ impl Default for ContinuationPolicy {
             interval_seconds: 60,
         }
     }
+}
+
+/// An explicit update to a running round's policy. Omitted fields keep their current value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunPolicyUpdate {
+    pub continuation: Option<ContinuationPolicyUpdate>,
+    pub reset_attempts: bool,
+    pub plan_approval: Option<PlanApproval>,
+    pub land: Option<LandPolicy>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContinuationPolicyUpdate {
+    Disabled,
+    Enabled {
+        max_attempts: Option<u32>,
+        interval_seconds: Option<u32>,
+    },
 }
 
 #[cfg(test)]

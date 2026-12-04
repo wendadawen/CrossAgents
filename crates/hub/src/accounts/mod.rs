@@ -6,6 +6,7 @@ mod judge;
 mod login;
 mod models;
 mod risk;
+mod risk_policy;
 mod status;
 mod usage;
 #[cfg(test)]
@@ -124,7 +125,7 @@ pub(crate) struct Accounts {
     pub(in crate::accounts) fingerprint_lock: Mutex<()>,
     pub(in crate::accounts) fingerprint_proxy: Arc<std::sync::Mutex<HashMap<String, bool>>>,
     /// Per-account risk record (`crossagents_core::Health`): counting and the pause live in
-    /// [`crossagents_orchestrator::risk`]. An `Arc` so a background status read can record a
+    /// [`risk_policy`]. An `Arc` so a background status read can record a
     /// login that fell away without holding `Accounts`. A paused account is excluded from
     /// routing and only a person re-arms it.
     pub(in crate::accounts) risk: Arc<RiskRecords>,

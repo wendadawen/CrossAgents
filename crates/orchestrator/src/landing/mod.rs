@@ -330,7 +330,7 @@ impl Orchestrator {
             self.require_checks_current(&run).await?;
         }
         run.nothing_to_land = run.works_in_checkout() && delivery.state == RunDeliveryState::NoChanges;
-        run.delivery = Some(delivery);
+        run.delivery = Some(delivery.clone());
         self.finish_run(&mut run, &tasks, changed).await?;
 
         // The closing note for the person: the lead's words, then what the hub knows.
@@ -358,7 +358,6 @@ impl Orchestrator {
                 text.push_str(&format!("{cancelled} 个取消，"));
             }
         }
-        let delivery = run.delivery.as_ref().expect("delivery recorded when finishing");
         match delivery.state {
             RunDeliveryState::InPlace if changed => text.push_str(&format!("改动已直接写在 {}", run.repo.display())),
             RunDeliveryState::Merged | RunDeliveryState::Squashed => text.push_str(&format!("已合并到 {}（{}）", delivery.target.as_deref().unwrap_or(&run.base_branch), delivery.reference.as_deref().unwrap_or_default())),

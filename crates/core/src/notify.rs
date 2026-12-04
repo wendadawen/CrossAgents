@@ -4,13 +4,13 @@
 //!
 //! A rule is bounded so that it cannot wake its owner forever: a chain of triggers with nobody in between, a burst within an hour, or a long run of
 //! failures pauses it, and a waiting rule runs out after a week. The counting lives in the
-//! orchestrator (`crossagents_orchestrator::watch` and `::breaker`); these are its records.
+//! orchestrator; these are its records.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentId, MessageId, TaskId};
-use crate::model::Health;
+use crate::ids::{AgentId, MessageId, RunId, TaskId};
+use crate::model::{Health, Run, RunStatus};
 
 /// How a notice should reach its agent (run note `brief/common`).
 ///
@@ -101,6 +101,45 @@ pub struct PendingNotice {
     #[serde(default)]
     pub wake_tries: u32,
 }
+
+/// Identity of one durably reserved continuation wake. Delivery may move the notice
+/// between carriers, but only the run's current decision can authorize that version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContinuationIntent {
+    pub run: RunId,
+    pub owner: AgentId,
+    pub version: DateTime<Utc>,
+}
+
+impl ContinuationIntent {
+    pub fn topic(self) -> String {
+        format!("continuation:{}", self.run)
+    }
+
+    pub fn from_notice(notice: &PendingNotice) -> Option<Self> {
+        Some(Self {
+            run: notice.topic.strip_prefix("continuation:")?.parse().ok()?,
+            owner: notice.agent,
+            version: notice.updated_at,
+        })
+    }
+
+    pub fn is_valid_for(self, run: &Run) -> bool {
+        run.id == self.run
+            && run.planner == self.owner
+            && matches!(run.status, RunStatus::Planning | RunStatus::Running)
+            && run.config.policy.continuation.is_some()
+            && run.continuation.as_deref().is_some_and(|state| {
+                state.owner == self.owner
+                    && !state.is_waiting_for_user()
+                    && !state.health.is_paused()
+                    && state.last_attempt_at == Some(self.version)
+            })
+    }
+}
+
+/// A waiting rule lasts at most this many days before it is woken once and closed.
+pub const WAIT_MAX_DAYS: i64 = 7;
 
 /// At most this many reminders, and as many watches, per agent.
 pub const MAX_PER_AGENT: usize = 20;
