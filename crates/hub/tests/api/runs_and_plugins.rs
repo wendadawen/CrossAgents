@@ -592,6 +592,8 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     for (i, message_id) in msgs.iter().enumerate() {
         let tool_res: ToolCallDetailResponse = t
             .get(&format!("/v1/agents/{}/turns/{message_id}/tools/tool-shared", agent.id))
+            .query(&[("target", "key")])
+            .query(&[("session_instance_id", instance)])
             .send()
             .await
             .unwrap()
@@ -609,6 +611,8 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     }
     let missing = t
         .get(&format!("/v1/agents/{}/turns/{}/tools/tool-shared", agent.id, MessageId::new()))
+        .query(&[("target", "key")])
+        .query(&[("session_instance_id", instance)])
         .send()
         .await
         .unwrap();
@@ -616,10 +620,27 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     let other: Agent = t.create("Other").await.json().await.unwrap();
     let foreign = t
         .get(&format!("/v1/agents/{}/turns/{}/tools/tool-shared", other.id, msgs[0]))
+        .query(&[("target", "key")])
+        .query(&[("session_instance_id", instance)])
         .send()
         .await
         .unwrap();
     assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    let detail_path = format!("/v1/agents/{}/turns/{}/tools/tool-shared", agent.id, msgs[0]);
+    let other_token = t.hub.issue_agent_token(other.id).await;
+    for (token, status) in [
+        (&t.hub.read_token, StatusCode::OK),
+        (&other_token, StatusCode::FORBIDDEN),
+    ] {
+        let response = t.client.get(t.url(&detail_path))
+            .bearer_auth(token)
+            .query(&[("target", "key")])
+            .query(&[("session_instance_id", instance)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
 
     // 4. HTTP gzip compression works on JSON responses and skips SSE streams.
     let gz_res = t

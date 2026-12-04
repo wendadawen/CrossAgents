@@ -3,9 +3,14 @@ import type { ExecutionActivity } from "./ExecutionActivity";
 import type { Run } from "./Run";
 import type { Task } from "./Task";
 import type { TaskId } from "./TaskId";
+import type { TaskVerification } from "./TaskVerification";
 
 export type RunDetail = { run: Run, 
 /**
  * Authoritative 1-based round number. Ungrouped runs are round 1.
  */
-round?: number, tasks: Array<Task>, activity?: ExecutionActivity, task_activity?: { [key in TaskId]: ExecutionActivity }, };
+round?: number, tasks: Array<Task>, activity?: ExecutionActivity, task_activity?: { [key in TaskId]: ExecutionActivity }, 
+/**
+ * Current verification evidence for tasks with passing checks.
+ */
+task_verification?: { [key in TaskId]: TaskVerification }, };

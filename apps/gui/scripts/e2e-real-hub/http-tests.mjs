@@ -217,7 +217,7 @@ export function createCommandLogFixture(hub, agent) {
 }
 
 export async function verifyCommandLogPersistence(hub, agent) {
-  const { begin, finish, run, command, message_id, tool_call_id, laterMessage, id, prefix, auth, path } = createCommandLogFixture(hub, agent);
+  const { begin, finish, run, command, message_id, laterMessage, id, prefix, auth, path } = createCommandLogFixture(hub, agent);
   const initial = await hubRequest(hub.port, "GET", path, auth);
   assert.equal(initial.status, 200);
   const cutoff = initial.json().last_seq;
@@ -293,14 +293,15 @@ export async function verifyCommandLogPersistence(hub, agent) {
   assert.equal(slimTurn.items[0].has_detail, true);
   assert.deepEqual(slimTurn.items[0].lifecycle, restored.lifecycle);
   assert.deepEqual(slimTurn.items[0].key, restored.key);
-  const detail = await hubRequest(hub.port, "GET", `/v1/agents/${id}/turns/${message_id}/tools/${tool_call_id}`, auth);
+  const detailPath = key => `/v1/agents/${key.agent_id}/turns/${key.message_id}/tools/${encodeURIComponent(key.vendor_call_id)}?target=key&session_instance_id=${key.session_instance_id}`;
+  const detail = await hubRequest(hub.port, "GET", detailPath(restored.key), auth);
   assert.equal(detail.status, 200);
   assert.equal(detail.json().message_id, message_id);
   assert.deepEqual(detail.json().key, restored.key);
   assert.deepEqual(detail.json().lifecycle, restored.lifecycle);
   assert.deepEqual(detail.json().detail, restored.detail);
   assert.equal(detail.json().output, restored.output);
-  const laterDetail = await hubRequest(hub.port, "GET", `/v1/agents/${id}/turns/${laterMessage}/tools/${tool_call_id}`, auth);
+  const laterDetail = await hubRequest(hub.port, "GET", detailPath(latestTurn.items[0].key), auth);
   assert.equal(laterDetail.status, 200);
   assert.equal(laterDetail.json().message_id, laterMessage);
   assert.notDeepEqual(laterDetail.json().key, restored.key);

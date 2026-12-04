@@ -1,8 +1,13 @@
 import { memo, useState } from "react";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
+import type { Transcript } from "@bindings/Transcript";
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { MessageReceipt } from "@bindings/MessageReceipt";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
+import { OneLine } from "../../ui";
+import { MessageTimestamp } from "./MessageTimestamp";
+import { approvalPresentation, linkedApprovalTurn } from "./model";
 import { TurnFiles } from "../../ui/Attachments";
 import { answerOf, isPerson, type AnsweredQuestion } from "../../lib/conversation";
 import { full as time } from "../../lib/time";
@@ -24,6 +29,26 @@ function AnswerNote({ answer, at }: { answer: AnsweredQuestion; at: string }) {
       <div className={`ca-chat-q ${styles.qaQ}`}>{answer.question}</div>
       <div className={`ca-chat-a ${styles.qaA}`}>你的回答：{answer.answer}</div>
       {answer.defaulted && <div className={`ca-chat-qa-late ${styles.qaLate}`}>回答前已按默认「{answer.defaulted}」继续</div>}
+    </div>
+  );
+}
+
+export function ApprovalRow({ entry, transcript, onJump }: {
+  entry: Extract<TimelineEntry, { kind: "approval" }>;
+  transcript: Transcript;
+  onJump: (id: string) => void;
+}) {
+  const presentation = approvalPresentation(entry.receipt);
+  const linked = linkedApprovalTurn(entry.receipt, entry.link, transcript);
+  return (
+    <div className="turn" data-entry={String(entry.seq)} data-approval="" data-resolution={entry.receipt.resolution?.kind ?? "pending"} data-delivery={entry.receipt.delivery?.evidence.kind ?? "absent"}>
+      <OneLine tone={presentation.tone} title="权限审批" summary={entry.title || undefined} icon={<span aria-hidden="true">◇</span>}>
+        {entry.title && <div className="pre small">{entry.title}</div>}
+        {presentation.deliveryReason && <div className="small muted">{presentation.deliveryReason}</div>}
+        {linked && <button type="button" className="ghost small" onClick={() => onJump(String(linked.seq))}>查看关联工具 ↗</button>}
+        <MessageTimestamp at={entry.at} kind="reported" />
+      </OneLine>
+      <div className="turn-note small" role="status">{presentation.label} · {presentation.delivery}</div>
     </div>
   );
 }

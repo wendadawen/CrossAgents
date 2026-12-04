@@ -14,7 +14,7 @@ export const RECENT_MS = 24 * 3600 * 1000;
 /** Open questions and notices, newest first, then recent defaults. */
 export function pending(items: readonly HumanItem[], now = Date.now()): HumanItem[] {
   const open = items.filter((i) => i.status === "open");
-  const defaulted = items.filter((i) => i.status === "defaulted" && now - new Date(i.answered_at ?? i.created_at).getTime() < RECENT_MS);
+  const defaulted = items.filter((i) => i.status === "defaulted" && i.action !== "approval" && now - new Date(i.answered_at ?? i.created_at).getTime() < RECENT_MS);
   return [...open, ...defaulted];
 }
 

@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { ApprovalReceipt } from "@bindings/ApprovalReceipt";
+import type { Transcript } from "@bindings/Transcript";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
@@ -11,6 +13,8 @@ import type { ToolLifecycle } from "@bindings/ToolLifecycle";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import {
   actionCardModel,
+  approvalPresentation,
+  linkedApprovalTurn,
   byTime,
   clampRailWidth,
   createEpochTracker,
@@ -114,7 +118,7 @@ test("byTime interleaves notes before matching or later timeline entries in time
   ];
   const merged = byTime(entries, notes);
   assert.deepEqual(
-    merged.map((x) => ("kind" in x ? ("message_id" in x ? x.message_id : x.id) : "round_id" in x ? x.round_id : x.id)),
+    merged.map((x) => ("kind" in x ? ("message_id" in x ? x.message_id : "id" in x ? x.id : String(x.seq)) : "round_id" in x ? x.round_id : x.id)),
     ["r0", "m1", "n1", "r1", "m2", "r2"],
   );
 });
@@ -319,7 +323,7 @@ test("summarizeProcessSteps builds Cursor-style summaries across reasoning, read
   );
   assert.equal(summarizeProcessSteps([makeStepTool(null), makeStepTool("other")]), "2 步过程");
   assert.equal(summarizeProcessSteps([makeStepTool("fetch")]), "查 1 次");
-  assert.equal(summarizeProcessSteps([{ type: "permission", kind: "exec", title: "cargo test", decision: "allow" }]), "1 次授权");
+  assert.equal(summarizeProcessSteps([{ type: "permission", kind: "exec", title: "cargo test", decision: "allow" }]), "1 条历史审批（结果未知）");
 });
 
 test("clampRailWidth keeps rail between 220px and 520px and within 55% of pane", () => {
@@ -393,4 +397,50 @@ test("RoundDivider and SegmentDivider key start/end anchors uniquely while keepi
   assert.equal(notes.includes('edge === "start" ? { "data-segment": segment.id }'), true);
   assert.equal(item.includes('edge: "start"'), true);
   assert.equal(item.includes('edge: "end"'), true);
+});
+
+
+test("approval presentation preserves independent resolution and delivery", () => {
+  const key = { agent_id: "agent", session_instance_id: "session", message_id: null, request_id: "request" };
+  const base: ApprovalReceipt = { key, resolution: null, delivery: null };
+  assert.equal(approvalPresentation(base).label, "等待审批");
+  assert.equal(approvalPresentation().label, "审批结果未知（历史记录）");
+  for (const [resolution, label] of [
+    [{ kind: "allowed", reason: "human", scope: "once" }, "人工允许（本次）"],
+    [{ kind: "allowed", reason: "policy", scope: "session" }, "策略允许（本会话）"],
+    [{ kind: "denied", reason: "human" }, "人工拒绝"],
+    [{ kind: "denied", reason: "policy" }, "策略拒绝"],
+    [{ kind: "denied", reason: "expired" }, "审批已到期"],
+    [{ kind: "cancelled", reason: "vendor" }, "协议取消"],
+    [{ kind: "unknown", reason: "resolution_lost" }, "审批结果未知"],
+  ] as const) {
+    assert.equal(approvalPresentation({ ...base, resolution }).label, label);
+    assert.equal(approvalPresentation({ ...base, resolution }).delivery, "尚无送达证据");
+  }
+  for (const [evidence, label] of [
+    [{ kind: "queued" }, "待送达（允许）"],
+    [{ kind: "unknown", reason: "write_unconfirmed" }, "送达情况未知（允许）"],
+    [{ kind: "write_failed", reason: "queue_closed" }, "送达失败（允许）"],
+    [{ kind: "written" }, "已写入传输（允许）"],
+    [{ kind: "acknowledged" }, "已确认送达（允许）"],
+  ] as const) {
+    const presentation = approvalPresentation({ ...base, delivery: { action: "allow", evidence } });
+    assert.equal(presentation.label, "等待审批");
+    assert.equal(presentation.tone, "running");
+    assert.equal(presentation.delivery, label);
+    if (evidence.kind === "unknown" || evidence.kind === "write_failed") assert.ok(presentation.deliveryReason);
+  }
+});
+
+test("only the exact typed link associates an approval to a tool", () => {
+  const key = { agent_id: "agent", session_instance_id: "session", message_id: null, request_id: "request" };
+  const receipt: ApprovalReceipt = { key, resolution: null, delivery: null };
+  const call = { agent_id: "agent", session_instance_id: "session", message_id: "turn", vendor_call_id: "reused" };
+  const entry = { kind: "turn" as const, ...makeTurn({ message_id: "turn", items: [{ type: "tool_call", key: call, tool_call_id: "reused", title: "tool", kind: "execute", lifecycle: { state: "running" } }] }) };
+  const transcript = { entries: [entry], active_turn: null } as Transcript;
+  const related = { kind: "approval" as const, key };
+  assert.equal(linkedApprovalTurn(receipt, null, transcript), undefined);
+  assert.equal(linkedApprovalTurn(receipt, { call, related }, transcript), entry);
+  assert.equal(linkedApprovalTurn(receipt, { call: { ...call, session_instance_id: "other" }, related }, transcript), undefined);
+  assert.equal(linkedApprovalTurn(receipt, { call, related: { ...related, key: { ...key, request_id: "other" } } }, transcript), undefined);
 });

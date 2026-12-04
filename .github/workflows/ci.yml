@@ -309,6 +309,23 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test -p crossagents-mock-agent --test approval_lifecycle --locked
+      - name: Native mock-agent MCP execution evidence tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test mcp_execution_evidence --locked
+      - name: Native mock-agent round landing tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test landing --locked
+      - name: Native round finish and delivery tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo test -p crossagents-orchestrator --lib --locked tests_verification::tests_finish::
+      - name: Native SQLite approval settlement test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-store-sqlite --lib --locked tests::notices::approval_receipt_is_single_settlement_with_independent_delivery -- --exact
       - name: Native mock-agent host commit evidence tests
         if: ${{ !cancelled() }}
         shell: bash
@@ -776,6 +793,27 @@ jobs:
         run: |
           mkdir -p e2e-logs
           CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=verification-outcome 2>&1 | tee e2e-logs/verification-outcome.log
+      - name: Real-Hub approval-desktop
+        id: approval-desktop
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=approval-desktop 2>&1 | tee e2e-logs/approval-desktop.log
+      - name: Real-Hub approval-narrow
+        id: approval-narrow
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=approval-narrow 2>&1 | tee e2e-logs/approval-narrow.log
+      - name: Real-Hub approval-web
+        id: approval-web
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-web.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=approval-web 2>&1 | tee e2e-logs/approval-web.log
       - name: Real-Hub browser-isolation
         id: browser-isolation
         if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
@@ -791,7 +829,7 @@ jobs:
           node --input-type=module <<'JS'
           import { appendFileSync } from "node:fs";
           const steps = JSON.parse(process.env.STEPS);
-          const required = ["http-routes", "command-log", "pdf", "sse-revocation", "wide", "narrow", "web", "mismatch", "mobile-resume", "setting-row", "notification-identity", "composer-desktop", "composer-mobile", "queue-desktop", "queue-narrow", "queue-web", "verification-outcome", "browser-isolation"];
+          const required = ["http-routes", "command-log", "pdf", "sse-revocation", "wide", "narrow", "web", "mismatch", "mobile-resume", "setting-row", "notification-identity", "composer-desktop", "composer-mobile", "queue-desktop", "queue-narrow", "queue-web", "verification-outcome", "approval-desktop", "approval-narrow", "approval-web", "browser-isolation"];
           for (const id of required) {
             const outcome = steps[id]?.outcome;
             const state = outcome === "success" ? "PASS" : outcome === "failure" ? "FAIL" : "BLOCKED";

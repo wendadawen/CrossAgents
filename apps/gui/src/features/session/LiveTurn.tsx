@@ -21,11 +21,11 @@ function useTokenRate(agentId: string | undefined, now: number): string | undefi
  * What the session's live line under the running turn adds to its own `••• 2m 31s · 运行命令`:
  * the output speed, and the task this session works on for a run with that run's counts.
  */
-export function LiveExtras({ agentId, task, run: activeRun, siblings, taskActivity }: Pick<LiveTurn, "agentId" | "task" | "run" | "siblings" | "taskActivity">) {
+export function LiveExtras({ agentId, task, run: activeRun, siblings, taskActivity, taskVerification }: Pick<LiveTurn, "agentId" | "task" | "run" | "siblings" | "taskActivity" | "taskVerification">) {
   const now = useClockTick();
   const rate = useTokenRate(agentId, now);
   const run = task && siblings?.length ? progress(siblings, taskActivity) : "";
-  const checks = task && (task.report.checks.length || task.report.receipt || task.report.unchecked || task.report.forced || task.report.interrupted || task.report.verified_sha || task.report.failure) ? verificationOutcome(task) : undefined;
+  const checks = task && (task.report.checks.length || task.report.receipt || task.report.unchecked || task.report.forced || task.report.interrupted || task.report.verified_sha || task.report.failure) ? verificationOutcome(task, taskVerification) : undefined;
   const taskHref = activeRun && task ? runHash(activeRun, task.id) : undefined;
   const runHref = activeRun ? runHash(activeRun) : undefined;
   if (!rate && !task) return null;
@@ -40,12 +40,12 @@ export function LiveExtras({ agentId, task, run: activeRun, siblings, taskActivi
         (taskHref ? (
           <a className={`chip ${styles.liveTask}`} href={taskHref} title={task.title}>
             <code className="bare">#{task.key}</code>
-            <StateWord state={taskState(task, siblings, taskActivity?.[task.id])} />
+            <StateWord state={taskState(task, siblings, taskActivity?.[task.id], taskVerification)} />
           </a>
         ) : (
           <span className={`chip ${styles.liveTask}`} title={task.title}>
             <code className="bare">#{task.key}</code>
-            <StateWord state={taskState(task, siblings, taskActivity?.[task.id])} />
+            <StateWord state={taskState(task, siblings, taskActivity?.[task.id], taskVerification)} />
           </span>
         ))}
       {task?.progress && (
@@ -101,7 +101,7 @@ export function LiveLine({
         </span>
         <span className="muted small">{duration(now - new Date(since).getTime())}</span>
         <span>· {liveActivity(items)}</span>
-        {info && <LiveExtras agentId={info.agentId} task={info.task} siblings={info.siblings} taskActivity={info.taskActivity} run={info.run} />}
+        {info && <LiveExtras agentId={info.agentId} task={info.task} siblings={info.siblings} taskActivity={info.taskActivity} taskVerification={info.taskVerification} run={info.run} />}
       </div>
       {current && (
         <div className="working-now" title={current.title}>

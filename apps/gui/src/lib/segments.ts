@@ -5,6 +5,7 @@
 // Pure, tested in segments.test.ts.
 
 import type { Task } from "@bindings/Task";
+import type { RunDetail } from "@bindings/RunDetail";
 import { taskWord, type Word } from "./taskWord.ts";
 
 export type SegmentMark = {
@@ -21,12 +22,12 @@ export type SegmentMark = {
   word: Word;
 };
 
-type SegmentRun = { run: { id: string; work_id?: string | null; planner?: string }; tasks: readonly Task[] };
+type SegmentRun = { run: { id: string; work_id?: string | null; planner?: string }; tasks: readonly Task[]; task_verification?: RunDetail["task_verification"] };
 
 /** The segments of `agent`'s conversation, oldest first, one per task and role. */
 export function segmentsOf(agent: string, runs: readonly SegmentRun[]): SegmentMark[] {
   const out = new Map<string, SegmentMark>();
-  for (const { run, tasks } of runs) {
+  for (const { run, tasks, task_verification } of runs) {
     for (const task of tasks) {
       const mark = (role: SegmentMark["role"], at: string | null | undefined) => {
         if (!at) return;
@@ -41,7 +42,7 @@ export function segmentsOf(agent: string, runs: readonly SegmentRun[]): SegmentM
             title: task.title,
             role,
             at,
-            word: taskWord(task, tasks as Task[]),
+            word: taskWord(task, tasks as Task[], undefined, task_verification?.[task.id]),
           });
         }
       };

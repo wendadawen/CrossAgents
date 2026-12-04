@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use crossagents_core::{Agent, CheckResult, CoreError, Run, Task, TaskId, TaskReport, TaskStatus};
+use crossagents_core::model::TaskVerification;
 use serde_json::{Value, json};
 
 use crate::engine::Orchestrator;
@@ -86,6 +87,19 @@ pub(super) struct TaskChecks {
     env: Vec<(String, String)>,
 }
 
+#[derive(Default)]
+pub(super) struct VerificationProblems {
+    pub(super) reasons: Vec<String>,
+    stale: bool,
+}
+
+impl VerificationProblems {
+    fn stale(&mut self, reason: String) {
+        self.stale = true;
+        self.reasons.push(reason);
+    }
+}
+
 impl Orchestrator {
     /// Collect why the current contract has no plain-accept evidence.
     pub(super) async fn unverified_reasons(
@@ -94,37 +108,37 @@ impl Orchestrator {
         task: &Task,
         base: &str,
         dir: Option<&Path>,
-    ) -> Result<Vec<String>, CoreError> {
+    ) -> Result<VerificationProblems, CoreError> {
         let verified = task
             .report
             .verified_sha
             .clone()
             .filter(|sha| !sha.is_empty());
         let ws = self.ws_for(run);
-        let mut unchecked = Vec::new();
+        let mut unchecked = VerificationProblems::default();
         let reviewer = task.reviewer_template.or(run.config.reviewer);
         if task.report.interrupted {
-            unchecked.push("the hub restarted before its checks finished".into());
+            unchecked.reasons.push("the hub restarted before its checks finished".into());
         }
         if task.report.failure.is_some() {
-            unchecked.push("its verification is incomplete or failed".into());
+            unchecked.reasons.push("its verification is incomplete or failed".into());
         }
         if task.status == TaskStatus::Stalled {
-            unchecked.push("it is stalled: its worker never reported".into());
+            unchecked.reasons.push("it is stalled: its worker never reported".into());
         }
         if task.spec.acceptance.is_empty() {
-            unchecked.push("it has no checks (spec.acceptance is empty)".into());
+            unchecked.reasons.push("it has no checks (spec.acceptance is empty)".into());
         }
         let receipt_current = verified
             .as_deref()
             .is_some_and(|sha| task.receipt_matches(sha, reviewer));
         if !receipt_current {
-            unchecked.push("its verification receipt is missing or stale".into());
+            unchecked.stale("its verification receipt is missing or stale".into());
         }
         if !task.report.receipt.as_ref().is_some_and(|receipt| {
             CheckResult::matches_commands(&task.report.checks, &receipt.commands)
         }) {
-            unchecked.push("its checks did not all run and pass".into());
+            unchecked.reasons.push("its checks did not all run and pass".into());
         }
         if reviewer.is_some() || task.report.review_attempt > 0 {
             let approved = task.report.verdict
@@ -135,18 +149,18 @@ impl Orchestrator {
                     .is_ok()
                 && receipt_current;
             if !approved {
-                unchecked.push("its review did not approve this commit".into());
+                unchecked.reasons.push("its review did not approve this commit".into());
             }
         }
         if let Some(dir) = dir
             && let Some(sha) = &verified
         {
             if ws.head(dir).await?.as_str() != sha.as_str() {
-                unchecked.push("it changed after its checks".into());
+                unchecked.stale("it changed after its checks".into());
             }
             let dirty = ws.uncommitted(dir).await?;
             if !dirty.is_empty() {
-                unchecked.push(format!(
+                unchecked.stale(format!(
                     "it has uncommitted changes since its checks: {}",
                     dirty.join(", ")
                 ));
@@ -166,12 +180,94 @@ impl Orchestrator {
                     .as_ref()
                     .is_some_and(|receipt| receipt.commands == plan.declared)
                 {
-                    unchecked.push("its effective acceptance commands changed".into());
+                    unchecked.stale("its effective acceptance commands changed".into());
                 }
             }
         }
 
         Ok(unchecked)
+    }
+
+    /// Observe the acceptance evidence for reports with passing checks. Incomplete or
+    /// failed executions remain in the report; only a potentially passing task needs Git.
+    pub async fn task_verification(&self, run: &Run, task: &Task) -> Option<TaskVerification> {
+        use TaskVerification::*;
+        let report = &task.report;
+        if report.forced.is_some()
+            || report.interrupted
+            || report.unchecked
+            || checks_ok(report) != Some(true)
+        {
+            return None;
+        }
+        let Some(receipt) = &report.receipt else {
+            return Some(Unknown);
+        };
+        if task.status == TaskStatus::Merged || report.merged_sha.is_some() {
+            if task.status != TaskStatus::Merged {
+                let Ok((base, _)) = self.base_of(run, task).await else {
+                    return Some(Unknown);
+                };
+                let target = report.merged_sha.as_deref().unwrap_or_default();
+                if report.merge_base.as_deref() != Some(base.as_str())
+                    || !matches!(self.verified_integration(run, &base, target).await, Ok(true))
+                {
+                    return Some(Unknown);
+                }
+            }
+            // Acceptance already happened: its persisted integration receipt is historical
+            // evidence and the original checkout (or its parent) may have been removed.
+            let (Some(merged), Some(verified)) = (&report.merged_sha, &report.verified_sha) else {
+                return Some(Unknown);
+            };
+            return Some(if receipt.sha.is_empty() {
+                Unknown
+            } else if merged != &receipt.sha || verified != &receipt.sha {
+                Stale
+            } else if CheckResult::matches_commands(&report.checks, &receipt.commands) {
+                Current
+            } else {
+                Unchecked
+            });
+        }
+        if !matches!(task.status, TaskStatus::Passed | TaskStatus::Reviewing) {
+            return Some(Unchecked);
+        }
+        let Ok((base, _)) = self.base_of(run, task).await else {
+            return Some(Unknown);
+        };
+        let dir = task.worktree.as_deref().filter(|path| path.exists());
+        let problems = match self.unverified_reasons(run, task, &base, dir).await {
+            Ok(problems) => problems,
+            Err(_) => return Some(Unknown),
+        };
+        if problems.stale {
+            return Some(Stale);
+        }
+        if !problems.reasons.is_empty() {
+            return Some(Unchecked);
+        }
+        if dir.is_none() {
+            // The same recovery gate as ordinary acceptance: a missing checkout is
+            // acceptable only when its verified commit is on the integration branch.
+            return Some(match self.verified_integration(run, &base, &receipt.sha).await {
+                Ok(true) => Current,
+                _ => Unknown,
+            });
+        }
+        Some(Current)
+    }
+
+    pub(super) async fn verified_integration(
+        &self,
+        run: &Run,
+        base: &str,
+        target: &str,
+    ) -> Result<bool, CoreError> {
+        if !run.versioned() {
+            return Ok(false);
+        }
+        self.ws_for(run).contains_commit(&run.repo, base, target).await
     }
 
     /// [`TaskChecks`] for `task`, whose worktree is `dir` and whose changes are against

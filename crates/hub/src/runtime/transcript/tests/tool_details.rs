@@ -3,6 +3,7 @@ use super::{
     ToolDetail, ToolLifecycle, ToolOutcome, TranscriptItem, UnknownEvidence, delta, ev, snapshot,
     start, tool_key, update,
 };
+use crossagents_api_types::ToolDetailTarget;
 
 #[test]
 fn slices_timeline_entries_and_slims_tool_details() {
@@ -113,12 +114,13 @@ fn slices_timeline_entries_and_slims_tool_details() {
     let (none, _, _) = fold.page(Some(2), Some(0), false);
     assert!(none.is_empty());
 
-    let detail = fold.tool_call(msgs[3], "tc-3").expect("tool call found");
+    let target = ToolDetailTarget::Key { key: tool_key(id, session, msgs[3], "tc-3") };
+    let detail = fold.tool_call(&target).expect("tool call found");
     assert_eq!(detail.output.as_deref(), Some("huge output 3"));
     assert!(detail.detail.is_none());
     assert_eq!(detail.lifecycle, SUCCESS);
     assert!(
-        fold.tool_call(msgs[3], "tc-3").is_some(),
+        fold.tool_call(&target).is_some(),
         "reading a call leaves it in the fold"
     );
     assert!(fold.approx_bytes() > 0);
@@ -233,7 +235,9 @@ fn command_details_survive_updates_and_active_snapshot() {
     };
     assert_eq!(*has_detail, Some(true));
     assert!(detail.is_none());
-    let detail = fold.tool_call(message_id, "exit-only").unwrap();
+    let detail = fold.tool_call(&ToolDetailTarget::Key {
+        key: tool_key(id, session, message_id, "exit-only"),
+    }).unwrap();
     assert_eq!(detail.detail.unwrap().exit_code, Some(0));
     assert_eq!(detail.lifecycle, SUCCESS);
 }
@@ -360,7 +364,8 @@ fn repeated_tool_starts_fold_into_one_call_per_turn() {
                 ..
             }
         ));
-        let lazy = fold.tool_call(message_id, call).unwrap();
+        let target = ToolDetailTarget::Key { key: key.clone() };
+        let lazy = fold.tool_call(&target).unwrap();
         assert_eq!(lazy.output.as_deref(), Some("prefix\nsuffix\nlate\n"));
         assert_eq!(lazy.detail.as_ref(), Some(payload));
         assert_eq!(lazy.lifecycle, FAILURE);
@@ -398,12 +403,14 @@ fn repeated_tool_starts_fold_into_one_call_per_turn() {
         assert!(matches!(&turns[1].items[..], [TranscriptItem::ToolCall {
             lifecycle: ToolLifecycle::Running, output: Some(log), detail: None, ..
         }] if log == "new turn"));
-        assert_eq!(fold.tool_call(message_id, call).unwrap(), lazy);
+        assert_eq!(fold.tool_call(&target).unwrap(), lazy);
         assert_eq!(
-            fold.tool_call(next, call).unwrap().output.as_deref(),
+            fold.tool_call(&ToolDetailTarget::Key { key: next_key.clone() }).unwrap().output.as_deref(),
             Some("new turn")
         );
-        assert!(fold.tool_call(MessageId::new(), call).is_none());
+        assert!(fold.tool_call(&ToolDetailTarget::Key {
+            key: tool_key(id, session, MessageId::new(), call),
+        }).is_none());
 
         fold.push(&ev(completed + 12, update(SUCCESS))); // conflicting old terminal
         fold.push(&ev(
@@ -475,8 +482,13 @@ fn historical_unkeyed_status_remains_unknown_and_late_reuse_is_unmatched() {
     ] {
         fold.push(&ev(seq, event));
     }
-    let old = fold.tool_call(first, "same").unwrap();
-    let next = fold.tool_call(second, "same").unwrap();
+    let target = |message_id| ToolDetailTarget::Legacy {
+        agent_id: agent,
+        message_id,
+        tool_call_id: "same".into(),
+    };
+    let old = fold.tool_call(&target(first)).unwrap();
+    let next = fold.tool_call(&target(second)).unwrap();
     let unknown = ToolLifecycle::Terminal {
         outcome: ToolOutcome::Unknown {
             evidence: UnknownEvidence::LegacyMissingEvidence,
@@ -488,4 +500,72 @@ fn historical_unkeyed_status_remains_unknown_and_late_reuse_is_unmatched() {
     assert_eq!(next.lifecycle, unknown);
     assert_eq!(old.output.as_deref(), Some("first"));
     assert_eq!(next.output, None);
+}
+
+#[test]
+fn first_started_observation_applies_output_and_detail_payload() {
+    let id = AgentId::new();
+    let message_id = MessageId::new();
+    let session = SessionInstanceId::new();
+    let key = tool_key(id, session, message_id, "combined");
+    let mut fold = Fold::default();
+    let mut started = start(
+        key.clone(),
+        "Run".into(),
+        Some("execute".into()),
+        ToolLifecycle::Running,
+    );
+    let EventKind::AgentToolObserved {
+        output_delta,
+        detail_snapshot,
+        ..
+    } = &mut started
+    else {
+        panic!("expected observation");
+    };
+    *output_delta = Some("delta".into());
+    *detail_snapshot = Some(ToolDetail {
+        command: Some("printf log".into()),
+        output: Some("snapshot".into()),
+        ..Default::default()
+    });
+    let mut delta_only = start(
+        tool_key(id, session, message_id, "delta-only"),
+        "Delta call".into(),
+        Some("execute".into()),
+        ToolLifecycle::Running,
+    );
+    let EventKind::AgentToolObserved {
+        output_delta,
+        detail_snapshot,
+        ..
+    } = &mut delta_only
+    else {
+        panic!("expected observation");
+    };
+    *output_delta = Some("first delta".into());
+    *detail_snapshot = Some(ToolDetail {
+        command: Some("printf delta".into()),
+        ..Default::default()
+    });
+    fold.push(&ev(1, EventKind::AgentTurnStarted { id, message_id }));
+    fold.push(&ev(2, started));
+
+    let first = fold.tool_call(message_id, "combined").expect("started call");
+    assert_eq!(first.output.as_deref(), Some("snapshot"));
+    assert_eq!(first.detail.unwrap().command.as_deref(), Some("printf log"));
+    fold.push(&ev(3, delta(key, "+tail".into())));
+    let updated = fold.tool_call(message_id, "combined").expect("updated call");
+    assert_eq!(updated.output.as_deref(), Some("snapshot+tail"));
+    assert_eq!(updated.detail.unwrap().output.as_deref(), Some("snapshot+tail"));
+    fold.push(&ev(4, delta_only));
+    let delta_call = fold.tool_call(message_id, "delta-only").expect("delta call");
+    assert_eq!(delta_call.output.as_deref(), Some("first delta"));
+    assert_eq!(delta_call.detail.unwrap().command.as_deref(), Some("printf delta"));
+    let (entries, _, _) = fold.page(None, None, false);
+    assert!(matches!(
+        &entries.last().unwrap().as_turn().unwrap().items[0],
+        TranscriptItem::ToolCall { title, output: Some(output), .. }
+            if title == "printf log" && output == "snapshot+tail"
+    ));
 }

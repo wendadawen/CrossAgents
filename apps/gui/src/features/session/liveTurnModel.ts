@@ -1,6 +1,7 @@
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
+import type { TaskVerification } from "@bindings/TaskVerification";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 
 function parseTs(value: string | number | null | undefined): number | undefined {
@@ -41,4 +42,5 @@ export type LiveTurn = {
   run?: Run;
   siblings?: Task[];
   taskActivity?: Record<string, ExecutionActivity | undefined>;
+  taskVerification?: TaskVerification;
 };
