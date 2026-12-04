@@ -456,12 +456,13 @@ function checkRequiredCiLanes(ci) {
   const realScenarios = {
     "http-routes": null, "command-log": null, pdf: null, "sse-revocation": null,
     wide: "gui", narrow: "gui", web: "web", mismatch: "gui", "mobile-resume": null,
-    "setting-row": "gui", "notification-identity": "gui", "composer-desktop": "gui", "composer-mobile": "gui", "browser-isolation": "gui",
+    "setting-row": "gui", "notification-identity": "gui", "composer-desktop": "gui", "composer-mobile": "gui",
+    "queue-desktop": "gui", "queue-narrow": "gui", "queue-web": "web", "browser-isolation": "gui",
   };
   for (const [job, scenarios] of Object.entries({ "multi-host-e2e": { desktop: "desktop", android: "android" }, "real-hub-e2e": realScenarios })) {
     for (const [id, bundle] of Object.entries(scenarios)) {
       const real = job === "real-hub-e2e";
-      const mockAgent = id === "browser-isolation" ? " && steps.mock-agent-build.outcome == 'success'" : "";
+      const mockAgent = id === "browser-isolation" || id.startsWith("queue-") ? " && steps.mock-agent-build.outcome == 'success'" : "";
       const condition = real
         ? `\${{ !cancelled() && steps.hub-build.outcome == 'success'${bundle ? ` && steps.download-${bundle}.outcome == 'success'` : ""}${mockAgent} }}`
         : after(`download-${bundle}`);
@@ -597,6 +598,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/scripts/e2e-multihost/transcript-fixture.ts",
     "apps/gui/scripts/e2e-real-hub.mjs",
     "apps/gui/scripts/e2e-real-hub/workspace-label.mjs",
+    "apps/gui/scripts/e2e-real-hub/queue-lifecycle.mjs",
     "scripts/arch-guard.test.mjs",
   ];
   let presentTests = 0;
@@ -606,6 +608,23 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     } else {
       failures.push(`Baseline test pyramid: required test file missing '${rel}'`);
     }
+  }
+
+  // The queue regression owns its configured protocol fixture; all three registrations
+  // must execute it through the shared runner's watchdog, using their actual bundle.
+  const runnerPath = resolve(root, "apps/gui/scripts/e2e-real-hub.mjs");
+  const runner = existsSync(runnerPath) ? stripComments(readFileSync(runnerPath, "utf8"), { backticks: true }) : "";
+  const runnerLines = runner.split("\n").map(line => line.trim());
+  const requiredQueueWiring = [
+    'import { runQueueLifecycle } from "./e2e-real-hub/queue-lifecycle.mjs";',
+    '"queue-desktop": { bundle: "gui", runWithBinary: (binPath, startHub) => runQueueLifecycle(binPath, { width: 1280, web: false, startHub }) },',
+    '"queue-narrow": { bundle: "gui", runWithBinary: (binPath, startHub) => runQueueLifecycle(binPath, { width: 390, web: false, startHub }) },',
+    '"queue-web": { bundle: "web", runWithBinary: (binPath, startHub) => runQueueLifecycle(binPath, { width: 390, web: true, startHub }) },',
+    'await scenario.runWithBinary(binPath, startHub);',
+    'const deadline = setTimeout(() => void abort("timed out after 90s", 2), 90_000);',
+  ];
+  for (const line of requiredQueueWiring) {
+    if (!runnerLines.includes(line)) failures.push(`Queue lifecycle E2E: missing runner wiring '${line}'`);
   }
 
   // Each required Real-Hub browser entry must actually exercise workspace identity.
