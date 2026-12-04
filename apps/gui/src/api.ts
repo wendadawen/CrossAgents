@@ -46,6 +46,7 @@ import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
 import type { ListPluginsResponse } from "@bindings/ListPluginsResponse";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { ModelSelection } from "@bindings/ModelSelection";
+import type { MessageId } from "@bindings/MessageId";
 import type { ToolCallDetailResponse } from "@bindings/ToolCallDetailResponse";
 import type { ListRunsResponse } from "@bindings/ListRunsResponse";
 import type { ListWorksResponse } from "@bindings/ListWorksResponse";
@@ -275,7 +276,8 @@ export const api = {
   refreshPlugins: (name?: string) =>
     request<void>("POST", `/v1/plugins/refresh${name ? `?plugin=${enc(name)}` : ""}`),
   setPluginModels: (name: string, selection: ModelSelection) => request<PluginInfo>("POST", `/v1/plugins/${enc(name)}/models`, { selection }),
-  toolCallDetail: (key: string, toolCallId: string) => request<ToolCallDetailResponse>("GET", `/v1/agents/${enc(key)}/tools/${enc(toolCallId)}`),
+  toolCallDetail: (key: string, messageId: MessageId, toolCallId: string) =>
+    request<ToolCallDetailResponse>("GET", `/v1/agents/${enc(key)}/turns/${enc(messageId)}/tools/${enc(toolCallId)}`),
   /** Runs the description's install command on this machine; progress comes on the event stream. */
   installPlugin: (name: string) => request<CliInstallAccepted>("POST", `/v1/plugins/${enc(name)}/install`),
   /** The same for its upgrade command. */

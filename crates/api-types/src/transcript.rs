@@ -393,11 +393,12 @@ pub struct TurnDiffResponse {
     pub stat: TurnDiffStat,
 }
 
-/// `GET /v1/agents/{key}/tools/{tool_call_id}`: full output & detail of a single tool call
+/// `GET /v1/agents/{key}/turns/{message_id}/tools/{tool_call_id}`: full output & detail of a single tool call
 /// fetched lazily after loading a `slim=true` transcript.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ToolCallDetailResponse {
+    pub message_id: crossagents_core::MessageId,
     pub tool_call_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -429,7 +430,7 @@ pub enum TranscriptItem {
         #[ts(optional)]
         detail: Option<Box<crossagents_core::ToolDetail>>,
         /// Present (`Some(true)`) on `slim=true` transcripts when heavy `output`/`detail` were
-        /// omitted and can be loaded lazily via `GET /v1/agents/{key}/tools/{tool_call_id}`.
+        /// omitted and can be loaded lazily via `GET /v1/agents/{key}/turns/{message_id}/tools/{tool_call_id}`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         has_detail: Option<bool>,

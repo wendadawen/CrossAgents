@@ -136,7 +136,7 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/agents/{key}/transcript", get(transcript::transcript))
         .route(
-            "/v1/agents/{key}/tools/{tool_call_id}",
+            "/v1/agents/{key}/turns/{message_id}/tools/{tool_call_id}",
             get(transcript::tool_call_detail),
         )
         .route(

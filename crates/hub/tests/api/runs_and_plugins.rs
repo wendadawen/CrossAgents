@@ -451,22 +451,41 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
         store
             .append_event(EventKind::AgentToolCall {
                 id: agent.id,
-                tool_call_id: format!("tool-{i}"),
+                tool_call_id: "tool-shared".into(),
                 title: format!("exec {i}"),
                 kind: Some("bash".into()),
-                status: ToolStatus::Completed,
+                status: ToolStatus::InProgress,
             })
             .await
             .unwrap();
         store
             .append_event(EventKind::AgentToolDetail {
                 id: agent.id,
-                tool_call_id: format!("tool-{i}"),
+                tool_call_id: "tool-shared".into(),
                 detail: ToolDetail {
                     command: Some(format!("echo {i}")),
                     output: Some("x".repeat(400)),
                     ..ToolDetail::default()
                 },
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentToolCall {
+                id: agent.id,
+                tool_call_id: "tool-shared".into(),
+                title: format!("duplicate {i}"),
+                kind: None,
+                status: ToolStatus::InProgress,
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentToolCallUpdated {
+                id: agent.id,
+                tool_call_id: "tool-shared".into(),
+                title: None,
+                status: Some(ToolStatus::Completed),
             })
             .await
             .unwrap();
@@ -495,6 +514,7 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     assert_eq!(p1_turns.len(), 2);
     assert_eq!(p1_turns[0].message_id, msgs[2]);
     assert_eq!(p1_turns[1].message_id, msgs[3]);
+    assert!(p1_turns.iter().all(|turn| turn.items.len() == 1));
     match &p1_turns[1].items[0] {
         TranscriptItem::ToolCall {
             tool_call_id,
@@ -503,7 +523,7 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
             has_detail,
             ..
         } => {
-            assert_eq!(tool_call_id, "tool-3");
+            assert_eq!(tool_call_id, "tool-shared");
             assert!(output.is_none());
             assert!(detail.is_none());
             assert_eq!(*has_detail, Some(true));
@@ -530,20 +550,36 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     assert_eq!(p2_turns[0].message_id, msgs[0]);
     assert_eq!(p2_turns[1].message_id, msgs[1]);
 
-    // 3. Lazy single-tool detail endpoint.
-    let tool_res: ToolCallDetailResponse = t
-        .get(&format!("/v1/agents/{}/tools/tool-3", agent.id))
+    // 3. Lazy details are scoped to the turn, including older paginated history.
+    for (i, message_id) in msgs.iter().enumerate() {
+        let tool_res: ToolCallDetailResponse = t
+            .get(&format!("/v1/agents/{}/turns/{message_id}/tools/tool-shared", agent.id))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tool_res.message_id, *message_id);
+        assert_eq!(tool_res.tool_call_id, "tool-shared");
+        assert_eq!(
+            tool_res.detail.as_ref().and_then(|d| d.command.as_deref()),
+            Some(format!("echo {i}").as_str())
+        );
+    }
+    let missing = t
+        .get(&format!("/v1/agents/{}/turns/{}/tools/tool-shared", agent.id, MessageId::new()))
         .send()
         .await
-        .unwrap()
-        .json()
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let other: Agent = t.create("Other").await.json().await.unwrap();
+    let foreign = t
+        .get(&format!("/v1/agents/{}/turns/{}/tools/tool-shared", other.id, msgs[0]))
+        .send()
         .await
         .unwrap();
-    assert_eq!(tool_res.tool_call_id, "tool-3");
-    assert_eq!(
-        tool_res.detail.as_ref().and_then(|d| d.command.as_deref()),
-        Some("echo 3")
-    );
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
 
     // 4. HTTP gzip compression works on JSON responses and skips SSE streams.
     let gz_res = t

@@ -1,8 +1,6 @@
-import { useContext } from "react";
 import { firstSentence } from "../../lib/text";
 import { toolError, toolFailed } from "../../lib/toolcall";
 import type { ActionTool } from "../../lib/workGroups";
-import { AgentImageContext } from "../../ui/Prose";
 import { Icon, OneLine } from "../../ui";
 import { actionCardModel } from "./model";
 import { useLazyToolDetail } from "./sessionContext";
@@ -21,9 +19,7 @@ const ACTION_LABEL: Record<ActionTool, string> = {
 };
 
 function ActionCardDetail({ call }: { call: ToolCall }) {
-  const agent = useContext(AgentImageContext);
-  const useDetail = useLazyToolDetail();
-  const lazy = useDetail(agent, call, true);
+  const lazy = useLazyToolDetail(call);
   if (lazy.loading) return <div className={`muted ${rw.tiny}`}>加载详情…</div>;
   if (lazy.error) {
     return (
