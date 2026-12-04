@@ -256,6 +256,205 @@ async fn conversation_activity_is_the_latest_persisted_event_across_reopen() {
 }
 
 #[tokio::test]
+async fn conversation_activity_classification_matches_persisted_events() {
+    use crossagents_core::{
+        HumanItem, HumanItemKind, HumanItemStatus, PermissionDecision, QueuedReason, ToolDetail,
+        ToolStatus,
+    };
+
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let alice = agent("activity");
+    let id = alice.id;
+    let message_id = MessageId::new();
+    store.insert_agent(&alice).await.unwrap();
+    let active = vec![
+        EventKind::AgentInput {
+            id,
+            message_id,
+            text: "input".into(),
+            queued: true,
+            from: None,
+            reply_to: None,
+            thread: None,
+            reply_excerpt: None,
+            attachments: vec![],
+            notices: vec![],
+            queued_reason: None,
+        },
+        EventKind::AgentInputUpdated {
+            id,
+            message_id,
+            text: "edited".into(),
+        },
+        EventKind::AgentInputWithdrawn { id, message_id },
+        EventKind::AgentSteered {
+            id,
+            message_id,
+            parent_message_id: None,
+            text: "steer".into(),
+            from: None,
+            attachments: vec![],
+        },
+        EventKind::AgentSteerRead { id, message_id },
+        EventKind::AgentTurnStarted { id, message_id },
+        EventKind::AgentOutput {
+            id,
+            stream: OutputStream::Text,
+            text: "output".into(),
+        },
+        EventKind::AgentToolCall {
+            id,
+            tool_call_id: "tc-1".into(),
+            title: "tool".into(),
+            kind: None,
+            status: ToolStatus::Pending,
+        },
+        EventKind::AgentToolCallUpdated {
+            id,
+            tool_call_id: "tc-1".into(),
+            title: None,
+            status: Some(ToolStatus::Completed),
+        },
+        EventKind::AgentToolOutput {
+            id,
+            tool_call_id: "tc-1".into(),
+            text: "output".into(),
+        },
+        EventKind::AgentToolDetail {
+            id,
+            tool_call_id: "tc-1".into(),
+            detail: ToolDetail::default(),
+        },
+        EventKind::AgentTurnDiff {
+            id,
+            diff: String::new(),
+            message_id: None,
+            source: None,
+        },
+        EventKind::AgentPermission {
+            id,
+            kind: "tool".into(),
+            title: "permission".into(),
+            decision: PermissionDecision::Allow,
+        },
+        EventKind::AgentCompacted { id },
+        EventKind::AgentTurnCompleted {
+            id,
+            message_id,
+            stop_reason: StopReason::EndTurn,
+        },
+        EventKind::AgentToolUsed {
+            id,
+            tool: "tool".into(),
+            ok: true,
+        },
+    ];
+    let item = HumanItem {
+        id: "question".into(),
+        kind: HumanItemKind::Question,
+        from: id,
+        run_id: None,
+        task_id: None,
+        text: "Proceed?".into(),
+        detail: None,
+        options: vec![],
+        default: None,
+        timeout_at: None,
+        status: HumanItemStatus::Open,
+        answer: None,
+        answered_at: None,
+        action: None,
+        created_at: Utc::now(),
+    };
+    let inactive = vec![
+        EventKind::AgentUpdated {
+            agent: alice.clone(),
+        },
+        EventKind::AgentStatusChanged {
+            id,
+            from: AgentStatus::Stopped,
+            to: AgentStatus::Idle,
+        },
+        EventKind::AgentSessionStarted {
+            id,
+            session_id: "session".into(),
+        },
+        EventKind::AgentDeliveryChanged {
+            id,
+            delivery: crossagents_core::DeliveryStatus::default(),
+            pending: Some(vec![]),
+        },
+        EventKind::AgentUsage {
+            id,
+            used: 1,
+            size: 100,
+            cost_usd: None,
+            tokens: None,
+        },
+        EventKind::AgentContext { id, parts: vec![] },
+        EventKind::AgentRound {
+            id,
+            message_ids: vec![message_id],
+            sources: vec![],
+            notices: vec![],
+            tokens: None,
+            tools: vec![],
+            decided: false,
+            prompt_via_file: false,
+        },
+        EventKind::AgentInputRefused {
+            id,
+            message_id,
+            text: "refused".into(),
+            reason: QueuedReason::NoActiveTurn,
+            from: None,
+        },
+        EventKind::AgentError {
+            id,
+            message: "error".into(),
+        },
+        EventKind::HumanAsked { item: item.clone() },
+        EventKind::HumanAnswered { item },
+    ];
+
+    // The positive cases are independent typed fixtures.
+    let mut expected_types: Vec<_> = active.iter().map(EventKind::type_name).collect();
+    expected_types.sort_unstable();
+    let mut actual_types = EventKind::CONVERSATION_ACTIVITY_TYPES.to_vec();
+    actual_types.sort_unstable();
+    assert_eq!(actual_types, expected_types);
+
+    let start = time_from("2026-11-29T16:17:00+00:00").unwrap();
+    let mut expected_at = None;
+    for (index, (kind, advances)) in active
+        .into_iter()
+        .map(|kind| (kind, true))
+        .chain(inactive.into_iter().map(|kind| (kind, false)))
+        .enumerate()
+    {
+        let event = store.append_event(kind.clone()).await.unwrap();
+        // Exercise real persisted time ordering at sub-millisecond precision.
+        let at = start + chrono::Duration::nanoseconds(index as i64);
+        sqlx::query("UPDATE events SET ts = ? WHERE seq = ?")
+            .bind(at.to_rfc3339())
+            .bind(event.seq as i64)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        if advances {
+            expected_at = Some(at);
+        }
+        let replayed = store.agent_events(id, event.seq - 1, 1).await.unwrap();
+        assert_eq!(replayed.len(), 1);
+        assert_eq!(replayed[0].kind, kind);
+        assert_eq!(replayed[0].ts, at);
+        assert_eq!(replayed[0].kind.agent_id(), Some(id));
+        let roster = store.roster_snapshot().await.unwrap();
+        assert_eq!(roster[0].last_activity_at, expected_at, "{}", kind.type_name());
+    }
+}
+
+#[tokio::test]
 async fn session_search_indexes_english_cjk_streaming_chunks_and_filters() {
     let store = SqliteStore::open_in_memory().await.unwrap();
     let now = Utc::now();

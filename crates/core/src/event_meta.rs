@@ -3,31 +3,48 @@
 use crate::event::EventKind;
 use crate::ids::{AgentId, RunId};
 
-impl EventKind {
-    /// Persisted session interactions and turn progress that advance conversation activity.
-    /// Roster/settings changes, process lifecycle, usage and derived accounting are excluded.
-    pub const CONVERSATION_ACTIVITY_TYPES: &'static [&'static str] = &[
-        "agent.input",
-        "agent.input_updated",
-        "agent.input_withdrawn",
-        "agent.steered",
-        "agent.steer_read",
-        "agent.turn_started",
-        "agent.output",
-        "agent.tool_call",
-        "agent.tool_call_updated",
-        "agent.tool_output",
-        "agent.tool_detail",
-        "agent.turn_diff",
-        "agent.permission",
-        "agent.compacted",
-        "agent.turn_completed",
-        "agent.tool_used",
-    ];
+// The exhaustive wire-name match also classifies every variant. The activity list
+// used by storage and protocol generation is emitted from its active arms.
+macro_rules! event_types {
+    (
+        activity { $( $activity:ident => $active_name:literal, )* }
+        other { $( $other:pat => $other_name:literal, )* }
+    ) => {
+        /// Persisted session interactions and turn progress that advance conversation activity.
+        /// Roster/settings changes, process lifecycle, usage and derived accounting are excluded.
+        pub const CONVERSATION_ACTIVITY_TYPES: &'static [&'static str] = &[$($active_name),*];
 
-    /// The wire name, identical to the serialized `type` field.
-    pub fn type_name(&self) -> &'static str {
-        match self {
+        /// The wire name, identical to the serialized `type` field.
+        pub fn type_name(&self) -> &'static str {
+            match self {
+                $( Self::$activity { .. } => $active_name, )*
+                $( $other => $other_name, )*
+            }
+        }
+    };
+}
+
+impl EventKind {
+    event_types! {
+        activity {
+            AgentInput => "agent.input",
+            AgentInputUpdated => "agent.input_updated",
+            AgentInputWithdrawn => "agent.input_withdrawn",
+            AgentSteered => "agent.steered",
+            AgentSteerRead => "agent.steer_read",
+            AgentTurnStarted => "agent.turn_started",
+            AgentOutput => "agent.output",
+            AgentToolCall => "agent.tool_call",
+            AgentToolCallUpdated => "agent.tool_call_updated",
+            AgentToolOutput => "agent.tool_output",
+            AgentToolDetail => "agent.tool_detail",
+            AgentTurnDiff => "agent.turn_diff",
+            AgentPermission => "agent.permission",
+            AgentCompacted => "agent.compacted",
+            AgentTurnCompleted => "agent.turn_completed",
+            AgentToolUsed => "agent.tool_used",
+        }
+        other {
             Self::DeviceCreated { .. } => "device.created",
             Self::DeviceRevoked { .. } => "device.revoked",
             Self::DeviceUpdated { .. } => "device.updated",
@@ -39,12 +56,7 @@ impl EventKind {
             Self::AgentRemoved { .. } => "agent.removed",
             Self::AgentStatusChanged { .. } => "agent.status_changed",
             Self::AgentDeliveryChanged { .. } => "agent.delivery_changed",
-            Self::AgentInput { .. } => "agent.input",
             Self::AgentInputRefused { .. } => "agent.input_refused",
-            Self::AgentInputWithdrawn { .. } => "agent.input_withdrawn",
-            Self::AgentSteered { .. } => "agent.steered",
-            Self::AgentSteerRead { .. } => "agent.steer_read",
-            Self::AgentInputUpdated { .. } => "agent.input_updated",
             Self::AgentModelChanged { .. } => "agent.model_changed",
             Self::ReminderFired { .. } => "reminder.fired",
             Self::HumanAsked { .. } => "human.asked",
@@ -59,20 +71,9 @@ impl EventKind {
             Self::RunDeleted { .. } => "run.deleted",
             Self::WatchTriggered { .. } => "watch.triggered",
             Self::NoticeRecorded { .. } => "notice.recorded",
-            Self::AgentTurnStarted { .. } => "agent.turn_started",
-            Self::AgentOutput { .. } => "agent.output",
-            Self::AgentToolCall { .. } => "agent.tool_call",
-            Self::AgentToolCallUpdated { .. } => "agent.tool_call_updated",
-            Self::AgentToolOutput { .. } => "agent.tool_output",
-            Self::AgentToolDetail { .. } => "agent.tool_detail",
-            Self::AgentTurnDiff { .. } => "agent.turn_diff",
-            Self::AgentPermission { .. } => "agent.permission",
             Self::AgentRateLimits { .. } => "agent.rate_limits",
             Self::AgentWarning { .. } => "agent.warning",
-            Self::AgentCompacted { .. } => "agent.compacted",
-            Self::AgentTurnCompleted { .. } => "agent.turn_completed",
             Self::NoticeCarried { .. } => "notice.carried",
-            Self::AgentToolUsed { .. } => "agent.tool_used",
             Self::AgentPromptViaFile { .. } => "agent.prompt_via_file",
             Self::AgentRound { .. } => "agent.round",
             Self::AgentUsage { .. } => "agent.usage",

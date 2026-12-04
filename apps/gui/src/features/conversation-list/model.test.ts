@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
+import { CONVERSATION_ACTIVITY_TYPES } from "../../../../../packages/protocol/activity-types.ts";
+import { conversationActivityAgent, type HubEvent } from "../../hubEvents.ts";
 import { applyOrder, moveTo, selectGroupRows, toConversationListView, type ConversationListInput } from "./model.ts";
 
 const now = Date.parse("2026-11-30T12:00:00");
@@ -16,18 +18,47 @@ const base = (extra: Partial<ConversationListInput> = {}): ConversationListInput
 });
 const titles = (v: ReturnType<typeof toConversationListView>) => v.groups.map((g) => [g.key, g.rows.map((r) => r.title)]);
 
-test("the SSE projection and persistent clock classify the same activity events", () => {
-  const rust = readFileSync(new URL("../../../../../crates/core/src/event_meta.rs", import.meta.url), "utf8");
-  const gui = readFileSync(new URL("../../hubEvents.ts", import.meta.url), "utf8");
-  const eventNames = (source: string) => source.match(/"agent\.[a-z_]+"/g)?.sort();
-  const persistent = eventNames(rust.split("CONVERSATION_ACTIVITY_TYPES:")[1].split("];", 1)[0]);
-  const realtime = eventNames(gui.split("const CONVERSATION_ACTIVITY_TYPES = [")[1].split("] as const", 1)[0]);
-  assert.ok(persistent?.length);
-  assert.deepEqual(realtime, persistent);
+test("the SSE activity projection uses the protocol values and the event's own agent", () => {
+  const envelope = { seq: 1, id: "event", ts: "2026-11-30T16:17:00.000000001Z", schema: 1 };
+  const owner = "agent-id";
+  const message = { id: owner, message_id: "message" };
+  const tool = { id: owner, tool_call_id: "tool" };
+  const active = [
+    { ...envelope, type: "agent.input", data: { ...message, text: "input", queued: false } },
+    { ...envelope, type: "agent.input_updated", data: { ...message, text: "updated" } },
+    { ...envelope, type: "agent.input_withdrawn", data: message },
+    { ...envelope, type: "agent.steered", data: { ...message, text: "steer" } },
+    { ...envelope, type: "agent.steer_read", data: message },
+    { ...envelope, type: "agent.turn_started", data: message },
+    { ...envelope, type: "agent.output", data: { id: owner, stream: "text", text: "token" } },
+    { ...envelope, type: "agent.tool_call", data: { ...tool, title: "tool", kind: null, status: "pending" } },
+    { ...envelope, type: "agent.tool_call_updated", data: { ...tool, title: null, status: "completed" } },
+    { ...envelope, type: "agent.tool_output", data: { ...tool, text: "output" } },
+    { ...envelope, type: "agent.tool_detail", data: { ...tool, detail: { changes: [] } } },
+    { ...envelope, type: "agent.turn_diff", data: { id: owner, diff: "" } },
+    { ...envelope, type: "agent.permission", data: { id: owner, kind: "tool", title: "permission", decision: "allow" } },
+    { ...envelope, type: "agent.compacted", data: { id: owner } },
+    { ...envelope, type: "agent.turn_completed", data: { ...message, stop_reason: "end_turn" } },
+    { ...envelope, type: "agent.tool_used", data: { id: owner, tool: "tool", ok: true } },
+  ] satisfies HubEvent[];
+  assert.deepEqual(new Set(active.map(event => event.type)), new Set(CONVERSATION_ACTIVITY_TYPES));
+  for (const event of active) assert.equal(conversationActivityAgent(event), owner, event.type);
+  assert.equal(conversationActivityAgent({ ...envelope, type: "agent.input_refused", data: { id: owner, message_id: "message", text: "no", reason: "no_active_turn" } }), undefined);
+  assert.equal(conversationActivityAgent({ ...envelope, type: "agent.error", data: { id: owner, message: "error" } }), undefined);
+  assert.equal(conversationActivityAgent({ ...envelope, type: "agent.session_started", data: { id: owner, session_id: "session" } }), undefined);
+  assert.equal(conversationActivityAgent({ ...envelope, type: "agent.usage", data: { id: owner, used: 1, size: 100, cost_usd: null } }), undefined);
+  assert.equal(conversationActivityAgent({ ...envelope, type: "agent.updated", data: { agent: agent(owner) } }), undefined);
+  const item = {
+    id: "question", kind: "question" as const, from: owner, run_id: null, task_id: null,
+    text: "Proceed?", detail: null, options: [], default: null, timeout_at: null,
+    status: "open" as const, answer: null, answered_at: null, action: null, created_at: envelope.ts,
+  };
+  assert.equal(conversationActivityAgent({ ...envelope, type: "human.asked", data: { item } }), undefined);
+  assert.equal(conversationActivityAgent({ ...envelope, type: "human.answered", data: { item: { ...item, status: "answered", answer: "yes", answered_at: envelope.ts } } }), undefined);
   const state = readFileSync(new URL("../../state/hub.ts", import.meta.url), "utf8");
-  const refreshEvents = eventNames(state.split("const isAgentEvent =")[1].split("const isWorkEvent =", 1)[0]);
+  const refreshEvents = state.split("const isAgentEvent =")[1].split("const isWorkEvent =", 1)[0].match(/"agent\.[a-z_]+"/g);
   assert.ok(refreshEvents?.length);
-  assert.ok(realtime!.every(name => !refreshEvents!.includes(name)), "Activity events must use local updates instead of roster reloads");
+  assert.ok(CONVERSATION_ACTIVITY_TYPES.every(name => !refreshEvents!.includes(name)), "Activity events must use local updates instead of roster reloads");
 });
 
 test("分组：置顶、各项目、不在项目里；已归档单独在最底下默认收起；最新的在前", () => {
@@ -89,7 +120,7 @@ test("没有对话标记也要出现：有等你的事的 agent", () => {
 test("团队对话是一行普通对话，路由仍指向工作组页；Leader 本身不重复出现", () => {
   const lead = agent("lead", { topic: "Leader 的话", session_domain: "team", team_work_id: "w1", last_activity_at: iso("2026-11-30T10:30:00") });
   const works = [{ id: "w1", title: "做登录页", repo: "/code/alpha", lead: "lead", created_at: iso("2026-11-30T07:00:00"), updated_at: iso("2026-11-30T10:30:00") }];
-  const run = (id: string, status: import("@bindings/RunStatus").RunStatus, at: string, landed: import("@bindings/Landing").Landing | null = null, activity: import("@bindings/ExecutionActivity").ExecutionActivity = "working"): ConversationListInput["runs"][number] => ({ activity, run: { id, work_id: "w1", planner: "lead", status, landed, created_at: iso(at) }, tasks: [] });
+  const run = (id: string, status: import("@bindings/RunStatus").RunStatus, at: string, landed: import("@bindings/Landing").Landing | null = null, activity: import("@bindings/ExecutionActivity").ExecutionActivity = "working"): ConversationListInput["runs"][number] => ({ activity, run: { id, work_id: "w1", status, landed, created_at: iso(at) } });
   let v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "running", "2026-11-30T08:00:00")] }));
   const rows = v.groups.flatMap((g) => g.rows);
   assert.equal(rows.length, 1);
@@ -138,6 +169,20 @@ test("最近活动来自本组会话事件，元数据和其他组不改变时�
     ["agent:empty", at(7), "07:00"],
     ["team:empty", at(6), "06:00"],
   ]);
+});
+
+test("同组成员按纳秒精度的真实活动聚合，删除成员后只读取仍存在的持久身份", () => {
+  const earlier = "2026-11-30T00:17:00.123456788+08:00";
+  const later = "2026-11-29T16:17:00.123456789Z";
+  const agents = [
+    agent("leader", { session_domain: "team", team_work_id: "w", last_activity_at: earlier }),
+    agent("archived-member", { session_domain: "team", team_work_id: "w", last_activity_at: later, archived_at: iso("2026-11-30T10:00:00") }),
+    agent("solo", { home: "/code/alpha", last_activity_at: earlier }),
+  ];
+  const works = [{ id: "w", lead: "leader", title: "Team", repo: "/code/alpha", created_at: earlier, updated_at: earlier }];
+  const rows = (roster: SessionAgent[]) => toConversationListView(base({ agents: roster, works })).groups[0].rows;
+  assert.deepEqual(rows(agents).map(row => [row.key, row.activityAt]), [["team:w", later], ["agent:solo", earlier]]);
+  assert.equal(rows(agents.filter(a => a.id !== "archived-member")).find(row => row.key === "team:w")?.activityAt, earlier);
 });
 
 
@@ -204,8 +249,8 @@ test("持久身份决定会话列表，旧轮次及任务不影响单人会话",
     agent("member", { session_domain: "team", team_work_id: "w1" }),
     agent("staged", { session_domain: "team" }),
   ];
-  const runs: ConversationListInput["runs"] = [{
-    run: { id: "r", work_id: null, planner: "lead", status: "running", landed: null, created_at: iso("2026-11-30T08:00:00") },
+  const runs = [{
+    run: { id: "r", work_id: null, planner: "lead", status: "running" as const, landed: null, created_at: iso("2026-11-30T08:00:00") },
     tasks: [{ assignee: "worker", reviewer: "rev" }, { assignee: "lead", reviewer: null }],
   }];
   const v = toConversationListView(base({ agents, runs }));

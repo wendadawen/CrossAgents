@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { Event as HubEvent } from "@bindings/Event";
+import { CONVERSATION_ACTIVITY_TYPES } from "../../../packages/protocol/activity-types.ts";
 import { clearRefusals } from "./lib/features.ts";
 
 export type { HubEvent };
@@ -15,13 +16,6 @@ export type ConnectionStatus = string;
 /** The hub speaks another API version: nothing is asked of it or taken from it. */
 export type VersionMismatch = { hub: string; gui: string };
 
-// Mirrors EventKind::CONVERSATION_ACTIVITY_TYPES; a regression test guards parity.
-const CONVERSATION_ACTIVITY_TYPES = [
-  "agent.input", "agent.input_updated", "agent.input_withdrawn", "agent.steered",
-  "agent.steer_read", "agent.turn_started", "agent.output", "agent.tool_call",
-  "agent.tool_call_updated", "agent.tool_output", "agent.tool_detail", "agent.turn_diff",
-  "agent.permission", "agent.compacted", "agent.turn_completed", "agent.tool_used",
-] as const satisfies readonly HubEvent["type"][];
 type ConversationActivityEvent = Extract<HubEvent, { type: typeof CONVERSATION_ACTIVITY_TYPES[number] }>;
 const activityTypes = new Set<HubEvent["type"]>(CONVERSATION_ACTIVITY_TYPES);
 function isConversationActivity(event: HubEvent): event is ConversationActivityEvent {

@@ -89,7 +89,7 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
   const teamClock = agents => Math.max(...agents.filter(a => a.session_domain === "team" && a.team_work_id === work && a.last_activity_at).map(a => Date.parse(a.last_activity_at)));
   const savedClock = teamClock(beforeRoster.agents);
   const teamBefore = Number.isFinite(savedClock) ? savedClock : Date.parse(detail.work.created_at);
-  await ready(`Date.parse(${timeOf(soloRow)}) === ${Date.parse(soloAt)}`, "Solo time matches saved transcript activity");
+  await ready(`${timeOf(soloRow)} === ${JSON.stringify(soloAt)}`, "Solo time matches saved transcript activity");
   await ready(`Date.parse(${timeOf(teamRow)}) === ${teamBefore}`, "Team time matches its persisted member activity");
   // The plain-browser desktop harness has no native host bridge. Its host pill says 未连接
   // even when the actual same-origin SSE stream and API handshake are working.
@@ -122,12 +122,12 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
     assert.equal(delivered.type, "agent.input");
     assert.equal(delivered.agent, member.id);
     assert.equal(delivered.message, sent.message_id);
-    assert.equal(Date.parse(delivered.ts), Date.parse(input.ts));
+    assert.equal(delivered.ts, input.ts.replace(/\+00:00$/, "Z"));
     assert.equal(currentStream(), live, "The member input was delivered through the current document's existing connection");
     console.log(`[Real-Hub activity] Document ${documentId} stream #${live.id} live SSE seq=${input.seq} ts=${delivered.ts}; cached team=${teamBefore}; held roster member=${staleMember.last_activity_at}`);
     await ready(`Date.parse(${timeOf(teamRow)}) >= ${Date.parse(input.ts)}`, "Member activity advances its team via real SSE while roster HTTP waits");
     confirmedLiveSeq = input.seq;
-    assert.equal(await page.evaluate(`Date.parse(${timeOf(soloRow)})`), Date.parse(soloAt), "Member activity must not leak into the solo list row");
+    assert.equal(await page.evaluate(timeOf(soloRow)), soloAt, "Member activity must not leak into the solo list row");
   } finally {
     liveGate.release();
   }
@@ -139,9 +139,12 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
   // real SQLite boundary, as the transcript fixtures do. Hub's real reconnect SSE must
   // replay them, including an older clock in a newer event sequence.
   const latest = Math.max(Date.now(), expected) + 60_000;
+  const replayBase = new Date(latest).toISOString().slice(0, -1);
+  const replayTime = i => `${replayBase}${String(i).padStart(6, "0")}Z`;
+  const latestAt = replayTime(19);
   assert.equal(await eventDocument(page), documentId, "The page must still be the document that received live input");
   const replayGate = proxy.holdAgentRoster(documentId);
-  const replaySeqs = [];
+  const replayed = [];
   const replayedTitle = `Activity replay ${randomUUID().slice(0, 5)}`;
   try {
     assert.equal(currentStream(), live, "Interrupt exactly the current document's confirmed live SSE connection");
@@ -152,14 +155,17 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
       db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
       const insert = db.prepare("INSERT INTO events (id, ts, schema, type, data, agent_id) VALUES (?, ?, 1, 'agent.output', ?, ?)");
       for (let i = 0; i < 20; i++) {
-        const ts = new Date(latest - (i === 19 ? 10 : 18 - i)).toISOString().replace("Z", "+00:00");
-        replaySeqs.push(Number(insert.run(randomUUID(), ts, JSON.stringify({ id: member.id, stream: "text", text: "delta" }), member.id).lastInsertRowid));
+        // All deltas share a millisecond; the final sequence carries the earliest instant.
+        const ts = replayTime(i === 19 ? 1 : i + 1);
+        const seq = Number(insert.run(randomUUID(), ts.replace("Z", "+00:00"), JSON.stringify({ id: member.id, stream: "text", text: "delta" }), member.id).lastInsertRowid);
+        replayed.push({ seq, ts });
       }
       db.exec("COMMIT");
     } finally { db.close(); }
     // The real title event follows all inserted deltas. Its rendered title is also a
     // dispatch barrier, ensuring the final, older-clock delta has been processed.
     await call("POST", workPath, { title: replayedTitle });
+    const replaySeqs = replayed.map(event => event.seq);
     const resumed = await wire(() => {
       const stream = currentStream();
       return live.state === "closed" && stream && stream !== live && stream.events.some(event => event.seq === replaySeqs.at(-1)) && stream;
@@ -167,12 +173,12 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
     const since = Number(new URL(resumed.url, proxy.url).searchParams.get("since"));
     assert.ok(since >= confirmedLiveSeq && since <= cursor && since < replaySeqs[0], `Reconnect cursor ${since} must follow the confirmed input ${confirmedLiveSeq} and precede the replay`);
     assert.equal(resumed.lastEventId, String(since));
-    assert.deepEqual(resumed.events.filter(event => replaySeqs.includes(event.seq)).map(event => [event.seq, event.type, event.agent]), replaySeqs.map(seq => [seq, "agent.output", member.id]));
-    await wire(() => replayGate.responses.find(response => response.status === 200 && Date.parse(JSON.parse(response.body).agents.find(a => a.id === member.id)?.last_activity_at) === latest), "Reconnected roster HTTP is held with persisted streaming activity");
-    console.log(`[Real-Hub activity] Document ${documentId} stream #${live.id} -> #${resumed.id} reconnected since=${since}; replayed seq=${replaySeqs[0]}..${replaySeqs.at(-1)}; held roster member=${new Date(latest).toISOString()}`);
+    assert.deepEqual(resumed.events.filter(event => replaySeqs.includes(event.seq)).map(event => [event.seq, event.type, event.agent, event.ts]), replayed.map(({ seq, ts }) => [seq, "agent.output", member.id, ts]));
+    await wire(() => replayGate.responses.find(response => response.status === 200 && JSON.parse(response.body).agents.find(a => a.id === member.id)?.last_activity_at === latestAt), "Reconnected roster HTTP is held with persisted streaming activity");
+    console.log(`[Real-Hub activity] Document ${documentId} stream #${live.id} -> #${resumed.id} reconnected since=${since}; replayed seq=${replaySeqs[0]}..${replaySeqs.at(-1)}; held roster member=${latestAt}`);
     await ready(`${teamRow}?.innerText.includes(${JSON.stringify(replayedTitle)})`, "Replayed title confirms the final older-clock delta was processed");
-    await ready(`Date.parse(${timeOf(teamRow)}) === ${latest}`, "Reconnected SSE replays streaming activity monotonically while roster HTTP waits");
-    assert.equal(await page.evaluate(`Date.parse(${timeOf(soloRow)})`), Date.parse(soloAt), "Replayed member activity cannot change the solo clock");
+    await ready(`${timeOf(teamRow)} === ${JSON.stringify(latestAt)}`, "Reconnected SSE replays streaming activity at nanosecond precision while roster HTTP waits");
+    assert.equal(await page.evaluate(timeOf(soloRow)), soloAt, "Replayed member activity cannot change the solo clock");
     assert.equal(await eventDocument(page), documentId, "Replay was rendered in the original activity document");
     assert.equal(currentStream(), resumed, "The replay connection remains the document's only live SSE connection");
     assert.ok(replayGate.calls <= 2, `Streaming replay must not produce a roster request storm (${replayGate.calls} calls)`);
@@ -182,8 +188,8 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
   await call("POST", workPath, { title });
   await ready(`${teamRow}?.innerText.includes(${JSON.stringify(title)})`, "Team name restored after replay");
   const reloaded = await call("GET", "/v1/agents");
-  assert.equal(Date.parse(reloaded.agents.find(a => a.id === member.id).last_activity_at), latest);
-  await ready(`Date.parse(${timeOf(teamRow)}) === ${latest}`, "Persisted and replayed clocks agree");
+  assert.equal(reloaded.agents.find(a => a.id === member.id).last_activity_at, latestAt);
+  await ready(`${timeOf(teamRow)} === ${JSON.stringify(latestAt)}`, "Persisted and replayed clocks agree to the nanosecond");
   console.log("[PASS] Real-Hub conversation activity — persisted solo clock, metadata isolation, live/replayed member SSE and roster revalidation");
 }
 
