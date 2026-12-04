@@ -2,11 +2,22 @@
 // `POST /v1/agents/{key}/settings`): its own choice, or none — follow the run, else the default.
 
 import type { JsonValue } from "@bindings/serde_json/JsonValue";
+import type { Work } from "@bindings/Work";
 import type { PermissionPolicy } from "@bindings/PermissionPolicy";
 import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
 
 /** The agent's own permission; `null` follows the round / the plugin's default. */
 export type PermissionChoice = PermissionPolicy | null;
+
+/** Convert the persisted work setting into the shared control's choice. */
+export function teamPermissionChoice(value: Work["team_permission"]): PermissionChoice | "unconfirmed" {
+  return value === null ? "unconfirmed" : value === "default" ? null : value;
+}
+
+/** A new work always records an explicit choice, including following the default. */
+export function teamPermissionValue(choice: PermissionChoice): NonNullable<Work["team_permission"]> {
+  return choice ?? "default";
+}
 
 /** The four choices as the settings form lists them, each with its one line. `short` is for a
  * narrow control (the composer, a planned task) where the whole sentence would not fit. */

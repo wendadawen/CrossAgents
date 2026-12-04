@@ -152,6 +152,7 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
     <ErrorBox error="本轮不存在或已删除" />
   ) : currentRun ? (
     <RunSide
+      work={work}
       run={currentRun}
       activity={activity}
       taskActivity={taskActivity}
@@ -171,7 +172,7 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
   ) : (
     <>
       <TeamQuestions items={asks} agents={agents.data} questionId={questionId} error={questionError} />
-      <TeamPanel workId={work.id} team={work.team} repo={work.repo} lead={work.lead} agents={agents.data} resetKey={work.id} />
+      <TeamPanel work={work} agents={agents.data} />
     </>
   );
 

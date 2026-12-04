@@ -6,7 +6,7 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import { preferredAccount } from "../../lib/accounts.ts";
 import { DEFAULT_INTERVAL_SECONDS, DEFAULT_MAX_ATTEMPTS } from "../../lib/continuation.ts";
 import { effortLevels, speedKept, speedsOf } from "../../lib/modelSelection.ts";
-import { configWithPermission, type PermissionChoice } from "../../lib/permission.ts";
+import { configWithPermission, teamPermissionValue, type PermissionChoice } from "../../lib/permission.ts";
 import { presetPolicy, type Preset } from "../../lib/policy.ts";
 import { cursorMode, usesVariantReasoning } from "../../lib/reasoning.ts";
 import { newChatRequest } from "../../lib/sessionChoice.ts";
@@ -192,6 +192,7 @@ export function buildCreateRunPayload(input: {
   plannerId: string;
   teamIds: string[];
   attachments: AttachmentUpload[];
+  workPermission: PermissionChoice;
   preset: Preset;
 }): CreateRunRequest {
   return {
@@ -203,6 +204,7 @@ export function buildCreateRunPayload(input: {
     auto_approve: false,
     max_attempts: null,
     team: input.teamIds,
+    team_permission: teamPermissionValue(input.workPermission),
     attachments: input.attachments,
     policy: {
       ...presetPolicy(input.preset),

@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import type { PermissionPolicy } from "@bindings/PermissionPolicy";
+import { useHubInfo } from "../state/hub";
 import { useOperation } from "../lib/features";
 import { CURSOR_GUARD_REFUSED, PERMISSION_OPTIONS, cursorCannotGuard, cursorMcpPermissionHint, onWindows, permissionHint, type PermissionChoice } from "../lib/permission";
 import { InfoTip } from "./InfoTip";
@@ -42,7 +43,7 @@ export function permissionMenuItems({
 }
 
 /**
- * 「危险操作怎么处理」, shared by the Agents editor, the start page and a planned task
+ * 「危险操作怎么处理」, shared by the start page and the work group
  * (docs/tasks/perm-hub). `stack` is the editor's radio list with each choice's line; `compact`
  * is a select for the places that only have room for a chip. Cursor on Windows cannot ask
  * before each action, so 「要我确认」 is disabled there with the hub's own reason.
@@ -58,8 +59,9 @@ export function PermissionPicks({
   disabled = false,
   groupRef,
   radioName = "permission",
+  scope = "agent",
 }: {
-  value: PermissionChoice | "mixed";
+  value: PermissionChoice | "unconfirmed";
   onChange: (choice: PermissionChoice) => void;
   /** The agent (or the plugin a new agent would run on): Cursor on Windows cannot guard. */
   plugin?: string;
@@ -72,16 +74,20 @@ export function PermissionPicks({
   disabled?: boolean;
   groupRef?: RefObject<HTMLDivElement | null>;
   radioName?: string;
+  scope?: "agent" | "work" | "draft";
 }) {
   const cursor = cursorNative ?? plugin === "cursor";
-  const blocked = cursor && onWindows();
+  const hubInfo = useHubInfo();
+  const blocked = cursor && (scope === "agent" ? onWindows() : hubInfo.data?.machine?.os === "windows");
   // Since #retier the setting is admin (access.rs): a write device's 403 greys the picker and
   // says which level is missing, instead of failing when the form is saved.
-  const settings = useOperation("agent.settings");
-  const denied = settings.refused ? `改 agent 的设置需要「管理」（admin）级别，这个凭据不够。hub 说：${settings.reason}` : undefined;
+  const settings = useOperation(scope === "work" ? "work.team_permission" : "agent.settings");
+  const denied = scope !== "draft" && settings.refused
+    ? `修改权限需要「管理」（admin）级别。${settings.reason ?? ""}`
+    : undefined;
   const off = disabled || !!denied;
-  const cursorDetail = cursor && (value !== "mixed" || cursorWarning)
-    ? cursorWarning ?? cursorMcpPermissionHint(value === "mixed" ? null : value)
+  const cursorDetail = cursor && (value !== "unconfirmed" || cursorWarning)
+    ? cursorWarning ?? cursorMcpPermissionHint(value === "unconfirmed" ? null : value)
     : undefined;
   const detail = [denied, blocked ? CURSOR_GUARD_REFUSED : undefined, cursorDetail].filter(Boolean).join("\n");
 
@@ -90,14 +96,14 @@ export function PermissionPicks({
       <span className="permission-compact">
         <select
           aria-label={label}
-          title={denied ?? (blocked ? CURSOR_GUARD_REFUSED : value === "mixed" ? "队员权限不一致，选择一个可统一应用" : permissionHint(value, cursor))}
+          title={denied ?? (blocked ? CURSOR_GUARD_REFUSED : value === "unconfirmed" ? "队员权限尚未统一，请选择" : permissionHint(value, cursor))}
           value={value ?? ""}
           disabled={off}
           onChange={(e) => onChange(e.target.value === "" ? null : (e.target.value as PermissionPolicy))}
         >
-          {value === "mixed" && (
-            <option value="mixed" disabled>
-              不一致
+          {value === "unconfirmed" && (
+            <option value="unconfirmed" disabled>
+              未统一，请选择
             </option>
           )}
           {PERMISSION_OPTIONS.map((option) => {

@@ -25,7 +25,7 @@ function oauthRun(status: "running" | "awaiting_approval" | "completed") {
     planned("c", "登录页按钮与错误态", "接通后端并补齐状态提示", "rex", ["a"]),
   ];
   const r = run({ title: "OAuth 登录", request: "把邮箱登录补上 OAuth 登录，测试跑过。", planner: ada, worker: rex, team: [rex, mia, sam], status, plan, minutesAgo: 35 });
-  const work: Work = { id: uid(), title: "OAuth 登录", repo: REPO, lead: ada.id, team: [rex.id, mia.id, sam.id], created_at: ago(40), updated_at: ago(2) };
+  const work: Work = { id: uid(), title: "OAuth 登录", repo: REPO, lead: ada.id, team: [rex.id, mia.id, sam.id], team_permission: "default", created_at: ago(40), updated_at: ago(2) };
   r.work_id = work.id;
   state.works = [work];
 

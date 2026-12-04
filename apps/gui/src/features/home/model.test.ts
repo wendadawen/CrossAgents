@@ -172,11 +172,18 @@ test("payload builders, homeMissingNote, and resolveHomeReady match Home behavio
     plannerId: "p1",
     teamIds: ["w1", "w2"],
     attachments: [],
+    workPermission: null,
     preset: "semi",
   });
   assert.equal(runPayload.request, "ship it");
   assert.equal(runPayload.worker, "w1");
   assert.deepEqual(runPayload.team, ["w1", "w2"]);
+  assert.equal(runPayload.team_permission, "default");
+  for (const workPermission of ["guard", "deny", "bypass"] as const) {
+    assert.equal(buildCreateRunPayload({
+      request: "ship it", plannerId: "p1", teamIds: ["w1"], attachments: [], workPermission, preset: "semi",
+    }).team_permission, workPermission);
+  }
 
   assert.equal(
     homeMissingNote({

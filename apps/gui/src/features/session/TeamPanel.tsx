@@ -4,7 +4,7 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import type { Work } from "@bindings/Work";
 import { Avatar } from "../../ui/Avatar";
 import { displayName, sessionHref } from "../../lib/text";
-import { PERMISSION_OPTIONS, cursorMcpWarning, permissionOf, type CursorMcpStatus, type PermissionChoice } from "../../lib/permission";
+import { cursorMcpWarning, teamPermissionChoice, type CursorMcpStatus, type PermissionChoice } from "../../lib/permission";
 import { nextMember, teamConcurrencyTip, teamLine, type Member } from "../../lib/team";
 import { PermissionPicks } from "../../ui/PermissionPicks";
 import { MemberRow, TeamFoot } from "../../ui/TeamEditor";
@@ -20,6 +20,7 @@ import workStyles from "./WorkSide.module.css";
  */
 export function TeamPanelView({
   workId,
+  teamPermission,
   roundId,
   team,
   worker,
@@ -33,10 +34,11 @@ export function TeamPanelView({
   onSetModel,
   onCreateTeammate,
   onSetWorkTeam,
-  onApplyPermission,
+  onSetWorkTeamPermission,
   formatError = (err) => (err instanceof Error ? err.message : String(err)),
 }: {
-  workId?: string | null;
+  workId: string;
+  teamPermission: Work["team_permission"];
   roundId?: string;
   team: string[];
   worker?: string;
@@ -48,33 +50,28 @@ export function TeamPanelView({
   onChanged?: () => void;
   spend?: number | null;
   onSetModel: (agentId: string, model: string, effort: string, speed: string) => Promise<Agent>;
-  onCreateTeammate: (member: Member, repo: string, like: Agent, picked?: PermissionChoice) => Promise<Agent>;
+  onCreateTeammate: (member: Member, repo: string) => Promise<Agent>;
   onSetWorkTeam: (workId: string, members: string[], worker?: string) => Promise<Work>;
-  onApplyPermission: (agent: Agent, choice: PermissionChoice) => Promise<unknown>;
+  onSetWorkTeamPermission: (workId: string, choice: PermissionChoice) => Promise<Work>;
   formatError?: (err: unknown) => string;
 }) {
   const [permBusy, setPermBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [confirmedIds, setConfirmedIds] = useState<string[] | null>(null);
   const [localAgents, setLocalAgents] = useState<Record<string, Agent>>({});
   const [pendingAdds, setPendingAdds] = useState<{ tempId: string; member: Member }[]>([]);
   const [pendingRemoves, setPendingRemoves] = useState<string[]>([]);
   const [pendingMembers, setPendingMembers] = useState<Record<string, Member>>({});
   const [busyIds, setBusyIds] = useState<string[]>([]);
-  const [picked, setPicked] = useState<PermissionChoice>();
 
   const teamKey = team.join("\u0000");
   const latestIdsRef = useRef<string[]>(team);
   const queueRef = useRef(Promise.resolve());
-  const inFlightOpsRef = useRef(0);
   const epochRef = useRef(createEpochTracker());
 
   useEffect(() => {
     epochRef.current.bump();
-    inFlightOpsRef.current = 0;
+    queueRef.current = Promise.resolve();
     setPermBusy(false);
-    setPicked(undefined);
-    setConfirmedIds(null);
     setLocalAgents({});
     setPendingAdds([]);
     setPendingRemoves([]);
@@ -85,33 +82,20 @@ export function TeamPanelView({
   }, [resetKey]);
 
   useEffect(() => {
-    if (inFlightOpsRef.current === 0) {
-      latestIdsRef.current = team;
-      setConfirmedIds(null);
-    }
+    latestIdsRef.current = team;
   }, [teamKey]);
 
-  if (!workId || !agents) return null;
-
-  const findAgent = (id: string) => localAgents[id] ?? agents.find((a) => a.id === id);
-  const baseIds = confirmedIds ?? team;
-  const visibleIds = baseIds.filter((id) => !pendingRemoves.includes(id));
+  const findAgent = (id: string) => localAgents[id] ?? agents?.find((a) => a.id === id);
+  const visibleIds = team.filter((id) => !pendingRemoves.includes(id));
   const members = visibleIds.map(findAgent).filter((a): a is Agent => !!a);
-  const like = members[members.length - 1] ?? findAgent(lead ?? "");
-  if (!like) return null;
+  const modelSource = members[members.length - 1] ?? findAgent(lead ?? "");
 
   const enqueueTeam = (opEpoch: number, work: () => Promise<void>) => {
-    inFlightOpsRef.current++;
     const next = queueRef.current
       .then(
         () => (epochRef.current.isCurrent(opEpoch) ? work() : undefined),
         () => (epochRef.current.isCurrent(opEpoch) ? work() : undefined),
-      )
-      .finally(() => {
-        if (epochRef.current.isCurrent(opEpoch)) {
-          inFlightOpsRef.current = Math.max(0, inFlightOpsRef.current - 1);
-        }
-      });
+      );
     queueRef.current = next;
     return next;
   };
@@ -149,17 +133,15 @@ export function TeamPanelView({
         });
       return;
     }
-    const createPromise = onCreateTeammate(next, repo, agent, picked);
     void enqueueTeam(opEpoch, async () => {
       try {
-        const made = await createPromise;
+        const made = await onCreateTeammate(next, repo);
         if (!epochRef.current.isCurrent(opEpoch)) return;
         setLocalAgents((prev) => ({ ...prev, [made.id]: made }));
         const nextIds = latestIdsRef.current.map((id) => (id === agent.id ? made.id : id));
-        latestIdsRef.current = nextIds;
         const updatedWork = await setTeam(nextIds, { from: agent.id, to: made.id });
         if (!epochRef.current.isCurrent(opEpoch)) return;
-        setConfirmedIds(updatedWork.team);
+        latestIdsRef.current = updatedWork.team;
         onChanged?.();
       } catch (err) {
         if (!epochRef.current.isCurrent(opEpoch)) return;
@@ -178,23 +160,22 @@ export function TeamPanelView({
   };
 
   const add = () => {
+    if (!modelSource) return;
     const opEpoch = epochRef.current.current();
     setError(undefined);
     const currentMembers = [...members.map(memberOf), ...pendingAdds.map((p) => p.member)];
-    const memberSpec = nextMember(currentMembers, memberOf(like));
+    const memberSpec = nextMember(currentMembers, memberOf(modelSource));
     const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setPendingAdds((prev) => [...prev, { tempId, member: memberSpec }]);
-    const createPromise = onCreateTeammate(memberSpec, repo, like, picked);
     void enqueueTeam(opEpoch, async () => {
       try {
-        const made = await createPromise;
+        const made = await onCreateTeammate(memberSpec, repo);
         if (!epochRef.current.isCurrent(opEpoch)) return;
         setLocalAgents((prev) => ({ ...prev, [made.id]: made }));
         const nextIds = latestIdsRef.current.includes(made.id) ? latestIdsRef.current : [...latestIdsRef.current, made.id];
-        latestIdsRef.current = nextIds;
         const updatedWork = await setTeam(nextIds);
         if (!epochRef.current.isCurrent(opEpoch)) return;
-        setConfirmedIds(updatedWork.team);
+        latestIdsRef.current = updatedWork.team;
         onChanged?.();
       } catch (err) {
         if (!epochRef.current.isCurrent(opEpoch)) return;
@@ -212,17 +193,14 @@ export function TeamPanelView({
     setError(undefined);
     setPendingRemoves((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]));
     void enqueueTeam(opEpoch, async () => {
-      const prevIds = latestIdsRef.current;
-      const nextIds = prevIds.filter((id) => id !== agent.id);
-      latestIdsRef.current = nextIds;
+      const nextIds = latestIdsRef.current.filter((id) => id !== agent.id);
       try {
         const updatedWork = await setTeam(nextIds);
         if (!epochRef.current.isCurrent(opEpoch)) return;
-        setConfirmedIds(updatedWork.team);
+        latestIdsRef.current = updatedWork.team;
         onChanged?.();
       } catch (err) {
         if (!epochRef.current.isCurrent(opEpoch)) return;
-        latestIdsRef.current = prevIds;
         setError(formatError(err));
       } finally {
         if (epochRef.current.isCurrent(opEpoch)) {
@@ -232,23 +210,20 @@ export function TeamPanelView({
     });
   };
 
-  const perms = members.map(permissionOf);
-  const pending = picked !== undefined && !error && (permBusy || perms.some((p) => p !== picked));
-  const mixed = !pending && new Set(perms).size > 1;
-  const permWord = (p: PermissionChoice) => PERMISSION_OPTIONS.find((o) => o.value === p)?.short ?? "";
-  const shown: PermissionChoice | "mixed" = pending ? picked : mixed ? "mixed" : (perms[0] ?? null);
+  const shown = teamPermissionChoice(teamPermission);
   const cursorMembers = members.filter((agent) =>
     (agent.driver ?? plugins?.find((plugin) => plugin.name === agent.plugin)?.driver ?? (agent.plugin === "cursor" ? "cursor-native" : undefined)) === "cursor-native",
   );
-  const cursorWarning = cursorMembers.map((agent) =>
-    cursorMcpWarning(agents.find((entry) => entry.id === agent.id)?.cursor_mcp, pending ? picked : undefined),
-  ).find(Boolean);
+  const cursorWarning = [...new Set(cursorMembers.map((agent) =>
+    cursorMcpWarning(agents?.find((entry) => entry.id === agent.id)?.cursor_mcp),
+  ).filter(Boolean))].join("\n") || undefined;
   const setPermission = (p: PermissionChoice) => {
     const opEpoch = epochRef.current.current();
-    setPicked(p);
     setPermBusy(true);
     setError(undefined);
-    void Promise.all(members.map((a) => onApplyPermission(a, p)))
+    void enqueueTeam(opEpoch, async () => {
+      await onSetWorkTeamPermission(workId, p);
+    })
       .then(() => {
         if (!epochRef.current.isCurrent(opEpoch)) return;
         onChanged?.();
@@ -262,7 +237,7 @@ export function TeamPanelView({
         setPermBusy(false);
       });
   };
-  const permTitle = `${mixed ? `不一致：${members.map((a, i) => `${displayName(a)} ${permWord(perms[i])}`).join("，")}。` : ""}空闲的队员下次启动生效，忙的做完这次再生效；之后加的队员也用它`;
+  const permTitle = "工作组统一的队员权限。队员下次启动生效，新增队员也使用此设置。";
 
   const memberCount = members.length + pendingAdds.length;
 
@@ -275,22 +250,19 @@ export function TeamPanelView({
         defaultOpen
       >
         <div className={styles.teamBody}>
-          {members.length > 0 && (
-            <div className={workStyles.workSetRow} title={permTitle}>
-              <span>
-                权限{mixed && <span className="dim"> · 不一致</span>}
-              </span>
-              <PermissionPicks
-                variant="compact"
-                label="权限"
-                value={shown}
-                onChange={setPermission}
-                disabled={permBusy}
-                cursorNative={cursorMembers.length > 0}
-                cursorWarning={cursorWarning}
-              />
-            </div>
-          )}
+          <div className={workStyles.workSetRow} title={permTitle}>
+            <span>权限</span>
+            <PermissionPicks
+              variant="compact"
+              label="权限"
+              value={shown}
+              onChange={setPermission}
+              disabled={permBusy}
+              cursorNative={cursorMembers.length > 0}
+              cursorWarning={cursorWarning}
+              scope="work"
+            />
+          </div>
           {members.map((a) => (
             <MemberRow
               key={a.id}
@@ -321,7 +293,7 @@ export function TeamPanelView({
               onChange={() => {}}
             />
           ))}
-          <TeamFoot size={members.length + pendingAdds.length} onAdd={add} />
+          <TeamFoot size={members.length + pendingAdds.length} adding={!modelSource} onAdd={add} />
           {spend != null && (
             <div className={workStyles.workSetRow} title="这个对话和团队一共花了多少（各自报告的费用之和）">
               <span>对话花费</span>

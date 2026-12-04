@@ -32,7 +32,7 @@ export function HomeWorkOptions({
         <span className={styles.label} title="队员做事时，危险操作怎么处理">
           队员权限
         </span>
-        <PermissionPicks variant="compact" label="队员权限" value={permission} onChange={onPermission} plugin={team[0]?.plugin} cursorNative={cursorTeam} />
+        <PermissionPicks variant="compact" label="队员权限" value={permission} onChange={onPermission} cursorNative={cursorTeam} scope="draft" />
       </div>
       <div className={styles.section}>
         <span className={styles.label} title="每人一次做一个任务，几人就最多同时做几个">

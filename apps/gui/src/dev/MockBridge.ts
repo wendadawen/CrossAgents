@@ -8,12 +8,13 @@ import type { CreateAgentRequest } from "@bindings/CreateAgentRequest";
 import type { LandMode } from "@bindings/LandMode";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
 import type { PluginInfo } from "@bindings/PluginInfo";
+import type { UpdateWorkPermissionRequest } from "@bindings/UpdateWorkPermissionRequest";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
 import type { Transcript } from "@bindings/Transcript";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { CrossAgentsBridge, HubResponse, LocalHubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import { FEATURES, operationOf } from "../lib/featureModel";
-import { permissionOf, type CursorMcpStatus } from "../lib/permission";
+import { permissionOf, teamPermissionValue, type CursorMcpStatus } from "../lib/permission";
 import { applyEvent } from "../state/session";
 import { createMockBrowser, type MockBrowser } from "./browser.mock";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
@@ -219,7 +220,8 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/info") return json(200, this.infoBody());
       if (p === "/v1/agents") return json(200, { agents: s.agents.map((a) => {
         const work = (s.works ?? []).find((w) => w.lead === a.id || w.team.includes(a.id));
-        const permission = permissionOf(a);
+        const policy = work?.team.includes(a.id) ? work.team_permission : null;
+        const permission = policy == null ? permissionOf(a) : policy === "default" ? null : policy;
         const cursor_mcp: CursorMcpStatus | undefined = (a.driver ?? driverOf(a.plugin)) === "cursor-native"
           ? (permission === "bypass" ? "acp_eligible" : permission === null ? "explicit_bypass_required" : "controlled")
           : undefined;
@@ -346,6 +348,19 @@ export class MockBridge implements CrossAgentsBridge {
         return json(200, w);
       }
       return json(204);
+    }
+
+    if (method === "PUT" && (m = p.match(/^\/v1\/works\/([^/]+)\/team-permission$/))) {
+      const work = (s.works ?? []).find(w => w.id === decodeURIComponent(m![1]));
+      if (!work) return notFound("work");
+      const { permission } = body as UpdateWorkPermissionRequest;
+      if (permission !== null && permission !== "guard" && permission !== "deny" && permission !== "bypass") {
+        return json(400, { error: { code: "bad_request", message: "Invalid permission" } });
+      }
+      work.team_permission = teamPermissionValue(permission);
+      work.updated_at = new Date().toISOString();
+      this.emit({ type: "work.updated", data: { work: { ...work } } });
+      return json(200, work);
     }
 
     if (method === "DELETE") {

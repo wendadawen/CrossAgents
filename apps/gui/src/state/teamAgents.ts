@@ -4,7 +4,6 @@
 import type { Agent } from "@bindings/Agent";
 import { api } from "../api";
 import { accountOf, effortOf, speedOf } from "../lib/models";
-import { configWithPermission, permissionOf, type PermissionChoice } from "../lib/permission";
 import type { Choice, Member } from "../lib/team";
 
 /** The config a new agent on `choice` starts with: its account, reasoning effort and speed tier. */
@@ -15,13 +14,13 @@ export const configFor = (choice: Choice, effort?: string, speed?: string) => ({
 });
 
 /** A new agent (the hub names it: a person's name, never the model's) working in `dir`. */
-export function createAgentOn(choice: Choice, dir: string, effort?: string, permission?: PermissionChoice, speed?: string): Promise<Agent> {
+export function createAgentOn(choice: Choice, dir: string, effort?: string, speed?: string): Promise<Agent> {
   return api.createTeamAgent({
     plugin: choice.plugin,
     driver: null,
     model: choice.model,
     cwd: dir,
-    config: permission === undefined ? configFor(choice, effort, speed) : configWithPermission(configFor(choice, effort, speed), permission),
+    config: configFor(choice, effort, speed),
   });
 }
 
@@ -31,7 +30,7 @@ export function memberOf(agent: Agent): Member {
   return { plugin: agent.plugin, model: agent.model ?? "", ...(account ? { account } : {}), effort: effortOf(agent.config) ?? "", speed: speedOf(agent.config) ?? "" };
 }
 
-/** A new teammate like `member`, in `dir`; `like` hands over its permission. */
-export function createTeammate(member: Member, dir: string, like?: Agent): Promise<Agent> {
-  return createAgentOn(member, dir, member.effort || undefined, like ? permissionOf(like) : undefined, member.speed || undefined);
+/** A new teammate in `dir`; the work group supplies its permission when it joins. */
+export function createTeammate(member: Member, dir: string): Promise<Agent> {
+  return createAgentOn(member, dir, member.effort || undefined, member.speed || undefined);
 }

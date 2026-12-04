@@ -7,6 +7,7 @@ import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { Work } from "@bindings/Work";
+import type { WorkDetail } from "@bindings/WorkDetail";
 import { api, errorText, refuseRequests } from "../api.ts";
 import { startHubBridgeEvents } from "../platform/bridge.ts";
 import {
@@ -322,9 +323,14 @@ export function upsertAgentInCache(agent: Agent): void {
 }
 
 export function patchWorkInCache(work: Work): void {
+  patchHubResource<WorkDetail>(`workDetail:${work.id}`, (detail) => {
+    if (!detail || detail.work.updated_at > work.updated_at) return undefined;
+    return { ...detail, work };
+  });
   patchHubResource<Work[]>(HUB_KEYS.works, (list) => {
     if (!list) return undefined;
     const idx = list.findIndex((w) => w.id === work.id);
+    if (idx >= 0 && list[idx].updated_at > work.updated_at) return undefined;
     const next = idx < 0 ? [work, ...list] : list.map((w, i) => (i === idx ? work : w));
     return next.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   });
