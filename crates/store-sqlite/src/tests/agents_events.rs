@@ -267,6 +267,9 @@ async fn conversation_activity_classification_matches_persisted_events() {
     let id = alice.id;
     let message_id = MessageId::new();
     store.insert_agent(&alice).await.unwrap();
+    use crossagents_core::event::ToolOrphanReason;
+    use crossagents_core::tool_lifecycle::{SessionInstanceId, ToolCallKey, ToolLifecycle};
+    let session_instance_id = SessionInstanceId::new();
     let active = vec![
         EventKind::AgentInput {
             id,
@@ -325,6 +328,21 @@ async fn conversation_activity_classification_matches_persisted_events() {
             tool_call_id: "tc-1".into(),
             detail: ToolDetail::default(),
         },
+        EventKind::AgentToolObserved {
+            id,
+            key: ToolCallKey {
+                agent_id: id,
+                session_instance_id,
+                message_id,
+                vendor_call_id: "tc-2".into(),
+            },
+            started: true,
+            title: Some("tool".into()),
+            kind: None,
+            lifecycle: Some(ToolLifecycle::Running),
+            output_delta: None,
+            detail_snapshot: None,
+        },
         EventKind::AgentTurnDiff {
             id,
             diff: String::new(),
@@ -378,6 +396,28 @@ async fn conversation_activity_classification_matches_persisted_events() {
         EventKind::AgentSessionStarted {
             id,
             session_id: "session".into(),
+        },
+        EventKind::AgentToolSession {
+            id,
+            session_instance_id,
+            vendor_session_id: Some("session".into()),
+            message_id: None,
+        },
+        EventKind::AgentToolTurn {
+            id,
+            session_instance_id,
+            message_id,
+            vendor_turn_id: Some("turn".into()),
+        },
+        EventKind::AgentToolOrphan {
+            id,
+            session_instance_id,
+            vendor_session_id: Some("session".into()),
+            vendor_turn_id: Some("turn".into()),
+            vendor_request_id: None,
+            vendor_call_id: Some("orphan".into()),
+            reason: ToolOrphanReason::MissingStart,
+            lifecycle: None,
         },
         EventKind::AgentDeliveryChanged {
             id,

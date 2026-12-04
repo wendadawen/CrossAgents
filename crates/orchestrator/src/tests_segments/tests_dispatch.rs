@@ -352,8 +352,9 @@ async fn a_review_is_done_by_the_reviewer_itself_in_a_new_session() {
         .await
         .into_iter()
         .find(|(who, ..)| *who == f.ivy.id);
-    let (_, dir, plan) = ivy.expect("Ivy moved into the task's worktree");
-    assert_eq!(Some(dir), task.worktree);
+    let (_, dir, plan) = ivy.expect("Ivy moved into an independent review checkout");
+    assert_ne!(Some(&dir), task.worktree.as_ref());
+    assert_eq!(Some(dir), task.report.review_workspace);
     assert_eq!(plan.session, SegmentSession::New);
     let claim = f.claim_of(f.ivy.id).await.expect("held");
     assert_eq!((claim.role, claim.fresh), (ClaimRole::Reviewer, false));
@@ -515,7 +516,10 @@ async fn a_task_cannot_be_given_to_someone_outside_the_team() {
 
     let err = f
         .orchestrator
-        .task_create(&f.lead, json!({ "tasks": [planned("a", stranger.id, &["a/"])] }))
+        .task_create(
+            &f.lead,
+            json!({ "tasks": [planned("a", stranger.id, &["a/"])] }),
+        )
         .await
         .unwrap_err();
     assert!(err.to_string().contains("no teammate named"), "{err}");

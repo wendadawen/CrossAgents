@@ -16,7 +16,7 @@ import { compareInstants, listTime } from "../../lib/listTime.ts";
 import { prettyModel } from "../../lib/models.ts";
 import { homeOf, isChat, wsKey, wsName } from "../../lib/projectView.ts";
 import { contentRows, searchTerms, type ContentRow } from "../../lib/sidebarTree.ts";
-import { chatTitleOf } from "../../lib/workGroup.ts";
+import { agentSessionTitle, sessionTitleText, workSessionTitle, type SessionTitle } from "../../lib/sessionTitle.ts";
 import type { WaitItem } from "../wait";
 import { applyOrder } from "./modelOrder.ts";
 
@@ -32,6 +32,8 @@ export type ConversationRow = {
   /** 团队对话的工作组 id；普通对话为 null。 */
   workId: string | null;
   title: string;
+  /** The real saved value and identity, separately from its display label. */
+  titleTarget: SessionTitle;
   /** 已格式化好的时间（今天几点、昨天、周几、月-日）。 */
   timeText: string;
   /** 最近真实活动的完整 ISO 时间，空对话为创建时刻。 */
@@ -154,12 +156,14 @@ export function toConversationListView(input: ConversationListInput): Conversati
     const failed = !!latest && latest.status === "failed";
     const project = w.repo ? wsName(w.repo) : "";
     const activityAt = teamActivity.get(w.id) ?? w.created_at;
+    const titleTarget = workSessionTitle(w);
     const row: ConversationRow = {
       key: `team:${w.id}`,
       kind: "team",
       agentId: lead?.id ?? null,
       workId: w.id,
-      title: w.title?.trim() || (w.repo ? wsName(w.repo) : "") || "对话",
+      title: sessionTitleText(titleTarget),
+      titleTarget,
       timeText: listTime(activityAt, nowDate),
       activityAt,
       dot: "none",
@@ -196,12 +200,14 @@ export function toConversationListView(input: ConversationListInput): Conversati
     const route = path("s", a.id);
     const activityAt = a.last_activity_at ?? a.created_at;
     const modelLabel = a.model ? prettyModel(a.model) : "";
+    const titleTarget = agentSessionTitle(a);
     const row: ConversationRow = {
       key: `agent:${a.id}`,
       kind: "agent",
       agentId: a.id,
       workId: null,
-      title: chatTitleOf(a),
+      title: sessionTitleText(titleTarget),
+      titleTarget,
       timeText: listTime(activityAt, nowDate),
       activityAt,
       dot: "none",

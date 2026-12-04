@@ -211,6 +211,20 @@ impl WorkspaceProvider for FakeWorkspaces {
     ) -> Result<String, CoreError> {
         Ok(repo.display().to_string())
     }
+    async fn create_review(
+        &self,
+        _: &Path,
+        _: &crate::workspace::ReviewWorkspace,
+    ) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn validate_review(
+        &self,
+        _: &Path,
+        _: &crate::workspace::ReviewWorkspace,
+    ) -> Result<(), CoreError> {
+        Ok(())
+    }
     async fn checkout(&self, _: &Path, _: &str, _: &Path) -> Result<(), CoreError> {
         Ok(())
     }
@@ -455,6 +469,55 @@ impl Fixture {
 
     pub(super) async fn task(&self) -> Task {
         self.store.get_task(self.task.id).await.unwrap()
+    }
+
+    /// Install the durable placement of a synthetic review for tests of verdict handling.
+    pub(super) async fn fake_review(
+        &self,
+        reviewer: &Agent,
+        round: u32,
+        commit: &str,
+        present: bool,
+    ) {
+        let mut task = self.task().await;
+        task.status = TaskStatus::Reviewing;
+        task.reviewer = Some(reviewer.id);
+        task.report.verified_sha = Some(commit.into());
+        task.report.reviewed_sha = Some(commit.into());
+        task.report.review_attempt = round;
+        let review = crate::workspace::ReviewWorkspace::new(
+            &self.worktrees.join(short(&self.run.id)),
+            &task,
+            round,
+            commit.into(),
+        );
+        task.report.review_workspace = Some(review.path.clone());
+        task.record_verification_receipt(commit.into(), task.spec.acceptance.clone(), None);
+        self.store.update_task(&task).await.unwrap();
+        if present {
+            self.store.insert_team_agent(reviewer).await.unwrap();
+            let mut work = self
+                .store
+                .get_work(self.run.work_id.unwrap())
+                .await
+                .unwrap();
+            work.team.push(reviewer.id);
+            self.store.update_work(&work).await.unwrap();
+            self.store
+                .update_agent_cwd(reviewer.id, &review.path)
+                .await
+                .unwrap();
+            self.store
+                .claim_agent(&AgentClaim::new(
+                    reviewer.id,
+                    self.run.id,
+                    Some(task.id),
+                    ClaimRole::Reviewer,
+                    false,
+                ))
+                .await
+                .unwrap();
+        }
     }
 
     pub(super) async fn run(&self) -> Run {

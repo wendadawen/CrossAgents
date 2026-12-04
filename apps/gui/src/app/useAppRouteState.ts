@@ -10,7 +10,7 @@ import { isWebTab, type TabId } from "../state/paneTypes";
 import { closeTools, openTool, openTools, useLayout, useToolViewer } from "../state/panes";
 import { replaceNavigate, useRouteTransition } from "../state/router";
 import { useSidebar } from "../state/sidebarState";
-import type { TeamPaneTarget } from "../views/useWorkPageData";
+import type { TeamPaneTarget } from "../features/team";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./routes";
 
 export type DockTools = {

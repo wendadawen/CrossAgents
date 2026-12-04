@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatTitleOf, conversationName, goesByName, workRouteContext, selectWorkRound } from "./workGroup.ts";
+import { chatTitleOf, goesByName, workRouteContext, selectWorkRound } from "./workGroup.ts";
 
 test("a one-person conversation is its topic, else 新对话", () => {
   const members = new Set(["lyra"]);
@@ -8,9 +8,6 @@ test("a one-person conversation is its topic, else 新对话", () => {
   assert.equal(goesByName({ id: "chat" }, members), false);
   assert.equal(chatTitleOf({ topic: "  修登录页 " }), "修登录页");
   assert.equal(chatTitleOf({ topic: null }), "新对话");
-  assert.equal(conversationName({ id: "chat", name: "chat-sonnet", topic: "" }, members), "新对话");
-  assert.equal(conversationName({ id: "chat", name: "chat-sonnet", topic: "写周报" }, members), "写周报");
-  assert.equal(conversationName({ id: "lyra", name: "Lyra", topic: null }, members), "Lyra");
 });
 
 

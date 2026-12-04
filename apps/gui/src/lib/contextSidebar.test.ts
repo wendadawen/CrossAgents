@@ -7,7 +7,7 @@ const exists = (file: string) => existsSync(new URL(`../${file}`, import.meta.ur
 
 test("task detail is a context route and the obsolete tool kinds have no implementation", () => {
   const route = read("app/useAppRouteState.ts");
-  const work = read("views/Work.tsx");
+  const work = read("features/team/WorkTeamPane.tsx");
   const side = read("features/session/RunSidePanel.tsx");
   const tasks = read("features/session/RunSideTasks.tsx");
   assert.match(route, /const routeTask\s*=/);
@@ -30,7 +30,7 @@ test("team context is a route-scoped tab of the single tool column", () => {
   const panel = read("features/session/RunSidePanel.tsx");
   const needs = read("features/session/RunSideNeeds.tsx");
   const connected = read("features/session/RunSidePage.tsx");
-  const work = read("views/Work.tsx");
+  const work = read("features/team/WorkTeamPane.tsx");
   const shell = read("shell/ToolColumn.tsx");
   const route = read("app/useAppRouteState.ts");
   assert.equal(exists("features/session/SessionRail.tsx"), false);
@@ -42,6 +42,9 @@ test("team context is a route-scoped tab of the single tool column", () => {
   assert.match(route, /openTool\("team"\)/);
   assert.match(shell, /tab !== "team" \|\|/);
   assert.match(read("shell/ToolPaneBody.tsx"), /<WorkTeamPane/);
+  assert.doesNotMatch(read("shell/ToolPaneBody.tsx") + shell, /views\/(?:Work|useWorkPageData)/);
+  assert.equal(exists("views/useWorkPageData.ts"), false);
+  assert.doesNotMatch(work, /from ["'].*views\//);
   assert.match(read("state/paneKinds.ts"), /team: "团队"/);
   assert.match(page, /pendingPlans=\{teamPane \? \[\] : view\.pendingPlans\}/);
   assert.match(dock, /\{!teamPane && \([\s\S]*?<QuestionCards/);
@@ -113,10 +116,17 @@ test("obsolete rail presentation code and gesture hooks are absent", () => {
 });
 
 test("round ending presentation and actions live in the shared team feature", () => {
+  const pane = read("features/team/WorkTeamPane.tsx");
   const ending = read("features/team/RunEnding.tsx");
   const round = read("features/team/WorkRoundEnding.tsx");
   const actions = read("features/team/useRunEnding.ts");
-  assert.doesNotMatch(ending + round + actions, /from ["'].*views\//);
+  assert.doesNotMatch(pane + ending + round + actions, /from ["'].*views\//);
+  assert.match(pane, /import \{ WorkRoundEnding \} from "\.\/WorkRoundEnding"/);
+  assert.match(pane, /<WorkRoundEnding\b/);
+  assert.doesNotMatch(read("app/useAppRouteState.ts"), /RoundEnding/);
+  for (const file of ["views/Run.tsx", "views/WorkRoundEnding.tsx", "views/useRunEnding.ts"]) {
+    assert.equal(exists(file), false, file);
+  }
   assert.match(ending, /awaitsLanding\(run\)/);
   assert.match(round, /awaitsLanding\(run\)/);
   assert.match(read("features/wait/model.ts"), /awaitsLanding\(run\)/);

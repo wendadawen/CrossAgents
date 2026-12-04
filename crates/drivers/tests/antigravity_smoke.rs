@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Utc;
+use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use crossagents_core::{
     Agent, AgentId, AgentStatus, Driver, DriverSession, OutputStream, PermissionPolicy,
     SessionEvent, SessionEventKind, SessionSpec, StopReason, TurnOutcome,
@@ -223,5 +225,37 @@ async fn smoke_interrupt_kills_process() {
         .unwrap();
     assert_eq!(outcome.stop_reason, StopReason::Cancelled);
     let _ = drain(&mut rx);
+    session.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a signed-in Antigravity CLI"]
+async fn smoke_tool_observation_has_real_identity_and_terminal_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let (spec, mut rx) = spec(dir.path());
+    let session = driver().open(spec).await.unwrap();
+    let (_, _, events) = turn(&*session, &mut rx, "Run exactly `echo antigravity-event-fixture` in the shell, do not modify files, then reply DONE.").await;
+    let identity = events
+        .iter()
+        .find_map(|event| match event {
+            SessionEventKind::ToolObserved {
+                observation:
+                    DriverToolObservation {
+                        identity,
+                        event:
+                            DriverToolEvent::Started {
+                                kind: Some(kind), ..
+                            },
+                    },
+            } if kind == "execute" => Some(identity),
+            _ => None,
+        })
+        .expect("Antigravity tool start");
+    assert!(identity.session_id.is_some());
+    assert_eq!(identity.turn, DriverTurnRef::SerialPrompt);
+    assert!(identity.call_id.is_some());
+    assert!(events.iter().any(|event| matches!(event,
+        SessionEventKind::ToolObserved { observation: DriverToolObservation { identity: actual, event: DriverToolEvent::Updated { lifecycle: Some(ToolLifecycle::Terminal { outcome: ToolOutcome::Succeeded { .. } | ToolOutcome::Unknown { .. } }), .. } } } if actual == identity
+    )), "{events:?}");
     session.shutdown().await;
 }

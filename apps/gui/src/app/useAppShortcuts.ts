@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { dismissTopOverlay, hasActiveBackOverlay } from "../lib/backStack";
 import { listCovered, requestConvSearch } from "../lib/convSearch";
 import { hostIndexFromShortcut, switchHostWithRoute } from "../lib/useHosts";
 import { windowCommand } from "../platform/capabilities";
@@ -36,6 +37,14 @@ export function useAppShortcuts({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (hasActiveBackOverlay()) {
+        if (e.altKey && !e.ctrlKey && e.key === "ArrowLeft") {
+          e.preventDefault();
+          dismissTopOverlay();
+        }
+        return;
+      }
       const hostIdx = hostIndexFromShortcut(e);
       if (hostIdx !== null) {
         const { hosts: list } = hostsRef.current;

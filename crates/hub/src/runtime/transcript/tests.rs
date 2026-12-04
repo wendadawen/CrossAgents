@@ -1,14 +1,96 @@
 use chrono::Utc;
+use crossagents_core::tool_lifecycle::{FailureEvidence, SessionInstanceId, SuccessEvidence, ToolCallKey};
 use crossagents_core::{
     AgentId, EVENT_SCHEMA_VERSION, MessageSource, OutputStream, QueuedReason, StopReason,
-    ToolDetail, ToolStatus,
+    ToolDetail,
 };
 use uuid::Uuid;
 
 use super::*;
 
-mod tool_details;
 mod queue_trace;
+mod tool_details;
+
+const SUCCESS: ToolLifecycle = ToolLifecycle::Terminal {
+    outcome: ToolOutcome::Succeeded {
+        evidence: SuccessEvidence::VendorCompleted {
+            driver: crossagents_core::DriverKind::CodexNative,
+        },
+    },
+};
+const FAILURE: ToolLifecycle = ToolLifecycle::Terminal {
+    outcome: ToolOutcome::Failed {
+        evidence: FailureEvidence::VendorFailed {
+            driver: crossagents_core::DriverKind::CodexNative,
+        },
+    },
+};
+fn tool_key(
+    id: AgentId,
+    session_instance_id: SessionInstanceId,
+    message_id: MessageId,
+    call: &str,
+) -> ToolCallKey {
+    ToolCallKey {
+        agent_id: id,
+        session_instance_id,
+        message_id,
+        vendor_call_id: call.into(),
+    }
+}
+fn start(
+    key: ToolCallKey,
+    title: String,
+    kind: Option<String>,
+    lifecycle: ToolLifecycle,
+) -> EventKind {
+    EventKind::AgentToolObserved {
+        id: key.agent_id,
+        key,
+        started: true,
+        title: Some(title),
+        kind,
+        lifecycle: Some(lifecycle),
+        output_delta: None,
+        detail_snapshot: None,
+    }
+}
+fn update(key: ToolCallKey, title: Option<String>, lifecycle: ToolLifecycle) -> EventKind {
+    EventKind::AgentToolObserved {
+        id: key.agent_id,
+        key,
+        started: false,
+        title,
+        kind: None,
+        lifecycle: Some(lifecycle),
+        output_delta: None,
+        detail_snapshot: None,
+    }
+}
+fn delta(key: ToolCallKey, text: String) -> EventKind {
+    EventKind::AgentToolObserved {
+        id: key.agent_id,
+        key,
+        started: false,
+        title: None,
+        kind: None,
+        lifecycle: None,
+        output_delta: Some(text),
+        detail_snapshot: None,
+    }
+}
+fn snapshot(key: ToolCallKey, detail: ToolDetail) -> EventKind {
+    EventKind::AgentToolObserved {
+        id: key.agent_id,
+        key,
+        started: false,
+        title: None,
+        kind: None,
+        lifecycle: None,
+        output_delta: None,
+        detail_snapshot: Some(detail),
+    }
+}
 
 fn ev(seq: u64, kind: EventKind) -> Event {
     Event {
@@ -24,6 +106,8 @@ fn ev(seq: u64, kind: EventKind) -> Event {
 fn groups_output_and_tools_by_turn() {
     let id = AgentId::new();
     let (m1, m2, m3) = (MessageId::new(), MessageId::new(), MessageId::new());
+    let session = SessionInstanceId::new();
+    let key = tool_key(id, session, m1, "t1");
     let out = |text: &str, stream| EventKind::AgentOutput {
         id,
         stream,
@@ -47,13 +131,12 @@ fn groups_output_and_tools_by_turn() {
         out("thinking", OutputStream::Thought),
         out("hel", OutputStream::Text),
         out("lo", OutputStream::Text),
-        EventKind::AgentToolCall {
-            id,
-            tool_call_id: "t1".into(),
-            title: "Read".into(),
-            kind: Some("read".into()),
-            status: ToolStatus::InProgress,
-        },
+        start(
+            key.clone(),
+            "Read".into(),
+            Some("read".into()),
+            ToolLifecycle::Running,
+        ),
         // A message queued while the first turn runs.
         EventKind::AgentInput {
             id,
@@ -83,25 +166,15 @@ fn groups_output_and_tools_by_turn() {
             queued_reason: None,
         },
         EventKind::AgentInputWithdrawn { id, message_id: m3 },
-        EventKind::AgentToolCallUpdated {
-            id,
-            tool_call_id: "t1".into(),
-            title: Some("Read a.rs".into()),
-            status: Some(ToolStatus::Completed),
-        },
-        EventKind::AgentToolOutput {
-            id,
-            tool_call_id: "t1".into(),
-            text: "fn main".into(),
-        },
-        EventKind::AgentToolDetail {
-            id,
-            tool_call_id: "t1".into(),
-            detail: ToolDetail {
+        update(key.clone(), Some("Read a.rs".into()), SUCCESS),
+        delta(key.clone(), "fn main".into()),
+        snapshot(
+            key.clone(),
+            ToolDetail {
                 exit_code: Some(0),
                 ..ToolDetail::default()
             },
-        },
+        ),
         EventKind::AgentWarning {
             id,
             message: "retrying".into(),
@@ -152,7 +225,8 @@ fn groups_output_and_tools_by_turn() {
                 tool_call_id: "t1".into(),
                 title: "Read a.rs".into(),
                 kind: Some("read".into()),
-                status: ToolStatus::Completed,
+                key: Some(key.clone()),
+                lifecycle: SUCCESS,
                 output: Some("fn main".into()),
                 detail: Some(Box::new(ToolDetail {
                     exit_code: Some(0),
@@ -430,6 +504,7 @@ fn last_output_at_advances_across_output_and_tools_and_survives_refold() {
 
     let id = AgentId::new();
     let m1 = MessageId::new();
+    let key = tool_key(id, SessionInstanceId::new(), m1, "tc1");
     let t = |sec: u32| Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, sec).unwrap();
     let ev_at = |seq: u64, sec: u32, kind: EventKind| Event {
         seq,
@@ -470,44 +545,25 @@ fn last_output_at_advances_across_output_and_tools_and_survives_refold() {
         ev_at(
             4,
             10,
-            EventKind::AgentToolCall {
-                id,
-                tool_call_id: "tc1".into(),
-                title: "Bash".into(),
-                kind: Some("bash".into()),
-                status: ToolStatus::InProgress,
-            },
+            start(
+                key.clone(),
+                "Bash".into(),
+                Some("bash".into()),
+                ToolLifecycle::Running,
+            ),
         ),
-        ev_at(
-            5,
-            15,
-            EventKind::AgentToolOutput {
-                id,
-                tool_call_id: "tc1".into(),
-                text: "ok\n".into(),
-            },
-        ),
-        ev_at(
-            6,
-            20,
-            EventKind::AgentToolCallUpdated {
-                id,
-                tool_call_id: "tc1".into(),
-                title: None,
-                status: Some(ToolStatus::Completed),
-            },
-        ),
+        ev_at(5, 15, delta(key.clone(), "ok\n".into())),
+        ev_at(6, 20, update(key.clone(), None, SUCCESS)),
         ev_at(
             7,
             25,
-            EventKind::AgentToolDetail {
-                id,
-                tool_call_id: "tc1".into(),
-                detail: ToolDetail {
+            snapshot(
+                key.clone(),
+                ToolDetail {
                     exit_code: Some(0),
                     ..ToolDetail::default()
                 },
-            },
+            ),
         ),
         ev_at(
             8,

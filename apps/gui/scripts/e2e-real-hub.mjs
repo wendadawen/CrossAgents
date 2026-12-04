@@ -11,6 +11,8 @@ import { seedMarkdownOverflow } from "./e2e-real-hub/markdown-overflow.mjs";
 import { verifyWebClient } from "./e2e-real-hub/web-tests.mjs";
 import { verifyNotificationIdentity } from "./e2e-real-hub/notification-identity.mjs";
 import { runComposerContract, runSettingRowContract } from "./e2e-real-hub/ui-contracts.mjs";
+import { runVerificationOutcome } from "./e2e-real-hub/verification-outcome.mjs";
+import { runQueueLifecycle } from "./e2e-real-hub/queue-lifecycle.mjs";
 
 async function browserFixture(hub) {
   const agent = await createSoloFixture(hub);
@@ -51,6 +53,10 @@ const scenarios = {
   } },
   "composer-desktop": { bundle: "gui", run: hub => runComposerContract(hub, false) },
   "composer-mobile": { bundle: "gui", run: hub => runComposerContract(hub, true) },
+  "verification-outcome": { bundle: "gui", runWithBinary: (binPath, startHub) => runVerificationOutcome(binPath, startHub) },
+  "queue-desktop": { bundle: "gui", runWithBinary: (binPath, startHub) => runQueueLifecycle(binPath, { width: 1280, web: false, startHub }) },
+  "queue-narrow": { bundle: "gui", runWithBinary: (binPath, startHub) => runQueueLifecycle(binPath, { width: 390, web: false, startHub }) },
+  "queue-web": { bundle: "web", runWithBinary: (binPath, startHub) => runQueueLifecycle(binPath, { width: 390, web: true, startHub }) },
 };
 
 const requested = process.argv.find(arg => arg.startsWith("--scenario="))?.slice("--scenario=".length);
@@ -88,12 +94,22 @@ if (requested === undefined) {
   process.on("SIGTERM", () => void abort("SIGTERM", 143));
   const deadline = setTimeout(() => void abort("timed out after 90s", 2), 90_000);
   deadline.unref();
+  const startHub = (binPath, options) => {
+    startingHub = startRealHub(binPath, options).then(started => {
+      hub = started;
+      if (ending) throw new Error(`Real-Hub ${requested} is ending`);
+      console.log(`Real-Hub ${requested} at 127.0.0.1:${hub.port} (pid=${hub.pid})`);
+      return hub;
+    });
+    return startingHub;
+  };
   try {
     if (scenario.bundle) ensureBuiltBundle(scenario.bundle);
-    startingHub = startRealHub(resolveHubBinary()).then(started => hub = started);
-    await startingHub;
-    if (!ending) {
-      console.log(`Real-Hub ${requested} at 127.0.0.1:${hub.port} (pid=${hub.pid})`);
+    const binPath = resolveHubBinary();
+    if (scenario.runWithBinary) {
+      await scenario.runWithBinary(binPath, startHub);
+    } else {
+      await startHub(binPath);
       await scenario.run(hub);
     }
     await cleanup();

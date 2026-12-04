@@ -86,11 +86,14 @@ test("行：标题、时间文字、路由；单人对话没有主题时是「�
   const rows = v.groups.flatMap((g) => g.rows);
   const x = rows.find((r) => r.agentId === "x")!;
   assert.equal(x.title, "二维码");
+  assert.deepEqual(x.titleTarget, { kind: "soloTopic", agentId: "x", value: " 二维码 " });
   assert.equal(x.timeText, "09:05");
   assert.equal(x.route, "#/s/x");
   assert.equal(x.pinKey, "s:x");
   assert.equal(rows.find((r) => r.agentId === "z")!.timeText, "昨天");
-  assert.equal(rows.find((r) => r.agentId === "y")?.title, "新对话");
+  const y = rows.find((r) => r.agentId === "y");
+  assert.equal(y?.title, "新对话");
+  assert.deepEqual(y?.titleTarget, { kind: "soloTopic", agentId: "y", value: "" });
   // 单人对话不显示名字：没主题时是「新对话」；被别的对话招来的队员照旧叫名字。
   const chats = toConversationListView(base({ agents: [
     agent("n", { topic: null, name: "chat-sonnet", home: "/h/.crossagents/chats/n", cwd: "/h/.crossagents/chats/n" }),
@@ -126,6 +129,7 @@ test("团队对话是一行普通对话，路由仍指向工作组页；Leader �
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].kind, rows[0].title, rows[0].route, rows[0].projectName, rows[0].movable, rows[0].timeText, rows[0].dot], ["team", "做登录页", "#/work/w1", "alpha", false, "10:30", "busy"]);
   assert.equal(rows[0].pinKey, "work:w1");
+  assert.deepEqual(rows[0].titleTarget, { kind: "workTitle", workId: "w1", value: "做登录页" });
   v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "running", "2026-11-30T08:00:00", null, "stalled")] }));
   assert.equal(v.groups[0].rows[0].dotWord, "卡住");
   v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "running", "2026-11-30T08:00:00", null, "retrying")] }));
@@ -143,6 +147,7 @@ test("团队对话是一行普通对话，路由仍指向工作组页；Leader �
   assert.equal(v.groups[0].rows[0].dot, "wait");
   v = toConversationListView(base({ agents: [lead], works: [{ ...works[0], title: " ", repo: "" }] }));
   assert.equal(v.groups[0].rows[0].title, "对话");
+  assert.deepEqual(v.groups[0].rows[0].titleTarget, { kind: "workTitle", workId: "w1", value: " " });
 });
 
 test("最近活动来自本组会话事件，元数据和其他组不改变时间或排序", () => {

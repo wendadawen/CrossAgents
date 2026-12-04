@@ -3,17 +3,17 @@ import { createPortal } from "react-dom";
 import { useAutoFocus } from "../platform/input.ts";
 import { errorText } from "./apiClient.ts";
 import { isImeEvent } from "./ime.ts";
-import { workTitleChange } from "./workTitle.ts";
+import { sessionTitleChange, type SessionTitle } from "./sessionTitle.ts";
 
 export function WorkTitleEditor({
-  value,
+  title,
   onSave,
   onClose,
   label,
   placement = "primary",
   maxLength,
 }: {
-  value: string;
+  title: SessionTitle;
   /** Called once with the trimmed changed title; a rejected save leaves the editor open for retry. */
   onSave: (title: string) => Promise<unknown>;
   /** Closes the editor after a successful save, no-op or cancellation. */
@@ -22,7 +22,8 @@ export function WorkTitleEditor({
   placement?: "primary" | "secondary" | "list";
   maxLength?: number;
 }) {
-  const [draft, setDraft] = useState(value);
+  const initialTitle = useRef(title);
+  const [draft, setDraft] = useState(title.value);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const canAutoFocus = useAutoFocus();
@@ -32,8 +33,8 @@ export function WorkTitleEditor({
   const finish = async (save: boolean, text: string) => {
     if (done.current) return;
     done.current = true;
-    const next = save ? workTitleChange(text, value) : undefined;
-    if (!next) {
+    const next = save ? sessionTitleChange(initialTitle.current, text) : undefined;
+    if (next === undefined) {
       onClose();
       return;
     }

@@ -1,9 +1,7 @@
 import { useState } from "react";
-import type { Agent } from "@bindings/Agent";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import { ErrorBox, Icon } from "../../ui";
 import { writeClipboard } from "../../lib/clipboard";
-import { WorkTitleEditor } from "../../lib/WorkTitleEditor";
 import styles from "./Session.module.css";
 import resumeStyles from "./SessionResume.module.css";
 
@@ -74,41 +72,5 @@ export function ResumePanel({
         </>
       )}
     </div>
-  );
-}
-
-/** The agent's name; click to rename. */
-export function AgentName({
-  agent,
-  small = false,
-  onRename,
-}: {
-  agent: Agent;
-  small?: boolean;
-  onRename: (name: string) => Promise<unknown>;
-}) {
-  const [editing, setEditing] = useState(false);
-  if (editing) {
-    return (
-      <WorkTitleEditor
-        value={agent.name}
-        placement={small ? "secondary" : "primary"}
-        maxLength={32}
-        label="新名字"
-        onClose={() => setEditing(false)}
-        onSave={onRename}
-      />
-    );
-  }
-  const generated = agent.name_source === "generated";
-  return (
-    <button
-      type="button"
-      className={small ? "ca-chat-name name-button" : "title name-button"}
-      onClick={() => setEditing(true)}
-      title={generated ? "名字是自动起的，点一下改名" : "点一下改名"}
-    >
-      {agent.name}
-    </button>
   );
 }

@@ -15,6 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
+use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use crossagents_core::{
     Agent, AgentId, AgentStatus, Driver, DriverSession, OutputStream, PermissionDecision,
     PermissionPolicy, SessionEvent, SessionEventKind, SessionSpec, StopReason, TurnOutcome,
@@ -184,11 +186,41 @@ async fn smoke_prompt_tools_and_usage() {
     assert!(
         events.iter().any(|k| matches!(
             k,
-            SessionEventKind::ToolDetail { detail, .. }
+            SessionEventKind::ToolObserved { observation: DriverToolObservation { event: DriverToolEvent::DetailSnapshot { detail }, .. } }
                 if detail.changes.iter().any(|c| c.path.ends_with("note.txt"))
         )),
         "{events:?}"
     );
+    let identity = events
+        .iter()
+        .find_map(|event| match event {
+            SessionEventKind::ToolObserved {
+                observation:
+                    DriverToolObservation {
+                        identity,
+                        event: DriverToolEvent::DetailSnapshot { detail },
+                    },
+            } if detail
+                .changes
+                .iter()
+                .any(|change| change.path.ends_with("note.txt")) =>
+            {
+                Some(identity)
+            }
+            _ => None,
+        })
+        .expect("typed file observation");
+    assert_eq!(identity.session_id.as_deref(), Some(session.session_id()));
+    assert_eq!(
+        identity.turn,
+        DriverTurnRef::Vendor {
+            turn_id: outcome.turn_id.clone().expect("real prompt id")
+        }
+    );
+    assert!(identity.call_id.is_some());
+    assert!(events.iter().any(|event| matches!(event,
+        SessionEventKind::ToolObserved { observation: DriverToolObservation { identity: actual, event: DriverToolEvent::Updated { lifecycle: Some(ToolLifecycle::Terminal { outcome: ToolOutcome::Succeeded { .. } | ToolOutcome::Unknown { .. } }), .. } } } if actual == identity
+    )), "{events:?}");
     assert!(
         events.iter().any(|k| matches!(
             k,

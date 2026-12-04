@@ -1,10 +1,11 @@
 use crossagents_core::model::{FindingStatus, ReviewFinding, ReviewVerdict};
-use crossagents_core::{AgentId, CoreError, NoticeClass, Run, RunId, Task, TaskStatus};
+use crossagents_core::{AgentId, ClaimRole, CoreError, NoticeClass, Run, RunId, Task, TaskStatus};
 
 use crate::brief;
 use crate::engine::Orchestrator;
 use crate::handoff::ReviewReturn;
 use crate::verify::all_passed;
+use crate::workspace::ReviewWorkspace;
 
 use super::{Changes, checks_note, cut, finding_line};
 
@@ -162,8 +163,23 @@ impl Orchestrator {
                 };
                 match reviewer {
                     Some(reviewer) => {
+                        if let Err(err) = self.recover_review_checkout(run, task, reviewer.id).await
+                        {
+                            task.reviewer = None;
+                            self.transition(task, TaskStatus::Passed).await?;
+                            let _ = self
+                                .let_go_task(run.id, task.id, Some(ClaimRole::Reviewer))
+                                .await;
+                            self.cleanup_closed_reviews(run).await;
+                            self.decide(
+                                issuer,
+                                task,
+                                format!("Review round {} of #{} could not recover its independent checkout: {err}. Request a new review or rework it.", task.report.review_attempt, task.key),
+                            ).await;
+                            return Ok(());
+                        }
                         let text = self.review_message(run, task, None).await;
-                        self.relay(reviewer.id, issuer, text, None);
+                        self.relay_review(task, reviewer.id, issuer, text);
                         self.notice(
                             issuer,
                             &format!("task:{}:review", task.id),
@@ -176,6 +192,12 @@ impl Orchestrator {
                         .await;
                     }
                     None => {
+                        task.reviewer = None;
+                        self.transition(task, TaskStatus::Passed).await?;
+                        let _ = self
+                            .let_go_task(run.id, task.id, Some(ClaimRole::Reviewer))
+                            .await;
+                        self.cleanup_closed_reviews(run).await;
                         self.decide(
                             issuer,
                             task,
@@ -222,6 +244,7 @@ impl Orchestrator {
                 } else if task.report.verdict == Some(ReviewVerdict::Merge)
                     && task.report.reviewed_sha.is_some()
                     && task.report.reviewed_sha == task.report.verified_sha
+                    && ReviewWorkspace::issued(&self.review_root(run), run, task).is_ok()
                 {
                     self.ready_to_accept(run, task, issuer).await;
                 }
@@ -229,6 +252,93 @@ impl Orchestrator {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Queue only messages belonging to the still-open attempt. The run lock orders
+    /// checkout rejoin and enqueue against a decision that retires this reviewer.
+    pub(crate) fn relay_review(
+        &self,
+        task: &Task,
+        reviewer: AgentId,
+        issuer: AgentId,
+        text: String,
+    ) {
+        let run_id = task.run_id;
+        let task_id = task.id;
+        let attempt = task.report.review_attempt;
+        let sha = task.report.reviewed_sha.clone();
+        let this = self.weak_self.clone();
+        let envelope = self.relay_envelope(issuer, text);
+        let handle = tokio::spawn(async move {
+            let Some(this) = this.upgrade() else { return };
+            let _guard = this.lock(run_id).await;
+            let Ok(task) = this.store.get_task(task_id).await else {
+                return;
+            };
+            if task.status != TaskStatus::Reviewing
+                || task.reviewer != Some(reviewer)
+                || task.report.review_attempt != attempt
+                || task.report.reviewed_sha != sha
+                || !this.store.claim_of(reviewer).await.is_ok_and(|claim| {
+                    claim.is_some_and(|claim| {
+                        claim.run_id == run_id
+                            && claim.task_id == Some(task_id)
+                            && claim.role == ClaimRole::Reviewer
+                    })
+                })
+            {
+                return;
+            }
+            let result = crate::claims::rejoin_segment(
+                this.store.as_ref(),
+                this.host.as_ref(),
+                this.workspaces.as_ref(),
+                &this.config.worktrees,
+                reviewer,
+            )
+            .await;
+            if let Err(err) = result {
+                tracing::warn!(%reviewer, %task_id, error = %err, "cannot rejoin review checkout");
+                return;
+            }
+            if let Err(err) = this.host.send_envelope(reviewer, envelope, false).await {
+                tracing::warn!(%reviewer, %task_id, error = %err, "cannot deliver review message");
+            }
+        });
+        self.track_relay(handle);
+    }
+
+    async fn recover_review_checkout(
+        &self,
+        run: &Run,
+        task: &Task,
+        reviewer: AgentId,
+    ) -> Result<(), CoreError> {
+        let review = ReviewWorkspace::issued(&self.review_root(run), run, task)?;
+        if !self.store.claim_of(reviewer).await?.is_some_and(|claim| {
+            claim.run_id == run.id
+                && claim.task_id == Some(task.id)
+                && claim.role == ClaimRole::Reviewer
+        }) || task.report.verified_sha.as_ref() != Some(&review.sha)
+            || !task.receipt_matches(&review.sha, task.reviewer_template.or(run.config.reviewer))
+        {
+            return Err(CoreError::Conflict(
+                "review identity is no longer current".into(),
+            ));
+        }
+        let ws = self.ws_for(run);
+        if !review.path.exists() {
+            ws.create_review(&run.repo, &review).await?;
+        }
+        ws.validate_review(&run.repo, &review).await?;
+        crate::claims::rejoin_segment(
+            self.store.as_ref(),
+            self.host.as_ref(),
+            ws,
+            &self.config.worktrees,
+            reviewer,
+        )
+        .await
     }
 
     /// Puts `text` on the accept notice of `task`, replacing the one it had (what the lead was
@@ -431,10 +541,11 @@ impl Orchestrator {
         } else if task.report.verdict == Some(ReviewVerdict::Merge)
             && task.report.reviewed_sha.is_some()
             && task.report.reviewed_sha == task.report.verified_sha
+            && ReviewWorkspace::issued(&self.review_root(run), run, task).is_ok()
         {
             format!("review round {round} approved it")
         } else if task.report.verdict == Some(ReviewVerdict::Merge) {
-            format!("review round {round} approved another commit than the verified one")
+            format!("review round {round} has no approval bound to the verified checkout")
         } else {
             let said = match task.report.verdict {
                 Some(ReviewVerdict::MergeAfterFixes) => "merge after fixes",

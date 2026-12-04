@@ -344,7 +344,12 @@ impl Renderer {
                 let _ = std::io::stdout().flush();
                 self.mid_line = !text.ends_with('\n');
             }
-            EventKind::AgentToolCall { title, .. } => self.line(&format!("· {title}")),
+            EventKind::AgentToolCall { title, .. }
+            | EventKind::AgentToolObserved {
+                started: true,
+                title: Some(title),
+                ..
+            } => self.line(&format!("· {title}")),
             EventKind::AgentError { message, .. } => {
                 self.newline();
                 eprintln!("! {message}");

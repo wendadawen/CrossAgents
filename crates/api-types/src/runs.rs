@@ -4,6 +4,9 @@ use ts_rs::TS;
 
 use crate::agents::AttachmentUpload;
 use crossagents_core::exec::{ExecutionId, ExecutionOutcome};
+use crossagents_core::tool_lifecycle::{
+    FailureEvidence, SuccessEvidence, ToolCallKey, ToolLifecycle, ToolOutcome,
+};
 use crossagents_core::{Agent, AgentId, CheckResult, Handoff, MessageId, StopReason};
 
 /// Checks rerun in the person's directory after applying merged files.
@@ -248,6 +251,11 @@ pub struct CommandTrace {
     /// Who ran it: the agent itself, or a checker through `workspace_run`.
     pub agent: AgentId,
     pub command: String,
+    /// Vendor identity and lifecycle, when the command is a driver observation.
+    #[serde(default)]
+    pub tool_call_key: Option<ToolCallKey>,
+    #[serde(default)]
+    pub tool_lifecycle: Option<ToolLifecycle>,
     #[serde(default)]
     pub execution_id: Option<ExecutionId>,
     #[serde(default)]
@@ -263,7 +271,22 @@ pub struct CommandTrace {
 
 impl CommandTrace {
     pub fn exit_code(&self) -> Option<i32> {
-        self.outcome.exit_code()
+        match self.tool_lifecycle {
+            Some(ToolLifecycle::Terminal {
+                outcome:
+                    ToolOutcome::Succeeded {
+                        evidence: SuccessEvidence::VendorExitZero { .. },
+                    },
+            }) => Some(0),
+            Some(ToolLifecycle::Terminal {
+                outcome:
+                    ToolOutcome::Failed {
+                        evidence: FailureEvidence::VendorExit { code, .. },
+                    },
+            }) => Some(code.get()),
+            Some(_) => None,
+            None => self.outcome.exit_code(),
+        }
     }
 }
 

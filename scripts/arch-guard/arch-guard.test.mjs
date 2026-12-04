@@ -441,6 +441,10 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       ["native executor tree tests removed", "run: cargo test -p crossagents-core --test exec_tree --locked", "run: echo skipped"],
       ["native executor lock tests removed", "run: cargo test -p crossagents-core --test exec_locks --locked", "run: echo skipped"],
       ["native executor kill regression removed", "run: cargo test -p crossagents-core --test exec_kill_regression --locked", "run: echo skipped"],
+      ["native shell verification tests removed", "          cargo test -p crossagents-orchestrator --lib --locked verify::tests::", "          echo skipped"],
+      ["native task verification receipt tests removed", "          cargo test -p crossagents-orchestrator --lib --locked tests_verification::tests_checks::", "          echo skipped"],
+      ["native check result tests removed", "          cargo test -p crossagents-core --lib --locked check_result_tests::", "          echo skipped"],
+      ["native command and check trace tests removed", "          cargo test -p crossagents-api-types --lib --locked trace::tests::", "          echo skipped"],
       ["native lock kill race removed", "run: cargo test -p crossagents-core --test lock_kill_race --locked", "run: echo skipped"],
       ["native Node setup skipped", "id: native-node\n        with:", "id: native-node\n        if: false\n        with:"],
       ["native collaboration test removed", "run: cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources", "run: echo skipped"],
@@ -459,14 +463,24 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       ["E2E blocked scenario missing from report", 'const required = ["desktop", "android"];', 'const required = ["desktop"];'],
       ["Real-Hub mock agent binary build missing", "run: cargo build -p crossagents-mock-agent --locked", "run: echo skipped"],
       ["Real-Hub mock agent binary build masked by Hub failure", "id: mock-agent-build\n        if: ${{ !cancelled() }}", "id: mock-agent-build\n        if: success()"],
+      ["verification outcome E2E runner removed", "npm --prefix apps/gui run test:e2e:real-hub -- --scenario=verification-outcome 2>&1", "echo skipped 2>&1"],
+      ["verification outcome E2E missing from required summary", '"queue-web", "verification-outcome", "browser-isolation"]', '"queue-web", "browser-isolation"]'],
       ["Browser isolation standalone runner removed", "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1", "echo skipped 2>&1"],
       ["Browser isolation routed through nonexistent shared scenario", "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1", "npm --prefix apps/gui run test:e2e:real-hub -- --scenario=browser-isolation 2>&1"],
-      ["Browser isolation runs without mock agent", " && steps.mock-agent-build.outcome == 'success'", ""],
+      ["Browser isolation runs without mock agent", "id: browser-isolation\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}", "id: browser-isolation\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}"],
       ["Browser isolation missing from required report", ', "browser-isolation"];', "];"],
       ["SettingRow scenario replaced by another scenario", "--scenario=setting-row 2>&1", "--scenario=wide 2>&1"],
       ["Notification identity scenario masked by preceding failure", "id: notification-identity\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}", "id: notification-identity\n        if: success()"],
       ["Composer desktop scenario missing", "--scenario=composer-desktop 2>&1", "--scenario=wide 2>&1"],
       ["Composer mobile scenario missing", "--scenario=composer-mobile 2>&1", "--scenario=narrow 2>&1"],
+      ["Queue desktop scenario replaced by wide", "--scenario=queue-desktop 2>&1", "--scenario=wide 2>&1"],
+      ["Queue narrow scenario replaced by desktop", "--scenario=queue-narrow 2>&1", "--scenario=queue-desktop 2>&1"],
+      ["Queue Web scenario replaced by narrow", "--scenario=queue-web 2>&1", "--scenario=queue-narrow 2>&1"],
+      ["Queue desktop missing from required report", ', "queue-desktop"', ""],
+      ["Queue narrow missing from required report", ', "queue-narrow"', ""],
+      ["Queue Web missing from required report", ', "queue-web"', ""],
+      ["Queue narrow missing protocol fixture prerequisite", "id: queue-narrow\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}", "id: queue-narrow\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}"],
+      ["Queue Web uses the GUI bundle prerequisite", "id: queue-web\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-web.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}", "id: queue-web\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}"],
       ["SettingRow missing from required report", ', "setting-row"', ""],
       ["Notification identity missing from required report", ', "notification-identity"', ""],
       ["Composer desktop missing from required report", ', "composer-desktop"', ""],
@@ -494,6 +508,52 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
   }
 });
 
+test("Axis8 requires each queue lifecycle scenario to invoke the real regression with its own viewport and bundle", () => {
+  const runner = "apps/gui/scripts/e2e-real-hub.mjs";
+  const queue = "apps/gui/scripts/e2e-real-hub/queue-lifecycle.mjs";
+  const source = readFileSync(new URL(`../../${runner}`, import.meta.url), "utf8");
+  const root = makeTempRepo({ [runner]: source, [queue]: readFileSync(new URL(`../../${queue}`, import.meta.url), "utf8") });
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Queue lifecycle E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [before, after] of [
+      ['import { runQueueLifecycle } from "./e2e-real-hub/queue-lifecycle.mjs";', ''],
+      ['runQueueLifecycle(binPath, { width: 1280, web: false, startHub })', 'Promise.resolve()'],
+      ['runQueueLifecycle(binPath, { width: 390, web: false, startHub })', 'runQueueLifecycle(binPath, { width: 1280, web: false, startHub })'],
+      ['runQueueLifecycle(binPath, { width: 390, web: true, startHub })', 'runQueueLifecycle(binPath, { width: 390, web: false, startHub })'],
+      ['"queue-web": { bundle: "web"', '"queue-web": { bundle: "gui"'],
+      ['await scenario.runWithBinary(binPath, startHub);', '// await scenario.runWithBinary(binPath, startHub);'],
+      ['90_000);', '120_000);'],
+    ]) {
+      assert.ok(source.includes(before), `regression mutation did not match: ${before}`);
+      writeFileSync(join(root, runner), source.replace(before, after));
+      assert.ok(failures().length, `Axis8 missed: ${after}`);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 requires real verification outcome wiring", () => {
+  const runner = "apps/gui/scripts/e2e-real-hub.mjs";
+  const source = readFileSync(new URL(`../../${runner}`, import.meta.url), "utf8");
+  const root = makeTempRepo({ [runner]: source });
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Verification outcome E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const line of [
+      'import { runVerificationOutcome } from "./e2e-real-hub/verification-outcome.mjs";',
+      '"verification-outcome": { bundle: "gui", runWithBinary: (binPath, startHub) => runVerificationOutcome(binPath, startHub) },',
+    ]) {
+      assert.ok(source.includes(line));
+      writeFileSync(join(root, runner), source.replace(line, ""));
+      assert.ok(failures().length, `Axis8 missed: ${line}`);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Axis8 requires the workspace identity regression in every real browser entry", () => {
   const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
   const web = "apps/gui/scripts/e2e-real-hub/web-tests.mjs";
@@ -517,6 +577,177 @@ test("Axis8 requires the workspace identity regression in every real browser ent
       }
       writeFileSync(join(root, file), files[file]);
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 requires the shared overlay regression in every real browser entry", () => {
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const web = "apps/gui/scripts/e2e-real-hub/web-tests.mjs";
+  const files = {
+    [chrome]: readFileSync(new URL(`../../${chrome}`, import.meta.url), "utf8"),
+    [web]: readFileSync(new URL(`../../${web}`, import.meta.url), "utf8"),
+  };
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Overlay contract E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [file, entry, call] of [
+      [chrome, "runWideChromeDom", "await verifyOverlayContract(page, false, consoleErrors, workContext);"],
+      [chrome, "runNarrowChromeDom", "await verifyOverlayContract(phone, true, mobileErrors, workContext);"],
+      [web, "verifyWebClient", "await verifyOverlayContract(page, true, consoleErrors, workContext);"],
+    ]) {
+      assert.ok(files[file].includes(call), `missing regression call in ${entry}`);
+      for (const replacement of [
+        "",
+        `// ${call}`,
+        call.replace("await ", ""),
+        call.replace(/, (true|false),/, (_, mobile) => mobile === "true" ? ", false," : ", true,"),
+        call.replace(", workContext", ""),
+      ]) {
+        writeFileSync(join(root, file), files[file].replace(call, replacement));
+        assert.deepEqual(failures(), [`Overlay contract E2E: ${entry} must await verifyOverlayContract with its browser and work fixture`]);
+      }
+      writeFileSync(join(root, file), files[file]);
+    }
+    for (const file of [chrome, web]) {
+      const importLine = 'import { verifyOverlayContract } from "./overlay-contract.mjs";';
+      assert.ok(files[file].includes(importLine));
+      writeFileSync(join(root, file), files[file].replace(importLine, `// ${importLine}`));
+      assert.deepEqual(failures(), [`Overlay contract E2E: ${file.split("/").at(-1)} must import verifyOverlayContract`]);
+      writeFileSync(join(root, file), files[file]);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 requires the real shared detail fixture and regression in every browser entry", () => {
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const web = "apps/gui/scripts/e2e-real-hub/web-tests.mjs";
+  const detail = "apps/gui/scripts/e2e-real-hub/detail-interaction.mjs";
+  const files = Object.fromEntries([chrome, web, detail].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Detail interaction E2E:"));
+  const fixture = "const detailFixture = await createDetailInteractionFixture(hub, agent.cwd);";
+  const importLine = 'import { createDetailInteractionFixture, verifyDetailInteraction } from "./detail-interaction.mjs";';
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [file, entry, browser, mobile, errors] of [
+      [chrome, "runWideChromeDom", "page", false, "consoleErrors"],
+      [chrome, "runNarrowChromeDom", "phone", true, "mobileErrors"],
+      [web, "verifyWebClient", "page", true, "consoleErrors"],
+    ]) {
+      const call = `await verifyDetailInteraction(${browser}, detailFixture, ${mobile}, ${errors});`;
+      const source = files[file];
+      const entryStart = source.indexOf(`export async function ${entry}(`);
+      assert.ok(entryStart >= 0, `missing browser entry ${entry}`);
+      for (const [before, after] of [
+        [fixture, ""],
+        [fixture, `// ${fixture}`],
+        [fixture, fixture.replace("await ", "")],
+        [fixture, fixture.replace("hub, agent.cwd", "hub, undefined")],
+        [fixture, fixture.replace("hub, agent.cwd", "mockHub, agent.cwd")],
+        [fixture, "const detailFixture = {};"],
+        [call, ""],
+        [call, `/* ${call} */`],
+        [call, call.replace("await ", "")],
+        [call, call.replace("detailFixture", "workContext")],
+        [call, call.replace(`${mobile}`, `${!mobile}`)],
+        [call, call.replace(browser, "otherPage")],
+        [call, call.replace(errors, "[]")],
+        [call, `${call}\n      ${call}`],
+      ]) {
+        const offset = source.indexOf(before, entryStart);
+        assert.ok(offset >= 0, `missing regression line in ${entry}: ${before}`);
+        writeFileSync(join(root, file), source.slice(0, offset) + after + source.slice(offset + before.length));
+        assert.ok(failures().some(failure => failure.includes(entry)), `Axis8 missed ${entry}: ${after}`);
+      }
+      writeFileSync(join(root, file), source);
+    }
+    for (const file of [chrome, web]) {
+      assert.ok(files[file].includes(importLine));
+      for (const replacement of [
+        `// ${importLine}`,
+        importLine.replace("./detail-interaction.mjs", "./fake-detail.mjs"),
+        importLine.replace("createDetailInteractionFixture, ", ""),
+        importLine.replace(", verifyDetailInteraction", ""),
+      ]) {
+        writeFileSync(join(root, file), files[file].replace(importLine, replacement));
+        assert.deepEqual(failures(), [`Detail interaction E2E: ${file.split("/").at(-1)} must import createDetailInteractionFixture and verifyDetailInteraction`]);
+      }
+      writeFileSync(join(root, file), files[file]);
+    }
+    rmSync(join(root, detail));
+    assert.ok(checkAxis8(root).failures.includes(`Baseline test pyramid: required test file missing '${detail}'`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 preserves the shared title editor regression through all three work-context callers", () => {
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const web = "apps/gui/scripts/e2e-real-hub/web-tests.mjs";
+  const work = "apps/gui/scripts/e2e-real-hub/work-context.mjs";
+  const title = "apps/gui/scripts/e2e-real-hub/title-editor.mjs";
+  const files = Object.fromEntries([chrome, web, work, title].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Title editor E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [file, entry, call] of [
+      [chrome, "runWideChromeDom", "await verifyWorkContext(page, workContext, agent, false, consoleErrors);"],
+      [chrome, "runNarrowChromeDom", "await verifyWorkContext(phone, workContext, agent, true, mobileErrors);"],
+      [web, "verifyWebClient", "await verifyWorkContext(page, workContext, agent, true, consoleErrors);"],
+    ]) {
+      const fixture = "const workContext = await createWorkContext(hub);";
+      const source = files[file];
+      const entryStart = source.indexOf(`export async function ${entry}(`);
+      assert.ok(entryStart >= 0);
+      for (const [before, after] of [
+        [fixture, fixture.replace("await ", "")],
+        [call, `// ${call}`],
+        [call, call.replace("await ", "")],
+        [call, call.replace(/, (true|false),/, (_, narrow) => narrow === "true" ? ", false," : ", true,")],
+        [call, call.replace("workContext", "{}")],
+        [call, call.replace(", agent,", ", undefined,")],
+      ]) {
+        const offset = source.indexOf(before, entryStart);
+        assert.ok(offset >= 0);
+        writeFileSync(join(root, file), source.slice(0, offset) + after + source.slice(offset + before.length));
+        assert.ok(failures().some(failure => failure.includes(entry)), `Axis8 missed ${entry}: ${after}`);
+      }
+      writeFileSync(join(root, file), source);
+    }
+    for (const [file, importLine] of [
+      [chrome, 'import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";'],
+      [web, 'import { createWorkContext, verifyWorkContext } from "./work-context.mjs";'],
+    ]) {
+      assert.ok(files[file].includes(importLine));
+      writeFileSync(join(root, file), files[file].replace(importLine, `// ${importLine}`));
+      assert.deepEqual(failures(), [`Title editor E2E: ${file.split("/").at(-1)} must import createWorkContext and verifyWorkContext`]);
+      writeFileSync(join(root, file), files[file]);
+    }
+    const call = "await verifyTitleEditor(page, fixture, solo, narrow, consoleErrors);";
+    const importLine = 'import { verifyTitleEditor } from "./title-editor.mjs";';
+    for (const [before, after] of [
+      [importLine, `// ${importLine}`],
+      [importLine, importLine.replace("./title-editor.mjs", "./other-title.mjs")],
+      [call, ""],
+      [call, `// ${call}`],
+      [call, call.replace("await ", "")],
+      [call, call.replace("narrow", "false")],
+      [call, call.replace("fixture", "{}")],
+      [call, `${call}\n  ${call}`],
+    ]) {
+      assert.ok(files[work].includes(before));
+      writeFileSync(join(root, work), files[work].replace(before, after));
+      assert.ok(failures().length, `Axis8 missed the shared title contract: ${after}`);
+    }
+    writeFileSync(join(root, work), files[work]);
+    rmSync(join(root, title));
+    assert.ok(checkAxis8(root).failures.includes(`Baseline test pyramid: required test file missing '${title}'`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

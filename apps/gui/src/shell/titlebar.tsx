@@ -3,6 +3,7 @@
 // The window buttons are the system's (macOS traffic lights inset on the left, custom controls on
 // the right elsewhere), so the strip leaves room for them.
 
+import { dismissTopOverlay } from "../lib/backStack";
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "../ui/Marks";
 import { connectionPill, type Tone } from "../lib/connection";
@@ -79,7 +80,7 @@ export function Titlebar({ title, hostRailExpand }: { title?: string; hostRailEx
         <button className={`${styles.tbBtn} ${sidebarHidden ? "" : styles.on}`} onClick={toggleSidebar} title={`${sidebarHidden ? "显示" : "隐藏"}侧栏（${shortcut(shortcutPlatform, "Ctrl+B")}）`} aria-label="切换侧栏" aria-pressed={!sidebarHidden}>
           <Icon name="sidebar" size={16} />
         </button>
-        <button className={styles.tbBtn} onClick={() => history.back()} disabled={!back} title="后退（Alt+←）" aria-label="后退">
+        <button className={styles.tbBtn} onClick={() => { if (!dismissTopOverlay()) history.back(); }} disabled={!back} title="后退（Alt+←）" aria-label="后退">
           <Icon name="back" size={16} />
         </button>
         <button className={styles.tbBtn} onClick={() => history.forward()} disabled={!forward} title="前进（Alt+→）" aria-label="前进">

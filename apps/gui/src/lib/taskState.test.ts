@@ -4,7 +4,11 @@ import type { Task } from "@bindings/Task";
 import type { TaskStatus } from "@bindings/TaskStatus";
 import { checksPassed, groupTasks, progress, runState, taskState } from "./taskState.ts";
 
-const check = (passed: boolean) => ({ command: "cargo test", exit_code: passed ? 0 : 1, passed, output: "" });
+const spec: Task["spec"] = { goal: "test", scope: { allow: [], deny: [] }, interfaces: [], acceptance: ["cargo test"], references: [] };
+const check = (passed: boolean): Task["report"]["checks"][number] => ({
+  command: "cargo test", execution_id: "check-1", output: "",
+  outcome: { kind: "started", pid: 1, root: { kind: "exited", code: passed ? 0 : 1 }, tree: "empty", completion: { kind: "finished" } },
+});
 
 /** A task's report: the checks and flags the state reads. */
 const report = (init: { checks?: Task["report"]["checks"]; interrupted?: boolean; unchecked?: boolean } = {}): Task["report"] => ({
@@ -17,7 +21,8 @@ const report = (init: { checks?: Task["report"]["checks"]; interrupted?: boolean
   review: null,
   rework: [],
   verification: null,
-  verified_sha: null,
+  verified_sha: init.checks?.length ? "sha" : null,
+  receipt: init.checks?.length ? { sha: "sha", spec, commands: init.checks.map(c => c.command), reviewer: null, reviewer_fresh: true } : null,
   interrupted: init.interrupted ?? false,
   unchecked: init.unchecked ?? false,
   forced: null,

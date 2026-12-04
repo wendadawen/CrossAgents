@@ -4,6 +4,8 @@ import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { usePlatform } from "../../platform";
+import { DetailDisclosure } from "../../ui/DetailDisclosure";
+import { errorPresentation } from "../../lib/errors";
 import { Dot } from "../../ui/Dot";
 import { firstSentence } from "../../lib/text";
 import { stClass, type Word } from "../../lib/taskWord";
@@ -22,9 +24,9 @@ const SEGMENT_TONE: Record<Word["tone"], string> = {
   off: workStyles.toneOff,
 };
 
-function StateWordV3({ word }: { word: Word }) {
+function StateWordV3({ word, tip }: { word: Word; tip?: string }) {
   return (
-    <span className={`v3-st ${stClass(word.tone)}`} title={word.detail} role="status" aria-label={word.word}>
+    <span className={`v3-st ${stClass(word.tone)}`} role="status" title={tip} aria-label={word.word}>
       {word.tone === "act" ? <Dot status="doing" label={word.word} /> : word.word}
     </span>
   );
@@ -74,21 +76,27 @@ export function Progress({
 }) {
   const progress = roundProgress(tasks, run.plan.length);
   const note = terminalRunNote(run);
-  const statusWord = note ? { ...word, detail: note } : word;
-  // A real failure/cancellation reason is available in the collapsible body as well as the tooltip.
   const reason = note && run.note && note === run.note ? note : undefined;
+  const brief = reason && run.status === "failed" ? errorPresentation(reason).summary : firstSentence(reason);
+  const tip = !reason && !run.note && !run.continuation?.next_step ? (note ?? word.detail) : undefined;
   return (
     <div className={workStyles.workProg}>
       {picker && <div className={workStyles.workProgTop}>{picker}</div>}
       <RailSection
         id="run-progress"
-        title={<StateWordV3 word={statusWord} />}
+        title={<StateWordV3 word={word} tip={tip} />}
         aside={progress.label && <ProgressCount progress={progress} />}
         defaultOpen
         compact
       >
         <ProgressSegments lines={lines} linked />
-        {reason && <p className={workStyles.progressReason} title={reason}>{firstSentence(reason)}</p>}
+        {reason && (
+          <div className={workStyles.progressReason}>
+            {brief === reason && reason.length <= 60
+              ? <span>{brief}</span>
+              : <DetailDisclosure summary={brief.length <= 60 ? brief : "查看详情"} detail={reason} />}
+          </div>
+        )}
       </RailSection>
     </div>
   );

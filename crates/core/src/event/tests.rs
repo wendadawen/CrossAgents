@@ -18,9 +18,10 @@ use crate::model::{
 };
 use crate::note::NoteScope;
 use crate::state::TaskStatus;
+use crate::tool_lifecycle::{SessionInstanceId, ToolCallKey, ToolLifecycle};
 use crate::{Device, DeviceLevel, NoticeClass};
 
-const VARIANT_COUNT: usize = 81;
+const VARIANT_COUNT: usize = 85;
 
 fn sample_agent(id: AgentId) -> Agent {
     let now = Utc::now();
@@ -199,6 +200,10 @@ fn variant_index(kind: &EventKind) -> usize {
         EventKind::PluginChanged { .. } => 78,
         EventKind::BrowserRequest { .. } => 79,
         EventKind::BrowserRequestDone { .. } => 80,
+        EventKind::AgentToolSession { .. } => 81,
+        EventKind::AgentToolTurn { .. } => 82,
+        EventKind::AgentToolObserved { .. } => 83,
+        EventKind::AgentToolOrphan { .. } => 84,
     }
 }
 
@@ -206,6 +211,7 @@ fn all_event_kinds() -> Vec<EventKind> {
     let now = Utc::now();
     let id = AgentId::new();
     let message_id = MessageId::new();
+    let session_instance_id = SessionInstanceId::new();
     let run_id = RunId::new();
     let task_id = TaskId::new();
     let work_id = WorkId::new();
@@ -321,6 +327,43 @@ fn all_event_kinds() -> Vec<EventKind> {
             id,
             tool_call_id: "tc-1".into(),
             detail: ToolDetail::default(),
+        },
+        EventKind::AgentToolSession {
+            id,
+            session_instance_id,
+            vendor_session_id: Some("session".into()),
+            message_id: None,
+        },
+        EventKind::AgentToolTurn {
+            id,
+            session_instance_id,
+            message_id,
+            vendor_turn_id: Some("turn".into()),
+        },
+        EventKind::AgentToolObserved {
+            id,
+            key: ToolCallKey {
+                agent_id: id,
+                session_instance_id,
+                message_id,
+                vendor_call_id: "tc-1".into(),
+            },
+            started: true,
+            title: Some("run".into()),
+            kind: Some("execute".into()),
+            lifecycle: Some(ToolLifecycle::Pending),
+            output_delta: None,
+            detail_snapshot: None,
+        },
+        EventKind::AgentToolOrphan {
+            id,
+            session_instance_id,
+            vendor_session_id: Some("session".into()),
+            vendor_turn_id: Some("turn".into()),
+            vendor_request_id: None,
+            vendor_call_id: Some("missing".into()),
+            reason: ToolOrphanReason::MissingStart,
+            lifecycle: None,
         },
         EventKind::AgentTurnDiff {
             id,

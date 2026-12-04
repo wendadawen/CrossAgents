@@ -20,6 +20,22 @@ pub enum DiffSource {
     Hub,
 }
 
+/// Why a vendor observation could not be associated with an established call.
+/// Persist correlation metadata only; unmatched payloads are not transcript evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ToolOrphanReason {
+    MissingSession,
+    UnmatchedSession,
+    MissingTurn,
+    UnmatchedTurn,
+    MissingCall,
+    MissingStart,
+    ConflictingTurn,
+    ConflictingLifecycle,
+}
+
 /// Why a message waits for its turn instead of starting one, or why a steer attempt
 /// delivered nothing. Clients show a sentence per code
 /// and the raw code for one they do not know, so variants are only ever added, never

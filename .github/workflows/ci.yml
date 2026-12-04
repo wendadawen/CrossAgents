@@ -248,6 +248,26 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test -p crossagents-core --test lock_kill_race --locked
+      - name: Native shell verification tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo test -p crossagents-orchestrator --lib --locked verify::tests::
+      - name: Native task verification receipt tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo test -p crossagents-orchestrator --lib --locked tests_verification::tests_checks::
+      - name: Native check result tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo test -p crossagents-core --lib --locked check_result_tests::
+      - name: Native command and check trace tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo test -p crossagents-api-types --lib --locked trace::tests::
       - name: Native collaboration process tests
         if: ${{ !cancelled() }}
         shell: bash
@@ -671,6 +691,34 @@ jobs:
         run: |
           mkdir -p e2e-logs
           CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=composer-mobile 2>&1 | tee e2e-logs/composer-mobile.log
+      - name: Real-Hub queue-desktop
+        id: queue-desktop
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=queue-desktop 2>&1 | tee e2e-logs/queue-desktop.log
+      - name: Real-Hub queue-narrow
+        id: queue-narrow
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=queue-narrow 2>&1 | tee e2e-logs/queue-narrow.log
+      - name: Real-Hub queue-web
+        id: queue-web
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-web.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=queue-web 2>&1 | tee e2e-logs/queue-web.log
+      - name: Real-Hub verification-outcome
+        id: verification-outcome
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=verification-outcome 2>&1 | tee e2e-logs/verification-outcome.log
       - name: Real-Hub browser-isolation
         id: browser-isolation
         if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
@@ -686,7 +734,7 @@ jobs:
           node --input-type=module <<'JS'
           import { appendFileSync } from "node:fs";
           const steps = JSON.parse(process.env.STEPS);
-          const required = ["http-routes", "command-log", "pdf", "sse-revocation", "wide", "narrow", "web", "mismatch", "mobile-resume", "setting-row", "notification-identity", "composer-desktop", "composer-mobile", "browser-isolation"];
+          const required = ["http-routes", "command-log", "pdf", "sse-revocation", "wide", "narrow", "web", "mismatch", "mobile-resume", "setting-row", "notification-identity", "composer-desktop", "composer-mobile", "queue-desktop", "queue-narrow", "queue-web", "verification-outcome", "browser-isolation"];
           for (const id of required) {
             const outcome = steps[id]?.outcome;
             const state = outcome === "success" ? "PASS" : outcome === "failure" ? "FAIL" : "BLOCKED";

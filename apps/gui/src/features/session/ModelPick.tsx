@@ -5,6 +5,8 @@
 
 import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
+import { DetailDisclosure } from "../../ui/DetailDisclosure";
+import { errorPresentation } from "../../lib/errors";
 import { VendorMark } from "../../ui";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
 import { accountOf, effortOf, speedOf } from "../../lib/models";
@@ -96,11 +98,15 @@ export function ModelEffortPicks({ agent, compact = false }: { agent: Agent; com
         openSignal={openSignal}
         up
       />
-      {error && (
-        <span className="chip danger" title={error}>
-          切换失败
-        </span>
-      )}
+      {error && <ModelPickError error={error} />}
     </>
+  );
+}
+
+function ModelPickError({ error }: { error: string }) {
+  const { summary } = errorPresentation(error);
+  return (
+    <DetailDisclosure mode="sheet" triggerClassName="chip danger"
+      summary="切换失败" label={summary === error ? "切换失败" : summary} detail={error} />
   );
 }

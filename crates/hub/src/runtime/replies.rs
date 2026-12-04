@@ -103,8 +103,17 @@ impl ReplyTracker {
                 }
                 None
             }
-            EventKind::AgentToolCall { id, .. } => {
-                if let Some(turn) = self.turns.get_mut(id) {
+            EventKind::AgentToolObserved {
+                id,
+                key,
+                started: true,
+                ..
+            } => {
+                if let Some(turn) = self
+                    .turns
+                    .get_mut(id)
+                    .filter(|turn| turn.message == key.message_id)
+                {
                     turn.text.clear();
                 }
                 None
@@ -118,8 +127,11 @@ impl ReplyTracker {
                 message_id,
                 stop_reason,
             } => {
+                if self.turns.get(id)?.message != *message_id {
+                    return None;
+                }
                 let turn = self.turns.remove(id)?;
-                if turn.message != *message_id || *stop_reason != StopReason::EndTurn {
+                if *stop_reason != StopReason::EndTurn {
                     return None;
                 }
                 // It answered on its own (to the right agent) during the turn.
@@ -213,12 +225,20 @@ mod tests {
         let m = asked(&mut t, a, b, now);
         t.on_event(&said(b, "looking…"), now);
         t.on_event(
-            &EventKind::AgentToolCall {
+            &EventKind::AgentToolObserved {
                 id: b,
-                tool_call_id: "1".into(),
-                title: "ls".into(),
+                key: crossagents_core::tool_lifecycle::ToolCallKey {
+                    agent_id: b,
+                    session_instance_id: crossagents_core::tool_lifecycle::SessionInstanceId::new(),
+                    message_id: m,
+                    vendor_call_id: "1".into(),
+                },
+                started: true,
+                title: Some("ls".into()),
                 kind: None,
-                status: crossagents_core::ToolStatus::InProgress,
+                lifecycle: Some(crossagents_core::tool_lifecycle::ToolLifecycle::Running),
+                output_delta: None,
+                detail_snapshot: None,
             },
             now,
         );
