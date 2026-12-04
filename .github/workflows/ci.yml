@@ -305,6 +305,26 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test -p crossagents-hub --test tool_lifecycle --locked
+      - name: Native mock-agent host commit evidence tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test host_commit_evidence --locked
+      - name: Native host wire round-trip test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-drivers --lib --locked host::wire::tests::frames_round_trip -- --exact
+      - name: Native host journal commit failure test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-drivers --lib --locked host::client::tests::storage_failure_never_acknowledges_a_source_frame -- --exact
+      - name: Native host acknowledgement replay test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-drivers --lib --locked host::serve::tests::replays_what_was_not_acknowledged -- --exact
+      - name: Native host retained replay window test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-drivers --lib --locked host::serve::tests::retained_window_reports_evicted_unacknowledged_frames -- --exact
 
   gui:
     name: GUI Typecheck, Unit & Remote Tests
