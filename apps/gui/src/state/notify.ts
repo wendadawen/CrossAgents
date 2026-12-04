@@ -3,24 +3,25 @@ import { api } from "../api";
 import { hubEventBus, onHubEvent } from "../hubEvents";
 import { getActiveHostScopeId } from "../lib/hostScope";
 import { resolveTurnNotice } from "../lib/notify";
+import { buildHash } from "../lib/routes";
 import { sessionHref } from "../lib/text";
 import { switchHostWithRoute } from "../lib/useHosts";
 import { getCapabilities } from "../platform/capabilities";
 import { notifyPlatform, onPlatformNoticeOpen } from "../platform/desktop";
 
-/** The native shell displays turn notices when the window is in the background. */
+/** The native shell displays verified Work Leader turn notices in the background. */
 export function useSystemNotices() {
   useEffect(() => {
     let mounted = true;
-    const noticeHosts = new Map<string, string>();
+    const noticeTargets = new Map<string, { host: string; href: string }>();
     const offEvent = onHubEvent((event) => {
       if (event.type !== "agent.turn_completed" || !getCapabilities().notify) return;
       const { id, stop_reason } = event.data;
       const host = getActiveHostScopeId();
       const epoch = hubEventBus.getEpoch();
       const isCurrent = () => mounted && host === getActiveHostScopeId() && epoch === hubEventBus.getEpoch();
-      // Roster identity and live claims are Hub projections. A React render or an older run
-      // snapshot may still predate the agent's creation, Work binding or claim change.
+      // Roster identity and Work leadership are Hub facts. A React render or an older run
+      // snapshot may still predate the agent's creation or Work binding.
       void resolveTurnNotice(id, stop_reason, {
         agent: async (agentId) => {
           const { agents } = await api.listAgents();
@@ -33,13 +34,15 @@ export function useSystemNotices() {
         },
       }).then(notice => {
         if (!notice || !isCurrent()) return;
-        noticeHosts.set(id, host);
-        notifyPlatform(notice);
+        const { title, body, agentId, workId } = notice;
+        noticeTargets.set(agentId, { host, href: `#${buildHash("work", workId)}` });
+        notifyPlatform({ title, body, agentId });
       });
     });
     const offOpen = onPlatformNoticeOpen((agentId) => {
-      const href = sessionHref(agentId);
-      const host = noticeHosts.get(agentId);
+      const target = noticeTargets.get(agentId);
+      const href = target?.href ?? sessionHref(agentId);
+      const host = target?.host;
       if (host && host !== getActiveHostScopeId()) {
         void switchHostWithRoute(host, href).catch(console.warn);
       } else {
