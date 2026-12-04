@@ -67,52 +67,83 @@ async fn whoami_lists_groups_and_tools() {
 async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
     use crossagents_core::exec::{EXECUTABLE_ENV, RESOURCES_ENV};
 
-    let t = TestHub::start().await;
-    let checkout = t.home.path().join("worktrees/run01/task one");
-    let cwd = checkout.join("src");
-    let assets = checkout.join("asset output");
-    std::fs::create_dir_all(&cwd).unwrap();
-    std::fs::create_dir(&assets).unwrap();
-    std::fs::write(
-        checkout.join("crossagents.toml"),
-        "[resources]\nassets = { path = \"{checkout}/asset output\", access = \"shared\" }\n",
-    )
-    .unwrap();
-    let agent = t.add_team_agent_in("executor-contract", None, &cwd).await;
-    group(&t, &agent, vec![]).await;
+    let repo = common::git_repo_with_files(&[
+        (
+            "crossagents.toml",
+            "[resources]\nassets = { path = \"{checkout}/asset output\", access = \"shared\" }\n",
+        ),
+        ("src/README.md", ""),
+        ("asset output/README.md", ""),
+    ]);
+    let (t, lead) = common::setup_lead(repo.path()).await;
     let mut watcher = t.watch().await;
-    t.send(agent.id, &format!("[env {EXECUTABLE_ENV}]")).await;
-    watcher.turn_completed().await;
-    let out = watcher.output();
-    let (_, program) = out
-        .split_once(&format!("env {EXECUTABLE_ENV}="))
-        .expect("the agent process reported its executor");
-    let program = program.lines().next().unwrap();
-    let reported = std::fs::canonicalize(program).unwrap();
-    assert_eq!(reported, std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap());
-    // TestHub explicitly mounts a different executable for MCP. It must not become the
-    // executor, whose path is supplied independently of the MCP setting.
-    assert_ne!(reported, std::fs::canonicalize(common::crossagents_bin()).unwrap());
-
-    t.send(agent.id, &format!("[env {RESOURCES_ENV}]")).await;
-    watcher.turn_completed().await;
-    let out = watcher.output();
-    let (_, json) = out
-        .split_once(&format!("env {RESOURCES_ENV}="))
-        .expect("the agent process reported its resources");
-    let json = json.lines().next().unwrap();
-    let resources: serde_json::Value = serde_json::from_str(json).unwrap();
-    assert_eq!(resources.as_array().unwrap().len(), 1);
-    assert_eq!(resources[0]["name"], "assets");
-    assert_eq!(resources[0]["access"], "shared");
-    let path = std::path::Path::new(resources[0]["path"].as_str().unwrap());
-    assert!(path.is_absolute());
-    // The Hub resolves the checkout, while the test home may use a Windows short
-    // name or a symlink. Both paths must identify the actual asset directory.
+    let response = t.post("/v1/works", serde_json::json!({
+        "planner": lead,
+        "request": "Inspect the executor contract.",
+    })).await;
+    assert_eq!(response.status(), 201, "{}", response.text().await.unwrap());
+    let run: crossagents_core::Run = response.json().await.unwrap();
+    assert!(run.works_in_checkout());
+    assert_eq!(run.planner, lead);
     assert_eq!(
-        std::fs::canonicalize(path).unwrap(),
-        std::fs::canonicalize(&assets).unwrap()
+        t.hub.bus.store().team_work(lead).await.unwrap(),
+        Some(run.work_id.unwrap())
     );
+    let checkout = t.home.path()
+        .join("worktrees")
+        .join(run.branch.strip_prefix("crossagents/").unwrap())
+        .join("integration");
+    assert_eq!(
+        std::fs::canonicalize(t.agent(lead).await.cwd).unwrap(),
+        std::fs::canonicalize(&checkout).unwrap()
+    );
+    let assets = std::fs::canonicalize(checkout.join("asset output")).unwrap();
+    watcher.until("lead kickoff completed", |e| {
+        matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == lead)
+    }).await;
+
+    // A process launched from a subdirectory of the same managed checkout must also
+    // resolve the resource relative to the checkout's root.
+    let nested_cwd = checkout.join("src");
+    let nested = t.add_agent_in("executor-contract", None, &nested_cwd).await;
+    assert_eq!(
+        std::fs::canonicalize(&nested.cwd).unwrap(),
+        std::fs::canonicalize(&nested_cwd).unwrap()
+    );
+    for agent in [lead, nested.id] {
+        let mut watcher = t.watch().await;
+        t.send(agent, &format!("[env {EXECUTABLE_ENV}]")).await;
+        watcher.until("executor probe completed", |e| {
+            matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == agent)
+        }).await;
+        let out = watcher.output();
+        let (_, program) = out
+            .split_once(&format!("env {EXECUTABLE_ENV}="))
+            .expect("the agent process reported its executor");
+        let reported = std::fs::canonicalize(program.lines().next().unwrap()).unwrap();
+        assert_eq!(reported, std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap());
+        // TestHub mounts a different executable for MCP. It must not become the executor.
+        assert_ne!(reported, std::fs::canonicalize(common::crossagents_bin()).unwrap());
+
+        t.send(agent, &format!("[env {RESOURCES_ENV}]")).await;
+        watcher.until("resource probe completed", |e| {
+            matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == agent)
+        }).await;
+        let out = watcher.output();
+        let (_, json) = out
+            .split_once(&format!("env {RESOURCES_ENV}="))
+            .expect("the agent process reported its resources");
+        let json = json.lines().next().unwrap();
+        let resources: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(resources.as_array().unwrap().len(), 1);
+        assert_eq!(resources[0]["name"], "assets");
+        assert_eq!(resources[0]["access"], "shared");
+        let path = std::path::Path::new(resources[0]["path"].as_str().unwrap());
+        assert!(path.is_absolute());
+        // The Hub resolves the checkout, while the test home may use a Windows short
+        // name or a symlink. Both paths must identify the actual asset directory.
+        assert_eq!(std::fs::canonicalize(path).unwrap(), assets);
+    }
 }
 
 #[tokio::test]
