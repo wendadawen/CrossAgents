@@ -10,7 +10,7 @@ impl MockAppServer {
         uid: &str,
         text: &str,
         thread: &Value,
-    ) {
+    ) -> Result<(), &'static str> {
         let tool = text
             .split("[tool")
             .nth(1)
@@ -26,10 +26,17 @@ impl MockAppServer {
         if let Some(command) = tool {
             // The marker scenario advertises a guarded command via the actual vendor
             // protocol, but its only possible effect is a file in the test checkout.
-            let marker = matches!(command.as_str(), "-marker" | "-disconnect-marker");
-            if command == "-disconnect-marker" {
-                let signal = std::path::Path::new(thread["cwd"].as_str().expect("fixture cwd"))
-                    .join("disconnect-now");
+            let marker_cwd = if matches!(command.as_str(), "-marker" | "-disconnect-marker") {
+                let cwd = thread["cwd"]
+                    .as_str()
+                    .filter(|cwd| !cwd.is_empty())
+                    .ok_or("approval marker fixture requires a working directory")?;
+                Some(std::path::Path::new(cwd))
+            } else {
+                None
+            };
+            if command == "-disconnect-marker" && let Some(cwd) = marker_cwd {
+                let signal = cwd.join("disconnect-now");
                 tokio::spawn(async move {
                     while !signal.exists() {
                         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -37,7 +44,7 @@ impl MockAppServer {
                     std::process::exit(0);
                 });
             }
-            let command = if marker {
+            let command = if marker_cwd.is_some() {
                 "echo marker > .github/approval-marker".to_owned()
             } else {
                 command
@@ -82,9 +89,8 @@ impl MockAppServer {
                 .unwrap_or_else(|| "error".into());
             let mut item = item;
             let approved = decision.starts_with("accept") || decision.starts_with("approved");
-            if marker && approved {
-                let cwd = thread["cwd"].as_str().expect("fixture working directory");
-                let dir = std::path::Path::new(cwd).join(".github");
+            if let Some(cwd) = marker_cwd.filter(|_| approved) {
+                let dir = cwd.join(".github");
                 let result = std::fs::create_dir_all(&dir)
                     .and_then(|()| std::fs::write(dir.join("approval-marker"), b"ran"));
                 item["exitCode"] = json!(if result.is_ok() { 0 } else { 1 });
@@ -104,5 +110,6 @@ impl MockAppServer {
             .await;
             self.say(tid, uid, &format!("permission={decision} ")).await;
         }
+        Ok(())
     }
 }

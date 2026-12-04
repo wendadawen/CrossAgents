@@ -1,6 +1,7 @@
 // Live turn progress, activity labels, quiet detection, and duration formatting.
 import type { TranscriptItem } from "@bindings/TranscriptItem";
-import { toolKeyString, toolPresentation, toolRunning } from "./toolcall.ts";
+import { toolPresentation, toolRunning } from "./toolcall.ts";
+import { toolKeyString } from "./toolcallObservation.ts";
 import { tailLines } from "./diff.ts";
 import { stepCategory, stepLine } from "./workGroups.ts";
 

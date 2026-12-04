@@ -1,6 +1,6 @@
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { Run } from "@bindings/Run";
-import { awaitsLanding } from "../session/runModel";
+import { awaitsLanding } from "../../lib/runDelivery";
 import { Ending } from "./RunEnding";
 
 /** Show the round's finalization controls as soon as the round is ready to close or land. */

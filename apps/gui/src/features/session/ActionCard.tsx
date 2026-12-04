@@ -2,7 +2,7 @@ import { firstSentence } from "../../lib/text";
 import { toolError } from "../../lib/toolcall";
 import type { ActionTool } from "../../lib/workGroups";
 import { Icon, OneLine } from "../../ui";
-import { actionCardModel } from "./model";
+import { actionCardModel } from "./processModel";
 import { useLazyToolDetail } from "./sessionContext";
 import type { ToolCall } from "./types";
 import rw from "../../ui/RunWidgets.module.css";

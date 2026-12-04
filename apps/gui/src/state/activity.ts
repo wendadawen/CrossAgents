@@ -14,20 +14,20 @@
 //   no token counts; a new turn starts over.
 
 import { useSyncExternalStore } from "react";
-import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { Transcript } from "@bindings/Transcript";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import { onAgentsLoaded } from "./hub.ts";
-import { api } from "../api.ts";
 import { onHubEvent } from "../hubEvents.ts";
 import { onHubReset } from "./hubCacheStore.ts";
 import { isPerson } from "../lib/conversation.ts";
 import { turnsOf } from "../lib/transcriptFold.ts";
 import { turnNeedsAttention } from "../lib/delivery.ts";
 import { registerHostScoped, scopedStorageKey } from "../lib/hostScope.ts";
-import { projectToolObservation, type ToolObservation } from "../lib/toolcall.ts";
+import { projectToolObservation, type ToolObservation } from "../lib/toolcallObservation.ts";
 import { stepLine } from "../lib/workGroups.ts";
 import { addSample, type RateSample } from "../lib/tokenRate.ts";
+import { noteDelivery, observeDelivery, refreshUnviewedDelivery, removeDelivery, resetDelivery } from "./activityDelivery.ts";
+import { activityChanged as changed, subscribeActivity } from "./activitySubscription.ts";
 
 type Unread = { kind: "done" | "error"; at: string };
 
@@ -51,45 +51,16 @@ type Pulse = {
 };
 
 const UNREAD_KEY = "crossagents.unread";
-const listeners = new Set<() => void>();
 const activity = new Map<string, string>();
 /** How many items a pulse keeps: `liveActivity` reads the last one, a little history is enough. */
 const PULSE_ITEMS = 6;
 const pulses = new Map<string, Pulse>();
 /** Each running turn's output-token samples (replaced, never mutated, for `useRateSamples`). */
 const rates = new Map<string, RateSample[]>();
-/**
- * What each session does with messages now, as the hub says it (`agent.delivery_changed` and
- * each transcript): the only source of "忙" outside the conversation itself.
- */
-let deliveries = new Map<string, DeliveryStatus>();
-const deliverySequence = new Map<string, number>();
-// Roster and transcript GETs are live and do not expose an inbox event watermark.
-// A conflicting replay on an unseen session requires one coalesced roster refresh.
-const pendingDelivery = new Map<string, number>();
-let deliveryRefresh: ReturnType<typeof setTimeout> | undefined;
-let deliveryEpoch = 0;
-
-function refreshDelivery() {
-  if (deliveryRefresh !== undefined) return;
-  const epoch = deliveryEpoch;
-  deliveryRefresh = setTimeout(() => {
-    deliveryRefresh = undefined;
-    const requested = new Map(pendingDelivery);
-    void api.listAgents().then(({ agents }) => {
-      if (epoch !== deliveryEpoch) return;
-      for (const agent of agents) {
-        const seq = requested.get(agent.id);
-        if (seq === undefined || pendingDelivery.get(agent.id) !== seq) continue;
-        pendingDelivery.delete(agent.id);
-        if (!viewing.includes(agent.id)) noteDelivery(agent.id, agent.delivery, seq);
-      }
-    }).catch(() => {});
-  }, 150);
-}
 const fromHuman = new Set<string>(); // message ids of messages a person sent
 let unread: Record<string, Unread> = load();
 let viewing: string[] = [];
+const isViewing = (id: string) => viewing.includes(id);
 let started = false;
 
 function load(): Record<string, Unread> {
@@ -110,20 +81,11 @@ function save() {
   }
 }
 
-function changed() {
-  listeners.forEach((l) => l());
-}
-
 function clearLiveActivity() {
   activity.clear();
   pulses.clear();
   rates.clear();
-  deliveries = new Map();
-  deliverySequence.clear();
-  pendingDelivery.clear();
-  clearTimeout(deliveryRefresh);
-  deliveryRefresh = undefined;
-  deliveryEpoch++;
+  resetDelivery();
   fromHuman.clear();
 }
 
@@ -142,19 +104,6 @@ registerHostScoped({
   },
 });
 
-/** Keeps the hub's delivery state for `id`; the transcript and `agent.delivery_changed` both call it. */
-export function noteDelivery(id: string, delivery: DeliveryStatus, seq?: number) {
-  if (seq !== undefined) {
-    if (seq < (deliverySequence.get(id) ?? 0)) return;
-    deliverySequence.set(id, seq);
-    if ((pendingDelivery.get(id) ?? Infinity) <= seq) pendingDelivery.delete(id);
-  }
-  const had = deliveries.get(id);
-  if (had && had.state === delivery.state && had.queued === delivery.queued) return;
-  deliveries = new Map(deliveries).set(id, delivery);
-  changed();
-}
-
 /** Source of pending and active messages also survives a cold connection or paged reload. */
 export function noteTranscriptReceipts(t: Transcript) {
   const active = turnsOf(t).find((turn) => !turn.completed_at);
@@ -165,22 +114,6 @@ export function noteTranscriptReceipts(t: Transcript) {
     }
   }
 }
-
-/** Immutable delivery snapshot, shared by all conversation rows. */
-export function deliverySnapshot(): ReadonlyMap<string, DeliveryStatus> {
-  return deliveries;
-}
-
-/** The hub's delivery state for a session, live. */
-export function useDelivery(id: string): DeliveryStatus | undefined {
-  return useSyncExternalStore(subscribe, () => deliveries.get(id));
-}
-
-/**
- * Whether a finished turn needs the person: it failed, or the hub lost it. A cancel was the
- * person's own doing and stays quiet. The decision
- * is in lib/delivery.ts, pure and tested.
- */
 
 function firstLine(text: string): string {
   const line = text.trim().split("\n").find((l) => l.trim()) ?? "";
@@ -229,25 +162,8 @@ export function startActivity() {
       case "agent.input":
         if (isPerson(e.data.from)) fromHuman.add(e.data.message_id);
         return;
-      case "agent.delivery_changed": {
-        const { id, delivery } = e.data;
-        if (e.seq <= (deliverySequence.get(id) ?? 0)) return;
-        if (!e.data.pending) {
-          pendingDelivery.set(id, e.seq);
-          if (!viewing.includes(id)) refreshDelivery();
-          return;
-        }
-        const had = deliveries.get(id);
-        if (!had) { noteDelivery(id, delivery, e.seq); return; }
-        if (had.state === delivery.state && had.queued === delivery.queued) {
-          pendingDelivery.delete(id);
-          noteDelivery(id, delivery, e.seq);
-          return;
-        }
-        pendingDelivery.set(id, e.seq);
-        if (!viewing.includes(id)) refreshDelivery();
-        return;
-      }
+      case "agent.delivery_changed":
+        return observeDelivery(e, isViewing);
       case "agent.tool_observed":
         return observeCall(e.data, Date.parse(e.ts), e.seq);
       case "agent.output": {
@@ -306,13 +222,7 @@ export function startActivity() {
         const hadActivity = activity.delete(e.data.id);
         const hadPulse = pulses.delete(e.data.id);
         const hadRates = rates.delete(e.data.id);
-        const hadDelivery = deliveries.has(e.data.id);
-        if (hadDelivery) {
-          deliveries = new Map(deliveries);
-          deliveries.delete(e.data.id);
-        }
-        deliverySequence.delete(e.data.id);
-        pendingDelivery.delete(e.data.id);
+        const hadDelivery = removeDelivery(e.data.id);
         if (unread[e.data.id]) {
           markSeen(e.data.id);
         } else if (hadActivity || hadPulse || hadRates || hadDelivery) {
@@ -340,22 +250,17 @@ export function view(agentId: string): () => void {
   return () => {
     const i = viewing.indexOf(agentId);
     if (i >= 0) viewing = [...viewing.slice(0, i), ...viewing.slice(i + 1)];
-    if (!viewing.includes(agentId) && pendingDelivery.has(agentId)) refreshDelivery();
+    refreshUnviewedDelivery(agentId, isViewing);
     changed();
   };
 }
 
-function subscribe(l: () => void) {
-  listeners.add(l);
-  return () => listeners.delete(l);
-}
-
-export const useActivity = (agentId: string) => useSyncExternalStore(subscribe, () => activity.get(agentId));
+export const useActivity = (agentId: string) => useSyncExternalStore(subscribeActivity, () => activity.get(agentId));
 /** The agent's running turn as this page has seen it (see `Pulse`). */
-export const usePulse = (agentId: string) => useSyncExternalStore(subscribe, () => pulses.get(agentId));
+export const usePulse = (agentId: string) => useSyncExternalStore(subscribeActivity, () => pulses.get(agentId));
 /** The running turn's output-token samples, for `tokenRate`; undefined when none were reported. */
 export const useRateSamples = (agentId: string | undefined) =>
-  useSyncExternalStore(subscribe, () => (agentId ? rates.get(agentId) : undefined));
+  useSyncExternalStore(subscribeActivity, () => (agentId ? rates.get(agentId) : undefined));
 /** Whether this page knows a turn's start, so a row can show its elapsed time. */
 export const pulseKnown = (agentId: string) => {
   const p = pulses.get(agentId);
@@ -376,8 +281,4 @@ export function noteTurn(agentId: string, messageId: string, since: number, item
   changed();
 }
 
-export function subscribeActivity(l: () => void): () => void {
-  return subscribe(l);
-}
-
-export const useUnread = () => useSyncExternalStore(subscribe, () => unread);
+export const useUnread = () => useSyncExternalStore(subscribeActivity, () => unread);

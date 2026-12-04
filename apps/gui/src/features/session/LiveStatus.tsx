@@ -3,7 +3,7 @@ import type { Agent } from "@bindings/Agent";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import type { MessageReceipt } from "@bindings/MessageReceipt";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
-import { useDelivery } from "../../state/activity";
+import { useDelivery } from "../../state/activityDelivery";
 import { agentModel } from "../../lib/brands";
 import { reasonText } from "../../lib/delivery";
 import { displayName } from "../../lib/text";

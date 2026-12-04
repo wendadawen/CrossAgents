@@ -9,7 +9,7 @@ import { usePlatform } from "../platform";
 import { ToolDockBody } from "./ToolPaneBody";
 import { TabRow } from "./tabs";
 import { useTabShows } from "./terminal";
-import type { TeamPaneTarget } from "../features/team";
+import type { TeamPaneTarget } from "../lib/useWorkContext";
 import { Icon } from "../ui";
 import tc from "./ToolColumn.module.css";
 

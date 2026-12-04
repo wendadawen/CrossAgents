@@ -5,9 +5,12 @@ import { planWaitsForPerson } from "../../lib/policy.ts";
 import { segmentsOf } from "../../lib/segments.ts";
 import { latestErrorOf, pendingReceipts, turnsOf } from "../../lib/transcriptFold.ts";
 import type { LiveTurn } from "./liveTurnModel";
-import { taskWord } from "../../lib/taskWord.ts";
+import { activityWord, taskWord } from "../../lib/taskWord.ts";
 import { isRunActive } from "../../lib/taskState.ts";
 import { moderationTurn, selectWorkingTask } from "./model.ts";
+import { relationKind } from "../../lib/relations.ts";
+import { runHash } from "../../lib/routes.ts";
+import type { Execution } from "./types.ts";
 
 /** Computes derived view state for SessionPage from raw transcript, runs, and agents. */
 export function deriveSessionViewState({
@@ -77,4 +80,21 @@ export function deriveSessionViewState({
     activeLedRun,
     mates,
   };
+}
+
+/** The task identity and state shown in a session header while assigned to a round. */
+export function headerTask(agent: Agent, x: Execution, runs: RunDetail[]) {
+  const kind = relationKind(agent);
+  const leading = kind ? kind === "lead" : x?.role === "lead";
+  const taskDetail = x ? runs.find((d) => d.run.id === x.run_id) : undefined;
+  const taskRun = taskDetail?.run;
+  const assignedTask = taskDetail?.tasks.find((t) => t.id === x?.task_id);
+  return x && !leading && x.task_id && x.task_key
+    ? {
+        id: x.task_id,
+        key: x.task_key,
+        href: taskRun ? runHash(taskRun, x.task_id) : undefined,
+        word: assignedTask && taskDetail ? taskWord(assignedTask, taskDetail.tasks, taskDetail.task_activity?.[assignedTask.id], taskDetail.task_verification?.[assignedTask.id]) : activityWord(undefined),
+      }
+    : undefined;
 }

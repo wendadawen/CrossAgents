@@ -1,5 +1,5 @@
 import type { TranscriptItem } from "@bindings/TranscriptItem";
-import { toolKeyString } from "../../lib/toolcall";
+import { toolKeyString } from "../../lib/toolcallObservation";
 import { useClockTick } from "../../lib/clock";
 import { usePulse, useRateSamples } from "../../state/activity";
 import { runHash } from "../../lib/routes";

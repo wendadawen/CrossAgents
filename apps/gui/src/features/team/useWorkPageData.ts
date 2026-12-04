@@ -6,7 +6,6 @@ import { lookupQuestion, pending } from "../../lib/questionRoute";
 import type { WorkContext } from "../../lib/useWorkContext";
 import { WORK_RENAMED_TOAST } from "../../lib/workTitle";
 import { saveSessionTitle, type SessionTitle } from "../../lib/sessionTitle";
-export type { WorkContext } from "../../lib/useWorkContext";
 
 export function useWorkPageData(context: WorkContext, questionId?: string) {
   const { detail, agents, selected, runDetail } = context;

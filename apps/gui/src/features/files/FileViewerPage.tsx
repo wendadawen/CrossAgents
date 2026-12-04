@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Copy, FileCode, PanelLeft, X } from "lucide-react";
-import { useResolved } from "../../state/fileResolve";
 import { writeClipboard } from "../../lib/clipboard";
 import { langOf, type Lang } from "../../lib/highlight";
 import { useBackHandler } from "../../lib/useBackHandler";
@@ -341,7 +340,6 @@ function FileViewer({ target }: { target: CurrentOpenFile }) {
             onFollow={(p, l) => openFile({ scope, path: p, line: l })}
             canOpenExternal={can.openPath}
             copyNoticeVisible={notice.visible}
-            useResolve={useResolved}
           />
         </div>
         {!narrow && (

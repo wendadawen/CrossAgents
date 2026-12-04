@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import { PanelRightClose, PanelRightOpen, RefreshCw } from "lucide-react";
 import type { FileStatusEntry } from "@bindings/FileStatusEntry";
 import { api, errorText, scopeKey } from "../../api";
-import { useResolved } from "../../state/fileResolve";
 import { changeIndex, outlineOf } from "../../lib/files";
 import { langOf } from "../../lib/highlight";
 import { startWindowPointerDrag } from "../../lib/pointerDrag";
@@ -298,7 +297,6 @@ export function FilesPane({ scope }: { scope: FileScope }) {
         onSource={markdown ? setActiveSource : undefined}
         outline={outline}
         onOutline={setOutline}
-        useResolve={useResolved}
       />
     </div>
   ) : (
