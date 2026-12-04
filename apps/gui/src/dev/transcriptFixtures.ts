@@ -39,7 +39,7 @@ export function task(r: Run, p: PlannedTask, init: { status: TaskStatus; assigne
     assignee: init.assignee?.id ?? null, reviewer: null, worker_template: init.template?.id ?? null, reviewer_template: null,
     worker_fresh: true, worker_restore: false, reviewer_fresh: true, status: init.status, attempts: 1, runs: [], nudges: 0,
     branch: `crossagents/oauth-login/${p.key}`, worktree: `${REPO}/.crossagents/worktrees/${p.key}`,
-    report: { summary: init.summary ?? null, checks: init.checks ?? [], diff_stat: init.diffStat ?? null, failure: init.failure ?? null, question: null, question_message: null, review: null, rework: [], verification: null, verified_sha: init.checks?.length ? "9f2c1ab" : null, interrupted: false, unchecked: !init.checks?.length, forced: null },
+    report: { summary: init.summary ?? null, checks: init.checks ?? [], diff_stat: init.diffStat ?? null, failure: init.failure ?? null, question: null, question_message: null, review: null, rework: [], verification: null, verified_sha: init.checks?.length ? "9f2c1ab" : null, receipt: init.checks?.length ? { sha: "9f2c1ab", spec: p.spec, commands: p.spec.acceptance, reviewer: p.reviewer, reviewer_fresh: p.reviewer_fresh } : null, interrupted: false, unchecked: !p.spec.acceptance.length, forced: null },
     parent: null, progress: init.progress ?? null, handoffs: [], created_at: ago(init.minutesAgo), updated_at: ago(Math.max(0, init.minutesAgo - 5)),
   };
 }

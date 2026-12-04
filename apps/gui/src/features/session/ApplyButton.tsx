@@ -1,5 +1,6 @@
 import styles from "./Apply.module.css";
 import type { Run } from "@bindings/Run";
+import { executionOutcome } from "../../lib/executionOutcome";
 import { useFeatureSupport } from "../../lib/features";
 import { useArmed } from "../../lib/useArmed";
 import { useApplyRun } from "./useApplyRun";
@@ -42,14 +43,16 @@ export function ApplyButton({ run }: { run: Run }) {
                   <p>原目录复跑检查：</p>
                   {report.rerun.error && <p>{report.rerun.error}</p>}
                   {report.rerun.results.length === 0 && !report.rerun.error && <p>没有匹配的检查</p>}
-                  {report.rerun.results.map((r, i) => (
-                    <div key={i}>
-                      <strong>
-                        {r.passed ? "通过" : "失败"}：{r.command}
-                      </strong>
-                      <pre>{r.output}</pre>
-                    </div>
-                  ))}
+                  {report.rerun.results.map((r, i) => {
+                    const outcome = executionOutcome(r);
+                    return (
+                      <div key={r.execution_id ?? i} title={r.execution_id ?? undefined}>
+                        <strong>{outcome.word}：{r.command}</strong>
+                        <p>{outcome.detail}</p>
+                        <pre>{r.output}</pre>
+                      </div>
+                    );
+                  })}
                 </>
               )}
             </>

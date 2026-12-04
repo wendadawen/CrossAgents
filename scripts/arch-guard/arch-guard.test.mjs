@@ -441,6 +441,10 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       ["native executor tree tests removed", "run: cargo test -p crossagents-core --test exec_tree --locked", "run: echo skipped"],
       ["native executor lock tests removed", "run: cargo test -p crossagents-core --test exec_locks --locked", "run: echo skipped"],
       ["native executor kill regression removed", "run: cargo test -p crossagents-core --test exec_kill_regression --locked", "run: echo skipped"],
+      ["native shell verification tests removed", "          cargo test -p crossagents-orchestrator --lib --locked verify::tests::", "          echo skipped"],
+      ["native task verification receipt tests removed", "          cargo test -p crossagents-orchestrator --lib --locked tests_verification::tests_checks::", "          echo skipped"],
+      ["native check result tests removed", "          cargo test -p crossagents-core --lib --locked check_result_tests::", "          echo skipped"],
+      ["native command and check trace tests removed", "          cargo test -p crossagents-api-types --lib --locked trace::tests::", "          echo skipped"],
       ["native lock kill race removed", "run: cargo test -p crossagents-core --test lock_kill_race --locked", "run: echo skipped"],
       ["native Node setup skipped", "id: native-node\n        with:", "id: native-node\n        if: false\n        with:"],
       ["native collaboration test removed", "run: cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources", "run: echo skipped"],
@@ -459,6 +463,8 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       ["E2E blocked scenario missing from report", 'const required = ["desktop", "android"];', 'const required = ["desktop"];'],
       ["Real-Hub mock agent binary build missing", "run: cargo build -p crossagents-mock-agent --locked", "run: echo skipped"],
       ["Real-Hub mock agent binary build masked by Hub failure", "id: mock-agent-build\n        if: ${{ !cancelled() }}", "id: mock-agent-build\n        if: success()"],
+      ["verification outcome E2E runner removed", "npm --prefix apps/gui run test:e2e:real-hub -- --scenario=verification-outcome 2>&1", "echo skipped 2>&1"],
+      ["verification outcome E2E missing from required summary", '"queue-web", "verification-outcome", "browser-isolation"]', '"queue-web", "browser-isolation"]'],
       ["Browser isolation standalone runner removed", "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1", "echo skipped 2>&1"],
       ["Browser isolation routed through nonexistent shared scenario", "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1", "npm --prefix apps/gui run test:e2e:real-hub -- --scenario=browser-isolation 2>&1"],
       ["Browser isolation runs without mock agent", "id: browser-isolation\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}", "id: browser-isolation\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}"],
@@ -522,6 +528,26 @@ test("Axis8 requires each queue lifecycle scenario to invoke the real regression
       assert.ok(source.includes(before), `regression mutation did not match: ${before}`);
       writeFileSync(join(root, runner), source.replace(before, after));
       assert.ok(failures().length, `Axis8 missed: ${after}`);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 requires real verification outcome wiring", () => {
+  const runner = "apps/gui/scripts/e2e-real-hub.mjs";
+  const source = readFileSync(new URL(`../../${runner}`, import.meta.url), "utf8");
+  const root = makeTempRepo({ [runner]: source });
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Verification outcome E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const line of [
+      'import { runVerificationOutcome } from "./e2e-real-hub/verification-outcome.mjs";',
+      '"verification-outcome": { bundle: "gui", runWithBinary: (binPath, startHub) => runVerificationOutcome(binPath, startHub) },',
+    ]) {
+      assert.ok(source.includes(line));
+      writeFileSync(join(root, runner), source.replace(line, ""));
+      assert.ok(failures().length, `Axis8 missed: ${line}`);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
