@@ -1,48 +1,55 @@
-// System notices: a turn that ends while the window is not in front gets a desktop toast.
-// The rule is one line — say it, and let the desktop backend drop it when the window has focus
-// (src-tauri/src/desktop.rs). So switching to another app and back does not lose the fact that
-// something finished, and sitting in the window does not produce toasts.
-
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import { api } from "../api";
+import { hubEventBus, onHubEvent } from "../hubEvents";
+import { getActiveHostScopeId } from "../lib/hostScope";
+import { resolveTurnNotice } from "../lib/notify";
 import { sessionHref } from "../lib/text";
+import { switchHostWithRoute } from "../lib/useHosts";
+import { getCapabilities } from "../platform/capabilities";
 import { notifyPlatform, onPlatformNoticeOpen } from "../platform/desktop";
-import { useAgents } from "./agents";
-import { onHubEvent } from "../hubEvents";
-import { noticeName, noticeText, noticeWho } from "../lib/notify";
-import { useRunTree } from "./runTree";
 
-/**
- * Says when a turn ends, and opens the conversation the person clicks. Mounted once, by `App`.
- */
+/** The native shell displays turn notices when the window is in the background. */
 export function useSystemNotices() {
-  const agents = useAgents();
-  const runs = useRunTree();
-  // Read at event time, so a name (or a round) that arrives later is still the one used.
-  const names = useRef(agents.data);
-  names.current = agents.data;
-  const rounds = useRef(runs.data);
-  rounds.current = runs.data;
-
-  useEffect(
-    () =>
-      onHubEvent((event) => {
-        if (event.type !== "agent.turn_completed") return;
-        const { id, stop_reason } = event.data;
-        // Leader, teammate or a one-person chat: the person cares most which one finished.
-        const agent = names.current?.find((a) => a.id === id);
-        const who = noticeWho(id, agent, rounds.current ?? []);
-        const notice = noticeText(noticeName(agent, id, who), who, stop_reason);
-        if (notice) notifyPlatform({ ...notice, agentId: id });
-      }),
-    [],
-  );
-
-  // Clicking the toast brings the window back (main.cts) and opens that conversation here.
-  useEffect(
-    () =>
-      onPlatformNoticeOpen((agentId) => {
-        window.location.hash = sessionHref(agentId);
-      }),
-    [],
-  );
+  useEffect(() => {
+    let mounted = true;
+    const noticeHosts = new Map<string, string>();
+    const offEvent = onHubEvent((event) => {
+      if (event.type !== "agent.turn_completed" || !getCapabilities().notify) return;
+      const { id, stop_reason } = event.data;
+      const host = getActiveHostScopeId();
+      const epoch = hubEventBus.getEpoch();
+      const isCurrent = () => mounted && host === getActiveHostScopeId() && epoch === hubEventBus.getEpoch();
+      // Roster identity and live claims are Hub projections. A React render or an older run
+      // snapshot may still predate the agent's creation, Work binding or claim change.
+      void resolveTurnNotice(id, stop_reason, {
+        agent: async (agentId) => {
+          const { agents } = await api.listAgents();
+          return isCurrent() ? agents.find(agent => agent.id === agentId) : undefined;
+        },
+        work: async (workId) => {
+          if (!isCurrent()) return undefined;
+          const { works } = await api.listWorks();
+          return isCurrent() ? works.find(work => work.id === workId) : undefined;
+        },
+      }).then(notice => {
+        if (!notice || !isCurrent()) return;
+        noticeHosts.set(id, host);
+        notifyPlatform(notice);
+      });
+    });
+    const offOpen = onPlatformNoticeOpen((agentId) => {
+      const href = sessionHref(agentId);
+      const host = noticeHosts.get(agentId);
+      if (host && host !== getActiveHostScopeId()) {
+        void switchHostWithRoute(host, href).catch(console.warn);
+      } else {
+        window.location.hash = href;
+      }
+    });
+    return () => {
+      mounted = false;
+      offEvent();
+      offOpen?.();
+    };
+  }, []);
 }
