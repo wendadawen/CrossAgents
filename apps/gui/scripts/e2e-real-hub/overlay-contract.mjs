@@ -49,16 +49,22 @@ async function assertGeometry(page) {
   assert.equal(result, true);
 }
 
-/** Built GUI, live Hub directory API, CDP input and viewport. The mobile lane simulates an IME-sized viewport. */
-export async function verifyOverlayContract(page, mobile, errors = [], workFixture) {
+/** Built GUI/Web bundles and live Hub directory API, with Chromium CDP input and viewport.
+ * Mobile coverage uses touch emulation, IME-sized viewport changes and the app Back callback.
+ * Native WebView, OS Back delivery and a real keyboard/IME require device coverage.
+ */
+export async function verifyOverlayContract(page, mobile, errors, workFixture) {
   const ready = (expr, label) => waitUntil(page, `Boolean(${expr})`, label, 10_000, errors);
   const opened = `document.querySelector(${JSON.stringify(sheet)})`;
   const query = `document.querySelector(${JSON.stringify(filter)})`;
   const button = `document.querySelector(${JSON.stringify(workspace)})`;
-  const original = await page.evaluate(`({ hash: location.hash, touch: matchMedia("(pointer: coarse)").matches })`);
-  const fixtureDir = workFixture ? join(workFixture.hub.home, `overlay-${randomUUID()}`) : null;
-  if (fixtureDir) for (let i = 0; i < 48; i++) mkdirSync(join(fixtureDir, `folder-${String(i).padStart(2, "0")}`), { recursive: true });
-  if (mobile) await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  const viewport = `({ width: innerWidth, height: innerHeight, deviceScaleFactor: devicePixelRatio,
+    screenWidth: screen.width, screenHeight: screen.height, orientation: screen.orientation.type,
+    angle: screen.orientation.angle, touchPoints: navigator.maxTouchPoints, coarse: matchMedia("(pointer: coarse)").matches })`;
+  await ready(`!document.querySelector('[aria-modal="true"], .ca-round-menu') && history.state?.crossagentsOverlay !== location.hash`, "previous browser checks left no overlay");
+  const original = await page.evaluate(`({ hash: location.hash, title: document.querySelector(".ca-chat-title")?.textContent ?? null, viewport: ${viewport} })`);
+  assert.equal(original.viewport.coarse, mobile, "Browser has the expected pointer mode");
+  const fixtureDir = join(workFixture.hub.home, `overlay-${randomUUID()}`);
   const setMetrics = async (width, height, landscape = false) => {
     await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true,
       screenWidth: landscape ? 844 : 390, screenHeight: landscape ? 390 : 844,
@@ -75,7 +81,6 @@ export async function verifyOverlayContract(page, mobile, errors = [], workFixtu
     await ready(`${opened} && !${opened}.getAnimations({subtree:true}).some(a => a.playState === 'running')`, "sheet entrance completed");
   }
   async function scrollDirectories() {
-    if (!fixtureDir) return;
     const edit = `document.querySelector('button[aria-label="手动输入路径"]')`;
     const input = `document.querySelector('input[aria-label="输入完整目录路径"]')`;
     await press(page, edit, mobile);
@@ -101,6 +106,7 @@ export async function verifyOverlayContract(page, mobile, errors = [], workFixtu
     await ready("history.state?.crossagentsOverlay !== location.hash", "temporary browser entry retired");
   }
   try {
+    for (let i = 0; i < 48; i++) mkdirSync(join(fixtureDir, `folder-${String(i).padStart(2, "0")}`), { recursive: true });
     if (mobile) await setMetrics(390, 844);
     await page.evaluate('location.hash = "#/new"');
     await ready('document.querySelector(".home-composer")', "new conversation");
@@ -161,7 +167,7 @@ export async function verifyOverlayContract(page, mobile, errors = [], workFixtu
     await press(page, picked, mobile);
     await ready(`!${opened} && document.activeElement === ${proxy}`, "closing the persistent proxy sheet restores focus");
     await ready("history.state?.crossagentsOverlay !== location.hash", "proxy history entry retired");
-    if (mobile && workFixture) {
+    if (mobile) {
       const round = `document.querySelector('button[title="这个团队的每一轮"]')`;
       const menu = `document.querySelector('.ca-round-menu')`;
       const pane = `document.querySelector(${JSON.stringify(TEAM_PANE)})`;
@@ -185,9 +191,22 @@ export async function verifyOverlayContract(page, mobile, errors = [], workFixtu
       await ready("history.state?.crossagentsOverlay !== location.hash", "covering pane history entry retired");
     }
   } finally {
-    if (mobile) await setMetrics(390, 844);
-    if (mobile) await page.send("Emulation.setTouchEmulationEnabled", { enabled: original.touch });
-    await page.evaluate(`location.hash = ${JSON.stringify(original.hash)}`);
-    if (fixtureDir) rmSync(fixtureDir, { recursive: true, force: true });
+    try {
+      if (mobile) {
+        const { width, height, deviceScaleFactor, screenWidth, screenHeight, orientation, angle } = original.viewport;
+        await page.send("Emulation.setDeviceMetricsOverride", {
+          width, height, deviceScaleFactor, mobile: true, screenWidth, screenHeight,
+          screenOrientation: { type: orientation.replace(/-([a-z])/g, (_, char) => char.toUpperCase()), angle },
+        });
+      }
+      await page.evaluate(`location.hash = ${JSON.stringify(original.hash)}`);
+    } finally {
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
   }
+  await ready(`location.hash === ${JSON.stringify(original.hash)} &&
+    (document.querySelector(".ca-chat-title")?.textContent ?? null) === ${JSON.stringify(original.title)} &&
+    history.state?.crossagentsOverlay !== location.hash`, "original conversation route restored");
+  await ready(`JSON.stringify(${viewport}) === ${JSON.stringify(JSON.stringify(original.viewport))}`, "original viewport, orientation and input mode restored");
+  console.log(`[PASS] Real-Hub shared overlays — ${mobile ? "narrow Chromium touch, simulated IME viewport and Back callback" : "wide Chromium mouse and keyboard"}, live directory API, focus, browser Back and route restoration`);
 }
