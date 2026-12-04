@@ -258,6 +258,8 @@ impl SessionSetup for CollabSetup {
         let guard = Arc::new(crate::transport::guard::Guard {
             orchestrator: self.orchestrator.clone(),
             agent: agent.clone(),
+            store: self.accounts.store().clone(),
+            instance: std::sync::OnceLock::new(),
         });
         // During recovery the orchestrator is still being constructed, but the persisted
         // group and run policy are already available.

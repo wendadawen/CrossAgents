@@ -118,8 +118,7 @@ impl Orchestrator {
             ));
         }
         if self
-            .store
-            .list_human_items(true)
+            .human_items(true)
             .await?
             .iter()
             .any(|item| item.run_id == Some(run.id) && item.kind == HumanItemKind::Question)
