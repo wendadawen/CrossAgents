@@ -200,7 +200,7 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
   );
 }
 
-async function verifyHubSettingsLayout(page, errors, expectWrap = false) {
+async function verifyHubSettingsLayout(page, errors, verifyConstrainedLayout = false) {
   const selector = '[role="group"][aria-label="配对客户端权限"]';
   await waitUntil(page, `!!document.querySelector(${JSON.stringify(selector)})`, "Pairing permission control rendered", 10_000, errors);
   await page.evaluate("document.fonts.ready.then(() => true)");
@@ -212,6 +212,7 @@ async function verifyHubSettingsLayout(page, errors, expectWrap = false) {
     const card = hub.closest(".setting-card");
     const root = document.documentElement;
     const previousSize = root.dataset.fontSize;
+    const previousMaxWidth = actions.style.maxWidth;
     const rect = el => el.getBoundingClientRect();
     const inside = (el, parent) => {
       const a = rect(el), b = rect(parent);
@@ -228,33 +229,55 @@ async function verifyHubSettingsLayout(page, errors, expectWrap = false) {
       cardOverflow: cardStyle.overflow,
       contained: inside(hub, card),
     };
+    function measure() {
+      const buttons = [...group.querySelectorAll(":scope > button")];
+      const items = buttons.map(button => {
+        const box = rect(button);
+        const style = getComputedStyle(button);
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        return {
+          top: box.top, height: box.height, width: box.width,
+          font: parseFloat(style.fontSize), weight: Number(style.fontWeight),
+          radius: parseFloat(style.borderTopLeftRadius),
+          lines: range.getClientRects().length,
+          contained: inside(button, group),
+        };
+      });
+      const groupBox = rect(group), actionBox = rect(action);
+      const gap = parseFloat(getComputedStyle(actions).columnGap);
+      const availableWidth = rect(actions).width;
+      const requiredWidth = groupBox.width + actionBox.width + gap;
+      return {
+        items, availableWidth, requiredWidth,
+        groupWidth: groupBox.width, actionWidth: actionBox.width,
+        trackFits: inside(group, actions) && inside(action, actions),
+        containerFits: inside(actions, actions.parentElement) && actions.scrollWidth <= actions.clientWidth,
+        fitsTogether: requiredWidth <= availableWidth + 0.5,
+        wrapped: actionBox.top >= groupBox.bottom,
+        centerDifference: Math.abs(groupBox.top + groupBox.height / 2 - actionBox.top - actionBox.height / 2),
+        actionFont: parseFloat(getComputedStyle(action).fontSize),
+        viewport: window.innerWidth,
+        documentWidth: document.documentElement.scrollWidth,
+        bodyWidth: document.body.scrollWidth,
+      };
+    }
     try {
       return { surface, layouts: ["md", "xl"].map(size => {
         root.dataset.fontSize = size;
-        const buttons = [...group.querySelectorAll(":scope > button")];
-        const items = buttons.map(button => {
-          const box = rect(button);
-          const style = getComputedStyle(button);
-          const range = document.createRange();
-          range.selectNodeContents(button);
-          return {
-            top: box.top, height: box.height, width: box.width,
-            font: parseFloat(style.fontSize), weight: Number(style.fontWeight),
-            radius: parseFloat(style.borderTopLeftRadius),
-            lines: range.getClientRects().length,
-            contained: inside(button, group),
-          };
-        });
-        const groupBox = rect(group), actionBox = rect(action);
-        const gap = parseFloat(getComputedStyle(actions).columnGap);
-        return {
-          size, items,
-          trackFits: inside(group, actions) && inside(action, actions),
-          fitsTogether: groupBox.width + actionBox.width + gap <= rect(actions).width + 0.5,
-          wrapped: actionBox.top >= groupBox.bottom,
-          centerDifference: Math.abs(groupBox.top + groupBox.height / 2 - actionBox.top - actionBox.height / 2),
-          actionFont: parseFloat(getComputedStyle(action).fontSize),
-        };
+        const natural = measure();
+        if (!${verifyConstrainedLayout}) return { size, natural };
+
+        // Give each control enough room on its own, but less than their combined width.
+        // Only the real action container is constrained; its production layout rules stay in effect.
+        const widestControl = Math.max(natural.groupWidth, natural.actionWidth);
+        const constrainedWidth = Math.min(natural.availableWidth, (widestControl + natural.requiredWidth) / 2);
+        try {
+          actions.style.maxWidth = constrainedWidth + "px";
+          return { size, natural, constrained: measure() };
+        } finally {
+          actions.style.maxWidth = previousMaxWidth;
+        }
       }) };
     } finally {
       if (previousSize === undefined) delete root.dataset.fontSize;
@@ -267,23 +290,34 @@ async function verifyHubSettingsLayout(page, errors, expectWrap = false) {
   assert.notEqual(state.surface.cardImage, "none", context);
   assert.ok(state.surface.cardRadius >= 20 && state.surface.contained, context);
   assert.equal(state.surface.cardOverflow, "visible", context);
-  for (const layout of state.layouts) {
-    const [write, admin] = layout.items;
-    assert.equal(layout.items.length, 2, context);
-    assert.ok(Math.abs(write.top - admin.top) < 1 && Math.abs(write.height - admin.height) < 1, context);
-    assert.ok(Math.abs(write.width - admin.width) < 1, context);
-    assert.ok(layout.trackFits, context);
-    assert.equal(layout.wrapped, !layout.fitsTogether, context);
-    if (!layout.wrapped) assert.ok(layout.centerDifference < 1, context);
-    for (const item of layout.items) {
-      assert.ok(item.contained && item.radius >= item.height / 2, context);
-      assert.equal(item.lines, 1, context);
-      assert.equal(item.weight, 500, context);
-      assert.equal(item.font, layout.size === "md" ? 12 : 15, context);
+  for (const { size, natural, constrained } of state.layouts) {
+    for (const layout of constrained ? [natural, constrained] : [natural]) {
+      const [write, admin] = layout.items;
+      assert.equal(layout.items.length, 2, context);
+      assert.ok(Math.abs(write.top - admin.top) < 1 && Math.abs(write.height - admin.height) < 1, context);
+      assert.ok(Math.abs(write.width - admin.width) < 1, context);
+      assert.ok(layout.trackFits && layout.containerFits, context);
+      assert.ok(layout.documentWidth <= layout.viewport && layout.bodyWidth <= layout.viewport, context);
+      assert.equal(layout.wrapped, !layout.fitsTogether, context);
+      if (!layout.wrapped) assert.ok(layout.centerDifference < 1, context);
+      for (const item of layout.items) {
+        assert.ok(item.contained && item.radius >= item.height / 2, context);
+        assert.equal(item.lines, 1, context);
+        assert.equal(item.weight, 500, context);
+        assert.equal(item.font, size === "md" ? 12 : 15, context);
+      }
+      assert.equal(layout.actionFont, size === "md" ? 13 : 16.25, context);
     }
-    assert.equal(layout.actionFont, layout.size === "md" ? 13 : 16.25, context);
+    if (verifyConstrainedLayout) {
+      assert.ok(constrained, context);
+      assert.ok(constrained.availableWidth >= Math.max(natural.groupWidth, natural.actionWidth), context);
+      assert.ok(constrained.availableWidth + 0.5 < natural.requiredWidth, context);
+      assert.ok(Math.abs(constrained.groupWidth - natural.groupWidth) < 1 &&
+        Math.abs(constrained.actionWidth - natural.actionWidth) < 1, context);
+      assert.ok(!constrained.fitsTogether && constrained.wrapped, context);
+      console.log(`[PASS] Real-Hub settings ${size} at ${natural.viewport}px — actions need ${natural.requiredWidth}px, wrap within ${constrained.availableWidth}px`);
+    }
   }
-  if (expectWrap) assert.ok(state.layouts.some(layout => layout.wrapped), context);
   const selection = await page.evaluate(`(() => {
     const group = document.querySelector(${JSON.stringify(selector)});
     const buttons = [...group.querySelectorAll(":scope > button")];
