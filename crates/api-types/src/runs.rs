@@ -388,6 +388,15 @@ pub struct UpdateWorkTeamRequest {
     pub worker: Option<String>,
 }
 
+/// `PUT /v1/works/{id}/team-permission`: the person's common worker permission.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateWorkPermissionRequest {
+    /// Null explicitly chooses to follow the round policy. The field is required.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub permission: Option<crossagents_core::PermissionPolicy>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ListWorksResponse {

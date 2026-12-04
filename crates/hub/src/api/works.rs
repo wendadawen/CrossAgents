@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use chrono::Utc;
 use crossagents_api_types::{
     ArchiveWorkRequest, ListHistoryResponse, ListWorksResponse, RenameWorkRequest,
-    UpdateWorkTeamRequest, WorkDetail, WorkRound,
+    UpdateWorkPermissionRequest, UpdateWorkTeamRequest, WorkDetail, WorkRound,
 };
 use crossagents_core::{AgentId, CoreError, EventKind, RunId};
 use serde::Deserialize;
@@ -67,15 +67,7 @@ pub(super) async fn rename_work(
     if title.is_empty() {
         return Err(CoreError::Conflict("the work title is empty".into()).into());
     }
-    let mut work = state.store().get_work(id).await?;
-    work.title = title.to_owned();
-    work.updated_at = Utc::now();
-    state.store().update_work(&work).await?;
-    let _ = state
-        .bus
-        .publish(EventKind::WorkUpdated { work: work.clone() })
-        .await;
-    Ok(Json(work))
+    Ok(Json(state.orchestrator.rename_work(id, title.to_owned()).await?))
 }
 
 /// `POST /v1/works/{id}/archive`: archives a work group (or restores it), cascading to
@@ -89,7 +81,7 @@ pub(super) async fn archive_work(
         .parse::<crossagents_core::WorkId>()
         .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
     let at = req.archived.then(Utc::now);
-    let work = state.store().archive_work(id, at).await?;
+    let work = state.orchestrator.set_work_archived(id, at).await?;
     if state.store().team_work(work.lead).await.ok().flatten() == Some(work.id) {
         match state.runtime.archive(work.lead, req.archived).await {
             Ok(lead) => {
@@ -227,4 +219,16 @@ pub(super) async fn update_work_team(
     Ok(Json(
         state.orchestrator.set_work_team(id, members, worker).await?,
     ))
+}
+
+/// `PUT /v1/works/{id}/team-permission`: one durable user choice for all workers.
+pub(super) async fn update_work_permission(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateWorkPermissionRequest>,
+) -> ApiResult<Json<crossagents_core::Work>> {
+    let id = id.parse::<crossagents_core::WorkId>()
+        .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
+    let work = state.orchestrator.set_work_permission(id, req.permission.into()).await?;
+    Ok(Json(work))
 }

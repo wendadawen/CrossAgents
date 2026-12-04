@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use crossagents_core::{
-    Agent, PermissionDecision, PermissionHandler, PermissionPolicy, PermissionRequest,
+    Agent, PermissionDecision, PermissionHandler, PermissionRequest,
 };
 use crossagents_orchestrator::Orchestrator;
 use crossagents_orchestrator::approval::danger;
@@ -26,9 +26,8 @@ impl PermissionHandler for Guard {
         let Some(orchestrator) = self.orchestrator.get() else {
             return PermissionDecision::Deny;
         };
-        if orchestrator.effective_permission(&self.agent, None).await != PermissionPolicy::Guard {
-            return PermissionDecision::Allow;
-        }
+        // This session started guarded. A different saved policy takes effect on its
+        // next session; it cannot turn a live guarded callback into approval.
         if orchestrator
             .ask_approval(&self.agent, &request.title, why)
             .await

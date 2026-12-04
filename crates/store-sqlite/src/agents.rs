@@ -9,6 +9,13 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::{SqlEnum, SqliteStore, enum_from, not_found, storage, time_from};
 
+// Current workers (including an execution that finishes after a roster removal) are governed
+// by the selected Work policy. The lead's permission and solo sessions remain independent.
+const WORK_PERMISSION_JOIN: &str = "LEFT JOIN works w ON w.id = a.team_work_id
+    AND json_extract(w.data, '$.lead') != a.id
+    AND (EXISTS (SELECT 1 FROM json_each(w.data, '$.team') WHERE value = a.id)
+         OR EXISTS (SELECT 1 FROM agent_claims c WHERE c.agent_id = a.id AND c.role != 'lead'))";
+
 fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
     let get = |col: &str| row.try_get::<String, _>(col).map_err(storage);
     let get_opt = |col: &str| row.try_get::<Option<String>, _>(col).map_err(storage);
@@ -18,7 +25,7 @@ fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
         .map(time_from)
         .transpose()?
         .unwrap_or(created_at);
-    Ok(Agent {
+    let mut agent = Agent {
         id: get("id")?.parse().map_err(storage)?,
         name: get("name")?,
         name_source: enum_from(&get("name_source")?)?,
@@ -36,7 +43,13 @@ fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
             .as_deref()
             .map(time_from)
             .transpose()?,
-    })
+    };
+    if let Some(permission) = get_opt("team_permission")? {
+        let permission: crossagents_core::driver::TeamPermission =
+            serde_json::from_value(serde_json::Value::String(permission)).map_err(storage)?;
+        permission.apply(&mut agent);
+    }
+    Ok(agent)
 }
 
 fn claim_from_row(row: &SqliteRow) -> Result<AgentClaim, CoreError> {
@@ -127,8 +140,22 @@ impl SqliteStore {
         work.map(|work| work.parse().map_err(storage)).transpose()
     }
 
+    pub(super) async fn worker_session_permission_impl(&self, id: AgentId) -> Result<Option<crossagents_core::driver::WorkerSessionPermission>, CoreError> {
+        let receipt: Option<String> = sqlx::query_scalar("SELECT worker_session_permission FROM agents WHERE id = ?")
+            .bind(id.to_string()).fetch_optional(&self.pool).await.map_err(storage)?
+            .ok_or_else(|| not_found(id))?;
+        receipt.as_deref().map(serde_json::from_str).transpose().map_err(storage)
+    }
+
+    pub(super) async fn set_worker_session_permission_impl(&self, id: AgentId, permission: Option<crossagents_core::driver::WorkerSessionPermission>) -> Result<(), CoreError> {
+        let receipt = permission.map(|permission| serde_json::to_string(&permission)).transpose().map_err(storage)?;
+        self.update_column(id, "UPDATE agents SET worker_session_permission = ?1, updated_at = ?2 WHERE id = ?3", receipt).await
+    }
+
     pub(super) async fn get_agent_impl(&self, id: AgentId) -> Result<Agent, CoreError> {
-        let row = sqlx::query("SELECT * FROM agents WHERE id = ?")
+        let query = format!("SELECT a.*, json_extract(w.data, '$.team_permission') AS team_permission
+            FROM agents a {WORK_PERMISSION_JOIN} WHERE a.id = ?");
+        let row = sqlx::query(&query)
             .bind(id.to_string())
             .fetch_optional(&self.pool)
             .await
@@ -139,7 +166,9 @@ impl SqliteStore {
     }
 
     pub(super) async fn list_agents_impl(&self) -> Result<Vec<Agent>, CoreError> {
-        sqlx::query("SELECT * FROM agents ORDER BY name")
+        let query = format!("SELECT a.*, json_extract(w.data, '$.team_permission') AS team_permission
+            FROM agents a {WORK_PERMISSION_JOIN} ORDER BY a.name");
+        sqlx::query(&query)
             .fetch_all(&self.pool)
             .await
             .map_err(storage)?
@@ -367,7 +396,13 @@ impl SqliteStore {
         id: AgentId,
         config: &serde_json::Value,
     ) -> Result<(), CoreError> {
-        let result = sqlx::query("UPDATE agents SET config = ?, updated_at = ? WHERE id = ?")
+        // A snapshot read may contain the projected Work choice. Never persist that copy,
+        // even when an unrelated settings update races the user's shared selection.
+        let query = format!("UPDATE agents SET config = CASE WHEN EXISTS (
+            SELECT 1 FROM agents a {WORK_PERMISSION_JOIN} WHERE a.id = ?3
+                AND json_extract(w.data, '$.team_permission') IS NOT NULL
+            ) THEN json_remove(?1, '$.permission') ELSE ?1 END, updated_at = ?2 WHERE id = ?3");
+        let result = sqlx::query(&query)
             .bind(serde_json::to_string(config).map_err(storage)?)
             .bind(Utc::now().to_rfc3339())
             .bind(id.to_string())

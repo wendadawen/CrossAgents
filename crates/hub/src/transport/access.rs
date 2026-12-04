@@ -51,6 +51,7 @@ pub(crate) fn required(method: &Method, pattern: &str) -> Level {
             | ("POST", "/v1/link/invites")
             // Settings can restore automatic execution, enable hooks or change setting sources.
             | ("POST", "/v1/agents/{key}/settings")
+            | ("PUT", "/v1/works/{id}/team-permission")
             | ("POST", "/v1/shutdown")
             | ("POST", "/v1/accounts")
             | ("DELETE", "/v1/accounts/{id}")
@@ -184,6 +185,9 @@ mod tests {
             required(&Method::POST, "/v1/agents/{key}/settings"),
             Level::Admin
         );
+        assert_eq!(required(&Method::PUT, "/v1/works/{id}/team-permission"), Level::Admin);
+        assert!(refusal(&Grant::Level(Level::Write), &Method::PUT, "/v1/works/{id}/team-permission").is_some());
+        assert!(refusal(&Grant::Agent, &Method::PUT, "/v1/works/{id}/team-permission").is_some());
         assert_eq!(required(&Method::POST, "/v1/works"), Level::Write);
         assert_eq!(
             required(&Method::POST, "/v1/accounts/{id}/login"),

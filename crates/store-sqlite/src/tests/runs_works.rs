@@ -352,6 +352,7 @@ async fn archive_work_round_trips() {
         repo: PathBuf::from("/tmp/repo"),
         lead: lead.id,
         team: vec![mate.id],
+        team_permission: None,
         created_at: created,
         updated_at: created,
         archived_at: None,

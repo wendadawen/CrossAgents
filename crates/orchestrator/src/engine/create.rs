@@ -38,6 +38,24 @@ impl Orchestrator {
                 return Err(CoreError::Conflict("new work groups require unused team sessions".into()));
             }
         }
+        // New groups are created from the person's staged team choices. A common choice is
+        // established only when every member has the same explicitly stored setting (or
+        // all follow the default). An intentionally mixed roster remains unresolved.
+        let mut choices = Vec::new();
+        for id in &members {
+            let agent = self.store.get_agent(*id).await?;
+            let choice = agent.config.get("permission").cloned();
+            choices.push(choice);
+        }
+        let team_permission = match choices.first() {
+            Some(first) if choices.iter().all(|choice| choice == first) => match first {
+                Some(value) => serde_json::from_value::<crossagents_core::PermissionPolicy>(value.clone())
+                    .ok().map(|policy| Some(policy).into()),
+                None => Some(crossagents_core::driver::TeamPermission::Default),
+            },
+            None => Some(crossagents_core::driver::TeamPermission::Default),
+            _ => None,
+        };
         let now = Utc::now();
         let work = crossagents_core::Work {
             id: crossagents_core::WorkId::new(),
@@ -45,6 +63,7 @@ impl Orchestrator {
             repo: new.repo.clone().unwrap_or_else(|| planner.home().to_path_buf()),
             lead: planner.id,
             team: members,
+            team_permission,
             created_at: now,
             updated_at: now,
             archived_at: None,

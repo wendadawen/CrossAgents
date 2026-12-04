@@ -160,6 +160,12 @@ impl Store for SqliteStore {
     async fn team_work(&self, id: AgentId) -> Result<Option<WorkId>, CoreError> {
         self.team_work_impl(id).await
     }
+    async fn worker_session_permission(&self, id: AgentId) -> Result<Option<crossagents_core::driver::WorkerSessionPermission>, CoreError> {
+        self.worker_session_permission_impl(id).await
+    }
+    async fn set_worker_session_permission(&self, id: AgentId, permission: Option<crossagents_core::driver::WorkerSessionPermission>) -> Result<(), CoreError> {
+        self.set_worker_session_permission_impl(id, permission).await
+    }
     async fn get_agent(&self, id: AgentId) -> Result<Agent, CoreError> {
         self.get_agent_impl(id).await
     }

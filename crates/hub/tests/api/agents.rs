@@ -368,15 +368,17 @@ else:
     }
     let store = t.hub.bus.store();
     let now = chrono::Utc::now();
+    let work_id = WorkId::new();
     store
         .insert_work(&Work {
-            id: WorkId::new(),
+            id: work_id,
             title: "Cursor fixture".into(),
             repo: acp.cwd.clone(),
             lead: acp.id,
             team: std::iter::once(default.id)
                 .chain(controlled.iter().map(|a| a.id))
                 .collect(),
+            team_permission: None,
             created_at: now,
             updated_at: now,
             archived_at: None,
@@ -411,7 +413,8 @@ else:
     stop(&acp).await.unwrap().error_for_status().unwrap();
     start(&acp).await.unwrap().error_for_status().unwrap();
     stop(&default).await.unwrap().error_for_status().unwrap();
-    t.post(&format!("/v1/agents/{}/settings", default.id))
+    t.client.put(t.url(&format!("/v1/works/{work_id}/team-permission")))
+        .bearer_auth(&t.hub.token)
         .json(&json!({"permission":"bypass"}))
         .send()
         .await
@@ -459,6 +462,7 @@ else:
     };
     assert_eq!(entry("acp-team")["cursor_mcp"], "acp_eligible");
     assert_eq!(entry("default-team")["cursor_mcp"], "headless_history");
+    assert_eq!(entry("default-team")["config"]["permission"], "bypass");
     assert!(entry("acp-solo")["team_work_id"].is_null());
 
     let lines: Vec<Value> = std::fs::read_to_string(&cli_log)
@@ -832,6 +836,7 @@ async fn explicit_team_work_rejects_solo_and_foreign_members() {
     let second_work = crossagents_core::Work {
         id: crossagents_core::WorkId::new(), title: "Independent group".into(),
         repo: another.cwd.clone(), lead: another.id, team: vec![],
+        team_permission: None,
         created_at: chrono::Utc::now(), updated_at: chrono::Utc::now(), archived_at: None,
     };
     store.insert_work(&second_work).await.unwrap();

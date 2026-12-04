@@ -9,6 +9,7 @@ use crossagents_core::{
     McpServerSpec, MessageId, PermissionPolicy, RESUME_SESSION, SessionEvent, SessionSpec,
 };
 use tokio::sync::mpsc;
+use crossagents_core::driver::WorkerSessionPermission;
 
 use super::controls::{command_of, permission_of};
 use super::inbox::Inbox;
@@ -161,6 +162,88 @@ impl Runtime {
         }
     }
 
+    async fn is_worker(&self, id: AgentId) -> Result<bool, CoreError> {
+        let Some(work_id) = self.store().team_work(id).await? else {
+            return Ok(false);
+        };
+        let work = self.store().get_work(work_id).await?;
+        Ok(work.lead != id && (work.team.contains(&id) || self.store().claim_of(id)
+            .await?.is_some_and(|c| c.role != crossagents_core::ClaimRole::Lead)))
+    }
+
+    pub(super) async fn worker_permission(&self, agent: &Agent, effective: PermissionPolicy) -> Result<Option<WorkerSessionPermission>, CoreError> {
+        Ok(self.is_worker(agent.id).await?.then_some(WorkerSessionPermission {
+            configured: PermissionPolicy::configured(agent), effective,
+        }))
+    }
+
+    async fn record_worker_permission(
+        &self,
+        id: AgentId,
+        permission: Option<WorkerSessionPermission>,
+    ) -> Result<(), CoreError> {
+        match permission {
+            Some(permission) => self.store().set_worker_session_permission(id, Some(permission)).await,
+            None => Ok(()),
+        }
+    }
+
+    /// At a turn boundary, retire a worker's old process if the
+    /// shared choice changed. The conversation and every queued message are carried to
+    /// the next driver session. The running turn, if any, keeps its original permission.
+    pub(super) fn refresh_team_permission(
+        &self,
+        id: AgentId,
+        generation: u64,
+        launched: Option<WorkerSessionPermission>,
+    ) -> futures::future::BoxFuture<'_, Result<bool, CoreError>> {
+        Box::pin(async move {
+            let lock = self.agent_lock(id).await;
+            let _guard = lock.lock().await;
+            let Some(live) = self.inner.live.lock().await.get(&id).cloned() else {
+                return Ok(true);
+            };
+            if generation != live.generation {
+                return Ok(true);
+            }
+            let current = if self.is_worker(id).await? {
+                let agent = self.store().get_agent(id).await?;
+                let effective = match &self.inner.setup {
+                    Some(setup) => setup.permissions(&agent).await.0.unwrap_or_else(|| permission_of(&agent)),
+                    None => permission_of(&agent),
+                };
+                Some(WorkerSessionPermission { configured: PermissionPolicy::configured(&agent), effective })
+            } else { None };
+            if current == launched { return Ok(false); }
+            // A sender holding admission may still be putting a message in the old inbox.
+            let admission = live.inbox.admit.lock().await;
+            if !live.inbox.close_if_idle() { return Ok(false); }
+            {
+                let mut active = self.inner.live.lock().await;
+                let mut carried = self.inner.carried.lock().await;
+                // A different inbox: the old Live's Drop closes its own queue.
+                carried.entry(id).or_insert_with(|| Arc::new(Inbox::default()))
+                    .take_from(&live.inbox);
+                active.remove(&id);
+            }
+            drop(admission);
+            self.revoke_credential(live.credential.as_deref()).await;
+            live.session.shutdown().await;
+            let _ = live.control.send(Control::Stopped);
+            set_status(&self.inner.bus, id, AgentStatus::Stopped).await;
+            if self.carried_waiting(id).await {
+                // The new session uses the permission from its own freshly loaded snapshot.
+                let agent = self.store().get_agent(id).await?;
+                if let Err(err) = self.open(&agent, false).await {
+                    self.withdraw_carried(id).await;
+                    return Err(err);
+                }
+            }
+            self.announce_delivery(id).await;
+            Ok(true)
+        })
+    }
+
     /// Starts the agent's session if it is not running. Idempotent.
     pub(crate) async fn start(&self, id: AgentId) -> Result<Agent, CoreError> {
         let agent = self.store().get_agent(id).await?;
@@ -304,10 +387,17 @@ impl Runtime {
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         let generation = self.inner.generation.fetch_add(1, Ordering::Relaxed);
 
+        let effective = extras.permission.unwrap_or_else(|| permission_of(&agent));
+        let worker_permission = self.worker_permission(&agent, effective).await?;
+        // A crash during launch must not leave a receipt for an older process.
+        if let Err(err) = self.store().set_worker_session_permission(agent.id, None).await {
+            self.revoke_credential(extras.credential.as_deref()).await;
+            return Err(err);
+        }
         let spec = |events: &mpsc::UnboundedSender<SessionEvent>| SessionSpec {
             agent: agent.clone(),
             mcp_servers: extras.mcp_servers.clone(),
-            permission: extras.permission.unwrap_or_else(|| permission_of(&agent)),
+            permission: effective,
             permissions: extras.permissions.clone(),
             command: command_of(&agent),
             instructions: extras.instructions.clone(),
@@ -414,6 +504,11 @@ impl Runtime {
             }
         }
 
+        if let Err(err) = self.record_worker_permission(agent.id, worker_permission).await {
+            self.revoke_credential(extras.credential.as_deref()).await;
+            session.shutdown().await;
+            return Err(err);
+        }
         // Drivers that do not report what a turn changed get it worked out by the hub.
         let diff_dir = (!resolved.driver.capabilities().structured_diff).then(|| agent.cwd.clone());
         self.install(
@@ -426,6 +521,7 @@ impl Runtime {
                 control_rx,
                 generation,
                 credential: extras.credential,
+                worker_permission,
             },
             diff_dir,
             None,

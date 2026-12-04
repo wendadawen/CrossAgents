@@ -217,10 +217,17 @@ impl Orchestrator {
             created_at: now,
             updated_at: now,
         };
+        if let Some(work_id) = run.work_id
+            && let Some(permission) = self.store.get_work(work_id).await?.team_permission
+        {
+            crate::approval::validate_team_permission(&agent, permission)?;
+        }
         let agent = self.host.spawn_agent(agent).await?;
         // A teammate of the run: tasks can be assigned to it by name, and it counts as one
         // more task at a time.
         self.join_team(run.id, &agent).await?;
+        let agent = self.store.get_agent(agent.id).await?;
+        self.publish(crossagents_core::EventKind::AgentUpdated { agent: agent.clone() }).await;
         Ok(json!({ "agent": agent.name, "plugin": agent.plugin, "model": agent.model }))
     }
 

@@ -647,7 +647,7 @@ async fn session_domain_migration_preserves_identity_and_rejects_conversion() {
     let now = Utc::now();
     let work = Work {
         id: WorkId::new(), title: "Existing team".into(), repo: lead.home.clone(),
-        lead: lead.id, team: vec![mate.id], created_at: now, updated_at: now, archived_at: None,
+        lead: lead.id, team: vec![mate.id], team_permission: None, created_at: now, updated_at: now, archived_at: None,
     };
     sqlx::query("INSERT INTO works (id,created_at,updated_at,data) VALUES (?,?,?,?)")
         .bind(work.id.to_string()).bind(now.to_rfc3339()).bind(now.to_rfc3339())
@@ -669,5 +669,63 @@ async fn session_domain_migration_preserves_identity_and_rejects_conversion() {
         other.id = WorkId::new();
         assert!(store.insert_work(&other).await.is_err());
         assert!(store.claim_agent(&AgentClaim::new(solo.id, RunId::new(), None, ClaimRole::Lead, false)).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn team_permission_migration_requires_unanimous_explicit_owned_workers() {
+    use crossagents_core::{Work, WorkId, driver::TeamPermission};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy-team-permissions.db");
+    let pool = pool_at_migration_one(&path).await;
+    let mut groups = Vec::new();
+    for (group_name, choices, expected) in [
+        ("unanimous", [Some("guard"), Some("guard")], Some(TeamPermission::Guard)),
+        ("explicit", [Some("bypass"), Some("bypass")], Some(TeamPermission::Bypass)),
+        ("mixed", [Some("bypass"), Some("deny")], None),
+        ("partial", [Some("bypass"), None], None),
+        ("unset", [None, None], None),
+    ] {
+        let lead = agent(&format!("{group_name}-lead"));
+        let members = [agent(&format!("{group_name}-first")), agent(&format!("{group_name}-second"))];
+        for (entry, choice) in std::iter::once((&lead, Some("deny"))).chain(members.iter().zip(choices)) {
+            let mut config = json!({"account":"preserve"});
+            if let Some(choice) = choice { config["permission"] = json!(choice); }
+            sqlx::query("INSERT INTO agents (id,name,plugin,role,home,cwd,status,created_at,config) VALUES (?,?,?,?,?,?,?,?,?)")
+                .bind(entry.id.to_string()).bind(&entry.name).bind(&entry.plugin).bind("worker")
+                .bind(entry.home.to_string_lossy().to_string()).bind(entry.cwd.to_string_lossy().to_string())
+                .bind("stopped").bind(entry.created_at.to_rfc3339()).bind(config.to_string())
+                .execute(&pool).await.unwrap();
+        }
+        let now = Utc::now();
+        let work = Work {
+            id: WorkId::new(), title: group_name.into(), repo: lead.home.clone(), lead: lead.id,
+            team: members.iter().map(|a| a.id).collect(), team_permission: None,
+            created_at: now, updated_at: now, archived_at: None,
+        };
+        // Simulate the pre-contract Work wire shape.
+        let mut data = serde_json::to_value(&work).unwrap();
+        data.as_object_mut().unwrap().remove("team_permission");
+        sqlx::query("INSERT INTO works (id,created_at,updated_at,data) VALUES (?,?,?,?)")
+            .bind(work.id.to_string()).bind(now.to_rfc3339()).bind(now.to_rfc3339())
+            .bind(data.to_string()).execute(&pool).await.unwrap();
+        groups.push((work, choices, expected));
+    }
+    pool.close().await;
+    let store = SqliteStore::open(&path).await.unwrap();
+    for (work, choices, expected) in groups {
+        assert_eq!(store.get_work(work.id).await.unwrap().team_permission, expected);
+        assert_eq!(store.get_agent(work.lead).await.unwrap().config["permission"], "deny");
+        for (id, choice) in work.team.into_iter().zip(choices) {
+            let projected = store.get_agent(id).await.unwrap();
+            assert_eq!(projected.config.get("permission").and_then(|v| v.as_str()), choice);
+            assert_eq!(projected.config["account"], "preserve");
+            let stored: String = sqlx::query_scalar("SELECT config FROM agents WHERE id = ?")
+                .bind(id.to_string()).fetch_one(store.pool()).await.unwrap();
+            let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
+            assert_eq!(stored.get("permission").and_then(|v| v.as_str()), if expected.is_some() { None } else { choice });
+        }
     }
 }

@@ -10,6 +10,50 @@ mod round;
 mod tests;
 
 impl Orchestrator {
+    /// Records the user's choice under the same lock as roster changes and round creation.
+    pub async fn set_work_permission(
+        &self,
+        id: WorkId,
+        permission: crossagents_core::driver::TeamPermission,
+    ) -> Result<Work, CoreError> {
+        let _work_guard = self.lock_card(&format!("work:{id}")).await;
+        let mut work = self.store().get_work(id).await?;
+        if work.archived_at.is_some() {
+            return Err(CoreError::Conflict("restore the work group first".into()));
+        }
+        for member in &work.team {
+            if *member == work.lead || self.store().team_work(*member).await? != Some(work.id) {
+                return Err(CoreError::Conflict("worker is outside this work group".into()));
+            }
+            let agent = self.store().get_agent(*member).await?;
+            crate::approval::validate_team_permission(&agent, permission)?;
+        }
+        work.team_permission = Some(permission);
+        work.updated_at = Utc::now();
+        self.store().update_work(&work).await?;
+        self.publish(EventKind::WorkUpdated { work: work.clone() }).await;
+        Ok(work)
+    }
+
+    pub async fn set_work_archived(
+        &self,
+        id: WorkId,
+        archived_at: Option<chrono::DateTime<Utc>>,
+    ) -> Result<Work, CoreError> {
+        let _work_guard = self.lock_card(&format!("work:{id}")).await;
+        self.store().archive_work(id, archived_at).await
+    }
+
+    pub async fn rename_work(&self, id: WorkId, title: String) -> Result<Work, CoreError> {
+        let _work_guard = self.lock_card(&format!("work:{id}")).await;
+        let mut work = self.store().get_work(id).await?;
+        work.title = title;
+        work.updated_at = Utc::now();
+        self.store().update_work(&work).await?;
+        self.publish(EventKind::WorkUpdated { work: work.clone() }).await;
+        Ok(work)
+    }
+
     /// Sets the team of a work group: the latest round's `config.team` (an open round uses it
     /// at once; an ended one hands it to the next round, which copies its config). `members`
     /// are the whole team, in order; at least one, each existing and not archived, and never
@@ -47,6 +91,9 @@ impl Orchestrator {
                     "{} leads this work group and cannot be on its team",
                     agent.name
                 )));
+            }
+            if let Some(permission) = work.team_permission {
+                crate::approval::validate_team_permission(&agent, permission)?;
             }
             if agent.archived_at.is_some() {
                 return Err(CoreError::Conflict(format!(
@@ -197,6 +244,10 @@ impl Orchestrator {
     ) -> Result<(), CoreError> {
         let _work_guard = self.lock_card(&format!("work:{id}")).await;
         let mut work = self.store().get_work(id).await?;
+        if let Some(permission) = work.team_permission {
+            let member = self.store().get_agent(agent).await?;
+            crate::approval::validate_team_permission(&member, permission)?;
+        }
         if !work.team.contains(&agent) {
             work.team.push(agent);
             work.updated_at = Utc::now();

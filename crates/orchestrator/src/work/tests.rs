@@ -225,6 +225,7 @@ async fn setup_team_fixture(
         repo: repo.clone(),
         lead: lead.id,
         team: vec![ann.id],
+        team_permission: None,
         created_at: now,
         updated_at: now,
         archived_at: None,
