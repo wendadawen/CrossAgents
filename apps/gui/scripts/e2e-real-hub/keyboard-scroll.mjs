@@ -87,6 +87,7 @@ async function beginProbe(page) {
     const read = () => ({
       top: el.scrollTop, max: el.scrollHeight - el.clientHeight,
       client: el.clientHeight, content: el.scrollHeight, input: input.offsetHeight,
+      width: el.clientWidth, following: el.hasAttribute("data-following"),
     });
     const samples = [];
     const observer = new ResizeObserver(() => samples.push(read()));
@@ -104,8 +105,10 @@ async function assertFrames(page, label, historyTop) {
   assert.ok(frames.length > 0, `${label}: expected observed layout frames`);
   for (const frame of frames) {
     if (historyTop === undefined) {
+      assert.equal(frame.following, true, `${label}: lost follow intent ${JSON.stringify(frame)}`);
       assert.ok(Math.abs(frame.max - frame.top) <= 1, `${label}: bottom gap during layout ${JSON.stringify(frame)}`);
     } else {
+      assert.equal(frame.following, false, `${label}: rejoined follow without user input ${JSON.stringify(frame)}`);
       assert.ok(Math.abs(frame.top - historyTop) <= 1, `${label}: reading position moved ${JSON.stringify({ historyTop, frame })}`);
     }
   }
@@ -138,14 +141,79 @@ async function wheel(page, deltaY) {
     const box = document.querySelector(".convo").getBoundingClientRect();
     return [box.left + box.width / 2, box.top + box.height / 2];
   })()`);
+  await beginGesture(page);
+  await page.mouseWheel(...point, 0, deltaY);
+  await endGesture(page);
+}
+
+async function beginGesture(page) {
   await page.evaluate(`(() => {
     const probe = window.__keyboardScrollProbe;
     probe.scrollEnded = false;
     document.querySelector(".convo").addEventListener("scrollend", () => { probe.scrollEnded = true; }, { once: true });
   })()`);
-  await page.mouseWheel(...point, 0, deltaY);
+}
+
+async function endGesture(page) {
   await waitUntil(page, "window.__keyboardScrollProbe.scrollEnded", "user scroll gesture completed", 5_000);
 }
+
+async function scrollKey(page, key, windowsVirtualKeyCode) {
+  await page.evaluate('document.querySelector(".convo").focus({ preventScroll: true })');
+  await beginGesture(page);
+  await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: key, windowsVirtualKeyCode });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode });
+  await endGesture(page);
+}
+
+async function swipeToHistory(page) {
+  const { x, y, endY } = await page.evaluate(`(() => {
+    const box = document.querySelector(".convo").getBoundingClientRect();
+    return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 4), endY: Math.round(box.top + box.height * 3 / 4) };
+  })()`);
+  assert.ok(endY - y > 100, "touch gesture needs a real conversation viewport");
+  await beginGesture(page);
+  await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  try {
+    for (let i = 1; i <= 6; i++) {
+      await page.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: Math.round(y + (endY - y) * i / 6) }] });
+    }
+  } finally {
+    await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await endGesture(page);
+}
+
+async function dragThumb(page, toBottom) {
+  await waitUntil(page, `(() => {
+    const el = document.querySelector(".convo");
+    const track = document.querySelector('[data-convo-wrap] > [aria-hidden="true"]');
+    const box = track.getBoundingClientRect(), thumb = track.firstElementChild.getBoundingClientRect();
+    const expected = (box.height - thumb.height) * el.scrollTop / (el.scrollHeight - el.clientHeight);
+    return Math.abs(thumb.top - box.top - expected) <= 1;
+  })()`, "custom scrollbar reflects the current scroll position", 5_000);
+  const { x, y, endY } = await page.evaluate(`(() => {
+    const track = document.querySelector('[data-convo-wrap] > [aria-hidden="true"]');
+    const box = track.getBoundingClientRect(), thumb = track.firstElementChild.getBoundingClientRect();
+    return { x: thumb.left + thumb.width / 2, y: thumb.top + thumb.height / 2,
+      endY: ${toBottom} ? box.bottom - thumb.height / 2 : box.top + box.height / 2 };
+  })()`);
+  assert.ok(Math.abs(y - endY) > 40, "custom scrollbar thumb has room to move");
+  await beginGesture(page);
+  await page.mouseMove(x, y);
+  await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+  try {
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: endY, buttons: 1 });
+  } finally {
+    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y: endY, button: "left", clickCount: 1 });
+  }
+  await endGesture(page);
+}
+
+const assertBrowsing = (page, label) => waitUntil(page,
+  "(() => { const s = window.__keyboardScrollProbe.read(); return !s.following && s.max - s.top > 150; })()", label, 5_000);
+const assertFollowing = (page, label) => waitUntil(page,
+  "(() => { const s = window.__keyboardScrollProbe.read(); return s.following && Math.abs(s.max - s.top) <= 1; })()", label, 5_000);
 
 async function focus(page) {
   await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).focus()`);
@@ -257,6 +325,24 @@ export async function verifyKeyboardScroll(page, hub, fixture, mobile, errors) {
     await clearDraft(page);
     await waitUntil(page, `window.__keyboardScrollProbe.read().input < ${grown.input}`, "cleared composer shrinks again", 5_000);
     await assertFrames(page, "composer shrinks while following");
+
+    // Exercise genuine input paths separately from the resize loop. Every one must
+    // be able to release or explicitly resume the anchor without relying on viewport motion.
+    if (mobile) {
+      await swipeToHistory(page);
+      await assertBrowsing(page, "native touch swipe releases follow");
+      await wheel(page, 99999);
+      await assertFollowing(page, "wheel returns from touch browsing");
+    } else {
+      await scrollKey(page, "PageUp", 33);
+      await assertBrowsing(page, "keyboard PageUp releases follow");
+      await scrollKey(page, "End", 35);
+      await assertFollowing(page, "keyboard End resumes follow");
+      await dragThumb(page, false);
+      await assertBrowsing(page, "custom scrollbar drag releases follow");
+      await dragThumb(page, true);
+      await assertFollowing(page, "custom scrollbar drag resumes follow");
+    }
     await wheel(page, -420);
     await waitUntil(page, "(() => { const s = window.__keyboardScrollProbe.read(); return s.max - s.top > 150 && s.top > 100; })()",
       "user scrolled up to read history", 5_000, errors);
@@ -269,6 +355,17 @@ export async function verifyKeyboardScroll(page, hub, fixture, mobile, errors) {
     await clearDraft(page);
     await waitUntil(page, `window.__keyboardScrollProbe.read().input < ${grown.input}`, "history composer shrinks", 5_000);
     await assertFrames(page, "history remains in place when composer shrinks", history.top);
+    if (mobile) {
+      await wheel(page, -2000);
+      await assertBrowsing(page, "reader moves further into history before orientation change");
+      await metrics(page, 844, 390, true, true);
+      await metrics(page, width, height, mobile);
+      const frames = await page.evaluate("window.__keyboardScrollProbe.samples.splice(0)");
+      assert.ok(frames.length > 0);
+      // Wrapping changes the reading anchor's absolute position, but cannot re-enable follow.
+      for (const frame of frames) assert.equal(frame.following, false, JSON.stringify(frame));
+      await assertBrowsing(page, "history stays detached after portrait/landscape reflow");
+    }
     await wheel(page, 99999);
     await waitUntil(page, "(() => { const s = window.__keyboardScrollProbe.read(); return s.max - s.top <= 1; })()", "actual scrolling resumes bottom follow", 5_000, errors);
     await beginProbe(page);
@@ -285,7 +382,7 @@ export async function verifyKeyboardScroll(page, hub, fixture, mobile, errors) {
       await waitUntil(page, `(() => {
         const el = document.querySelector(${JSON.stringify(target)});
         const scroller = document.querySelector(".convo");
-        return el && Math.abs(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 48;
+        return el && !scroller.hasAttribute("data-following") && Math.abs(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 48;
       })()`, "deep link loaded older history", 10_000, errors);
       const offset = await page.evaluate(`document.querySelector(${JSON.stringify(target)}).getBoundingClientRect().top - document.querySelector(".convo").getBoundingClientRect().top`);
       await page.evaluate('location.hash = "#/new"');
@@ -294,7 +391,7 @@ export async function verifyKeyboardScroll(page, hub, fixture, mobile, errors) {
       await waitUntil(page, `(() => {
         const el = document.querySelector(${JSON.stringify(target)});
         const scroller = document.querySelector(".convo");
-        return el && Math.abs(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - ${offset}) <= 2;
+        return el && !scroller.hasAttribute("data-following") && Math.abs(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - ${offset}) <= 2;
       })()`, "paginated history anchor restored after session switch", 10_000, errors);
       await beginProbe(page);
       const restored = await read(page);

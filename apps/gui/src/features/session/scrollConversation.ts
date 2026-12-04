@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type TouchEvent, type UIEvent, type WheelEvent } from "react";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import { inConversation } from "../../lib/conversation";
 import type { SegmentMark } from "../../lib/segments";
 import { entryAt, entryKey } from "../../lib/transcriptFold";
 import { HISTORY_PAGE, sessionScroll } from "./model";
-import { ScrollAnchor, type ScrollGeometry } from "./scrollAnchor";
+import { ScrollAnchor, type ScrollGeometry, type ScrollInput } from "./scrollAnchor";
 import sl from "./StreamLayout.module.css";
 
 type SavedScroll = NonNullable<ReturnType<typeof sessionScroll.load>>;
@@ -55,7 +55,8 @@ export function useConversationScroll({
   const restoreFetching = useRef(false);
   const [restoreFetched, setRestoreFetched] = useState(false);
   const activeAgentRef = useRef(agentId);
-  const navigating = useRef(false);
+  const scrollbarPointer = useRef<{ id: number; y: number } | null>(null);
+  const touchPoint = useRef<{ x: number; y: number } | null>(null);
   const saveScrollRaf = useRef<number | null>(null);
   const entries = useMemo(
     () => rawEntries.filter((entry) => entry.kind !== "turn" || inConversation(entry)),
@@ -92,10 +93,12 @@ export function useConversationScroll({
   function syncLayout(el: HTMLDivElement, before = geometry(el)) {
     if (pendingScroll.current || pendingRestore.current) return;
     const top = anchor.current.layout(before);
-    if (top === undefined) return;
-    updateFollowStyle(el);
-    if (top !== null && Math.abs(before.top - top) >= 1) el.scrollTop = top;
-    anchor.current.record({ ...before, top: el.scrollTop });
+    if (top !== null && Math.abs(before.top - top) >= 1) {
+      el.scrollTop = top;
+      anchor.current.record(geometry(el));
+    } else {
+      anchor.current.record(before);
+    }
   }
 
   const [fetching, setFetching] = useState<"idle" | "loading" | "failed">("idle");
@@ -149,11 +152,9 @@ export function useConversationScroll({
     const el = ref.current;
     if (!el) return;
     pendingRestore.current = null;
-    navigating.current = false;
     browse();
     const target = findEntry(el, id);
     if (target) {
-      navigating.current = behavior === "smooth";
       target.scrollIntoView({ block: "start", behavior });
       anchor.current.record(geometry(el));
       target.classList.remove(sl.turnFlash);
@@ -190,7 +191,6 @@ export function useConversationScroll({
     if (el) {
       segmentDone.current = focusSegment;
       pendingRestore.current = null;
-      navigating.current = false;
       browse();
       el.scrollIntoView({ block: "start" });
       if (ref.current) anchor.current.record(geometry(ref.current));
@@ -223,7 +223,8 @@ export function useConversationScroll({
       }
       activeAgentRef.current = agentId;
       pendingScroll.current = null;
-      navigating.current = false;
+      scrollbarPointer.current = null;
+      touchPoint.current = null;
       restoreFetching.current = false;
       setRestoreFetched(false);
       fetchingRef.current = false;
@@ -270,7 +271,6 @@ export function useConversationScroll({
     if (pending) {
       pendingScroll.current = null;
       pendingRestore.current = null;
-      navigating.current = false;
       const target = findEntry(el, pending.id);
       if (!target) {
         anchor.current.record(geometry(el));
@@ -320,21 +320,124 @@ export function useConversationScroll({
     }
   }, [visible, first, restoreFetched, focusMessageId, focusSegment]);
 
-  // An interrupted map animation becomes an ordinary user scroll. The thumb is a sibling
-  // of the scrollport, so capture the navigation-cancelling gesture at their shared wrapper.
-  const cancelNavigation = () => { navigating.current = false; };
+  function commitIntent(el: HTMLDivElement, wasFollowing: boolean) {
+    updateFollowStyle(el);
+    if (!anchor.current.following) retainPage();
+    if (!wasFollowing && anchor.current.following) setFirstId(undefined);
+  }
 
-  function onScroll(e: UIEvent<HTMLDivElement>) {
+  function beginInput(direction: ScrollInput) {
+    const el = ref.current;
+    if (!el || pendingScroll.current || pendingRestore.current) return;
+    const wasFollowing = anchor.current.following;
+    anchor.current.input(direction, geometry(el));
+    commitIntent(el, wasFollowing);
+  }
+
+  function verticalInput(target: EventTarget | null, delta: number) {
+    const el = ref.current;
+    if (!el || !delta || !(target instanceof Element) || !el.contains(target)) return;
+    // Nested overflow areas own scroll gestures they can consume.
+    for (let node: Element | null = target; node && node !== el; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (!/^(auto|scroll|overlay)$/.test(style.overflowY)) continue;
+      const range = node.scrollHeight - node.clientHeight;
+      if (range > 0 && (delta < 0 ? node.scrollTop > 0 : node.scrollTop < range)) return;
+      if (range > 0 && style.overscrollBehaviorY !== "auto") return;
+    }
+    beginInput(delta < 0 ? "up" : "down");
+  }
+
+  function onWheel(e: WheelEvent<HTMLDivElement>) {
+    if (!e.defaultPrevented && !e.ctrlKey && !e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      verticalInput(e.target, e.deltaY);
+    }
+  }
+
+  function onTouchStart(e: TouchEvent<HTMLDivElement>) {
+    const touch = e.touches.length === 1 ? e.touches[0] : undefined;
+    touchPoint.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+    anchor.current.endInput();
+  }
+
+  function onTouchMove(e: TouchEvent<HTMLDivElement>) {
+    const previous = touchPoint.current;
+    if (!previous || e.touches.length !== 1) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    touchPoint.current = { x, y };
+    if (!e.defaultPrevented && Math.abs(y - previous.y) > Math.abs(x - previous.x)) {
+      verticalInput(e.target, previous.y - y);
+    }
+  }
+
+  function onTouchEnd() {
+    touchPoint.current = null;
+    // Keep the direction through native momentum, which ends at scrollend.
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.defaultPrevented || e.altKey || e.metaKey || !(e.target instanceof Element)) return;
+    if (e.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+    if (e.key === " " && e.target.closest("button, a[href], summary, [role='button']")) return;
+    if (e.ctrlKey && e.key !== "Home" && e.key !== "End") return;
+    if (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) {
+      verticalInput(e.target, -1);
+    } else if (["ArrowDown", "PageDown", "End", " "].includes(e.key)) {
+      verticalInput(e.target, 1);
+    }
+  }
+
+  // The custom thumb is a sibling of the scrollport. Capture its pointer before it writes
+  // scrollTop and keep the input active for the duration of the drag outside the wrapper.
+  function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    const el = ref.current;
+    if (!el || e.button !== 0 || e.pointerType === "touch" || !(e.target instanceof Element)) return;
+    anchor.current.endInput();
+    if (e.target === el || (!el.contains(e.target) && !e.target.closest("[data-turn-map]"))) {
+      scrollbarPointer.current = { id: e.pointerId, y: e.clientY };
+      beginInput("scrollbar");
+    }
+  }
+
+  const moveScrollbar = useEffectEvent((e: PointerEvent) => {
+    const pointer = scrollbarPointer.current;
+    if (!pointer || pointer.id !== e.pointerId || pointer.y === e.clientY) return;
+    beginInput(e.clientY < pointer.y ? "up" : "down");
+    pointer.y = e.clientY;
+  });
+  const releaseScrollbar = useEffectEvent((e: PointerEvent) => {
+    if (scrollbarPointer.current?.id !== e.pointerId) return;
+    scrollbarPointer.current = null;
+    // The last thumb write may precede its asynchronous scroll event.
+    if (ref.current) observeScroll(ref.current);
+    anchor.current.endInput();
+  });
+
+  useEffect(() => {
+    const move = (e: PointerEvent) => moveScrollbar(e);
+    const release = (e: PointerEvent) => releaseScrollbar(e);
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    return () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+    };
+  }, []);
+
+  function onScrollEnd() {
+    if (scrollbarPointer.current === null && touchPoint.current === null) anchor.current.endInput();
+  }
+
+  function observeScroll(el: HTMLDivElement) {
     if (pendingScroll.current || pendingRestore.current) return;
-    const el = e.currentTarget;
     const next = geometry(el);
     const wasFollowing = anchor.current.following;
-    if (navigating.current) {
-      anchor.current.record(next);
-    } else if (anchor.current.scroll(next)) {
-      updateFollowStyle(el);
+    if (anchor.current.scroll(next)) {
+      commitIntent(el, wasFollowing);
       if (!anchor.current.following && el.scrollTop < 24) loadEarlier();
-      if (!wasFollowing && anchor.current.following) setFirstId(undefined);
+      if (anchor.current.following) syncLayout(el, next);
     } else {
       syncLayout(el, next);
     }
@@ -353,5 +456,10 @@ export function useConversationScroll({
     });
   }
 
-  return { ref, innerRef, entries, first, visible, fetching, loadEarlier, jumpTo, cancelNavigation, onScroll };
+  function onScroll(e: UIEvent<HTMLDivElement>) {
+    observeScroll(e.currentTarget);
+  }
+
+  return { ref, innerRef, entries, first, visible, fetching, loadEarlier, jumpTo,
+    onScroll, onScrollEnd, onPointerDown, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown };
 }
