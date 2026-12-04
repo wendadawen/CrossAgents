@@ -2,7 +2,7 @@
 // Kept per agent, newest last, at most `KEEP` each.
 
 import { useSyncExternalStore } from "react";
-import { onHubEvent, type HubEvent } from "../hubEvents";
+import { mcpEvidenceAgent, onHubEvent, type HubEvent } from "../hubEvents";
 import { registerHostScoped } from "../lib/hostScope";
 
 const KEEP = 1000;
@@ -28,6 +28,8 @@ registerHostScoped({
 
 /** The agents an event is about: its own id, a task's assignee, a question's asker. */
 export function agentsOf(e: HubEvent): string[] {
+  const mcpAgent = mcpEvidenceAgent(e);
+  if (mcpAgent !== undefined) return [mcpAgent];
   const data = (e as { data?: Record<string, unknown> }).data;
   if (!data) return [];
   if (e.type.startsWith("agent.") && typeof data.id === "string") return [data.id];

@@ -253,6 +253,8 @@ impl TaskLedger {
             | EventKind::AgentToolOutput { id, .. }
             | EventKind::AgentToolDetail { id, .. }
             | EventKind::AgentToolUsed { id, .. } => self.activity(*id, at),
+            EventKind::AgentMcpRequest { key, .. } => self.activity(key.agent_id, at),
+            EventKind::AgentMcpExecution { key, .. } => self.activity(key.request.agent_id, at),
             EventKind::TaskProgress { id, .. } => {
                 self.task(*id).last_progress = Some(at);
             }

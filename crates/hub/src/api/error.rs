@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use crossagents_api_types::{ApiError, ErrorCode, QueuedReason};
+use crossagents_core::tool_lifecycle::SessionInstanceId;
 use crossagents_core::{Agent, CoreError, SessionDomain};
 use crossagents_orchestrator::{FileError, GitError};
 
@@ -242,10 +243,13 @@ pub(super) async fn require_agent_token(
         None => None,
     };
     match agent {
-        Some((agent, domain)) => {
+        Some((agent, domain, session_instance_id)) => {
             if domain == SessionDomain::Solo
                 && !matches!(
-                    request.extensions().get::<MatchedPath>().map(MatchedPath::as_str),
+                    request
+                        .extensions()
+                        .get::<MatchedPath>()
+                        .map(MatchedPath::as_str),
                     Some("/v1/me/tools" | "/v1/me/tools/{name}")
                 )
             {
@@ -253,6 +257,7 @@ pub(super) async fn require_agent_token(
                     .into_response();
             }
             request.extensions_mut().insert(agent);
+            request.extensions_mut().insert(session_instance_id);
             next.run(request).await
         }
         None => AppError::new(
@@ -264,7 +269,10 @@ pub(super) async fn require_agent_token(
     }
 }
 
-async fn agent_for_token(state: &AppState, token: &str) -> Option<(Agent, SessionDomain)> {
+async fn agent_for_token(
+    state: &AppState,
+    token: &str,
+) -> Option<(Agent, SessionDomain, Option<SessionInstanceId>)> {
     let identity = state.tokens.credential(token).await?;
     let store = state.store();
     let domain = store.session_domain(identity.agent).await.ok()?;
@@ -277,7 +285,7 @@ async fn agent_for_token(state: &AppState, token: &str) -> Option<(Agent, Sessio
     if agent.archived_at.is_some() || state.orchestrator.tools_for(&agent).await.is_empty() {
         return None;
     }
-    Some((agent, domain))
+    Some((agent, domain, identity.session_instance_id))
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

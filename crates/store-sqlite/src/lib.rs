@@ -225,6 +225,9 @@ impl Store for SqliteStore {
     async fn events_since(&self, after: u64, limit: u32) -> Result<Vec<Event>, CoreError> {
         self.events_since_impl(after, limit).await
     }
+    async fn mcp_events(&self, after: u64, limit: u32) -> Result<Vec<Event>, CoreError> {
+        self.mcp_events_impl(after, limit).await
+    }
     async fn insert_reminder(&self, reminder: &Reminder) -> Result<(), CoreError> {
         self.insert_reminder_impl(reminder).await
     }

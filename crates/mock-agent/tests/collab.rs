@@ -5,6 +5,7 @@ mod common;
 
 use common::TestHub;
 use crossagents_core::{EventKind, MessageSource};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 
 fn input_of(event: &crossagents_core::Event) -> Option<(&str, &MessageSource)> {
     match &event.kind {
@@ -486,12 +487,12 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
     let result = w
         .until("recruit tool result", |e| {
             matches!(&e.kind,
-        EventKind::AgentToolUsed { id, tool, .. } if *id == lead.id && tool == "agent_spawn")
+        EventKind::AgentMcpExecution { key, tool, lifecycle: ToolLifecycle::Terminal { .. } } if key.request.agent_id == lead.id && tool == "agent_spawn")
         })
         .await;
     assert!(matches!(
         result.kind,
-        EventKind::AgentToolUsed { ok: true, .. }
+        EventKind::AgentMcpExecution { lifecycle: ToolLifecycle::Terminal { outcome: ToolOutcome::Succeeded { .. } }, .. }
     ));
     // AgentCreated provides the HTTP identity, but precedes the durable team join.
     // A successful agent_spawn is recorded only after both the agent and membership are stored.

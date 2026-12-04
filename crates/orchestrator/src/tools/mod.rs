@@ -8,6 +8,10 @@ mod schema;
 
 use std::sync::Arc;
 
+use crossagents_core::tool_lifecycle::{
+    FailureEvidence, McpFailureReason, RefusalEvidence, SuccessEvidence, ToolOutcome,
+    UnknownEvidence,
+};
 use crossagents_core::{Agent, CoreError, RunStatus, ToolInfo};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -23,6 +27,40 @@ fn all_tools() -> impl Iterator<Item = &'static ToolDef> {
     TOOLS_RUN.iter().chain(TOOLS_EXTRA.iter())
 }
 
+fn tool_result_outcome(result: &Result<Value, CoreError>) -> ToolOutcome {
+    match result {
+        Ok(_) => ToolOutcome::Succeeded {
+            evidence: SuccessEvidence::McpResult,
+        },
+        Err(error) => tool_error_outcome(error),
+    }
+}
+
+fn tool_error_outcome(error: &CoreError) -> ToolOutcome {
+    let reason = match error {
+        CoreError::Conflict(_)
+        | CoreError::ConflictFiles { .. }
+        | CoreError::Busy(_)
+        | CoreError::InvalidTransition { .. }
+        | CoreError::Unsupported(_) => {
+            return ToolOutcome::Refused {
+                evidence: RefusalEvidence::McpBusinessRefused,
+            };
+        }
+        CoreError::Storage(_) | CoreError::OutcomeUnknown(_) => {
+            return ToolOutcome::Unknown {
+                evidence: UnknownEvidence::McpOutcomeUnconfirmed,
+            };
+        }
+        CoreError::InvalidName(_) => McpFailureReason::InvalidArguments,
+        CoreError::NotFound { .. } => McpFailureReason::NotFound,
+        CoreError::Agent(_) => McpFailureReason::AgentError,
+    };
+    ToolOutcome::Failed {
+        evidence: FailureEvidence::McpResult { reason },
+    }
+}
+
 pub(crate) fn args<T: DeserializeOwned>(value: Value) -> Result<T, CoreError> {
     serde_json::from_value(if value.is_null() { json!({}) } else { value })
         .map_err(|e| CoreError::Conflict(format!("invalid arguments: {e}")))
@@ -31,6 +69,29 @@ pub(crate) fn args<T: DeserializeOwned>(value: Value) -> Result<T, CoreError> {
 fn push_agent(scope: &mut Vec<Agent>, agent: Agent) {
     if scope.iter().all(|known| known.id != agent.id) {
         scope.push(agent);
+    }
+}
+
+/// Single-use admission, bound to the authenticated caller and registered tool.
+/// Constructed only by the existing group and run policy checks.
+pub struct AdmittedTool<'a> {
+    orchestrator: &'a Arc<Orchestrator>,
+    caller: &'a Agent,
+    name: &'static str,
+}
+
+impl AdmittedTool<'_> {
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    pub async fn execute(self, input: Value) -> (Result<Value, CoreError>, ToolOutcome) {
+        let result = self
+            .orchestrator
+            .dispatch_tool(self.caller, self.name, input)
+            .await;
+        let outcome = tool_result_outcome(&result);
+        (result, outcome)
     }
 }
 
@@ -129,30 +190,79 @@ impl Orchestrator {
         name: &str,
         input: Value,
     ) -> Result<Value, CoreError> {
-        let tool = all_tools()
-            .find(|t| t.name == name)
-            .ok_or_else(|| CoreError::NotFound {
-                kind: "tool",
-                id: name.to_owned(),
-            })?;
+        let admitted = self
+            .admit_tool(caller, name)
+            .await
+            .map_err(|(error, _)| error)?;
+        admitted.execute(input).await.0
+    }
+
+    /// Only registered names may be used as audit labels. The route segment for an
+    /// unknown tool is arbitrary caller-controlled text.
+    pub fn canonical_tool_name(name: &str) -> Option<&'static str> {
+        all_tools()
+            .find(|tool| tool.name == name)
+            .map(|tool| tool.name)
+    }
+
+    /// Evaluate the existing policy prior to the execution owner's durable start.
+    pub async fn admit_tool<'a>(
+        self: &'a Arc<Self>,
+        caller: &'a Agent,
+        name: &str,
+    ) -> Result<AdmittedTool<'a>, (CoreError, ToolOutcome)> {
+        let tool = all_tools().find(|t| t.name == name).ok_or_else(|| {
+            (
+                CoreError::NotFound {
+                    kind: "tool",
+                    id: name.to_owned(),
+                },
+                ToolOutcome::Failed {
+                    evidence: FailureEvidence::McpResult {
+                        reason: McpFailureReason::UnknownTool,
+                    },
+                },
+            )
+        })?;
         let groups = self.groups(caller).await;
         if !tool.groups.iter().any(|g| groups.contains(g)) {
-            return Err(CoreError::Conflict(format!(
-                "{name} is not available to you (your groups: {})",
-                groups
-                    .iter()
-                    .map(|g| g.name())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+            return Err((
+                CoreError::Conflict(format!(
+                    "{name} is not available to you (your groups: {})",
+                    groups
+                        .iter()
+                        .map(|g| g.name())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+                ToolOutcome::Refused {
+                    evidence: RefusalEvidence::McpAdmissionDenied,
+                },
+            ));
         }
         if matches!(name, "plan_submit" | "task_create")
-            && let Some((run, _)) = self.run_of(caller.id).await?
+            && let Some((run, _)) = self.run_of(caller.id).await.map_err(|error| {
+                let outcome = tool_error_outcome(&error);
+                (error, outcome)
+            })?
             && run.planner == caller.id
             && run.is_waiting_for_user()
         {
-            return Err(CoreError::Conflict("the person asked to keep this round open for discussion; call run_resume when instructed to continue work".into()));
+            return Err((CoreError::Conflict("the person asked to keep this round open for discussion; call run_resume when instructed to continue work".into()), ToolOutcome::Refused { evidence: RefusalEvidence::McpAdmissionDenied }));
         }
+        Ok(AdmittedTool {
+            orchestrator: self,
+            caller,
+            name: tool.name,
+        })
+    }
+
+    async fn dispatch_tool(
+        self: &Arc<Self>,
+        caller: &Agent,
+        name: &str,
+        input: Value,
+    ) -> Result<Value, CoreError> {
         match name {
             "whoami" => {
                 let tools = self

@@ -4,11 +4,13 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use crossagents_api_types::{
     API_VERSION, ErrorCode, FEATURES, HealthResponse, HubActivitySummary, HubInfo,
     ListToolsResponse, UsageGroup, UsageResponse,
 };
+use crossagents_core::tool_lifecycle::{McpRequestId, McpRequestKey, SessionInstanceId};
 use crossagents_core::{
     Agent, AgentStatus, CoreError, EventKind, HumanAction, HumanItem, HumanItemKind,
     HumanItemStatus, Run, RunStatus,
@@ -270,37 +272,50 @@ pub(super) async fn my_tools(
 pub(super) async fn call_tool(
     State(state): State<Arc<AppState>>,
     Extension(agent): Extension<Agent>,
+    Extension(session_instance_id): Extension<Option<SessionInstanceId>>,
     Path(name): Path<String>,
+    headers: HeaderMap,
     body: Option<Json<serde_json::Value>>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let input = body.map(|Json(v)| v).unwrap_or(serde_json::Value::Null);
-    tracing::info!(agent = %agent.name, tool = %name, "tool call");
-    // Detached: a tool may end the caller's own session (e.g. a reviewer's verdict removes
-    // the reviewer), which drops this request. The state change must still finish.
-    let orchestrator = state.orchestrator.clone();
-    let bus = state.bus.clone();
-    let (id, tool) = (agent.id, name.clone());
-    let call = tokio::spawn(async move {
-        let result = orchestrator.call_tool(&agent, &name, input).await;
-        // What the agent did is in its round (`agent.round`, rounds.rs). Recorded in the same
-        // detached task, so a request that was dropped still counts. An external agent's calls
-        // land in its next round, since the hub starts and ends its turns at the reads (rounds.rs).
-        if let Err(err) = bus
-            .publish(EventKind::AgentToolUsed {
-                id,
-                tool,
-                ok: result.is_ok(),
+) -> ApiResult<Response> {
+    const REQUEST_ID_HEADER: &str = "x-crossagents-mcp-request-id";
+    const OUTCOME_HEADER: &str = "x-crossagents-mcp-outcome";
+    let request_id = match headers.get(REQUEST_ID_HEADER) {
+        Some(header) => header
+            .to_str()
+            .ok()
+            .and_then(|value| {
+                serde_json::from_value::<McpRequestId>(serde_json::Value::String(value.to_owned()))
+                    .ok()
             })
-            .await
-        {
-            tracing::warn!(error = %err, "cannot record a tool call");
-        }
-        result
-    });
-    let result = call
-        .await
-        .map_err(|e| AppError::from(CoreError::Agent(format!("tool call panicked: {e}"))))?;
-    Ok(Json(result?))
+            .ok_or_else(|| AppError::bad_request("invalid MCP request id"))?,
+        None => McpRequestId::new(),
+    };
+    let input = body.map(|Json(v)| v).unwrap_or(serde_json::Value::Null);
+    let key = McpRequestKey {
+        agent_id: agent.id,
+        session_instance_id,
+        request_id,
+    };
+    let (result, outcome) = state
+        .mcp_evidence
+        .call(state.orchestrator.clone(), agent, key, name, input)
+        .await;
+    let mut response = match result {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => AppError::from(error).into_response(),
+    };
+    let wire_id = serde_json::to_value(request_id).expect("MCP request id serializes");
+    response.headers_mut().insert(
+        REQUEST_ID_HEADER,
+        HeaderValue::from_str(wire_id.as_str().expect("MCP request id is a string"))
+            .expect("UUID fits a header"),
+    );
+    response.headers_mut().insert(
+        OUTCOME_HEADER,
+        HeaderValue::from_str(&serde_json::to_string(&outcome).expect("tool outcome serializes"))
+            .expect("typed outcome fits a header"),
+    );
+    Ok(response)
 }
 
 #[derive(Debug, Deserialize)]

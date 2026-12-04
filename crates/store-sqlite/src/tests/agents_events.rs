@@ -395,6 +395,8 @@ async fn conversation_activity_classification_matches_persisted_events() {
             tool: "tool".into(),
             ok: true,
         },
+        EventKind::AgentMcpRequest { key: crossagents_core::tool_lifecycle::McpRequestKey { agent_id: id, session_instance_id: None, request_id: crossagents_core::tool_lifecycle::McpRequestId::new() }, tool: Some("whoami".into()), lifecycle: ToolLifecycle::Pending },
+        EventKind::AgentMcpExecution { key: crossagents_core::tool_lifecycle::McpExecutionKey { request: crossagents_core::tool_lifecycle::McpRequestKey { agent_id: id, session_instance_id: None, request_id: crossagents_core::tool_lifecycle::McpRequestId::new() }, execution_id: crossagents_core::exec::ExecutionId::new() }, tool: "whoami".into(), lifecycle: ToolLifecycle::Running },
     ];
     let item = HumanItem {
         id: "question".into(),

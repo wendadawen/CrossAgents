@@ -53,6 +53,7 @@ const MESSAGE_BODY_LIMIT: usize =
 pub(crate) struct AppState {
     pub(crate) devices: crate::transport::devices::Devices,
     pub(crate) bus: Arc<EventBus>,
+    pub(crate) mcp_evidence: Arc<crate::runtime::mcp_evidence::McpEvidence>,
     pub(crate) runtime: Arc<Runtime>,
     pub(crate) orchestrator: Arc<Orchestrator>,
     pub(crate) accounts: Arc<Accounts>,

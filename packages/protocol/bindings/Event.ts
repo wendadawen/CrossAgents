@@ -24,6 +24,8 @@ import type { Handoff } from "./Handoff";
 import type { HumanItem } from "./HumanItem";
 import type { JsonValue } from "./serde_json/JsonValue";
 import type { Landing } from "./Landing";
+import type { McpExecutionKey } from "./McpExecutionKey";
+import type { McpRequestKey } from "./McpRequestKey";
 import type { MessageId } from "./MessageId";
 import type { MessageSource } from "./MessageSource";
 import type { NoteScope } from "./NoteScope";
@@ -108,7 +110,7 @@ message_id?: MessageId,
 /**
  * Who worked it out; absent means the driver.
  */
-source?: DiffSource, } } | { "type": "agent.permission", "data": { id: AgentId, kind: string, title: string, decision: PermissionDecision, } } | { "type": "agent.approval_resolved", "data": { id: AgentId, key: ApprovalKey, kind: string, title: string, resolution: ApprovalResolution, link: ProtocolToolCallLink | null, } } | { "type": "agent.approval_delivered", "data": { id: AgentId, key: ApprovalKey, delivery: ApprovalDelivery, link: ProtocolToolCallLink | null, } } | { "type": "agent.rate_limits", "data": { id: AgentId, limits: RateLimits, } } | { "type": "agent.warning", "data": { id: AgentId, message: string, } } | { "type": "agent.compacted", "data": { id: AgentId, } } | { "type": "agent.turn_completed", "data": { id: AgentId, message_id: MessageId, stop_reason: StopReason, } } | { "type": "notice.carried", "data": { id: AgentId, message_id: MessageId, notices: Array<CarriedNotice>, } } | { "type": "agent.tool_used", "data": { id: AgentId, tool: string, ok: boolean, } } | { "type": "agent.prompt_via_file", "data": { id: AgentId, } } | { "type": "agent.round", "data": { id: AgentId, 
+source?: DiffSource, } } | { "type": "agent.permission", "data": { id: AgentId, kind: string, title: string, decision: PermissionDecision, } } | { "type": "agent.approval_resolved", "data": { id: AgentId, key: ApprovalKey, kind: string, title: string, resolution: ApprovalResolution, link: ProtocolToolCallLink | null, } } | { "type": "agent.approval_delivered", "data": { id: AgentId, key: ApprovalKey, delivery: ApprovalDelivery, link: ProtocolToolCallLink | null, } } | { "type": "agent.rate_limits", "data": { id: AgentId, limits: RateLimits, } } | { "type": "agent.warning", "data": { id: AgentId, message: string, } } | { "type": "agent.compacted", "data": { id: AgentId, } } | { "type": "agent.turn_completed", "data": { id: AgentId, message_id: MessageId, stop_reason: StopReason, } } | { "type": "notice.carried", "data": { id: AgentId, message_id: MessageId, notices: Array<CarriedNotice>, } } | { "type": "agent.tool_used", "data": { id: AgentId, tool: string, ok: boolean, } } | { "type": "agent.mcp_request", "data": { key: McpRequestKey, tool: string | null, lifecycle: ToolLifecycle, } } | { "type": "agent.mcp_execution", "data": { key: McpExecutionKey, tool: string, lifecycle: ToolLifecycle, } } | { "type": "agent.mcp_caller_disconnected", "data": { key: McpRequestKey, } } | { "type": "agent.prompt_via_file", "data": { id: AgentId, } } | { "type": "agent.round", "data": { id: AgentId, 
 /**
  * The message that started the turn, then any steered in during it.
  */

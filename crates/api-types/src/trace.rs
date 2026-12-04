@@ -6,7 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use crossagents_core::exec::ExecutionOutcome;
 use crossagents_core::tool_lifecycle::{
-    LifecycleRecord, MergeResult, ToolCallKey, ToolLifecycle, ToolOutcome, UnknownEvidence,
+    LifecycleRecord, McpRequestKey, MergeResult, ToolCallKey, ToolLifecycle, ToolOutcome,
+    UnknownEvidence,
 };
 use crossagents_core::{
     AgentId, AgentStatus, Event, EventKind, HumanItem, HumanItemKind, MessageId, RunId, StopReason,
@@ -14,8 +15,8 @@ use crossagents_core::{
 };
 
 use crate::{
-    CheckTrace, CommandTrace, DispatchTrace, LaneMark, LaneMarkKind, LaneTrace, RunTrace, Spent,
-    StatusTrace, TaskTrace, TurnTrace,
+    CheckTrace, CommandTrace, DispatchTrace, LaneMark, LaneMarkKind, LaneTrace, McpExecutionTrace,
+    McpRequestTrace, RunTrace, Spent, StatusTrace, TaskTrace, TurnTrace,
 };
 
 /// A context below this many tokens is too small for a drop to mean a compaction.
@@ -51,6 +52,7 @@ pub struct Tracer {
     legacy_seen: HashSet<(AgentId, String)>,
     keyed_commands: HashMap<ToolCallKey, (Lane, usize)>,
     turn_lanes: HashMap<MessageId, Lane>,
+    mcp_requests: HashMap<McpRequestKey, (Lane, usize)>,
 }
 
 impl Tracer {
@@ -68,6 +70,7 @@ impl Tracer {
             legacy_seen: HashSet::new(),
             keyed_commands: HashMap::new(),
             turn_lanes: HashMap::new(),
+            mcp_requests: HashMap::new(),
         }
     }
 
@@ -307,7 +310,90 @@ impl Tracer {
         }
     }
 
+    fn push_mcp(&mut self, event: &Event) {
+        match &event.kind {
+            EventKind::AgentMcpRequest {
+                key,
+                tool,
+                lifecycle,
+            } => {
+                if *lifecycle == ToolLifecycle::Pending && !self.mcp_requests.contains_key(key) {
+                    let Some(&lane) = self.lanes.get(&key.agent_id) else {
+                        return;
+                    };
+                    let requests = &mut self.lane_mut(lane).mcp_requests;
+                    requests.push(McpRequestTrace {
+                        key: Some(key.clone()),
+                        agent: key.agent_id,
+                        tool: tool.clone(),
+                        at: event.ts,
+                        lifecycle: *lifecycle,
+                        caller_disconnected: false,
+                        execution: None,
+                    });
+                    let index = requests.len() - 1;
+                    self.mcp_requests.insert(key.clone(), (lane, index));
+                } else if let Some(&(lane, index)) = self.mcp_requests.get(key) {
+                    let request = &mut self.lane_mut(lane).mcp_requests[index];
+                    let mut record = LifecycleRecord::new(key.clone(), request.lifecycle);
+                    if record.observe(key, *lifecycle) == MergeResult::Applied {
+                        request.lifecycle = *record.lifecycle();
+                    }
+                }
+            }
+            EventKind::AgentMcpExecution {
+                key,
+                tool,
+                lifecycle,
+            } => {
+                let Some(&(lane, index)) = self.mcp_requests.get(&key.request) else {
+                    return;
+                };
+                let request = &mut self.lane_mut(lane).mcp_requests[index];
+                if request.tool.as_ref() != Some(tool) {
+                    return;
+                }
+                match &mut request.execution {
+                    None if *lifecycle == ToolLifecycle::Running => {
+                        request.execution = Some(McpExecutionTrace {
+                            key: key.clone(),
+                            started_at: event.ts,
+                            completed_at: None,
+                            lifecycle: *lifecycle,
+                        });
+                    }
+                    Some(execution) => {
+                        let mut record =
+                            LifecycleRecord::new(execution.key.clone(), execution.lifecycle);
+                        if record.observe(key, *lifecycle) == MergeResult::Applied {
+                            execution.lifecycle = *record.lifecycle();
+                            if matches!(execution.lifecycle, ToolLifecycle::Terminal { .. }) {
+                                execution.completed_at = Some(event.ts);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            EventKind::AgentMcpCallerDisconnected { key } => {
+                if let Some(&(lane, index)) = self.mcp_requests.get(key) {
+                    self.lane_mut(lane).mcp_requests[index].caller_disconnected = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn push_agent(&mut self, event: &Event) {
+        if matches!(
+            event.kind,
+            EventKind::AgentMcpRequest { .. }
+                | EventKind::AgentMcpExecution { .. }
+                | EventKind::AgentMcpCallerDisconnected { .. }
+        ) {
+            self.push_mcp(event);
+            return;
+        }
         let Some(agent) = event.kind.agent_id() else {
             return;
         };
@@ -319,6 +405,21 @@ impl Tracer {
             return;
         };
         match &event.kind {
+            EventKind::AgentToolUsed { tool, .. } => {
+                self.lane_mut(lane).mcp_requests.push(McpRequestTrace {
+                    key: None,
+                    agent,
+                    tool: Some(tool.clone()),
+                    at: event.ts,
+                    lifecycle: ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Unknown {
+                            evidence: UnknownEvidence::LegacyMissingEvidence,
+                        },
+                    },
+                    caller_disconnected: false,
+                    execution: None,
+                });
+            }
             EventKind::AgentTurnStarted { message_id, .. } => {
                 self.commands.retain(|(owner, _), _| *owner != agent);
                 self.turn_lanes.insert(*message_id, lane);
@@ -590,6 +691,96 @@ mod tests {
                 kind,
             });
         }
+    }
+
+    #[test]
+    fn actual_mcp_receipt_stays_with_its_admission_lane_and_keeps_disconnect_independent() {
+        use crossagents_core::exec::ExecutionId;
+        use crossagents_core::tool_lifecycle::{McpExecutionKey, McpRequestId, SuccessEvidence};
+        let (run, original_task, next_task, agent) =
+            (RunId::new(), TaskId::new(), TaskId::new(), AgentId::new());
+        let key = McpRequestKey {
+            agent_id: agent,
+            session_instance_id: None,
+            request_id: McpRequestId::new(),
+        };
+        let execution = McpExecutionKey {
+            request: key.clone(),
+            execution_id: ExecutionId::new(),
+        };
+        let mut s = Script {
+            events: vec![],
+            at: Utc::now(),
+        };
+        let assign = |id, name: &str| EventKind::TaskStatusChanged {
+            run_id: run,
+            id,
+            key: name.into(),
+            from: TaskStatus::Pending,
+            to: TaskStatus::Running,
+            assignee: Some(agent),
+        };
+        s.push(assign(original_task, "a"));
+        s.push(EventKind::AgentToolUsed {
+            id: agent,
+            tool: "legacy".into(),
+            ok: true,
+        });
+        s.push(EventKind::AgentMcpRequest {
+            key: key.clone(),
+            tool: Some("whoami".into()),
+            lifecycle: ToolLifecycle::Pending,
+        });
+        s.push(EventKind::AgentMcpExecution {
+            key: execution.clone(),
+            tool: "whoami".into(),
+            lifecycle: ToolLifecycle::Running,
+        });
+        s.push(assign(next_task, "b"));
+        s.push(EventKind::AgentMcpCallerDisconnected { key: key.clone() });
+        let confirmed = ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Succeeded {
+                evidence: SuccessEvidence::McpResult,
+            },
+        };
+        s.push(EventKind::AgentMcpExecution {
+            key: execution.clone(),
+            tool: "whoami".into(),
+            lifecycle: confirmed,
+        });
+        let unknown = ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Unknown {
+                evidence: UnknownEvidence::McpTransportLost,
+            },
+        };
+        s.push(EventKind::AgentMcpRequest {
+            key,
+            tool: Some("whoami".into()),
+            lifecycle: unknown,
+        });
+        let mut tracer = Tracer::new(run);
+        for event in &s.events {
+            tracer.push(event);
+        }
+        let trace = tracer.finish();
+        let requests = &trace.tasks[0].lane.mcp_requests;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[0].lifecycle,
+            ToolLifecycle::Terminal {
+                outcome: ToolOutcome::Unknown {
+                    evidence: UnknownEvidence::LegacyMissingEvidence
+                }
+            }
+        );
+        assert!(requests[0].key.is_none() && requests[0].execution.is_none());
+        assert_eq!(requests[1].lifecycle, unknown);
+        assert!(requests[1].caller_disconnected);
+        let trace_execution = requests[1].execution.as_ref().unwrap();
+        assert_eq!(trace_execution.key, execution);
+        assert_eq!(trace_execution.lifecycle, confirmed);
+        assert!(trace.tasks[1].lane.mcp_requests.is_empty());
+        assert!(trace.tasks.iter().all(|task| task.lane.commands.is_empty()));
     }
 
     #[test]

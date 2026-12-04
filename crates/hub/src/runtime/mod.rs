@@ -8,6 +8,7 @@ mod delivery;
 pub(crate) mod event_log;
 mod inbox;
 mod lifecycle;
+pub(crate) mod mcp_evidence;
 pub(crate) mod notice_loop;
 mod notices;
 mod recovery;
@@ -50,12 +51,23 @@ use notices::NoticeState;
 
 pub(crate) use inbox::{Delivery, SteerFailure};
 pub(crate) use lifecycle::{SessionExtras, SessionSetup};
+use crossagents_core::tool_lifecycle::SessionInstanceId;
+
+/// The physical session association established by the runtime. A reused credential
+/// after a failed launch cannot distinguish the two possible processes.
+pub(crate) enum McpSessionBinding {
+    Opened(SessionInstanceId),
+    Adopted(SessionInstanceId),
+    ReusedAfterFailedLaunch,
+}
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AgentToken {
     pub agent: AgentId,
     pub work: Option<crossagents_core::WorkId>,
     pub execution: Option<TokenExecution>,
+    #[serde(default)]
+    pub session_instance_id: Option<SessionInstanceId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -148,10 +160,23 @@ impl AgentTokens {
         {
             let mut map = self.by_token.write().await;
             map.retain(|_, identity| identity.agent != agent);
-            map.insert(token.clone(), AgentToken { agent, work, execution: claim.map(TokenExecution::from) });
+            map.insert(token.clone(), AgentToken { agent, work, execution: claim.map(TokenExecution::from), session_instance_id: None });
         }
         self.save().await;
         token
+    }
+
+    async fn bind_mcp_session(&self, token: &str, binding: McpSessionBinding) {
+        {
+            let mut map = self.by_token.write().await;
+            let Some(identity) = map.get_mut(token) else { return };
+            identity.session_instance_id = match binding {
+                McpSessionBinding::Opened(instance) => Some(instance),
+                McpSessionBinding::Adopted(instance) => identity.session_instance_id.filter(|current| *current == instance),
+                McpSessionBinding::ReusedAfterFailedLaunch => None,
+            };
+        }
+        self.save().await;
     }
 
     /// Snapshot inherited credentials before recovery starts new processes.

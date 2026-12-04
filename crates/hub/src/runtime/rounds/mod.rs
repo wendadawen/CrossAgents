@@ -19,6 +19,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
+use crossagents_core::tool_lifecycle::{
+    McpExecutionKey, SessionInstanceId, ToolLifecycle, ToolOutcome,
+};
 use crossagents_core::{
     AgentId, AgentStatus, Event, EventBus, EventKind, EventSink, MessageId, MessageSource,
     RoundNotice, RoundSource, TokenUsage,
@@ -137,6 +140,8 @@ struct Round {
     sources: Vec<RoundSource>,
     notices: Vec<RoundNotice>,
     tools: Vec<String>,
+    /// Executions observed starting during this round in its authenticated session.
+    executions: HashSet<McpExecutionKey>,
     decided: bool,
     prompt_via_file: bool,
 }
@@ -177,6 +182,7 @@ impl Round {
 #[derive(Default)]
 struct Lane {
     round: Round,
+    session_instance_id: Option<SessionInstanceId>,
     /// The session's cumulative counts as last reported. Zero from the session's start; unknown
     /// until the hub has seen one (after a restart or a takeover).
     last: Option<TokenUsage>,
@@ -327,12 +333,40 @@ impl Rounds {
                     self.early_reads.insert(*message_id, *id);
                 }
             }
-            EventKind::AgentToolUsed { id, tool, ok } => {
-                let round = &mut self.lanes.entry(*id).or_default().round;
-                if !round.tools.contains(tool) {
-                    round.tools.push(tool.clone());
+            EventKind::AgentToolSession {
+                id,
+                session_instance_id,
+                ..
+            } => {
+                self.lanes.entry(*id).or_default().session_instance_id = Some(*session_instance_id);
+            }
+            EventKind::AgentMcpExecution {
+                key,
+                tool,
+                lifecycle,
+            } => {
+                let Some(lane) = self.lanes.get_mut(&key.request.agent_id) else {
+                    return None;
+                };
+                if key.request.session_instance_id.is_none()
+                    || key.request.session_instance_id != lane.session_instance_id
+                    || lane.round.message_ids.is_empty()
+                {
+                    return None;
                 }
-                round.decided |= *ok && decides(tool);
+                let round = &mut lane.round;
+                match lifecycle {
+                    ToolLifecycle::Running => {
+                        if round.executions.insert(key.clone()) && !round.tools.contains(tool) {
+                            round.tools.push(tool.clone());
+                        }
+                    }
+                    ToolLifecycle::Terminal { outcome } if round.executions.remove(key) => {
+                        round.decided |=
+                            matches!(outcome, ToolOutcome::Succeeded { .. }) && decides(tool);
+                    }
+                    _ => {}
+                }
             }
             EventKind::AgentPromptViaFile { id } => {
                 self.lanes.entry(*id).or_default().round.prompt_via_file = true;
@@ -513,7 +547,6 @@ pub(crate) fn publish_rounds(bus: Weak<EventBus>, mut rx: mpsc::UnboundedReceive
         }
     });
 }
-
 
 #[cfg(test)]
 mod tests;

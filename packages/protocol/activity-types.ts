@@ -21,4 +21,6 @@ export const CONVERSATION_ACTIVITY_TYPES = [
   "agent.compacted",
   "agent.turn_completed",
   "agent.tool_used",
+  "agent.mcp_request",
+  "agent.mcp_execution",
 ] as const satisfies readonly Event["type"][];
