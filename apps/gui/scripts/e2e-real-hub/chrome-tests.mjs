@@ -7,6 +7,7 @@ import { seedMarkdownOverflow, verifyMarkdownCodeOverflow } from "./markdown-ove
 import { createKeyboardScrollFixture, keyboardScrollReplayHook, verifyKeyboardScroll } from "./keyboard-scroll.mjs";
 import { createMessageTimestampFixture, verifyMessageTimestamps } from "./message-timestamp.mjs";
 import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";
+import { verifyCommitGraph } from "./commit-graph.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import {
   activeDocumentStream,
@@ -677,6 +678,7 @@ export async function runWideChromeDom(hub, initialInfo, agent) {
       const workContext = await createWorkContext(hub);
       await verifyConversationActivity(page, workContext, agent, uiSrv, consoleErrors);
       await verifyWorkContext(page, workContext, agent, false, consoleErrors);
+      await verifyCommitGraph(page, hub, consoleErrors);
       const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
       assert.deepEqual(pageErrors, [], `Unexpected uncaught page errors: ${pageErrors.join(" | ")}`);
       assert.equal(
@@ -818,6 +820,7 @@ export async function runNarrowChromeDom(hub, agent) {
       await verifyKeyboardScroll(phone, hub, keyboardFixture, true, mobileErrors);
       const workContext = await createWorkContext(hub);
       await verifyWorkContext(phone, workContext, agent, true, mobileErrors);
+      await verifyCommitGraph(phone, hub, mobileErrors);
       const uncaught = await phone.evaluate("window.__REAL_HUB_MOBILE_ERRORS__ || []");
       assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);
       assert.deepEqual(mobileErrors, [], `Unexpected mobile console errors: ${mobileErrors.join(" | ")}`);

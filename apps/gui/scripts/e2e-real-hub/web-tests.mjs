@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
+import { verifyCommitGraph } from "./commit-graph.mjs";
 import { verifyCommandLogChrome, verifyPdfChrome } from "./chrome-tests.mjs";
 import { verifyMarkdownCodeOverflow } from "./markdown-overflow.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
@@ -42,6 +43,7 @@ export async function verifyWebClient(hub, agent) {
       assert.equal(await page.evaluate("document.documentElement.scrollWidth > innerWidth"), false);
       const workContext = await createWorkContext(hub);
       await verifyWorkContext(page, workContext, agent, true, consoleErrors);
+      await verifyCommitGraph(page, hub, consoleErrors);
       await page.evaluate(`location.hash = '#/settings/device'`);
       await waitUntil(page, `document.body.innerText.includes('连接的客户端') && document.body.innerText.includes('共享 Hub')`, "Web connected-client list and Hub sharing rendered");
       assert.equal(await page.evaluate("document.documentElement.scrollWidth > innerWidth"), false);

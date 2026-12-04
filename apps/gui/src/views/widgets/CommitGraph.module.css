@@ -58,8 +58,3 @@
   .row .subject { flex: 1; min-width: 0; }
   .mergeTag { display: none; }
 }
-
-.viewPicker { display: flex; align-items: center; gap: var(--space-1); flex: none; }
-.viewPicker button[aria-pressed=true] { background: var(--hover); color: var(--text); }
-.turnPicker { display: flex; align-items: center; gap: var(--space-1); }
-.turnPicker select { flex: 1; min-width: 0; font-size: var(--text-xs); }
