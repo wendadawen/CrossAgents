@@ -33,3 +33,8 @@ WHERE EXISTS (
 -- A running process may have been launched under a different choice than its current Work.
 -- Keep its permission receipt separate from user-controlled agent settings.
 ALTER TABLE agents ADD COLUMN worker_session_permission TEXT;
+
+-- Work JSON is authoritative. Project its current choice for SQL reads and config writes.
+-- Both paths reach the Work through its indexed primary key, so no policy index is needed.
+ALTER TABLE works ADD COLUMN team_permission TEXT
+    GENERATED ALWAYS AS (json_extract(data, '$.team_permission')) VIRTUAL;

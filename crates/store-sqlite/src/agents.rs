@@ -159,7 +159,7 @@ impl SqliteStore {
 
     pub(super) async fn get_agent_impl(&self, id: AgentId) -> Result<Agent, CoreError> {
         let row = sqlx::query(concat!(
-            "SELECT a.*, json_extract(w.data, '$.team_permission') AS team_permission FROM agents a ",
+            "SELECT a.*, w.team_permission FROM agents a ",
             work_permission_join!(),
             " WHERE a.id = ?",
         ))
@@ -174,7 +174,7 @@ impl SqliteStore {
 
     pub(super) async fn list_agents_impl(&self) -> Result<Vec<Agent>, CoreError> {
         sqlx::query(concat!(
-            "SELECT a.*, json_extract(w.data, '$.team_permission') AS team_permission FROM agents a ",
+            "SELECT a.*, w.team_permission FROM agents a ",
             work_permission_join!(),
             " ORDER BY a.name",
         ))
@@ -410,7 +410,7 @@ impl SqliteStore {
         let result = sqlx::query(concat!(
             "UPDATE agents SET config = CASE WHEN EXISTS (SELECT 1 FROM agents a ",
             work_permission_join!(),
-            " WHERE a.id = ?3 AND json_extract(w.data, '$.team_permission') IS NOT NULL
+            " WHERE a.id = ?3 AND w.team_permission IS NOT NULL
             ) THEN json_remove(?1, '$.permission') ELSE ?1 END, updated_at = ?2 WHERE id = ?3",
         ))
         .bind(serde_json::to_string(config).map_err(storage)?)
