@@ -147,7 +147,7 @@ pub(crate) fn translate(method: &str, params: &Value) -> Vec<SessionEventKind> {
             let mut events = Vec::new();
             if started {
                 events.push(identity.observe(DriverToolEvent::Started {
-                    title,
+                    title: title.clone(),
                     kind: Some(kind.to_owned()),
                     lifecycle,
                 }));
