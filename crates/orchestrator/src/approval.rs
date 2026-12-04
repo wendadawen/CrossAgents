@@ -5,7 +5,7 @@ use chrono::Utc;
 use crossagents_core::driver::CommandInvocation;
 use crossagents_core::{
     Agent, ApprovalPolicy, AskPolicy, HumanAction, HumanItem, HumanItemKind, HumanItemStatus,
-    PermissionPolicy, PermissionRequest, Run, RunPolicy, Task,
+    PermissionDecision, PermissionPolicy, PermissionRequest, Run, RunPolicy, Task,
 };
 
 use crate::engine::Orchestrator;
@@ -64,7 +64,7 @@ fn unusable_on_platform(
 ) -> Option<String> {
     let permission = permission_for(agent, policy);
     if windows && agent.plugin == "cursor" && permission != PermissionPolicy::Bypass {
-        Some("Cursor cannot use this permission on Windows: set this agent's permission to 自动执行 (bypass), or set the run's approvals to off (全托管).".into())
+        Some("Cursor cannot use this permission on Windows: choose 自动执行 (bypass) in the work group's worker permission or the standalone agent's permission, or choose default permission with the run's approvals off (全托管).".into())
     } else {
         None
     }
@@ -74,7 +74,7 @@ pub(crate) const ALLOW: &str = "允许";
 pub(crate) const DENY: &str = "拒绝";
 
 /// Why the action needs the person's yes, or `None` when it is safe.
-pub fn danger(request: &PermissionRequest) -> Option<&'static str> {
+fn danger(request: &PermissionRequest) -> Option<&'static str> {
     let kind = request.kind.as_str();
     let joined;
     let text = if matches!(kind, "command" | "execute") {
@@ -221,44 +221,70 @@ fn permission_for(agent: &Agent, policy: Option<&RunPolicy>) -> PermissionPolicy
     )
 }
 
-/// Effective permission at runtime, including the persisted team choice already projected
-/// by the store. This also works while the Hub is recovering, before it has an orchestrator.
-pub async fn effective_permission_from_store(
+/// Effective permission for a prospective worker assignment, or for the agent's current
+/// execution when no policy is supplied. The persisted team choice is projected by the
+/// store, which is available even during Hub recovery before the orchestrator exists.
+pub async fn effective_permission(
     store: &dyn crossagents_core::Store,
     agent: &Agent,
+    prospective: Option<&RunPolicy>,
 ) -> PermissionPolicy {
+    if prospective.is_some() {
+        return permission_for(agent, prospective);
+    }
     if let Some(permission) = configured_permission(agent) {
         return permission;
     }
     // A failed read cannot turn off a guard.
-    let Ok(runs) = store.list_runs().await else { return PermissionPolicy::Deny; };
-    for run in runs.into_iter().filter(|r| r.status == crossagents_core::RunStatus::Running) {
-        let Ok(tasks) = store.list_tasks(run.id).await else { return PermissionPolicy::Deny; };
-        if let Some(task) = tasks.into_iter().find(|t| t.assignee == Some(agent.id) || t.reviewer == Some(agent.id)) {
-            return permission_with_guard(agent, task.assignee == Some(agent.id) && run.config.policy.approvals == ApprovalPolicy::Guard);
+    let Ok(runs) = store.list_runs().await else {
+        return PermissionPolicy::Deny;
+    };
+    for run in runs
+        .into_iter()
+        .filter(|r| r.status == crossagents_core::RunStatus::Running)
+    {
+        let Ok(tasks) = store.list_tasks(run.id).await else {
+            return PermissionPolicy::Deny;
+        };
+        if let Some(task) = tasks
+            .into_iter()
+            .find(|t| t.assignee == Some(agent.id) || t.reviewer == Some(agent.id))
+        {
+            return permission_with_guard(
+                agent,
+                task.assignee == Some(agent.id)
+                    && run.config.policy.approvals == ApprovalPolicy::Guard,
+            );
         }
     }
     permission_with_guard(agent, false)
 }
 
-impl Orchestrator {
-    /// Effective permission for a prospective worker assignment when a policy is supplied.
-    /// Otherwise uses the agent's current execution, where only workers inherit a run's guard.
-    pub async fn effective_permission(
-        &self,
-        agent: &Agent,
-        prospective: Option<&RunPolicy>,
-    ) -> PermissionPolicy {
-        if prospective.is_some() {
-            return permission_for(agent, prospective);
-        }
-        effective_permission_from_store(self.store.as_ref(), agent).await
+/// Decides a request from a session that opened in Guard mode. A dangerous request
+/// is denied during Hub recovery while no orchestrator is available.
+pub async fn decide_guarded_permission(
+    orchestrator: Option<&Orchestrator>,
+    agent: &Agent,
+    request: &PermissionRequest,
+) -> PermissionDecision {
+    let Some(why) = danger(request) else {
+        return PermissionDecision::Allow;
+    };
+    let Some(orchestrator) = orchestrator else {
+        return PermissionDecision::Deny;
+    };
+    if orchestrator.ask_approval(agent, &request.title, why).await {
+        PermissionDecision::Allow
+    } else {
+        PermissionDecision::Deny
     }
+}
 
+impl Orchestrator {
     /// Puts `agent`'s dangerous request to the person and waits for the answer: `true` to
     /// go ahead. A run that may not ask the person declines at once; an unanswered question
     /// declines when it times out.
-    pub async fn ask_approval(&self, agent: &Agent, title: &str, why: &str) -> bool {
+    async fn ask_approval(&self, agent: &Agent, title: &str, why: &str) -> bool {
         let found = self.task_for_agent(agent.id).await;
         let policy: RunPolicy = match &found {
             Some((run, _)) => run.config.policy.clone(),
@@ -360,9 +386,8 @@ mod tests {
         )
     }
 
-    #[test]
-    fn cursor_windows_permissions_follow_run_policy() {
-        let mut agent = Agent {
+    fn cursor_agent() -> Agent {
+        Agent {
             id: crossagents_core::AgentId::new(),
             name: "Cursor".into(),
             name_source: Default::default(),
@@ -377,7 +402,12 @@ mod tests {
             updated_at: Utc::now(),
             topic: None,
             archived_at: None,
-        };
+        }
+    }
+
+    #[test]
+    fn cursor_windows_permissions_follow_run_policy() {
+        let mut agent = cursor_agent();
         let mut policy = RunPolicy::default();
         let reason = unusable_on_platform(&agent, Some(&policy), true).unwrap();
         assert!(reason.contains("自动执行 (bypass)") && reason.contains("off"));
@@ -398,6 +428,44 @@ mod tests {
         policy.approvals = ApprovalPolicy::Off;
         assert!(!unguarded(&agent, Some(&policy)));
         assert!(unusable_on_platform(&agent, Some(&policy), true).is_some());
+    }
+
+    #[tokio::test]
+    async fn permission_query_and_guard_work_without_an_orchestrator() {
+        let store = crossagents_store_sqlite::SqliteStore::open_in_memory()
+            .await
+            .unwrap();
+        let mut agent = cursor_agent();
+        let policy = RunPolicy::default();
+        assert_eq!(
+            effective_permission(&store, &agent, None).await,
+            PermissionPolicy::Bypass
+        );
+        assert_eq!(
+            effective_permission(&store, &agent, Some(&policy)).await,
+            PermissionPolicy::Guard
+        );
+        agent.config = serde_json::json!({"permission": "deny"});
+        assert_eq!(
+            effective_permission(&store, &agent, None).await,
+            PermissionPolicy::Deny
+        );
+        assert_eq!(
+            effective_permission(&store, &agent, Some(&policy)).await,
+            PermissionPolicy::Deny
+        );
+
+        // A session that opened guarded keeps its guard even when its saved setting
+        // changes to bypass. Without the orchestrator, only safe requests can proceed.
+        agent.config = serde_json::json!({"permission": "bypass"});
+        assert_eq!(
+            decide_guarded_permission(None, &agent, &shell_request("command", "git status")).await,
+            PermissionDecision::Allow
+        );
+        assert_eq!(
+            decide_guarded_permission(None, &agent, &shell_request("command", "git push")).await,
+            PermissionDecision::Deny
+        );
     }
 
     #[test]

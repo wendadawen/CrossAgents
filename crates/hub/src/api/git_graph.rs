@@ -11,7 +11,7 @@ use crossagents_orchestrator::gitview;
 use serde::Deserialize;
 
 use super::runs::changes_response;
-use super::{ApiResult, AppError, AppState, resolve_run};
+use super::{ApiResult, AppState, resolve_run};
 
 /// What `GET .../graph` takes: how many commits to hand out (200 when absent, at most 500).
 #[derive(Debug, Default, Deserialize)]
@@ -92,25 +92,14 @@ pub(super) async fn agent_graph(
     ))
 }
 
-/// A commit sha as the route carries it; anything else is refused before git sees it.
-fn commit_sha(sha: &str) -> ApiResult<&str> {
-    if !crossagents_orchestrator::graph::valid_sha(sha) {
-        return Err(AppError::bad_request(format!(
-            "{sha:?} is not a commit sha (4 to 40 lowercase hex digits)"
-        )));
-    }
-    Ok(sha)
-}
-
 /// What one commit of a run changed.
 pub(super) async fn run_commit_diff(
     State(state): State<Arc<AppState>>,
     Path((key, sha)): Path<(String, String)>,
 ) -> ApiResult<Json<ChangesResponse>> {
     let run = resolve_run(&state, &key).await?;
-    let sha = commit_sha(&sha)?;
     Ok(changes_response(
-        state.orchestrator.run_commit_diff(run, sha).await?,
+        state.orchestrator.run_commit_diff(run, &sha).await?,
     ))
 }
 
@@ -120,9 +109,8 @@ pub(super) async fn agent_commit_diff(
     Path((key, sha)): Path<(String, String)>,
 ) -> ApiResult<Json<ChangesResponse>> {
     let agent = super::agent_by_key(&state, &key).await?;
-    let sha = commit_sha(&sha)?;
     Ok(changes_response(
-        state.orchestrator.agent_commit_diff(&agent, sha).await?,
+        state.orchestrator.agent_commit_diff(&agent, &sha).await?,
     ))
 }
 
@@ -226,8 +214,7 @@ pub(super) async fn git_commit(
     Path(sha): Path<String>,
     Query(q): Query<GitQuery>,
 ) -> ApiResult<Json<GitCommitResponse>> {
-    let sha = commit_sha(&sha)?;
-    let commit = state.orchestrator.git_commit(q.path(), sha).await?;
+    let commit = state.orchestrator.git_commit(q.path(), &sha).await?;
     Ok(Json(GitCommitResponse {
         root: commit.root.display().to_string(),
         sha: commit.sha,
@@ -246,10 +233,8 @@ pub(super) async fn git_commit_diff(
     Path(sha): Path<String>,
     Query(q): Query<GitQuery>,
 ) -> ApiResult<Json<ChangesResponse>> {
-    let sha = commit_sha(&sha)?;
-    let root = state.orchestrator.git_repo(q.path()).await?;
     Ok(changes_response(
-        crossagents_orchestrator::graph::commit_diff(&root, sha).await?,
+        state.orchestrator.git_commit_diff(q.path(), &sha).await?,
     ))
 }
 
