@@ -1,4 +1,5 @@
 import { ArrowLeft } from "lucide-react";
+import { dismissTopOverlay } from "../lib/backStack";
 import { stepBack, useRoute } from "../state/router";
 
 /** The back icon of every page pushed on a tab, only on narrow screens (< 720px): 44×44. */
@@ -14,7 +15,7 @@ export function NarrowBackButton({
     <button
       type="button"
       className="ghost icon small ca-only-narrow ca-back-btn"
-      onClick={onClick ?? (() => stepBack(route))}
+      onClick={() => { if (!dismissTopOverlay()) (onClick ?? (() => stepBack(route)))(); }}
       aria-label={label}
       title={label}
     >

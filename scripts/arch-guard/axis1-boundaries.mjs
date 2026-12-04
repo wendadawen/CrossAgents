@@ -305,6 +305,7 @@ export function checkAxis1(root, ratchet, guiGraph, requireCargo) {
     { name: "features/connection", prefix: "apps/gui/src/features/connection/", allowed: new Set(["apps/gui/src/features/connection/index.ts"]) },
     { name: "features/hosts", prefix: "apps/gui/src/features/hosts/", allowed: new Set(["apps/gui/src/features/hosts/index.ts"]) },
     { name: "features/conversation-list", prefix: "apps/gui/src/features/conversation-list/", allowed: new Set(["apps/gui/src/features/conversation-list/index.ts"]) },
+    { name: "features/team", prefix: "apps/gui/src/features/team/", allowed: new Set(["apps/gui/src/features/team/index.ts"]) },
     { name: "features/wait", prefix: "apps/gui/src/features/wait/", allowed: new Set(["apps/gui/src/features/wait/index.ts"]) },
     { name: "remote/transport", prefix: "apps/gui/src/remote/transport/", allowed: new Set(["apps/gui/src/remote/transport/index.ts"]) },
   ];

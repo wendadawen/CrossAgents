@@ -82,7 +82,7 @@ function MenuText({ item, label, showReason }: { item: MenuActionItem; label: Re
 
 function MenuRows({ items, onDone, showShortcut, touch, detail, setDetail }: {
   items: MenuItem[];
-  onDone: (refocus: boolean) => void;
+  onDone: () => void;
   showShortcut: boolean;
   touch: boolean;
   detail: string | undefined;
@@ -109,7 +109,7 @@ function MenuRows({ items, onDone, showShortcut, touch, detail, setDetail }: {
         );
         if (item.href && !item.disabled) {
           return (
-            <a key={itemKey} role="menuitem" className={cls} href={item.href} target="_blank" rel="noreferrer" title={item.tip ?? item.metadata?.text} aria-description={item.tip} onClick={() => onDone(false)}>
+            <a key={itemKey} role="menuitem" className={cls} href={item.href} target="_blank" rel="noreferrer" title={item.tip ?? item.metadata?.text} aria-description={item.tip} onClick={() => onDone()}>
               {body}
             </a>
           );
@@ -135,7 +135,7 @@ function MenuRows({ items, onDone, showShortcut, touch, detail, setDetail }: {
                 return;
               }
               const run = item.onSelect ?? item.onPick;
-              if (!item.keepOpen) onDone(true);
+              if (!item.keepOpen) onDone();
               run?.();
             }}
           >
@@ -165,14 +165,7 @@ export function Menu({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  const close = useCallback(
-    (refocus: boolean) => {
-      onCloseRef.current();
-      const anchor = anchorRef.current;
-      if (refocus) (anchor?.matches("button, [tabindex]") ? anchor : anchor?.querySelector<HTMLElement>("button"))?.focus();
-    },
-    [anchorRef],
-  );
+  const close = useCallback(() => onCloseRef.current(), []);
 
   const place = useFloatingMenu({
     open: !useSheet,
@@ -180,8 +173,8 @@ export function Menu({
     menuRef: ref,
     align,
     prefer,
-    onClose: () => close(false),
-    onAfterOpen: () => ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus(),
+    onClose: close,
+    onAfterOpen: () => (ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? ref.current)?.focus(),
     layoutKey: items.length + (detail ? 1 : 0),
   });
 
@@ -196,19 +189,15 @@ export function Menu({
     else if (e.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
     else if (e.key === "Home") go(0);
     else if (e.key === "End") go(-1);
-    else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close(true);
-    } else if (e.key === "Tab") {
-      close(false);
+    else if (e.key === "Tab" && !useSheet) {
+      close();
     }
   };
 
   const rows = <MenuRows items={items} onDone={close} showShortcut={!useSheet} touch={touch} detail={detail} setDetail={setDetail} />;
   if (useSheet) {
     return (
-      <AdaptiveSheet open title={title ?? label ?? "操作"} onClose={() => close(false)} className="ca-row-sheet" variant="actions">
+      <AdaptiveSheet open title={title ?? label ?? "操作"} onClose={close} className="ca-row-sheet" variant="actions" returnFocusRef={anchorRef}>
         <div ref={ref} className={styles.sheetList} role="menu" aria-label={label} onKeyDown={onKeyDown}>
           {rows}
         </div>
@@ -221,7 +210,7 @@ export function Menu({
     : { top: 0, left: 0, bottom: "auto", visibility: "hidden" };
 
   return createPortal(
-    <div ref={ref} className={`menu ${styles.pop}`} role="menu" aria-label={label} style={menuStyle} onKeyDown={onKeyDown}>
+    <div ref={ref} className={`menu ${styles.pop}`} tabIndex={-1} role="menu" aria-label={label} style={menuStyle} onKeyDown={onKeyDown}>
       {rows}
     </div>,
     document.body,
@@ -266,6 +255,7 @@ export type ChipMenuProps = {
   footer?: ReactNode;
   openSignal?: number;
   variant?: "icon-only";
+  triggerRef?: RefObject<HTMLButtonElement | null>;
 };
 
 type SearchableItem = Extract<MenuItem, { kind?: "item" }> & { kind: "item"; key: string };
@@ -288,6 +278,7 @@ export function ChipMenu({
   footer,
   openSignal,
   variant,
+  triggerRef,
 }: ChipMenuProps) {
   const [open, setOpen] = useState(false);
   const [cursor, setCursor] = useState(-1);
@@ -295,7 +286,8 @@ export function ChipMenu({
   const [detail, setDetail] = useState<string>();
   const ref = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const internalTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = triggerRef ?? internalTrigger;
   const listId = useId();
   const { input, layout } = usePlatform();
   const touch = input === "touch";
@@ -312,13 +304,15 @@ export function ChipMenu({
   const place = useFloatingMenu({
     open,
     anchorRef: ref,
+    returnFocusRef: trigger,
     menuRef: menu,
     align: align === "right" ? "end" : "start",
     prefer: up ? "above" : "below",
     maxHeightCap: 360,
     onClose: () => setOpen(false),
     onAfterOpen: () => {
-      if (!touch) menu.current?.querySelector<HTMLInputElement>(".menu-search")?.focus();
+      const search = !touch ? menu.current?.querySelector<HTMLInputElement>(".menu-search") : undefined;
+      (search ?? menu.current)?.focus({ preventScroll: true });
     },
     layoutKey: visible.length + query.length + (detail ? 1 : 0),
   });
@@ -362,7 +356,6 @@ export function ChipMenu({
     (item.onSelect ?? item.onPick)?.();
     if (!item.keepOpen) {
       setOpen(false);
-      trigger.current?.focus();
     }
   };
 
@@ -383,9 +376,9 @@ export function ChipMenu({
           }
           return;
         }
-        if (e.key === "Escape") {
+        if (e.key === "Tab") {
           setOpen(false);
-          trigger.current?.focus();
+          return;
         } else if (e.key === "ArrowDown") setCursor(step(activeCursor, 1));
         else if (e.key === "ArrowUp") setCursor(step(activeCursor, -1));
         else if (e.key === "Enter") pick(activeCursor);
@@ -412,7 +405,7 @@ export function ChipMenu({
       </button>
       {open &&
         createPortal(
-          <div ref={menu} className={`menu pop ${place?.side === "above" ? "up" : ""} ${menuClassName ?? ""}`.trim()} style={style}>
+          <div ref={menu} tabIndex={-1} className={`menu pop ${place?.side === "above" ? "up" : ""} ${menuClassName ?? ""}`.trim()} style={style}>
             {searchable && (
               <input
                 className="menu-search"
@@ -423,7 +416,6 @@ export function ChipMenu({
                 aria-label={searchPlaceholder}
                 placeholder={searchPlaceholder}
                 value={query}
-                autoFocus={!touch}
                 onChange={(e) => {
                   setQuery(e.target.value);
                   setCursor(-1);

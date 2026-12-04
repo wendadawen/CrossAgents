@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { useBackHandler } from "../lib/useBackHandler";
+import { useOverlay } from "./overlayStack";
 import { getVisualViewportBox, placeFloating, type Placement } from "./floating.ts";
 
 export function useFloatingMenu({
@@ -11,6 +11,7 @@ export function useFloatingMenu({
   maxHeightCap,
   onClose,
   onAfterOpen,
+  returnFocusRef = anchorRef,
   layoutKey,
 }: {
   open: boolean;
@@ -21,6 +22,7 @@ export function useFloatingMenu({
   maxHeightCap?: number;
   onClose: () => void;
   onAfterOpen?: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   layoutKey: number;
 }) {
   const [place, setPlace] = useState<Placement | null>(null);
@@ -29,7 +31,8 @@ export function useFloatingMenu({
   const onAfterOpenRef = useRef(onAfterOpen);
   onAfterOpenRef.current = onAfterOpen;
 
-  useBackHandler(open, () => onCloseRef.current());
+  const layer = useOverlay({ active: open, region: menuRef, onClose, returnFocusRef });
+  const isTop = layer.isTop;
 
   const reposition = useCallback(() => {
     const anchor = anchorRef.current;
@@ -73,6 +76,7 @@ export function useFloatingMenu({
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
+      if (!isTop()) return;
       const target = e.target as Node;
       if (anchorRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       onCloseRef.current();
@@ -97,7 +101,7 @@ export function useFloatingMenu({
       vv?.removeEventListener("resize", follow);
       vv?.removeEventListener("scroll", follow);
     };
-  }, [open, anchorRef, menuRef, reposition]);
+  }, [open, anchorRef, menuRef, reposition, isTop]);
 
   return place;
 }

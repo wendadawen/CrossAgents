@@ -2,15 +2,14 @@
 // and user-sent attachments. Fetches bytes in chunks through the hub API and plays/previews from
 // local Blob ObjectURLs so local desktop, remote desktop and web all work identically.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Download, Eye, FileAudio, FileText, FileVideo, Film, File as FileIcon, Loader2, Play, X } from "lucide-react";
 import { CopyButton } from "./CopyControls";
 import { PdfPreview } from "./PdfPreview";
 import styles from "./MediaCard.module.css";
 import { bytes, type Kind } from "../lib/attachments";
-import { useEscapeKey } from "../lib/useEscapeKey";
-import { useBackHandler } from "../lib/useBackHandler";
+import { useOverlay, useOverlayViewport } from "./overlayStack";
 import { downloadMedia } from "../platform/media";
 import {
   attachmentCacheKey,
@@ -71,8 +70,10 @@ function MediaCardContent({ source, mediaKind, label, sizeHint, cacheKey }: Medi
   const [saveError, setSaveError] = useState<string>();
   const [textOpen, setTextOpen] = useState(false);
 
-  useEscapeKey(pdfOpen && !!loaded, () => setPdfOpen(false));
-  useBackHandler(pdfOpen && !!loaded, () => setPdfOpen(false));
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  const previewRegion = useRef<HTMLDivElement>(null);
+  const viewport = useOverlayViewport(pdfOpen && !!loaded);
+  const previewLayer = useOverlay({ active: pdfOpen && !!loaded, region: previewRegion, modal: true, onClose: () => setPdfOpen(false), returnFocusRef: previewTrigger });
 
   const displayName = loaded?.name || fileNameOf(source.kind === "agentMedia" ? source.path : label);
   const titleText = label && label !== displayName ? label : displayName;
@@ -270,7 +271,7 @@ function MediaCardContent({ source, mediaKind, label, sizeHint, cacheKey }: Medi
               </span>
             </div>
             <div className={styles.mediaActions}>
-              <button type="button" className="ghost small" onClick={() => void handlePreviewPdf()} disabled={loading}>
+              <button ref={previewTrigger} type="button" className="ghost small" onClick={() => void handlePreviewPdf()} disabled={loading}>
                 {loading ? <Loader2 size={13} className="spin" /> : <Eye size={13} />}
                 <span>预览</span>
               </button>
@@ -290,20 +291,16 @@ function MediaCardContent({ source, mediaKind, label, sizeHint, cacheKey }: Medi
         </div>
         {pdfOpen && loaded && createPortal(
           <div
+            ref={previewRegion}
             className={styles.mediaModal}
+            style={{ top: viewport.offsetTop, left: viewport.offsetLeft, right: "auto", bottom: "auto", width: viewport.width, height: viewport.height }}
             role="dialog"
             aria-modal="true"
             aria-label={displayName}
             tabIndex={-1}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.stopPropagation();
-                setPdfOpen(false);
-              }
-            }}
-            onClick={() => setPdfOpen(false)}
+            onClick={() => { if (previewLayer.isTop()) setPdfOpen(false); }}
           >
-            <div className={styles.mediaModalSheet} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.mediaModalSheet} style={{ maxHeight: "100%" }} onClick={(e) => e.stopPropagation()}>
               <div className={styles.mediaModalBar}>
                 <span className={styles.mediaModalTitle}>{displayName}</span>
                 <div className={styles.mediaActions}>

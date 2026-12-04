@@ -2,7 +2,7 @@
 // phone, a small dialog on a desktop). Every choice is one line: region code, name, latency.
 // No IP, no proxy address, no user name or host: the caller passes names that carry none.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { AdaptiveSheet } from "./AdaptiveSheet";
 
@@ -48,10 +48,12 @@ export function ProxyPicker({
   label: string;
 }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const current = choices.find((c) => c.value.toLowerCase() === value.toLowerCase()) ?? choices[0];
   return (
     <>
       <button
+        ref={trigger}
         type="button"
         className="net-pick"
         aria-label={label}
@@ -63,7 +65,7 @@ export function ProxyPicker({
         {current && <Line choice={current} />}
         <ChevronDown size={14} className="net-pick-chev" aria-hidden="true" />
       </button>
-      <AdaptiveSheet open={open} title={label} onClose={() => setOpen(false)} className="net-sheet">
+      <AdaptiveSheet open={open} title={label} onClose={() => setOpen(false)} className="net-sheet" returnFocusRef={trigger}>
         <div className="net-choices" role="listbox" aria-label={label}>
           {choices.map((c) => {
             const on = c === current;

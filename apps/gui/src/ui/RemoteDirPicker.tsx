@@ -1,7 +1,7 @@
 // Unified directory browser implemented with AdaptiveSheet (centered dialog on wide screens,
 // rounded bottom sheet on narrow screens) with clickable path breadcrumbs and folder filtering.
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type RefObject } from "react";
 import { ArrowUp, Edit3, Folder, Home, RefreshCw } from "lucide-react";
 import type { ListDirsResponse } from "@bindings/ListDirsResponse";
 import { errorText } from "../lib/apiClient";
@@ -48,12 +48,14 @@ export function RemoteDirPicker({
   label,
   os,
   initialPath = "",
+  returnFocusRef,
   onSelect,
   onClose,
 }: {
   label: string;
   os?: string;
   initialPath?: string;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
@@ -108,6 +110,7 @@ export function RemoteDirPicker({
     <AdaptiveSheet
       open
       onClose={onClose}
+      returnFocusRef={returnFocusRef}
       className={s.dirPicker}
       title={
         <>
