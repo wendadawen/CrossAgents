@@ -684,9 +684,11 @@ async fn team_permission_migration_requires_unanimous_explicit_owned_workers() {
     for (group_name, choices, expected) in [
         ("unanimous", [Some("guard"), Some("guard")], Some(TeamPermission::Guard)),
         ("explicit", [Some("bypass"), Some("bypass")], Some(TeamPermission::Bypass)),
+        ("denied", [Some("deny"), Some("deny")], Some(TeamPermission::Deny)),
         ("mixed", [Some("bypass"), Some("deny")], None),
         ("partial", [Some("bypass"), None], None),
         ("unset", [None, None], None),
+        ("unrecognized", [Some("unknown"), Some("unknown")], None),
     ] {
         let lead = agent(&format!("{group_name}-lead"));
         let members = [agent(&format!("{group_name}-first")), agent(&format!("{group_name}-second"))];
@@ -715,8 +717,21 @@ async fn team_permission_migration_requires_unanimous_explicit_owned_workers() {
     }
     pool.close().await;
     let store = SqliteStore::open(&path).await.unwrap();
+    let column: (String, i64) = sqlx::query_as(
+        "SELECT type, hidden FROM pragma_table_xinfo('works') WHERE name = 'team_permission'",
+    )
+    .fetch_one(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(column, ("TEXT".into(), 2), "permission must be a virtual generated column");
     for (work, choices, expected) in groups {
         assert_eq!(store.get_work(work.id).await.unwrap().team_permission, expected);
+        let projected: Option<String> = sqlx::query_scalar("SELECT team_permission FROM works WHERE id = ?")
+            .bind(work.id.to_string()).fetch_one(store.pool()).await.unwrap();
+        assert_eq!(projected.as_deref(), expected.and(choices[0]));
+        let independent_write = sqlx::query("UPDATE works SET team_permission = ? WHERE id = ?")
+            .bind("deny").bind(work.id.to_string()).execute(store.pool()).await;
+        assert!(independent_write.is_err(), "a projected permission cannot be set independently");
         assert_eq!(store.get_agent(work.lead).await.unwrap().config["permission"], "deny");
         for (id, choice) in work.team.into_iter().zip(choices) {
             let projected = store.get_agent(id).await.unwrap();

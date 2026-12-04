@@ -245,9 +245,12 @@ impl SessionSetup for CollabSetup {
         });
         // During recovery the orchestrator is still being constructed, but the persisted
         // group and run policy are already available.
-        let permission = crossagents_orchestrator::approval::effective_permission_from_store(
-            self.accounts.store().as_ref(), agent,
-        ).await;
+        let permission = crossagents_orchestrator::approval::effective_permission(
+            self.accounts.store().as_ref(),
+            agent,
+            None,
+        )
+        .await;
         let handler = (permission == crossagents_core::PermissionPolicy::Guard)
             .then_some(guard as Arc<dyn crossagents_core::PermissionHandler>);
         (Some(permission), handler)

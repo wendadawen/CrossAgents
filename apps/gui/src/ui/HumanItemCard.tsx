@@ -59,7 +59,7 @@ function NoticeText({ text }: { text: string }) {
   );
 }
 
-/** Shared HumanItem card used by both above-composer QuestionCards (`question`) and in-stream InlineNeeds (`inline`). */
+/** Shared HumanItem card for QuestionCards in the composer and ContextQuestions in the context sidebar. */
 export function HumanItemCard({
   item,
   agent,

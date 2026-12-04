@@ -9,11 +9,13 @@ test("task detail is a context route and the obsolete tool kinds have no impleme
   const route = read("app/useAppRouteState.ts");
   const work = read("views/Work.tsx");
   const side = read("features/session/RunSidePanel.tsx");
+  const tasks = read("features/session/RunSideTasks.tsx");
   assert.match(route, /const routeTask\s*=/);
   assert.doesNotMatch(route, /routeTool|taskOnRight|onCloseTask|graphRoute/);
-  assert.match(work, /selectedTask=\{selectedTask\}/);
-  assert.match(side, /<TaskDetail[^>]*taskId=\{selectedTask\}/);
-  assert.doesNotMatch(side, /useState[^\n]*[Tt]ask/);
+  assert.match(work, /<RunSide[^>]*selectedTask=\{selectedTask\}/);
+  assert.match(side, /<RunSideTasks[^>]*selectedTask=\{selectedTask\}/);
+  assert.match(tasks, /<TaskDetail[^>]*taskId=\{selectedTask\}/);
+  assert.doesNotMatch(side + tasks, /useState[^\n]*[Tt]ask/);
   assert.doesNotMatch(read("state/paneTypes.ts"), /"changes"|"task"/);
   assert.doesNotMatch(read("state/paneKinds.ts"), /changes:|task:/);
   assert.doesNotMatch(read("shell/ToolPaneBody.tsx"), /ChangesPane|TaskPane|routeTask/);
@@ -25,16 +27,26 @@ test("task detail is a context route and the obsolete tool kinds have no impleme
 test("one sidebar renders team context on either width and owns the team's approvals", () => {
   const rail = read("features/session/SessionRail.tsx");
   const page = read("features/session/SessionPage.tsx");
+  const dock = read("features/session/SessionDock.tsx");
   const panel = read("features/session/RunSidePanel.tsx");
+  const needs = read("features/session/RunSideNeeds.tsx");
+  const connected = read("features/session/RunSidePage.tsx");
+  const work = read("views/Work.tsx");
   assert.equal((rail.match(/<aside\b/g) ?? []).length, 1);
   assert.equal((rail.match(/\{side\}/g) ?? []).length, 1);
   assert.match(rail, /<ResizeBar/);
   assert.match(rail, /role=\{drawer \? "dialog"/);
   assert.match(page, /pendingPlans=\{side \? \[\] : view\.pendingPlans\}/);
-  assert.match(panel, /<PlanDock[^>]*placement="context"/);
-  assert.match(panel, /<ContextQuestions/);
+  assert.match(dock, /\{!hasSide && \([\s\S]*?<QuestionCards/);
+  assert.match(panel, /<RunNeedsView/);
+  assert.match(needs, /<PlanDock[^>]*placement="context"/);
+  assert.match(needs, /<ContextQuestions/);
+  assert.match(connected, /<ContextQuestions/);
+  assert.match(work, /<TeamQuestions/);
   assert.match(panel, /<RoundSettings/);
-  assert.doesNotMatch(read("views/Work.tsx"), /place="top"|bottom=\{bottom\}/);
+  assert.equal(exists("features/session/InlineNeeds.tsx"), false);
+  assert.doesNotMatch(read("styles/session.css"), /\.(inline-needs|in-head)\b/);
+  assert.doesNotMatch(work + read("views/WorkRoundEnding.tsx"), /place="top"|bottom=\{bottom\}/);
   assert.doesNotMatch(read("features/session/WorkSide.module.css"), /\.dock\b|\.convo\b/);
 });
 

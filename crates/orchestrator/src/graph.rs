@@ -62,11 +62,21 @@ pub struct Graph {
 
 /// Whether `sha` is a commit id the API hands out: 4 to 40 lowercase hex digits. Checked
 /// before git sees it, so nothing else can be passed as a revision.
-pub fn valid_sha(sha: &str) -> bool {
+fn valid_sha(sha: &str) -> bool {
     (4..=40).contains(&sha.len())
         && sha
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub(crate) fn validate_sha(sha: &str) -> Result<(), String> {
+    if valid_sha(sha) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{sha:?} is not a commit sha (4 to 40 lowercase hex digits)"
+        ))
+    }
 }
 
 /// The log's one record per commit: sha, parents, author, author date, subject.
@@ -343,12 +353,14 @@ impl Orchestrator {
 
     /// What one commit of `run` changed, in its integration checkout.
     pub async fn run_commit_diff(&self, run: RunId, sha: &str) -> Result<Changes, CoreError> {
+        validate_sha(sha).map_err(CoreError::Unsupported)?;
         let run = self.store.get_run(run).await?;
         commit_diff(&run_dir(self.integration_path(&run), &run).await, sha).await
     }
 
     /// What one commit of the repository `agent` works in changed.
     pub async fn agent_commit_diff(&self, agent: &Agent, sha: &str) -> Result<Changes, CoreError> {
+        validate_sha(sha).map_err(CoreError::Unsupported)?;
         commit_diff(&agent_dir(agent).await, sha).await
     }
 }
@@ -365,12 +377,8 @@ async fn agent_dir(agent: &Agent) -> std::path::PathBuf {
 
 /// What one commit changed against its first parent (the empty tree for a root commit):
 /// the parent as `base`, the commit as `head`, and the diff cut at [`crate::review::DIFF_LIMIT`].
-pub async fn commit_diff(dir: &Path, sha: &str) -> Result<Changes, CoreError> {
-    if !valid_sha(sha) {
-        return Err(CoreError::Unsupported(format!(
-            "{sha:?} is not a commit sha (4 to 40 lowercase hex digits)"
-        )));
-    }
+pub(crate) async fn commit_diff(dir: &Path, sha: &str) -> Result<Changes, CoreError> {
+    validate_sha(sha).map_err(CoreError::Unsupported)?;
     let out = run_git(dir, &["rev-list", "--parents", "-n", "1", sha]).await?;
     let line = out.stdout.trim();
     let Some(head) = line.split_whitespace().next().filter(|_| out.ok) else {

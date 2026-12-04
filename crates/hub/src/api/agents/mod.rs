@@ -110,7 +110,7 @@ pub(super) async fn list_agents(
             policy.as_ref(),
         ));
         cursor_mcp.push(
-            mcp::cursor_mcp_status(&state.runtime, agent, &state.orchestrator, policy.as_ref())
+            mcp::cursor_mcp_status(&state.runtime, agent, store, policy.as_ref())
                 .await?,
         );
         unusable.push(if agent.archived_at.is_some() {

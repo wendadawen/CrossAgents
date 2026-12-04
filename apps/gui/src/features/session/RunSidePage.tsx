@@ -13,7 +13,8 @@ import { patchWorkInCache, upsertAgentInCache, usePlugins } from "../../state/hu
 import { failureText, resetBody } from "../../lib/continuation";
 import { answerHumanItem, dismissHumanItem } from "../../state/humanItems";
 import { createTeammate } from "../../state/teamAgents";
-import { ContextQuestions, RunSideView } from "./RunSidePanel";
+import { ContextQuestions } from "./RunSideNeeds";
+import { RunSideView } from "./RunSidePanel";
 import { TeamPanelView } from "./TeamPanel";
 import workStyles from "./WorkSide.module.css";
 

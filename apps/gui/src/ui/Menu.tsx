@@ -159,8 +159,8 @@ export function Menu({
 }: MenuProps) {
   const { layout, input } = usePlatform();
   const [detail, setDetail] = useState<string>();
-  const showShortcut = layout !== "narrow" && input !== "touch";
-  const useSheet = layout === "narrow" || input === "touch";
+  const touch = input === "touch";
+  const useSheet = layout === "narrow" || touch;
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -205,11 +205,12 @@ export function Menu({
     }
   };
 
+  const rows = <MenuRows items={items} onDone={close} showShortcut={!useSheet} touch={touch} detail={detail} setDetail={setDetail} />;
   if (useSheet) {
     return (
       <AdaptiveSheet open title={title ?? label ?? "操作"} onClose={() => close(false)} className="ca-row-sheet" variant="actions">
         <div ref={ref} className={styles.sheetList} role="menu" aria-label={label} onKeyDown={onKeyDown}>
-          <MenuRows items={items} onDone={close} showShortcut={showShortcut} touch={input === "touch"} detail={detail} setDetail={setDetail} />
+          {rows}
         </div>
       </AdaptiveSheet>
     );
@@ -221,7 +222,7 @@ export function Menu({
 
   return createPortal(
     <div ref={ref} className={`menu ${styles.pop}`} role="menu" aria-label={label} style={menuStyle} onKeyDown={onKeyDown}>
-      <MenuRows items={items} onDone={close} showShortcut={showShortcut} touch={input === "touch"} detail={detail} setDetail={setDetail} />
+      {rows}
     </div>,
     document.body,
   );

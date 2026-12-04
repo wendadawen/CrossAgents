@@ -381,3 +381,121 @@ async fn archive_work_round_trips() {
         Err(CoreError::NotFound { kind: "work", .. })
     ));
 }
+
+#[tokio::test]
+async fn work_permission_projection_is_shared_by_reads_and_config_writes() {
+    use crossagents_core::{AgentClaim, ClaimRole, driver::TeamPermission};
+    use serde_json::json;
+
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let lead = super::agent("lead");
+    let worker = super::agent("worker");
+    let solo = super::agent("solo");
+    store.insert_team_agent(&lead).await.unwrap();
+    store.insert_team_agent(&worker).await.unwrap();
+    store.insert_agent(&solo).await.unwrap();
+    let independent_config = json!({"permission": "bypass", "account": "original"});
+    for id in [lead.id, worker.id, solo.id] {
+        store
+            .update_agent_config(id, &independent_config)
+            .await
+            .unwrap();
+    }
+
+    let now = Utc::now();
+    let mut work = Work {
+        id: WorkId::new(),
+        title: "Permissions".into(),
+        repo: lead.home.clone(),
+        lead: lead.id,
+        team: vec![worker.id],
+        team_permission: Some(TeamPermission::Guard),
+        created_at: now,
+        updated_at: now,
+        archived_at: None,
+    };
+    store.insert_work(&work).await.unwrap();
+    let listed = store.list_agents().await.unwrap();
+    assert_eq!(
+        listed.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+        ["lead", "solo", "worker"]
+    );
+    for (entry, choice) in listed.iter().zip(["bypass", "bypass", "guard"]) {
+        assert_eq!(entry.config["permission"], choice);
+        assert_eq!(*entry, store.get_agent(entry.id).await.unwrap());
+    }
+    let mut snapshot = store.get_agent(worker.id).await.unwrap().config;
+    snapshot["account"] = json!("O'Reilly");
+
+    // A worker removed from the roster keeps using the Work policy until its claim ends.
+    let run_id = RunId::new();
+    let claim = AgentClaim::new(worker.id, run_id, Some(TaskId::new()), ClaimRole::Worker, false);
+    assert_eq!(store.claim_agent(&claim).await.unwrap(), None);
+    work.team.clear();
+    work.team_permission = Some(TeamPermission::Deny);
+    store.update_work(&work).await.unwrap();
+    store.update_agent_config(worker.id, &snapshot).await.unwrap();
+
+    let projected = store.get_agent(worker.id).await.unwrap();
+    assert_eq!(
+        projected.config,
+        json!({"permission": "deny", "account": "O'Reilly"})
+    );
+    assert_eq!(store.list_agents().await.unwrap().pop().unwrap(), projected);
+    let stored: String = sqlx::query_scalar("SELECT config FROM agents WHERE id = ?")
+        .bind(worker.id.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stored).unwrap(),
+        json!({"account": "O'Reilly"})
+    );
+
+    assert!(store.release_agent(worker.id, run_id).await.unwrap());
+    assert_eq!(
+        store.get_agent(worker.id).await.unwrap().config,
+        json!({"account": "O'Reilly"})
+    );
+    for id in [lead.id, solo.id, worker.id] {
+        store
+            .update_agent_config(id, &independent_config)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_agent(id).await.unwrap().config,
+            independent_config
+        );
+    }
+
+    // An unresolved Work leaves a returning worker's local setting intact.
+    work.team.push(worker.id);
+    work.team_permission = None;
+    store.update_work(&work).await.unwrap();
+    assert_eq!(store.get_agent(worker.id).await.unwrap().config, independent_config);
+    let permission: Option<String> = sqlx::query_scalar("SELECT team_permission FROM works WHERE id = ?")
+        .bind(work.id.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(permission, None);
+
+    // Explicit Default is still a shared choice, including across stale config writes.
+    work.team_permission = Some(TeamPermission::Default);
+    store.update_work(&work).await.unwrap();
+    store.update_agent_config(worker.id, &snapshot).await.unwrap();
+    let permission: Option<String> = sqlx::query_scalar("SELECT team_permission FROM works WHERE id = ?")
+        .bind(work.id.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(permission.as_deref(), Some("default"));
+    let stored: String = sqlx::query_scalar("SELECT config FROM agents WHERE id = ?")
+        .bind(worker.id.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&stored).unwrap(), json!({"account": "O'Reilly"}));
+    assert_eq!(store.get_agent(worker.id).await.unwrap().config, json!({"account": "O'Reilly"}));
+    assert_eq!(store.list_agents().await.unwrap().pop().unwrap().config, json!({"account": "O'Reilly"}));
+}

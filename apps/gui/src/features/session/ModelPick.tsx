@@ -7,11 +7,10 @@ import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import { VendorMark } from "../../ui";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
-import { favoriteKey, toggleFavorite, useModelFavorites } from "../../lib/modelFavorites";
-import { accountOf, effortOf, prettyModel, speedOf } from "../../lib/models";
-import { speedKept, speedsOf } from "../../lib/modelSelection";
-import { modelDisplay } from "../../lib/modelDisplay";
-import { cursorMode, reasoningChoices, reasoningModels, reasoningText, usesVariantReasoning } from "../../lib/reasoning";
+import { accountOf, effortOf, speedOf } from "../../lib/models";
+import { speedKept } from "../../lib/modelSelection";
+import { reasoningChoices, reasoningModels, reasoningText } from "../../lib/reasoning";
+import { useModelMenuRows } from "../../ui/ModelChoices";
 import { reasoningFooter } from "../../ui/ReasoningRows";
 import { ModelChipLabel } from "../../ui/modelChipLabel";
 import { usePlatform } from "../../platform";
@@ -24,19 +23,18 @@ export function ModelEffortPicks({ agent, compact = false }: { agent: Agent; com
   const { layout, input } = usePlatform();
   const modelShortcut = layout !== "narrow" && input !== "touch" ? `（${shortcut(shortcutPlatform, "Ctrl+Shift+M")}）` : "";
   const [openSignal, setOpenSignal] = useState(0);
-  const favorites = useModelFavorites();
   const quota = useQuota();
   const account = accountOf(agent);
-  const display = (m: string) => modelDisplay(agent.plugin, m, quota.data?.accounts ?? [], account);
+  const { nameOf, modelRow } = useModelMenuRows(quota.data?.accounts ?? []);
   const info = plugins?.find((p) => p.name === agent.plugin);
   const models = info?.models ?? [];
-  const variantPlugin = usesVariantReasoning(agent.plugin);
   // A model the CLI reports levels for takes exactly those, which may be none at all; one it
   // does not name takes the plugin's list. Speed tiers come the same way, per model.
   const choices = reasoningChoices(info, agent.model);
   const effort = effortOf(agent.config);
   const activeEffort = effort && choices.levels.some((l) => l.value === effort) ? effort : "";
-  const speed = speedKept(choices.speeds, speedOf(agent.config));
+  const configuredSpeed = speedOf(agent.config);
+  const speed = speedKept(choices.speeds, configuredSpeed);
   const reasoning = reasoningText(choices, { model: agent.model, effort: activeEffort, speed });
 
   useEffect(() => {
@@ -54,31 +52,20 @@ export function ModelEffortPicks({ agent, compact = false }: { agent: Agent; com
   const pickModel = (m: string | null) => {
     const next = reasoningChoices(info, m);
     const clearEffort = effort && !next.levels.some((l) => l.value === effort) ? "" : undefined;
-    const clearSpeed = speedOf(agent.config) && !speedsOf(info, m).some((s) => s.id === speedOf(agent.config)) ? "" : undefined;
+    const clearSpeed = configuredSpeed && !speedKept(next.speeds, configuredSpeed) ? "" : undefined;
     void apply(m, clearEffort, clearSpeed);
   };
 
   const list = reasoningModels(agent.plugin, (agent.model && !models.includes(agent.model) ? [agent.model] : []).concat(models), agent.model);
-  const toItem = (m: string, prefix = ""): MenuItem => {
-    const fkey = favoriteKey(agent.plugin, m, account);
-    return {
-      kind: "item",
-      key: `${prefix}${m}`,
-      label: variantPlugin ? prettyModel(cursorMode(m).base) : display(m).label,
-      metadata: { text: m },
-      searchText: display(m).description ?? undefined,
-      icon: <VendorMark plugin={agent.plugin} size={14} />,
-      on: agent.model === m,
-      starred: favorites.has(fkey),
-      onToggleStar: () => toggleFavorite(fkey),
-      onPick: () => pickModel(m),
-    };
-  };
-  const favModels = list.filter((m) => favorites.has(favoriteKey(agent.plugin, m, account)));
+  const rows = list.map((m) => modelRow({ plugin: agent.plugin, model: m, account }, m, agent.model === m, () => pickModel(m)));
+  const favoriteRows = rows.filter((row) => row.starred).map((row) => ({ ...row, key: `fav/${row.key}` }));
   const modelItems: MenuItem[] = [
-    ...(favModels.length > 0 ? [{ kind: "header", key: "h-fav", label: "常用模型" } satisfies MenuItem, ...favModels.map((m) => toItem(m, "fav/"))] : []),
-    ...(favModels.length > 0 ? [{ kind: "header", key: "h-all", label: "全部模型" } satisfies MenuItem] : []),
-    ...list.map((m) => toItem(m)),
+    ...(favoriteRows.length > 0 ? [
+      { kind: "header", key: "h-fav", label: "常用模型" } satisfies MenuItem,
+      ...favoriteRows,
+      { kind: "header", key: "h-all", label: "全部模型" } satisfies MenuItem,
+    ] : []),
+    ...rows,
     { kind: "item", key: "", label: "插件默认", tip: "由 CLI 自己决定", on: !agent.model, onPick: () => pickModel(null) },
   ];
 
@@ -92,9 +79,7 @@ export function ModelEffortPicks({ agent, compact = false }: { agent: Agent; com
   });
 
   const modelLabel = agent.model
-    ? variantPlugin
-      ? prettyModel(cursorMode(agent.model).base)
-      : display(agent.model).label
+    ? nameOf({ plugin: agent.plugin, model: agent.model, account })
     : "插件默认";
 
   return (

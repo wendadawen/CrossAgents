@@ -1,11 +1,13 @@
 import { useMemo } from "react";
 import type { WorkRound } from "@bindings/WorkRound";
 import { api } from "../api";
+import { planWaitsForPerson } from "../lib/policy";
+import { lookupQuestion, pending } from "../lib/questionRoute";
 import type { WorkContext } from "../lib/useWorkContext";
 import { WORK_RENAMED_TOAST } from "../lib/workTitle";
 export type { WorkContext } from "../lib/useWorkContext";
 
-export function useWorkPageData(context: WorkContext) {
+export function useWorkPageData(context: WorkContext, questionId?: string) {
   const { detail, agents, selected, runDetail } = context;
 
   const { places, rounds } = useMemo(() => {
@@ -35,6 +37,24 @@ export function useWorkPageData(context: WorkContext) {
     .reverse();
   const roundNo = currentRun ? places.find((place) => place.run_id === currentRun.id)?.round ?? 0 : 0;
 
+  // The sidebar and the narrow header indicator use the same pending items for the selected round.
+  const questionLookup = lookupQuestion({
+    id: questionId,
+    items: context.questions.data?.items.filter((item) => item.from === context.target.agentId),
+    loading: context.questions.loading,
+    error: context.questions.error,
+  });
+  const questionError = questionLookup === "failed" ? context.questions.error : questionLookup === "missing" ? "找不到这条待办" : undefined;
+  const work = detail.data?.work;
+  const conversation = context.target.agentId ?? work?.lead;
+  const teamIds = new Set(work ? [work.lead, ...work.team] : []);
+  const asks = work ? pending(context.questions.data?.items ?? []).filter((item) =>
+    (item.id === questionId && item.from === conversation) ||
+    (item.run_id ? item.run_id === currentRun?.id : item.from === currentRun?.planner || (!context.requestedRound && teamIds.has(item.from))),
+  ) : [];
+  const waitingForPerson = asks.some((item) => item.status === "open" && item.kind !== "notice") ||
+    (currentRun?.status === "awaiting_approval" && planWaitsForPerson(currentRun));
+
   const reloadAll = () => {
     detail.reload();
     runDetail.reload();
@@ -62,5 +82,9 @@ export function useWorkPageData(context: WorkContext) {
     roundNo,
     reloadAll,
     renameWork,
+    asks,
+    questionLookup,
+    questionError,
+    waitingForPerson,
   };
 }
