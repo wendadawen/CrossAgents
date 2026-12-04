@@ -76,7 +76,7 @@ function soloSession(withDiagram = false) {
     input: withDiagram ? "画一下 NTC 的整条链路，再给我提示词模板。" : "看一下 `--json` 在哪里解析？",
     minutesAgo: 6,
     took: 1,
-    items: withDiagram ? [say(body)] : [think("先看 CLI 入口文件。"), tool("Read crates/cli/src/main.rs", "read"), say(body)],
+    items: withDiagram ? [say(body)] : [think("先看 CLI 入口文件。"), tool("Read crates/cli/src/main.rs", "read", { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "vendor_completed", driver: "claude-native" } } }), say(body)],
     diff: withDiagram ? undefined : diff,
   });
   MockBridge.withDiff(state, t1.turn.message_id, t1.diff);

@@ -3,7 +3,7 @@
 // left — images, changed files — come with it, so a folded line can show thumbnails under
 // itself. Pure, tested in stepOutcome.test.ts.
 
-import { toolChanges, toolFailed } from "./toolcall.ts";
+import { toolChanges, toolFailed, toolSucceeded, toolPresentation } from "./toolcall.ts";
 import { extractToolImagePaths, extractToolImages } from "./toolimages.ts";
 import { summarize, type Step } from "./workGroups.ts";
 
@@ -37,7 +37,7 @@ export const isTestCommand = (text: string) => TEST.test(text);
 /** The files a call changed; a failed call changed nothing, so it names none. */
 function changedFiles(call: ToolCall): string[] {
   const fromDiff = toolChanges(call).map((c) => c.path);
-  if (fromDiff.length || toolFailed(call)) return fromDiff;
+  if (fromDiff.length || !toolSucceeded(call)) return fromDiff;
   // A vendor that reports no diff still names its file in the title: "Edit src/auth.rs".
   if (kindOf(call) !== "edit") return [];
   const title = call.title.replace(/^(Edit|Write|Apply|Delete|Move)\s+/i, "").trim();
@@ -71,7 +71,8 @@ export function outcomeOf(steps: Step[]): StepOutcome {
   const artifacts: StepArtifacts = { images: [], imagePaths: [], files: [] };
   const seen = new Set<string>();
   let tests = 0;
-  let testsFailed = 0;
+  const testOutcomes = new Set<string>();
+  const otherOutcomes = new Map<string, number>();
   let commands = 0;
   let reads = 0;
   let searches = 0;
@@ -84,14 +85,20 @@ export function outcomeOf(steps: Step[]): StepOutcome {
     calls += 1;
     if (toolFailed(step)) failed += 1;
     const kind = kindOf(step);
+    const presentation = toolPresentation(step);
     if (kind === "command") {
       const text = step.detail?.command ?? step.title;
       if (isTestCommand(text)) {
         tests += 1;
-        if (toolFailed(step) || (step.detail?.exit_code ?? 0) !== 0) testsFailed += 1;
+        testOutcomes.add(presentation.state === "succeeded" ? "通过" : presentation.state === "failed" ? "✕ 失败" : presentation.label);
       } else {
         commands += 1;
+        if (!toolSucceeded(step)) otherOutcomes.set(presentation.label, (otherOutcomes.get(presentation.label) ?? 0) + 1);
       }
+      continue;
+    }
+    if (!toolSucceeded(step)) {
+      otherOutcomes.set(presentation.label, (otherOutcomes.get(presentation.label) ?? 0) + 1);
       continue;
     }
     if (kind === "edit") {
@@ -120,13 +127,13 @@ export function outcomeOf(steps: Step[]): StepOutcome {
 
   const parts: string[] = [];
   if (artifacts.files.length) parts.push(`改了 ${artifacts.files.length} 个文件`);
-  if (tests === 1) parts.push(testsFailed ? "跑了测试：✕ 失败" : "跑了测试：通过");
-  else if (tests > 1) parts.push(`跑了 ${tests} 个测试命令：${testsFailed ? "有失败" : "都通过"}`);
+  if (tests === 1) parts.push(`跑了测试：${[...testOutcomes][0]}`);
+  else if (tests > 1) parts.push(`跑了 ${tests} 个测试命令：${[...testOutcomes].join("、")}`);
   if (images) parts.push(`出了 ${images} 张图`);
   if (commands) parts.push(`跑了 ${commands} 个命令`);
   if (reads) parts.push(`读了 ${reads} 个文件`);
   if (searches) parts.push(`搜了 ${searches} 次`);
-  if (failed && !testsFailed) parts.push(`${failed} 个失败`);
+  for (const [label, count] of otherOutcomes) parts.push(`${count} 个${label}`);
   if (calls) parts.push(`${calls} 步`);
   return { title: parts.length ? parts.join(" · ") : summarize(steps), failed, artifacts };
 }

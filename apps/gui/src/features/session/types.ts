@@ -5,7 +5,7 @@ import type { AgentExecution } from "@bindings/AgentExecution";
 import type { Handoff } from "@bindings/Handoff";
 import type { MessageId } from "@bindings/MessageId";
 import type { RunStatus } from "@bindings/RunStatus";
-import type { TranscriptItem } from "@bindings/TranscriptItem";
+import type { ToolCall } from "../../lib/toolcall.ts";
 import type { IconName } from "../../ui/Marks";
 import type { SegmentMark } from "../../lib/segments";
 import type { Word } from "../../lib/taskWord";
@@ -36,7 +36,7 @@ export type HeaderExtras = {
 
 export type Execution = AgentExecution | null | undefined;
 
-export type ToolCall = Extract<TranscriptItem, { type: "tool_call" }>;
+export type { ToolCall };
 
 export type ToolDetailState = {
   step: ToolCall;

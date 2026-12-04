@@ -25,6 +25,7 @@ import { isPerson } from "../lib/conversation.ts";
 import { turnsOf } from "../lib/transcriptFold.ts";
 import { turnNeedsAttention } from "../lib/delivery.ts";
 import { registerHostScoped, scopedStorageKey } from "../lib/hostScope.ts";
+import { projectToolObservation, type ToolObservation } from "../lib/toolcall.ts";
 import { stepLine } from "../lib/workGroups.ts";
 import { addSample, type RateSample } from "../lib/tokenRate.ts";
 
@@ -39,6 +40,8 @@ type Unread = { kind: "done" | "error"; at: string };
 type Pulse = {
   /** Turn start, ms; absent when this page did not see it start. */
   since?: number;
+  messageId?: string;
+  lastSeq?: number;
   /** When it last produced something, ms; quiet counts from here (and only this page's time counts). */
   at?: number;
   /** The newest items in order, so the row says what it does now. */
@@ -155,6 +158,7 @@ export function noteDelivery(id: string, delivery: DeliveryStatus, seq?: number)
 /** Source of pending and active messages also survives a cold connection or paged reload. */
 export function noteTranscriptReceipts(t: Transcript) {
   const active = turnsOf(t).find((turn) => !turn.completed_at);
+  if (active) noteTurn(t.agent.id, active.message_id, Date.parse(active.started_at), active.items, active.last_output_at ? Date.parse(active.last_output_at) : undefined, t.last_seq);
   for (const receipt of t.messages) {
     if (isPerson(receipt.from) && !receipt.withdrawn && (t.pending.includes(receipt.message_id) || active?.message_id === receipt.message_id)) {
       fromHuman.add(receipt.message_id);
@@ -186,7 +190,7 @@ function firstLine(text: string): string {
 /** The pulse so far, now at `ts` and moving again; a new turn keeps only its start. */
 function moved(id: string, ts: number): Pulse {
   const p = pulses.get(id);
-  return { ...(p?.since === undefined ? {} : { since: p.since }), at: ts, items: p?.items ?? [], over: false };
+  return { ...(p?.since === undefined ? {} : { since: p.since }), messageId: p?.messageId, lastSeq: p?.lastSeq, at: ts, items: p?.items ?? [], over: false };
 }
 
 function push(id: string, ts: number, item: TranscriptItem) {
@@ -194,20 +198,19 @@ function push(id: string, ts: number, item: TranscriptItem) {
   pulses.set(id, { ...p, items: [...p.items, item].slice(-PULSE_ITEMS) });
 }
 
-type Call = Extract<TranscriptItem, { type: "tool_call" }>;
-
-/** The newest call with `toolCallId`, replaced by `change`; the pulse still moves either way. */
-function patchCall(id: string, ts: number, toolCallId: string, change: (call: Call) => Call) {
-  const p = moved(id, ts);
-  const items = p.items.slice();
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i];
-    if (item.type === "tool_call" && item.tool_call_id === toolCallId) {
-      items[i] = change(item);
-      break;
-    }
-  }
-  pulses.set(id, { ...p, items });
+function observeCall(event: ToolObservation, ts: number, seq: number) {
+  const pulse = pulses.get(event.id);
+  if (!pulse || pulse.over || pulse.messageId !== event.key.message_id || seq <= (pulse.lastSeq ?? 0)) return;
+  const projected = projectToolObservation(pulse.items, event);
+  if (!projected || projected === "gap") return;
+  const items = projected.items.slice(-PULSE_ITEMS).map(item => {
+    if (item.type !== "tool_call") return item;
+    const output = item.output?.slice(-4000);
+    return output === item.output ? item : { ...item, output };
+  });
+  activity.set(event.id, stepLine(projected.call));
+  pulses.set(event.id, { ...pulse, at: Math.max(pulse.at ?? ts, ts), lastSeq: seq, items });
+  changed();
 }
 
 /** Starts following the event stream; idempotent. */
@@ -245,23 +248,8 @@ export function startActivity() {
         if (!viewing.includes(id)) refreshDelivery();
         return;
       }
-      case "agent.tool_call":
-        activity.set(e.data.id, stepLine({ type: "tool_call", ...e.data }));
-        push(e.data.id, Date.parse(e.ts), { type: "tool_call", tool_call_id: e.data.tool_call_id, title: e.data.title, kind: e.data.kind, status: e.data.status });
-        return changed();
-      case "agent.tool_call_updated":
-        patchCall(e.data.id, Date.parse(e.ts), e.data.tool_call_id, (call) => ({
-          ...call,
-          title: e.data.title ?? call.title,
-          status: e.data.status ?? call.status,
-        }));
-        return changed();
-      case "agent.tool_output":
-        patchCall(e.data.id, Date.parse(e.ts), e.data.tool_call_id, (call) => ({
-          ...call,
-          output: `${call.output ?? ""}${e.data.text}`.slice(-4000),
-        }));
-        return changed();
+      case "agent.tool_observed":
+        return observeCall(e.data, Date.parse(e.ts), e.seq);
       case "agent.output": {
         const id = e.data.id;
         const ts = Date.parse(e.ts);
@@ -283,7 +271,7 @@ export function startActivity() {
         push(e.data.id, Date.parse(e.ts), { type: "warning", message: e.data.message });
         return changed();
       case "agent.turn_started":
-        pulses.set(e.data.id, { since: Date.parse(e.ts), at: Date.parse(e.ts), items: [], over: false });
+        pulses.set(e.data.id, { messageId: e.data.message_id, lastSeq: e.seq, since: Date.parse(e.ts), at: Date.parse(e.ts), items: [], over: false });
         rates.delete(e.data.id);
         return changed();
       case "agent.usage": {
@@ -299,7 +287,7 @@ export function startActivity() {
       case "agent.turn_completed": {
         const { id, message_id, stop_reason } = e.data;
         const p = pulses.get(id);
-        if (p && !p.over) pulses.set(id, { ...p, over: true });
+        if (p && !p.over && (!p.messageId || p.messageId === message_id)) pulses.set(id, { ...p, over: true });
         rates.delete(id);
         const mine = fromHuman.delete(message_id);
         // An interrupted (or failed) turn needs someone to decide whether to run it again. A
@@ -378,11 +366,11 @@ export const pulseKnown = (agentId: string) => {
  * (only time on this page counts); otherwise quiet starts now. A pulse the stream already knows
  * the start of is left alone.
  */
-export function noteTurn(agentId: string, since: number, items: TranscriptItem[], lastOutputAt?: number) {
+export function noteTurn(agentId: string, messageId: string, since: number, items: TranscriptItem[], lastOutputAt?: number, lastSeq?: number) {
   const p = pulses.get(agentId);
-  if (p && (p.over || p.since !== undefined)) return;
+  if (p && (p.over || p.messageId === messageId && p.since !== undefined)) return;
   const baseline = lastOutputAt !== undefined && Number.isFinite(lastOutputAt) ? lastOutputAt : since;
-  pulses.set(agentId, { since, at: p?.at ?? baseline, items: items.slice(-PULSE_ITEMS), over: false });
+  pulses.set(agentId, { since, messageId, lastSeq, at: p?.at ?? baseline, items: items.slice(-PULSE_ITEMS), over: false });
   changed();
 }
 

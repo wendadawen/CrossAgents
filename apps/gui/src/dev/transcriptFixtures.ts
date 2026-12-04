@@ -8,7 +8,8 @@ import type { RunStatus } from "@bindings/RunStatus";
 import type { Task } from "@bindings/Task";
 import type { TaskStatus } from "@bindings/TaskStatus";
 import type { ToolDetail } from "@bindings/ToolDetail";
-import type { ToolStatus } from "@bindings/ToolStatus";
+import type { ToolLifecycle } from "@bindings/ToolLifecycle";
+import type { ToolCall } from "../lib/toolcall";
 import type { Transcript } from "@bindings/Transcript";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
@@ -44,13 +45,16 @@ export function task(r: Run, p: PlannedTask, init: { status: TaskStatus; assigne
   };
 }
 
-export const tool = (title: string, kind: string, status: ToolStatus = "completed", detail?: Partial<ToolDetail>, output?: string): TranscriptItem =>
-  ({ type: "tool_call", tool_call_id: uid(), title, kind, status, ...(output !== undefined ? { output } : {}), ...(detail ? { detail: { changes: [], ...detail } } : {}) });
+type FixtureTool = Omit<ToolCall, "key">;
+type FixtureItem = Exclude<TranscriptItem, { type: "tool_call" }> | FixtureTool;
+
+export const tool = (title: string, kind: string, lifecycle: ToolLifecycle, detail?: Partial<ToolDetail>, output?: string): FixtureTool =>
+  ({ type: "tool_call", tool_call_id: uid(), title, kind, lifecycle, ...(output !== undefined ? { output } : {}), ...(detail ? { detail: { changes: [], ...detail } } : {}) });
 export const say = (text: string): TranscriptItem => ({ type: "output", stream: "text", text });
 export const think = (text: string): TranscriptItem => ({ type: "output", stream: "thought", text });
 
-type FixtureTurn = { receipt: MessageReceipt; turn: TranscriptTurn; queued: boolean; diff?: string };
-export function turn(init: { input: string; from?: MessageSource; minutesAgo: number; took?: number; items: TranscriptItem[]; diff?: string; source?: TurnDiffStat["source"]; running?: boolean; queued?: boolean }): FixtureTurn {
+type FixtureTurn = { receipt: MessageReceipt; turn: Omit<TranscriptTurn, "items"> & { items: FixtureItem[] }; queued: boolean; diff?: string };
+export function turn(init: { input: string; from?: MessageSource; minutesAgo: number; took?: number; items: FixtureItem[]; diff?: string; source?: TurnDiffStat["source"]; running?: boolean; queued?: boolean }): FixtureTurn {
   const started = ago(init.minutesAgo);
   const stat = init.diff ? turnStat(init.diff, init.source ?? "driver") : undefined;
   const message_id = uid();
@@ -86,7 +90,10 @@ export function transcript(a: Agent, turns: FixtureTurn[], used = 38_000): Trans
     if (fixture.queued) pending.push(receipt.message_id);
     else {
       receipt.execution_seq = ++seq;
-      entries.push({ kind: "turn", ...fixture.turn, seq });
+      const items: TranscriptItem[] = fixture.turn.items.map(item => item.type === "tool_call"
+        ? { ...item, key: { agent_id: a.id, session_instance_id: `fixture-${a.id}`, message_id: receipt.message_id, vendor_call_id: item.tool_call_id } }
+        : item);
+      entries.push({ kind: "turn", ...fixture.turn, items, seq });
       running ||= !fixture.turn.completed_at;
     }
     messages.push(receipt);
