@@ -274,6 +274,14 @@ async fn approval_receipt_is_single_settlement_with_independent_delivery() {
         store.get_human_item(&card.id).await.unwrap(),
         committed.card.unwrap()
     );
+    // Even card deletion (for example, a deleted run) cannot let the generic
+    // human-item upsert recreate an authorizable approval.
+    sqlx::query("DELETE FROM human_items WHERE id = ?")
+        .bind(&card.id)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert!(store.put_human_item(&card).await.is_err());
 
     // A successful write is separate from the decision, even when action differs.
     let delivery = ApprovalDelivery {

@@ -1,6 +1,6 @@
 //! Record the permission owner's decision and transport's response separately.
 
-use crossagents_core::driver::{DriverToolIdentity, PermissionRequest};
+use crossagents_core::driver::PermissionRequest;
 use crossagents_core::human::ApprovalRecord;
 use crossagents_core::tool_lifecycle::{
     ApprovalDelivery, ApprovalDenialReason, ApprovalKey, ApprovalReceipt, ApprovalRequestId,
@@ -26,19 +26,13 @@ impl ToolEvidence {
         turn: &DriverTurnRef,
         call_id: &Option<String>,
     ) -> Option<ProtocolToolCallLink> {
-        let observation = DriverToolObservation {
-            identity: DriverToolIdentity {
-                session_id: session_id.clone(),
-                turn: turn.clone(),
-                request_id: None,
-                call_id: call_id.clone(),
-            },
-            event: DriverToolEvent::Updated {
-                title: None,
-                lifecycle: None,
-            },
+        let identity = DriverToolIdentity {
+            session_id: session_id.clone(),
+            turn: turn.clone(),
+            request_id: None,
+            call_id: call_id.clone(),
         };
-        let call = self.key(&observation).ok()?;
+        let call = self.key(&identity).ok()?;
         if !self.calls.contains_key(&call) {
             return None;
         }

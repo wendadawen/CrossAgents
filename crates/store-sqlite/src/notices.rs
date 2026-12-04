@@ -20,7 +20,11 @@ fn wake_tries_from(value: i64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-fn note_context(scope: NoteScope, run: Option<RunId>, work: Option<crossagents_core::WorkId>) -> String {
+fn note_context(
+    scope: NoteScope,
+    run: Option<RunId>,
+    work: Option<crossagents_core::WorkId>,
+) -> String {
     match scope {
         NoteScope::Run => run.map(|id| id.to_string()).unwrap_or_default(),
         NoteScope::Team => work.map(|id| id.to_string()).unwrap_or_default(),
@@ -398,9 +402,10 @@ impl SqliteStore {
 
     pub(super) async fn put_human_item_impl(&self, item: &HumanItem) -> Result<(), CoreError> {
         let result = sqlx::query(
-            "INSERT INTO human_items (id, status, created_at, run_id, data) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(id) DO UPDATE SET status = ?2, run_id = ?4, data = ?5
-             WHERE NOT EXISTS (SELECT 1 FROM approval_records WHERE card_id = ?1)",
+            "INSERT INTO human_items (id, status, created_at, run_id, data)
+             SELECT ?1, ?2, ?3, ?4, ?5
+             WHERE NOT EXISTS (SELECT 1 FROM approval_records WHERE card_id = ?1)
+             ON CONFLICT(id) DO UPDATE SET status = ?2, run_id = ?4, data = ?5",
         )
         .bind(&item.id)
         .bind(item.status.sql_word())

@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
+use crossagents_core::driver::{
+    DriverToolEvent, DriverToolIdentity, DriverToolObservation, DriverTurnRef,
+};
 use crossagents_core::event::ToolOrphanReason;
 use crossagents_core::tool_lifecycle::{
     LifecycleRecord, MergeResult, SessionInstanceId, ToolCallKey, ToolLifecycle, ToolOutcome,
@@ -163,7 +165,7 @@ impl ToolEvidence {
         bus: &EventBus,
         observation: &DriverToolObservation,
     ) -> Result<Option<MessageId>, CoreError> {
-        let key = match self.key(observation) {
+        let key = match self.key(&observation.identity) {
             Ok(key) => key,
             Err(reason) => {
                 self.orphan(bus, observation, reason).await?;
