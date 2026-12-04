@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RosterEntry } from "@bindings/RosterEntry";
-import { resolveTurnNotice, type NoticeAgent, type NoticeWork } from "./notify.ts";
+import { createNoticeLookup, resolveTurnNotice, type NoticeAgent, type NoticeWork } from "./notify.ts";
 
 type FixtureAgent = NoticeAgent & Pick<RosterEntry, "now" | "topic">;
 const solo: FixtureAgent = { id: "solo", name: "chat-model", topic: " 写周报 ", session_domain: "solo", team_work_id: null, now: null };
@@ -67,6 +67,51 @@ test("failed identity reads never send an unconfirmed Leader notice", async () =
   const fail = async () => { throw new Error("Not available"); };
   assert.equal(await resolveTurnNotice(lead.id, "error", { agent: fail, work: fail }), undefined);
   assert.equal(await resolveTurnNotice(lead.id, "refusal", { agent: async () => lead, work: fail }), undefined);
+});
+
+test("a completion burst shares fresh roster and Work reads within one host scope", async () => {
+  let rosterReads = 0;
+  let workReads = 0;
+  const reviewer = { ...member, id: "reviewer" };
+  const readAgents = async () => { rosterReads++; return [lead, member, reviewer, solo]; };
+  const readWorks = async () => { workReads++; return [work]; };
+  const batch = createNoticeLookup(readAgents, readWorks, () => true);
+  const notices = await Promise.all([member, reviewer, solo, lead].map(agent => resolveTurnNotice(agent.id, "end_turn", batch)));
+  assert.deepEqual(notices.map(notice => notice?.agentId), [undefined, undefined, undefined, lead.id]);
+  assert.equal(rosterReads, 1);
+  assert.equal(workReads, 1);
+
+  const nextBatch = createNoticeLookup(readAgents, async () => [{ ...work, lead: member.id }], () => true);
+  assert.equal(await resolveTurnNotice(lead.id, "end_turn", nextBatch), undefined);
+  assert.equal(rosterReads, 2);
+});
+
+test("identity reads cannot complete a notice after changing host or connection epoch", async () => {
+  let activeHost = "host-a";
+  let epoch = 1;
+  const scope = (host: string, generation: number) => () => activeHost === host && epoch === generation;
+  let releaseRoster!: (agents: NoticeAgent[]) => void;
+  const pendingRoster = new Promise<NoticeAgent[]>(resolve => { releaseRoster = resolve; });
+  const old = createNoticeLookup(() => pendingRoster, async () => assert.fail("old host must not read Work on new host"), scope(activeHost, epoch));
+  const oldNotice = resolveTurnNotice(lead.id, "end_turn", old);
+  activeHost = "host-b";
+  epoch++;
+  releaseRoster([lead]);
+  assert.equal(await oldNotice, undefined);
+
+  let releaseWork!: (works: NoticeWork[]) => void;
+  let startedWork!: () => void;
+  const workStarted = new Promise<void>(resolve => { startedWork = resolve; });
+  const pendingWork = new Promise<NoticeWork[]>(resolve => { releaseWork = resolve; });
+  const duringWork = createNoticeLookup(async () => [lead], () => { startedWork(); return pendingWork; }, scope(activeHost, epoch));
+  const waiting = resolveTurnNotice(lead.id, "end_turn", duringWork);
+  await workStarted;
+  // A reconnect on the same host also invalidates its outstanding identity reads.
+  epoch++;
+  releaseWork([work]);
+  assert.equal(await waiting, undefined);
+  const newHost = createNoticeLookup(async () => [lead], async () => [{ ...work, title: "Other host" }], scope(activeHost, epoch));
+  assert.equal((await resolveTurnNotice(lead.id, "end_turn", newHost))?.title, "Other host · Maya");
 });
 
 test("stop reasons preserve actual Leader outcomes; non-Leaders and cancellation remain silent", async () => {

@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { api } from "../api";
 import { hubEventBus, onHubEvent } from "../hubEvents";
 import { getActiveHostScopeId } from "../lib/hostScope";
-import { resolveTurnNotice } from "../lib/notify";
+import { createNoticeLookup, resolveTurnNotice } from "../lib/notify";
 import { buildHash } from "../lib/routes";
 import { sessionHref } from "../lib/text";
 import { switchHostWithRoute } from "../lib/useHosts";
@@ -14,25 +14,26 @@ export function useSystemNotices() {
   useEffect(() => {
     let mounted = true;
     const noticeTargets = new Map<string, { host: string; href: string }>();
+    let batch: { host: string; epoch: number; lookup: ReturnType<typeof createNoticeLookup> } | undefined;
     const offEvent = onHubEvent((event) => {
       if (event.type !== "agent.turn_completed" || !getCapabilities().notify) return;
       const { id, stop_reason } = event.data;
+      if (stop_reason === "cancelled") return;
       const host = getActiveHostScopeId();
       const epoch = hubEventBus.getEpoch();
       const isCurrent = () => mounted && host === getActiveHostScopeId() && epoch === hubEventBus.getEpoch();
       // Roster identity and Work leadership are Hub facts. A React render or an older run
-      // snapshot may still predate the agent's creation or Work binding.
-      void resolveTurnNotice(id, stop_reason, {
-        agent: async (agentId) => {
-          const { agents } = await api.listAgents();
-          return isCurrent() ? agents.find(agent => agent.id === agentId) : undefined;
-        },
-        work: async (workId) => {
-          if (!isCurrent()) return undefined;
-          const { works } = await api.listWorks();
-          return isCurrent() ? works.find(work => work.id === workId) : undefined;
-        },
-      }).then(notice => {
+      // snapshot may still predate the agent's creation or Work binding. Completions received in
+      // one synchronous SSE dispatch share those reads without reusing a prior in-flight roster.
+      if (!batch || batch.host !== host || batch.epoch !== epoch) {
+        const currentBatch = {
+          host, epoch,
+          lookup: createNoticeLookup(() => api.listAgents().then(r => r.agents), () => api.listWorks().then(r => r.works), isCurrent),
+        };
+        batch = currentBatch;
+        queueMicrotask(() => { if (batch === currentBatch) batch = undefined; });
+      }
+      void resolveTurnNotice(id, stop_reason, batch.lookup).then(notice => {
         if (!notice || !isCurrent()) return;
         const { title, body, agentId, workId } = notice;
         noticeTargets.set(agentId, { host, href: `#${buildHash("work", workId)}` });
