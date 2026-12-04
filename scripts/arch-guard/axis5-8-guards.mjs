@@ -286,6 +286,15 @@ export function checkAxis7(root, ratchet) {
   };
 }
 
+// The exact libtest selectors must still name test declarations: Cargo can exit
+// successfully with zero matching tests when an exact selector becomes stale.
+const nativeHostCases = [
+  ["crates/drivers/src/host/wire.rs", "host::wire::tests::frames_round_trip"],
+  ["crates/drivers/src/host/client.rs", "host::client::tests::storage_failure_never_acknowledges_a_source_frame"],
+  ["crates/drivers/src/host/serve/tests.rs", "host::serve::tests::replays_what_was_not_acknowledged"],
+  ["crates/drivers/src/host/serve/tests.rs", "host::serve::tests::retained_window_reports_evicted_unacknowledged_frames"],
+];
+
 // CI uses explicit jobs and steps so the dependency and failure rules can be checked
 // without loading a third-party YAML parser before npm dependencies are installed.
 function checkRequiredCiLanes(ci) {
@@ -414,6 +423,9 @@ function checkRequiredCiLanes(ci) {
     "cargo test -p crossagents-mock-agent --test review_workspace --locked",
     "cargo test -p crossagents-mock-agent --test tool_lifecycle --locked",
     "cargo test -p crossagents-hub --test tool_lifecycle --locked",
+    "cargo test -p crossagents-mock-agent --test approval_lifecycle --locked",
+    "cargo test -p crossagents-mock-agent --test host_commit_evidence --locked",
+    ...nativeHostCases.map(([, name]) => `cargo test -p crossagents-drivers --lib --locked ${name} -- --exact`),
   ]) requireStep("tauri-desktop-native", cmd);
 
   for (const [job, commands] of Object.entries({
@@ -605,6 +617,8 @@ export function checkAxis8(root = DEFAULT_ROOT) {
   // 8a. Critical contract test files must exist
   const requiredTests = [
     "crates/hub/tests/hub_purify.rs",
+    "crates/mock-agent/tests/approval_lifecycle.rs",
+    "crates/mock-agent/tests/host_commit_evidence.rs",
     "apps/desktop/src-tauri/src/remote/tests.rs",
     "apps/mobile/src-tauri/src/pool.rs",
     "apps/gui/src/lib/hostScope.test.ts",
@@ -631,6 +645,15 @@ export function checkAxis8(root = DEFAULT_ROOT) {
       presentTests++;
     } else {
       failures.push(`Baseline test pyramid: required test file missing '${rel}'`);
+    }
+  }
+  for (const [file, selector] of nativeHostCases) {
+    const path = resolve(root, file);
+    const source = existsSync(path) ? stripComments(readFileSync(path, "utf8"), { rust: true }) : "";
+    const name = selector.split("::").at(-1);
+    const declaration = new RegExp(`^\\s*#\\[(?:tokio::)?test\\]\\s*(?:async )?fn ${name}\\(`, "m");
+    if (!declaration.test(source)) {
+      failures.push(`Native host evidence: ${file} must declare test ${selector}`);
     }
   }
 
