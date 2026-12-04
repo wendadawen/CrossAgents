@@ -90,15 +90,18 @@ pub enum EventKind {
         #[cfg_attr(feature = "ts", ts(optional))]
         queued_reason: Option<QueuedReason>,
     },
-    /// A message was not delivered: a steer asked for could not be written into the CLI.
-    /// Nothing waits for it and nothing started; the sender decides whether to send it
-    /// again.
+    /// A steer was explicitly refused or its outcome is unknown (`reason`). Nothing is
+    /// queued or automatically retried.
     #[serde(rename = "agent.input_refused")]
     AgentInputRefused {
         id: AgentId,
         message_id: MessageId,
         text: String,
         reason: QueuedReason,
+        /// Who attempted the delivery. Absent in historical events.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        from: Option<MessageSource>,
     },
     /// A waiting message got new text (the hub's notification digest gathers news while
     /// the agent is busy).
@@ -122,10 +125,15 @@ pub enum EventKind {
     #[serde(rename = "agent.input_withdrawn")]
     AgentInputWithdrawn { id: AgentId, message_id: MessageId },
     /// A message went into the running turn instead of waiting for it to end.
+    /// The event timestamp records the Hub accepting the driver's successful acknowledgement.
     #[serde(rename = "agent.steered")]
     AgentSteered {
         id: AgentId,
         message_id: MessageId,
+        /// The input whose running turn accepted the steer. Absent in historical events.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        parent_message_id: Option<MessageId>,
         text: String,
         /// Who sent it; absent for a person.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,7 +143,9 @@ pub enum EventKind {
         #[cfg_attr(feature = "ts", ts(as = "Option<Vec<crate::Attachment>>", optional))]
         attachments: Vec<crate::Attachment>,
     },
-    /// The model has read a message from [`Self::AgentSteered`].
+    /// The model has read a message from [`Self::AgentSteered`]. Its event timestamp
+    /// records the read report. The steer identity links to its parent even if the read
+    /// report precedes the acknowledgement.
     #[serde(rename = "agent.steer_read")]
     AgentSteerRead { id: AgentId, message_id: MessageId },
     #[serde(rename = "agent.turn_started")]

@@ -599,3 +599,164 @@ async fn carried_notice_wake_is_not_marked_stale_while_open_is_in_flight() {
     assert!(prompt.contains("decide first"));
     assert!(prompt.contains("update while starting"));
 }
+
+#[tokio::test]
+async fn a_pending_steer_ack_pins_the_driver_prompt_and_keeps_its_parent() {
+    use crate::runtime::Channels;
+    use crate::runtime::inbox::SteerFailure;
+    use crossagents_core::{Envelope, Prompt, SessionEvent, SessionEventKind, TurnOutcome};
+
+    struct Session {
+        events: mpsc::UnboundedSender<SessionEvent>,
+        entered: Notify,
+        finish: Notify,
+        returned: Notify,
+        ack: Notify,
+    }
+    #[async_trait]
+    impl DriverSession for Session {
+        fn session_id(&self) -> &str {
+            "delayed-steer"
+        }
+        async fn prompt(&self, text: &str) -> Result<TurnOutcome, CoreError> {
+            if text == "first" {
+                self.entered.notify_one();
+                self.finish.notified().await;
+                self.returned.notify_one();
+            }
+            Ok(TurnOutcome {
+                stop_reason: StopReason::EndTurn,
+                turn_id: None,
+            })
+        }
+        async fn steer(&self, message_id: MessageId, prompt: &Prompt) -> Result<(), CoreError> {
+            if prompt.text == "unknown" {
+                return Err(CoreError::OutcomeUnknown("no acknowledgement".into()));
+            }
+            self.events
+                .send(SessionEventKind::SteerRead { message_id }.into())
+                .unwrap();
+            self.ack.notified().await;
+            Ok(())
+        }
+        async fn interrupt(&self) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn shutdown(&self) {}
+    }
+
+    let (store, runtime, agent) = super::harness_hosted("delayed-steer").await;
+    let (events, events_rx) = mpsc::unbounded_channel();
+    let (control_tx, control_rx) = mpsc::unbounded_channel();
+    let session = Arc::new(Session {
+        events,
+        entered: Notify::new(),
+        finish: Notify::new(),
+        returned: Notify::new(),
+        ack: Notify::new(),
+    });
+    let generation = 1;
+    runtime
+        .install(
+            agent.id,
+            session.clone(),
+            Channels {
+                account: None,
+                events: events_rx,
+                control_tx,
+                control_rx,
+                generation,
+                credential: None,
+                worker_permission: None,
+            },
+            None,
+            None,
+            true,
+        )
+        .await;
+    let mut observed = runtime.inner.bus.subscribe();
+    let first = runtime
+        .send(agent.id, "first".into(), MessageSource::Human)
+        .await
+        .unwrap()
+        .message_id;
+    tokio::time::timeout(Duration::from_secs(2), session.entered.notified())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(observed.recv().await.unwrap().kind, EventKind::AgentDeliveryChanged { delivery, .. }
+            if delivery.state == DeliveryState::Turn) {}
+    }).await.unwrap();
+    let unknown = Envelope::new(MessageSource::Notice, "unknown".into());
+    let unknown_id = unknown.id;
+    assert!(
+        matches!(runtime.steer_stream_rules(agent.id, generation, unknown).await,
+        Err(SteerFailure::Unknown { message_id, .. }) if message_id == unknown_id)
+    );
+    let second = runtime
+        .send(agent.id, "second".into(), MessageSource::Human)
+        .await
+        .unwrap()
+        .message_id;
+    let envelope = Envelope::new(MessageSource::Human, "steer".into());
+    let message = envelope.id;
+    let delivery = tokio::spawn({
+        let runtime = runtime.clone_handle();
+        async move {
+            runtime
+                .steer_envelope_from(agent.id, envelope, None)
+                .await
+                .unwrap()
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(observed.recv().await.unwrap().kind, EventKind::AgentSteerRead { message_id, .. }
+            if message_id == message) {}
+    }).await.unwrap();
+    session.finish.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), session.returned.notified())
+        .await
+        .unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(100), async {
+        while !matches!(observed.recv().await.unwrap().kind, EventKind::AgentTurnCompleted { message_id, .. }
+            if message_id == first) {}
+    }).await.is_err(), "completion must wait for the pending steer acknowledgement");
+    session.ack.notify_one();
+    let ack = tokio::time::timeout(Duration::from_secs(2), delivery)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ack.parent_message_id, Some(first));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(observed.recv().await.unwrap().kind, EventKind::AgentTurnCompleted { message_id, .. }
+            if message_id == second) {}
+    }).await.unwrap();
+    let events = store.events_since(0, 100).await.unwrap();
+    let seq =
+        |pred: &dyn Fn(&EventKind) -> bool| events.iter().find(|e| pred(&e.kind)).unwrap().seq;
+    let read = seq(
+        &|kind| matches!(kind, EventKind::AgentSteerRead { message_id, .. } if *message_id == message),
+    );
+    let accepted = seq(&|kind| {
+        matches!(kind, EventKind::AgentSteered {
+        message_id, parent_message_id: Some(parent), ..
+    } if *message_id == message && *parent == first)
+    });
+    let completed = seq(
+        &|kind| matches!(kind, EventKind::AgentTurnCompleted { message_id, .. } if *message_id == first),
+    );
+    let started = seq(
+        &|kind| matches!(kind, EventKind::AgentTurnStarted { message_id, .. } if *message_id == second),
+    );
+    assert!(read < accepted && accepted < completed && completed < started);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::AgentInputRefused {
+        message_id, reason: crossagents_core::QueuedReason::OutcomeUnknown, ..
+    } if message_id == unknown_id))
+    );
+    assert!(!events.iter().any(|e| matches!(e.kind,
+        EventKind::AgentInput { message_id, .. } | EventKind::AgentTurnStarted { message_id, .. }
+        if message_id == unknown_id || message_id == message)));
+}

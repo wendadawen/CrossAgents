@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -18,7 +18,15 @@ struct Unfinished {
     /// The turn that started and did not end.
     running: Option<MessageId>,
     /// Messages delivered that never started, in order.
-    waiting: Vec<(MessageId, Prompt)>,
+    waiting: Vec<Waiting>,
+}
+
+#[derive(Debug)]
+struct Waiting {
+    id: MessageId,
+    prompt: Prompt,
+    from: Option<MessageSource>,
+    digest: bool,
 }
 
 impl Runtime {
@@ -28,10 +36,42 @@ impl Runtime {
     /// event seq to look back from (`None`: nothing to pick up but processes).
     pub(crate) async fn recover(self: &Arc<Self>, since: Option<u64>) -> Result<Recovery, CoreError> {
         let discovery = crossagents_drivers::host::discover().await;
-        let unfinished = match since {
+        let mut unfinished = match since {
             Some(since) => self.unfinished(since).await?,
             None => HashMap::new(),
         };
+        // Pending notice carriers also identify a digest if the previous Hub stopped
+        // between its input and notice.carried events. Stream rules have no such rows.
+        let pending_digests: HashSet<_> = self
+            .store()
+            .list_pending_notices(None)
+            .await?
+            .into_iter()
+            .filter_map(|row| row.carried_by)
+            .collect();
+        for (id, work) in &mut unfinished {
+            let withdrawn: Vec<_> = work
+                .waiting
+                .iter()
+                .filter(|waiting| {
+                    waiting.from == Some(MessageSource::Notice)
+                        && (waiting.digest || pending_digests.contains(&waiting.id))
+                })
+                .map(|waiting| waiting.id)
+                .collect();
+            work.waiting
+                .retain(|waiting| !withdrawn.contains(&waiting.id));
+            for message_id in withdrawn {
+                publish(
+                    &self.inner.bus,
+                    EventKind::AgentInputWithdrawn {
+                        id: *id,
+                        message_id,
+                    },
+                )
+                .await;
+            }
+        }
         // A wake that never started is rebuilt from the table. A turn this hub takes over
         // keeps its notices, so poll does not open a second one.
         let keep: Vec<MessageId> = unfinished
@@ -99,13 +139,31 @@ impl Runtime {
                 continue;
             };
             if agent.archived_at.is_some() {
+                for waiting in work.waiting {
+                    publish(
+                        &self.inner.bus,
+                        EventKind::AgentInputWithdrawn {
+                            id,
+                            message_id: waiting.id,
+                        },
+                    )
+                    .await;
+                }
                 continue;
             }
             recovery.requeued += work.waiting.len();
             let this = self.clone();
             tokio::spawn(async move {
+                let messages: Vec<_> = work.waiting.iter().map(|waiting| waiting.id).collect();
                 if let Err(err) = this.requeue(id, work.waiting).await {
                     tracing::warn!(agent = %agent.name, error = %err, "cannot queue the agent's waiting messages again");
+                    for message_id in messages {
+                        publish(
+                            &this.inner.bus,
+                            EventKind::AgentInputWithdrawn { id, message_id },
+                        )
+                        .await;
+                    }
                 }
             });
         }
@@ -133,36 +191,43 @@ impl Runtime {
                         from,
                         ..
                     } => {
-                        // A notice wake is rebuilt from the pending table, which survives
-                        // restart. Requeueing the message as well would deliver it twice.
-                        if from == Some(MessageSource::Notice) {
-                            continue;
-                        }
-                        out.entry(id)
-                            .or_default()
-                            .waiting
-                            .push((message_id, Prompt { text, attachments }));
+                        out.entry(id).or_default().waiting.push(Waiting {
+                            id: message_id,
+                            prompt: Prompt { text, attachments },
+                            from,
+                            digest: false,
+                        });
                     }
                     EventKind::AgentInputUpdated {
                         id,
                         message_id,
                         text,
                     } => {
-                        if let Some(waiting) = out
-                            .get_mut(&id)
-                            .and_then(|u| u.waiting.iter_mut().find(|(m, _)| *m == message_id))
-                        {
-                            waiting.1.text = text;
+                        if let Some(waiting) = out.get_mut(&id).and_then(|u| {
+                            u.waiting
+                                .iter_mut()
+                                .find(|waiting| waiting.id == message_id)
+                        }) {
+                            waiting.prompt.text = text;
+                        }
+                    }
+                    EventKind::NoticeCarried { id, message_id, .. } => {
+                        if let Some(waiting) = out.get_mut(&id).and_then(|u| {
+                            u.waiting
+                                .iter_mut()
+                                .find(|waiting| waiting.id == message_id)
+                        }) {
+                            waiting.digest = waiting.from == Some(MessageSource::Notice);
                         }
                     }
                     EventKind::AgentInputWithdrawn { id, message_id } => {
                         if let Some(u) = out.get_mut(&id) {
-                            u.waiting.retain(|(m, _)| *m != message_id);
+                            u.waiting.retain(|waiting| waiting.id != message_id);
                         }
                     }
                     EventKind::AgentTurnStarted { id, message_id } => {
                         let u = out.entry(id).or_default();
-                        u.waiting.retain(|(m, _)| *m != message_id);
+                        u.waiting.retain(|waiting| waiting.id != message_id);
                         u.running = Some(message_id);
                     }
                     EventKind::AgentTurnCompleted { id, message_id, .. } => {
@@ -272,11 +337,7 @@ impl Runtime {
 
     /// Puts messages delivered before the hub restarted back in the agent's line (they
     /// were announced then; they are not announced again).
-    async fn requeue(
-        &self,
-        id: AgentId,
-        waiting: Vec<(MessageId, Prompt)>,
-    ) -> Result<(), CoreError> {
+    async fn requeue(&self, id: AgentId, waiting: Vec<Waiting>) -> Result<(), CoreError> {
         let agent = self.start(id).await?;
         let live = self
             .inner
@@ -287,8 +348,21 @@ impl Runtime {
             .cloned()
             .filter(|l| !l.inbox.is_closed())
             .ok_or_else(|| CoreError::Agent(format!("agent {} stopped", agent.name)))?;
-        for message in waiting {
-            live.inbox.push(message, false);
+        let _admission = live.inbox.admit.lock().await;
+        {
+            let live_map = self.inner.live.lock().await;
+            if !live_map
+                .get(&agent.id)
+                .is_some_and(|current| Arc::ptr_eq(current, &live) && !current.inbox.is_closed())
+            {
+                return Err(CoreError::Conflict(format!("agent {} stopped", agent.name)));
+            }
+            for message in waiting {
+                if message.from.as_ref().is_none_or(MessageSource::is_person) {
+                    crate::lock_unpoisoned(&live.inbox.from_person).insert(message.id);
+                }
+                live.inbox.push((message.id, message.prompt), false);
+            }
         }
         self.announce_delivery(agent.id).await;
         Ok(())

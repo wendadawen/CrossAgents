@@ -237,8 +237,10 @@ impl Runtime {
                 }
                 None => Arc::new(Inbox::default()),
             };
-            if adopted.is_some() {
+            if let Some(parent) = adopted {
+                *crate::lock_unpoisoned(&inbox.running) = Some(parent);
                 inbox.busy.store(true, Ordering::SeqCst);
+                inbox.mark_started(parent);
             }
             let live = Arc::new(Live {
                 generation,
@@ -258,6 +260,8 @@ impl Runtime {
             inbox
         };
         tokio::spawn(forward_events(ForwardEvents {
+            inbox: inbox.clone(),
+            runtime: Arc::downgrade(&self.inner),
             bus: self.inner.bus.clone(),
             id,
             events,

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use crossagents_core::{CoreError, Envelope, EventKind, MessageId, Prompt, QueuedReason};
+use crossagents_core::{AgentId, CoreError, Envelope, EventKind, MessageId, Prompt, QueuedReason};
 
 use crate::runtime::inbox::{ClientClaim, Delivery, Settled, SteerFailure, UNKNOWN_REPEAT};
 use crate::runtime::{Runtime, publish};
@@ -30,7 +31,7 @@ impl Runtime {
             }
             ClientClaim::First(claimed) => claimed,
         };
-        let outcome = self.steer_once(id, envelope).await;
+        let outcome = self.steer_once(id, envelope, None).await;
         // A steer that went in or was queued is this client id's answer from now on; one
         // whose write timed out is answered "unknown" again, never written twice; a refused
         // one frees the id, so the same id can try again.
@@ -43,10 +44,23 @@ impl Runtime {
         outcome
     }
 
+    /// Stream rules use the same attempt and admission as a person's steer. A rule
+    /// belongs to the session that matched it and runs ahead of waiting input if it
+    /// cannot be steered into that session.
+    pub(in crate::runtime) async fn steer_stream_rules(
+        &self,
+        id: AgentId,
+        generation: u64,
+        envelope: Envelope,
+    ) -> Result<Delivery, SteerFailure> {
+        self.steer_once(id, envelope, Some(generation)).await
+    }
+
     async fn steer_once(
         &self,
-        id: crossagents_core::AgentId,
+        id: AgentId,
         envelope: Envelope,
+        generation: Option<u64>,
     ) -> Result<Delivery, SteerFailure> {
         let message_id = envelope.id;
         let stored = self.store().get_agent(id).await?;
@@ -55,28 +69,49 @@ impl Runtime {
         } else {
             None
         };
-        let live = live.filter(|live| !live.inbox.is_closed());
+        let live = live.filter(|live| {
+            !live.inbox.is_closed() && generation.is_none_or(|expected| live.generation == expected)
+        });
         let Some(live) = live else {
-            // Not live or archived: `deliver` handles starting or rejecting it.
             return self
-                .deliver(id, envelope, false, None, None)
+                .deliver_once(id, envelope, generation.is_some(), None, generation, &[])
                 .await
                 .map_err(Into::into);
         };
-        let running = live.inbox.is_running();
-        if !running || !live.steer {
-            // Nothing to steer into: the message is the next turn. The reason says which
-            // of the two it was.
-            let reason = if running {
+        // Pin the driver session and its current execution for the whole acknowledgement.
+        // Even if the prompt ends during the driver write, the next prompt cannot start.
+        let steering = live.inbox.steering.lock().await;
+        let still_live = self
+            .inner
+            .live
+            .lock()
+            .await
+            .get(&stored.id)
+            .is_some_and(|current| Arc::ptr_eq(current, &live) && !current.inbox.is_closed());
+        let parent = if still_live {
+            live.inbox.steer_parent()
+        } else {
+            None
+        };
+        let Some(parent_message_id) = parent.filter(|_| live.steer) else {
+            let reason = if still_live && !live.steer && live.inbox.is_running() {
                 QueuedReason::RuntimeNoSteer
             } else {
                 QueuedReason::NoActiveTurn
             };
+            drop(steering);
             return self
-                .deliver(id, envelope, false, None, Some(reason))
+                .deliver_once(
+                    id,
+                    envelope,
+                    generation.is_some(),
+                    Some(reason),
+                    generation,
+                    &[],
+                )
                 .await
                 .map_err(Into::into);
-        }
+        };
         // What changed since the last message (model, effort, name) goes with the steered
         // text, but the bubble shows what the person wrote, not the notes. The notes are
         // only consumed if the message really goes in: a queued copy below gets them from
@@ -108,30 +143,42 @@ impl Runtime {
                 if !consumed.is_empty() {
                     let mut notices = self.inner.notices.lock().await;
                     if let Some(notes) = notices.get_mut(&stored.id) {
-                        for topic in consumed.keys() {
-                            notes.remove(topic);
+                        for (topic, value) in &consumed {
+                            if notes.get(topic) == Some(value) {
+                                notes.remove(topic);
+                            }
                         }
                         if notes.is_empty() {
                             notices.remove(&stored.id);
                         }
                     }
                 }
-                publish(
-                    &self.inner.bus,
-                    EventKind::AgentSteered {
+                if let Err(err) = self
+                    .inner
+                    .bus
+                    .publish(EventKind::AgentSteered {
                         id: stored.id,
                         message_id,
+                        parent_message_id: Some(parent_message_id),
                         text: display,
                         from: Some(envelope.from),
                         attachments: envelope.attachments,
-                    },
-                )
-                .await;
+                    })
+                    .await
+                {
+                    // The driver accepted the message. A failed persistence must not turn
+                    // that into a retryable refusal.
+                    return Err(SteerFailure::Unknown {
+                        message_id,
+                        error: err.to_string(),
+                    });
+                }
                 Ok(Delivery {
                     message_id,
                     queued: false,
                     queued_reason: None,
                     steered: true,
+                    parent_message_id: Some(parent_message_id),
                 })
             }
             Err(err) => {
@@ -146,9 +193,17 @@ impl Runtime {
                             QueuedReason::NoActiveTurn
                         };
                         tracing::debug!(%message_id, %err, ?reason, "cannot steer; queueing the message");
-                        self.deliver(id, envelope, false, None, Some(reason))
-                            .await
-                            .map_err(Into::into)
+                        drop(steering);
+                        self.deliver_once(
+                            id,
+                            envelope,
+                            generation.is_some(),
+                            Some(reason),
+                            generation,
+                            &[],
+                        )
+                        .await
+                        .map_err(Into::into)
                     }
                     // No answer came before the timeout: the CLI may or may not have the
                     // message. It is neither queued nor sent again, and the sender is told
@@ -162,6 +217,7 @@ impl Runtime {
                                 message_id,
                                 text: envelope.text,
                                 reason: QueuedReason::OutcomeUnknown,
+                                from: Some(envelope.from),
                             },
                         )
                         .await;
@@ -170,9 +226,8 @@ impl Runtime {
                             error: err.to_string(),
                         })
                     }
-                    // The write failed: nobody can tell whether the CLI saw it, so it is
-                    // neither steered nor queued. The sender decides whether to send it
-                    // again, and sees the failure.
+                    // The driver reported a write failure or explicit refusal. Do not
+                    // enqueue a second copy.
                     _ => {
                         tracing::warn!(%message_id, %err, "cannot write a steered message");
                         publish(
@@ -182,6 +237,7 @@ impl Runtime {
                                 message_id,
                                 text: envelope.text,
                                 reason: QueuedReason::SteerWriteFailed,
+                                from: Some(envelope.from),
                             },
                         )
                         .await;

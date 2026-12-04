@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crossagents_core::{
-    AgentId, AgentStatus, CoreError, Envelope, EventKind, MessageId, Prompt, QueuedReason,
+    AgentId, AgentStatus, CoreError, Envelope, EventKind, MessageId, PendingNotice, Prompt,
+    QueuedReason,
 };
 use tokio::sync::Notify;
 
@@ -35,10 +36,11 @@ impl Runtime {
                 }
                 Some(ClientEntry::Pending(wait)) => {
                     let wait = wait.clone();
+                    let notified = wait.notified();
                     drop(clients);
                     // The first send is still in flight: answer with what it found, not
                     // with a second delivery.
-                    wait.notified().await;
+                    notified.await;
                 }
                 None => {
                     let wait = Arc::new(Notify::new());
@@ -63,7 +65,7 @@ impl Runtime {
         let mut clients = self.inner.clients.lock().await;
         clients.settle(agent, client, settled);
         drop(clients);
-        wait.notify_one();
+        wait.notify_waiters();
     }
 
     /// Delivers `envelope`; with a `client_message_id`, a repeat of the same id gets the
@@ -84,7 +86,9 @@ impl Runtime {
             }
             ClientClaim::First(claimed) => claimed,
         };
-        let outcome = self.deliver_once(id, envelope, first, queued_reason).await;
+        let outcome = self
+            .deliver_once(id, envelope, first, queued_reason, None, &[])
+            .await;
         let settled = match &outcome {
             Ok(delivery) => Settled::Delivery(delivery),
             Err(_) => Settled::Nothing,
@@ -93,12 +97,14 @@ impl Runtime {
         outcome
     }
 
-    async fn deliver_once(
+    pub(in crate::runtime) async fn deliver_once(
         &self,
         id: AgentId,
         envelope: Envelope,
         first: bool,
         queued_reason: Option<QueuedReason>,
+        generation: Option<u64>,
+        digest: &[PendingNotice],
     ) -> Result<Delivery, CoreError> {
         let Envelope {
             id: message_id,
@@ -131,8 +137,14 @@ impl Runtime {
                     .filter(|l| !l.inbox.is_closed())
                     .cloned()
                 {
+                    if generation.is_some_and(|expected| live.generation != expected) {
+                        return Err(CoreError::Conflict("the matching session ended".into()));
+                    }
                     DeliveryTarget::Live(live)
                 } else {
+                    if generation.is_some() {
+                        return Err(CoreError::Conflict("the matching session ended".into()));
+                    }
                     let mut carried_map = self.inner.carried.lock().await;
                     let inbox = carried_map
                         .entry(stored.id)
@@ -159,16 +171,22 @@ impl Runtime {
                 let live_map = self.inner.live.lock().await;
                 if let Some(live) = live_map
                     .get(&stored.id)
-                    .filter(|l| Arc::ptr_eq(&l.inbox, inbox) && !l.inbox.is_closed())
+                    .filter(|l| {
+                        Arc::ptr_eq(&l.inbox, inbox)
+                            && !l.inbox.is_closed()
+                            && generation.is_none_or(|expected| l.generation == expected)
+                    })
                     .cloned()
                 {
                     Some(DeliveryTarget::Live(live))
-                } else {
+                } else if generation.is_none() {
                     let carried_map = self.inner.carried.lock().await;
                     carried_map
                         .get(&stored.id)
                         .is_some_and(|c| Arc::ptr_eq(c, inbox))
                         .then(|| DeliveryTarget::Pending(inbox.clone()))
+                } else {
+                    None
                 }
             };
             let Some(active_target) = active_target else {
@@ -183,6 +201,11 @@ impl Runtime {
                 None
             };
             let (queued, queue_reason) = inbox.queue_state();
+            let interrupt = if first {
+                *crate::lock_unpoisoned(&inbox.running)
+            } else {
+                None
+            };
             let queued_reason = queued_reason.or(queue_reason);
             if let Some(message_id) = carried.as_ref().and_then(|c| c.withdrawn) {
                 publish(
@@ -194,6 +217,27 @@ impl Runtime {
                 )
                 .await;
             }
+            let notices: Vec<String> = carried
+                .as_ref()
+                .map(|c| c.lines.clone())
+                .unwrap_or_default();
+            // Published before the message can start a turn, so clients see the input first.
+            self.inner
+                .bus
+                .publish(EventKind::AgentInput {
+                    id: stored.id,
+                    message_id,
+                    text: text.clone(),
+                    queued,
+                    from: Some(from.clone()),
+                    reply_to,
+                    thread,
+                    reply_excerpt,
+                    attachments: attachments.clone(),
+                    notices,
+                    queued_reason,
+                })
+                .await?;
             let spawn_token = if matches!(active_target, DeliveryTarget::Pending(_)) {
                 let mut starting = self
                     .inner
@@ -214,65 +258,93 @@ impl Runtime {
             if spawn_token.is_some() {
                 set_status(&self.inner.bus, stored.id, AgentStatus::Starting).await;
             }
-            let notices: Vec<String> = carried
-                .as_ref()
-                .map(|c| c.lines.clone())
-                .unwrap_or_default();
-            // Published before the message can start a turn, so clients see the input first.
-            publish(
-                &self.inner.bus,
-                EventKind::AgentInput {
-                    id: stored.id,
-                    message_id,
-                    text: text.clone(),
-                    queued,
-                    from: Some(from.clone()),
-                    reply_to,
-                    thread,
-                    reply_excerpt,
-                    attachments: attachments.clone(),
-                    notices,
-                    queued_reason,
-                },
-            )
-            .await;
             // What changed since the last message (model, effort, name) is told before it; the
             // conversation shows it as a note of its own (e.g. `agent.model_changed`).
             let mut text = self.with_notices(stored.id, text).await;
             // The notices go after the person's words, as the agent reads them.
             if let Some(carried) = &carried {
-                text = format!("{text}\n\n{}", carried.text);
-            }
-            if from.is_person() {
-                inbox
-                    .from_person
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(message_id);
-            }
-            inbox.push((message_id, Prompt { text, attachments }), first);
-            if let Some(carried) = &carried {
+                if !carried.text.is_empty() {
+                    text = format!("{text}\n\n{}", carried.text);
+                }
                 self.mark_carried(stored.id, message_id, &carried.rows)
                     .await;
             }
-            drop(admission);
-            drop(_human_gate);
+            if !digest.is_empty() {
+                self.publish_carried(stored.id, message_id, digest).await;
+            }
+            // A stop or process exit may remove this live session while the input is
+            // being persisted. Order the final enqueue against that removal so it can
+            // never miss withdrawing an already accepted message.
+            let admitted = {
+                let live_map = self.inner.live.lock().await;
+                let current = live_map.get(&stored.id).is_some_and(|live| {
+                    Arc::ptr_eq(&live.inbox, inbox)
+                        && !live.inbox.is_closed()
+                        && generation.is_none_or(|expected| live.generation == expected)
+                });
+                let still_carried = generation.is_none()
+                    && self
+                        .inner
+                        .carried
+                        .lock()
+                        .await
+                        .get(&stored.id)
+                        .is_some_and(|queue| Arc::ptr_eq(queue, inbox));
+                if current || still_carried {
+                    if from.is_person() {
+                        crate::lock_unpoisoned(&inbox.from_person).insert(message_id);
+                    }
+                    inbox.push((message_id, Prompt { text, attachments }), first);
+                    true
+                } else {
+                    false
+                }
+            };
+            if !admitted {
+                publish(
+                    &self.inner.bus,
+                    EventKind::AgentInputWithdrawn {
+                        id: stored.id,
+                        message_id,
+                    },
+                )
+                .await;
+                if let Err(err) = self.store().settle_carried_notices(message_id, false).await {
+                    tracing::warn!(%message_id, error = %err, "cannot release notices from withdrawn input");
+                }
+                return Ok(Delivery::new(message_id, queued, queued_reason));
+            }
             // The announcement is what clients show as "busy"/"next"; it reads the inbox, so it
             // says `turn` with the messages behind the running turn, or `starting` for the first.
             self.announce_delivery(stored.id).await;
+            drop(admission);
+            drop(_human_gate);
             if let Some(token) = spawn_token {
                 let runtime = self.clone_handle();
                 let id = stored.id;
                 tokio::spawn(async move {
                     runtime.ensure_started(id, token).await;
                 });
-            } else if first
-                && queued
-                && let DeliveryTarget::Live(live) = active_target
-            {
-                let _ = live.session.interrupt().await;
+            } else if let (Some(parent), DeliveryTarget::Live(live)) = (interrupt, active_target) {
+                self.interrupt_delivery_turn(stored.id, &live, parent).await;
             }
             return Ok(Delivery::new(message_id, queued, queued_reason));
+        }
+    }
+
+    /// Interrupt only the turn that was running when the message jumped the line.
+    async fn interrupt_delivery_turn(&self, id: AgentId, live: &Arc<Live>, parent: MessageId) {
+        let _steering = live.inbox.steering.lock().await;
+        let still_live = self
+            .inner
+            .live
+            .lock()
+            .await
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, live));
+        let still_running = *crate::lock_unpoisoned(&live.inbox.running) == Some(parent);
+        if still_live && still_running {
+            let _ = live.session.interrupt().await;
         }
     }
 
@@ -310,9 +382,10 @@ impl Runtime {
                 "the message already started, or is unknown".into(),
             ));
         };
+        let interrupt = *crate::lock_unpoisoned(&inbox.running);
         drop(admission);
-        if queued && let Some(live) = live {
-            let _ = live.session.interrupt().await;
+        if let (Some(parent), Some(live)) = (interrupt, live) {
+            self.interrupt_delivery_turn(agent.id, &live, parent).await;
         }
         let reason = queued.then_some(QueuedReason::TurnRunning);
         Ok(Delivery::new(message_id, queued, reason))
