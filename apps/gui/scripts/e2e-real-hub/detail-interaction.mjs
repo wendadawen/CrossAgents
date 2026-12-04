@@ -262,7 +262,7 @@ export async function verifyDetailInteraction(page, fixture, mobile, errors = []
       await ready(`innerHeight === ${height} && visualViewport.height === ${visualHeight}`, "Original visual viewport restored");
       await press(page, info, true);
       await ready(`!${tip}`, "tapping InfoTip a second time closes it");
-      await page.evaluate(`window.__detailPreviousAnchor = ${info}`);
+      await page.evaluate(`void (window.__detailPreviousAnchor = ${info})`);
       await press(page, info, true);
       await ready(tipVisible(infoText), "tap tip opens again before navigating");
     } else {
@@ -274,7 +274,7 @@ export async function verifyDetailInteraction(page, fixture, mobile, errors = []
       await key(page, "Escape", 27);
       await ready(`!${tip}`, "Escape closes keyboard tip");
       const ordinary = `document.querySelector('[title="${nativeText}"]')`;
-      await page.evaluate(`window.__detailPreviousAnchor = ${ordinary}`);
+      await page.evaluate(`void (window.__detailPreviousAnchor = ${ordinary})`);
       const { x, y } = await point(page, ordinary);
       await page.evaluate(`window.__detailHoverPoint = ${JSON.stringify({ x, y })}`);
       await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });

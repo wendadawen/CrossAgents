@@ -156,11 +156,12 @@ export async function runTest1RealSqliteAndRoutes(hub) {
  * publication regression. No HTTP response or SSE event is replaced by this fixture.
  */
 export function createCommandLogFixture(hub, agent) {
-  const script = `console.log('COMMAND_LOG_E2E_START'); for (let i = 0; i < 450; i++) console.log(i + ' ' + 'x'.repeat(150)); console.log('COMMAND_LOG_E2E_END'); process.exit(7);`;
+  const script = `console.log('COMMAND_LOG_E2E_START'); for (let i = 0; i < 450; i++) console.log(i + ' ' + 'x'.repeat(150)); console.log('COMMAND_LOG_E2E_END'); process.exitCode = 7;`;
   const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`;
   const run = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", cwd: agent.cwd });
   assert.equal(run.status, 7);
-  assert.ok(run.stdout.length > 64 * 1024);
+  assert.ok(run.stdout.length > 64 * 1024, `Command output truncated (${run.stdout.length} bytes): ${run.stderr}`);
+  assert.ok(run.stdout.endsWith("COMMAND_LOG_E2E_END\n"), "Command output must include its final marker");
   const message_id = randomUUID();
   const tool_call_id = randomUUID();
   const id = agent.id;
