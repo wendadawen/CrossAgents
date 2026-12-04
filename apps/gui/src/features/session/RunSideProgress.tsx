@@ -32,7 +32,7 @@ function StateWordV3({ word, tip }: { word: Word; tip?: string }) {
   );
 }
 
-/** One row of flexible segments. The header button uses non-interactive copies. */
+/** One row of flexible segments. The header summary uses non-interactive copies. */
 function ProgressSegments({ lines, linked = false }: { lines: Line[]; linked?: boolean }) {
   if (!lines.length) return null;
   return (

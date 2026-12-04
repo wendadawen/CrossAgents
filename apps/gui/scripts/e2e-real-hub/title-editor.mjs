@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { hubRequest, waitUntil } from "./harness.mjs";
+import { hubRequest, TOOL_CONTROL, waitUntil } from "./harness.mjs";
 
 const head = ".ca-chat-head";
 const titles = `${head} .ca-chat-titles`;
 const titleInput = `${titles} > input.title-editor-primary`;
 const titleButton = `${titles} > button.ca-chat-title.name-button`;
 const moreButton = `${head} button[aria-label="更多操作"]`;
-const progressButton = `${titles} button[aria-expanded]`;
+const inlineProgress = `${titles} > [role="img"][aria-label]`;
 
 async function headerLayout(page, selector) {
   return page.evaluate(`(() => {
@@ -18,16 +18,18 @@ async function headerLayout(page, selector) {
       const {left, top, right, bottom, width, height} = el.getBoundingClientRect();
       return {left, top, right, bottom, width, height};
     };
-    const progress = document.querySelector(${JSON.stringify(progressButton)});
+    const progress = document.querySelector(${JSON.stringify(inlineProgress)});
     const status = head.querySelector('[role="status"]');
+    const tool = document.querySelector(${JSON.stringify(TOOL_CONTROL)});
     const more = document.querySelector(${JSON.stringify(moreButton)});
     const hittable = el => {
       if (!el) return false;
       const r = box(el);
       return el.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2));
     };
-    return {head: box(head), titles: box(titles), title: box(title), progress: box(progress), status: box(status), more: box(more),
-      progressHittable: progress ? hittable(progress) : true, moreHittable: hittable(more),
+    return {head: box(head), titles: box(titles), title: box(title), progress: box(progress), status: box(status), tool: box(tool), more: box(more),
+      progressText: progress?.innerText.trim(), progressUnobscured: progress ? hittable(progress) : true,
+      toolHittable: hittable(tool), moreHittable: hittable(more),
       overflow: document.documentElement.scrollWidth > innerWidth || head.scrollWidth > head.clientWidth + 1};
   })()`);
 }
@@ -40,13 +42,16 @@ function assertHeaderLayout(before, editing, label) {
   assert.ok(close(before.head.height, editing.head.height) && close(before.head.top, editing.head.top), details);
   assert.ok(contains(editing.titles, editing.title) && contains(editing.head, editing.title), details);
   assert.ok(close(before.title.height, editing.title.height), details);
-  assert.ok(editing.moreHittable && editing.progressHittable, details);
-  for (const key of ["progress", "status", "more"]) {
+  assert.ok(editing.moreHittable && editing.toolHittable && before.progressUnobscured && editing.progressUnobscured, details);
+  for (const key of ["progress", "status", "tool", "more"]) {
     if (!before[key]) continue;
     assert.ok(editing[key] && contains(editing.head, editing[key]), details);
     assert.ok(close(before[key].top, editing[key].top) && close(before[key].left, editing[key].left), details);
   }
-  if (editing.progress) assert.ok(editing.title.bottom <= editing.progress.top + 1 && contains(editing.titles, editing.progress), details);
+  if (editing.progress) {
+    assert.ok(editing.title.bottom <= editing.progress.top + 1 && contains(editing.titles, editing.progress), details);
+    assert.equal(editing.progressText, before.progressText, details);
+  }
 }
 
 const click = (page, selector) => page.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
@@ -111,6 +116,20 @@ async function pressEditorKey(page, selector, key, composing = false) {
 export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErrors = []) {
   const mode = narrow ? "narrow" : "wide";
   const ready = (expr, label) => waitUntil(page, expr, `${mode} ${label}`, 10_000, consoleErrors);
+  const waitForInlineProgress = async (count) => {
+    const progress = `document.querySelector(${JSON.stringify(inlineProgress)})`;
+    await ready(`(() => {
+      const el = ${progress};
+      return !!el && el.innerText.trim() === ${JSON.stringify(count)} &&
+        [${JSON.stringify(count)}, ${JSON.stringify(`${count} · 等你`)}].includes(el.getAttribute('aria-label'));
+    })()`, `inline round progress ${count}`);
+    assert.equal(await page.evaluate(`(() => {
+      const el = ${progress};
+      const controls = 'button, a[href], [role="button"], [aria-expanded], [tabindex]';
+      return el.tabIndex < 0 && !el.matches(controls) && !el.querySelector(controls);
+    })()`), true, "Inline round progress is a passive summary");
+    assert.equal(await page.evaluate(`document.querySelectorAll(${JSON.stringify(TOOL_CONTROL)}).length`), 1, "The shared tool control is the header's single sidebar entry");
+  };
   const open = async (hash, selector, expectedTitle) => {
     await page.evaluate(`location.hash = ${JSON.stringify(hash)}`);
     await ready(`location.hash === ${JSON.stringify(hash)} && document.querySelector(${JSON.stringify(selector)})?.textContent === ${JSON.stringify(expectedTitle)}`, `open ${hash} with its saved title`);
@@ -215,7 +234,8 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     assert.equal((await agentRecord(originalLead.id)).topic, leadTopic);
     assert.equal((await agentRecord(originalMember.id)).topic, memberTopic);
     await open(`#/work/${fixture.work}/${fixture.second.id}`, titleButton, original);
-    if (narrow) await ready(`!!document.querySelector(${JSON.stringify(progressButton)})`, "inline round progress present");
+    // The second round has two unaccepted tasks after the shared tool-pane exercise.
+    if (narrow) await waitForInlineProgress("0/2 完成");
     const long = `${mode} ${"团队重命名长标题".repeat(25)}`;
     const before = await headerLayout(page, titleButton);
     await startEdit(titleButton, titleInput);
@@ -270,7 +290,9 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     const namePath = `/v1/agents/${fixture.member.id}/name`;
     await open(`#/s/${fixture.member.id}/round/${fixture.first.id}`, nameButton, originalMember.name);
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(nameButton)})?.textContent`), originalMember.name);
+    if (narrow) await waitForInlineProgress("0/1 完成");
     await open(`#/s/${fixture.member.id}`, nameButton, originalMember.name);
+    if (narrow) await waitForInlineProgress("0/2 完成");
     const nameBefore = await headerLayout(page, nameButton);
     await startEdit(nameButton, titleInput);
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).maxLength`), 32);
@@ -453,6 +475,7 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
           await page.evaluate(`new Promise(resolve => {document.documentElement.dataset.fontSize = ${JSON.stringify(font)}; requestAnimationFrame(() => requestAnimationFrame(resolve))})`);
           for (const [hash, expected] of [[soloHash, soloDisplay], [`#/work/${fixture.work}/${fixture.second.id}`, original], [`#/s/${fixture.member.id}`, originalMember.name]]) {
             await open(hash, titleButton, expected);
+            if (width < 720 && hash !== soloHash) await waitForInlineProgress("0/2 完成");
             const before = await headerLayout(page, titleButton);
             await startEdit(titleButton, titleInput);
             await draft(page, titleInput, hash.startsWith("#/work/") ? long : "宽窄端标题编辑");
