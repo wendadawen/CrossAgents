@@ -13,6 +13,11 @@ const AIR_ROWS = { "agent:a-air-1": ["#/s/a-air-1", "MacBook Air 视觉稿评审
 const TEAM_PANE = '.frame-panel .tool-column section[aria-label="团队"]';
 const TEAM_TAB = '.frame-panel [data-tab="team"] [role="tab"]';
 const TOOL_CONTROL = '.topbar button.view-toggle[aria-label="工具与浏览器"]';
+// Stalled has an explanation, so the shared header renders it as a dialog trigger.
+const STALLED_HEADER = `(() => {
+  const state = document.querySelector('.topbar.ca-chat-head button[data-detail-trigger][aria-haspopup="dialog"][aria-label="卡住"]');
+  return state?.innerText === '卡住' && state.getClientRects().length > 0;
+})()`;
 
 async function openTeamPane(page) {
   const control = `document.querySelector(${JSON.stringify(TOOL_CONTROL)})`;
@@ -292,7 +297,7 @@ export async function runDesktopTests(desktopUrl) {
       'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
       "Wide team page rendered",
     );
-    await waitUntil(page, `document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Hub-projected stalled round on wide team header");
+    await waitUntil(page, STALLED_HEADER, "Hub-projected stalled round on wide team header");
     await waitUntil(page, `document.querySelector('[data-round="r-pro-1"]')?.innerText.includes('第 1 轮')`, "Authoritative round number in wide team conversation");
     const wideTeamCheck = await page.evaluate(`(() => {
       const pane = document.querySelector(".pane");
@@ -381,21 +386,21 @@ export async function runDesktopTests(desktopUrl) {
     await page.evaluate(`document.querySelector(${JSON.stringify(memberLink)}).click()`);
     await waitUntil(page, `location.hash === '#/s/a-pro-worker/round/r-pro-1'
       && document.querySelector('.topbar.ca-chat-head button.title.name-button')?.innerText === 'Pro-Team-Worker'
-      && document.querySelector('.topbar [role="status"]')?.textContent === '卡住'
+      && ${STALLED_HEADER}
       && !!document.querySelector('[data-row-key="team:w-pro-1"] [aria-current="page"]')`, "Team member opens its own conversation in the same round and team");
     await page.evaluate(`history.back()`);
-    await waitUntil(page, `location.hash === '#/work/w-pro-1' && document.querySelector('.topbar [role="status"]')?.textContent === '卡住' && !!document.querySelector('[data-round="r-pro-1"]')`, "Returning to the team preserves its round and status");
+    await waitUntil(page, `location.hash === '#/work/w-pro-1' && ${STALLED_HEADER} && !!document.querySelector('[data-round="r-pro-1"]')`, "Returning to the team preserves its round and status");
 
     await page.evaluate(`location.hash = '#/s/a-lead-1/round/r-pro-1'`);
     await waitUntil(page, `location.hash === '#/s/a-lead-1/round/r-pro-1'
-      && document.querySelector('.topbar [role="status"]')?.textContent === '卡住'
+      && ${STALLED_HEADER}
       && !!document.querySelector('[data-round="r-pro-1"]')
       && !!document.querySelector('[data-row-key="team:w-pro-1"] [aria-current="page"]')`, "Leader's round-specific conversation link preserves the same round history");
     await page.evaluate(`history.back()`);
-    await waitUntil(page, `location.hash === '#/work/w-pro-1' && document.querySelector('.topbar [role="status"]')?.textContent === '卡住' && !!document.querySelector('[data-round="r-pro-1"]')`, "Returning from the Leader's round link preserves the team history and status");
+    await waitUntil(page, `location.hash === '#/work/w-pro-1' && ${STALLED_HEADER} && !!document.querySelector('[data-round="r-pro-1"]')`, "Returning from the Leader's round link preserves the team history and status");
 
     await page.evaluate(`location.hash = '#/s/a-lead-1'`);
-    await waitUntil(page, `location.hash === '#/work/w-pro-1' && document.querySelector('.topbar [role="status"]')?.textContent === '卡住' && !!document.querySelector('[data-round="r-pro-1"]')`, "Leader's bare conversation link resolves to its canonical team with the same round history");
+    await waitUntil(page, `location.hash === '#/work/w-pro-1' && ${STALLED_HEADER} && !!document.querySelector('[data-round="r-pro-1"]')`, "Leader's bare conversation link resolves to its canonical team with the same round history");
 
     // Test self-pairing rejection on #/settings/hosts using a valid ca1- invite targeting local host
     const selfCode = `ca1-${Buffer.from(
@@ -508,10 +513,7 @@ export async function runMobileTest(androidUrl) {
       'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
       "Narrow 390px team page rendered",
     );
-    await waitUntil(page, `(() => {
-      const state = document.querySelector('.topbar.ca-chat-head [role="status"]');
-      return state?.innerText === '卡住' && state.getClientRects().length > 0;
-    })()`, "Hub-projected stalled round on narrow team header");
+    await waitUntil(page, STALLED_HEADER, "Hub-projected stalled round on narrow team header");
     await waitUntil(page, `document.querySelector('[data-round="r-pro-1"]')?.innerText.includes('第 1 轮')`, "Authoritative round number in narrow team conversation");
     await waitUntil(page, `document.querySelector(${JSON.stringify(TOOL_CONTROL)})?.getClientRects().length > 0`, "Narrow shared tool control is visible");
     await verifyExpandedTranscript(page, "rendering-team-regression");
