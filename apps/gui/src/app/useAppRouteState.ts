@@ -5,12 +5,11 @@ import { useFeatureSupport } from "../lib/features";
 import { useHosts } from "../lib/useHosts";
 import { usePlatform } from "../platform";
 import { useTabShows } from "../shell/terminal";
-import { useWorkContext } from "../lib/useWorkContext";
+import { useWorkContext, type TeamPaneTarget } from "../lib/useWorkContext";
 import { isWebTab, type TabId } from "../state/paneTypes";
 import { closeTools, openTool, openTools, useLayout, useToolViewer } from "../state/panes";
 import { replaceNavigate, useRouteTransition } from "../state/router";
 import { useSidebar } from "../state/sidebarState";
-import type { TeamPaneTarget } from "../features/team";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./routes";
 
 export type DockTools = {

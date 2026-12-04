@@ -3,21 +3,17 @@ import type { Agent } from "@bindings/Agent";
 import type { PlannedTask } from "@bindings/PlannedTask";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { t } from "../lib/i18n";
-import { vendorLabel } from "../lib/models";
 import { permissionOf, type CursorMcpStatus } from "../lib/permission";
 import { cursorMcpWarning } from "../lib/permissionCapabilities";
 import { displayName } from "../lib/text";
-import { useModelChoices } from "./ModelChoices";
-import { ReasoningPicks } from "./ReasoningPicks";
-import { VendorMark } from ".";
 import { DetailDisclosure } from "./DetailDisclosure";
 import { errorPresentation } from "../lib/errors";
 import { Avatar } from "./Avatar";
+import { TaskModelPicks } from "./TaskRowPicksModel";
 import { ChipMenu, type MenuItem } from "./Menu";
 import rw from "./RunWidgets.module.css";
 
-import type { ReasoningChoice, TaskApprovalRowProps, TeammateOption } from "../lib/usePlanApproval";
-export type { ReasoningChoice, TeammateOption };
+import type { ReasoningChoice, TaskApprovalRowProps } from "../lib/usePlanApproval";
 
 function mcpStatus(agent?: Agent & { cursor_mcp?: CursorMcpStatus }): CursorMcpStatus | undefined {
   return agent?.cursor_mcp;
@@ -73,7 +69,7 @@ export function renderTaskApprovalRow(props: TaskApprovalRowProps): ReactNode {
   );
 }
 
-export function TaskApprovalRow({
+function TaskApprovalRow({
   task,
   who,
   plugin,
@@ -130,30 +126,5 @@ export function TaskApprovalRow({
         </span>
       )}
     </span>
-  );
-}
-
-/**
- * The model and effort a task's segment runs on: the teammate's own vendor's models (another
- * vendor would be another teammate), then its reasoning levels.
- */
-function TaskModelPicks({ plugin, value, onChange }: { plugin: PluginInfo; value: ReasoningChoice; onChange: (choice: ReasoningChoice) => void }) {
-  const { modelMenu, chipLabel, choiceLabel } = useModelChoices([plugin]);
-  const current = { plugin: plugin.name, model: value.model ?? "" };
-  return (
-    <>
-      <ChipMenu
-        className="chip-model"
-        icon={<VendorMark plugin={plugin.name} size={14} />}
-        label={value.model ? chipLabel(current) : vendorLabel(plugin.name)}
-        title={value.model ? `这个任务用 ${choiceLabel(current)}` : "这个任务用的模型"}
-        items={modelMenu(
-          (c) => c.model === value.model,
-          (c) => onChange({ model: c.model, effort: value.effort }),
-        )}
-        searchable
-      />
-      <ReasoningPicks plugin={plugin} model={value.model} effort={value.effort} onChange={(model, effort) => onChange({ model, effort })} />
-    </>
   );
 }

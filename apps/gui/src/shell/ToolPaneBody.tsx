@@ -1,4 +1,5 @@
-import { WorkTeamPane, type TeamPaneTarget } from "../features/team";
+import { WorkTeamPane } from "../features/team";
+import type { TeamPaneTarget } from "../lib/useWorkContext";
 import { CommitGraphView } from "../views/widgets/commitgraph";
 import { BrowserBody } from "./browserDock";
 import { FilesPane } from "../features/files";

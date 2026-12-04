@@ -44,3 +44,9 @@ export function useWorkContext(route: readonly string[]) {
 }
 
 export type WorkContext = ReturnType<typeof useWorkContext>;
+
+/** The route context consumed by the team tool pane. */
+export type TeamPaneTarget = {
+  context: WorkContext;
+  selectedTask?: string;
+};

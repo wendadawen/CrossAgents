@@ -7,7 +7,7 @@ import { full as time, when as ago } from "../../lib/time";
 import { Prose } from "../../ui/Prose";
 import { ErrorBox } from "../../ui";
 import workStyles from "./RunEnding.module.css";
-import { awaitsLanding, deliveryTarget, deliveryWord, verificationWord } from "../session/runModel";
+import { awaitsLanding, deliveryTarget, deliveryWord, verificationWord } from "../../lib/runDelivery";
 
 
 /**
