@@ -14,6 +14,7 @@ import { useLongPress } from "../../lib/useLongPress";
 import { useSmoothText } from "../../lib/useSmoothText";
 import { AdaptiveSheet } from "../../ui/AdaptiveSheet";
 import { getVisualViewportBox } from "../../ui/floating";
+import { MessageTimestamp } from "./MessageTimestamp";
 import styles from "./SessionMessage.module.css";
 
 /**
@@ -25,10 +26,13 @@ export const fromPerson = (turn: TranscriptTurn) => typedByPerson(turn.from);
 /** Inserts selected assistant text as a markdown quote into the session composer. */
 export const CiteContext = createContext<((text: string) => void) | undefined>(undefined);
 
-export function PersonMessage({ children }: { children: ReactNode }) {
+export function PersonMessage({ children, sentAt }: { children: ReactNode; sentAt?: string }) {
   return (
     <div className={styles.personMessage}>
-      <div className={styles.personMessageContent}>{children}</div>
+      <div className={styles.personMessageContent}>
+        {children}
+        {sentAt && <MessageTimestamp at={sentAt} kind="sent" />}
+      </div>
     </div>
   );
 }
@@ -115,7 +119,11 @@ export function Bubble({ turn, tree }: { turn: TranscriptTurn; tree: RunDetail[]
 }
 
 /** One stretch of the agent's reply, finished or still streaming (`text` is the whole of it so far). */
-export function AgentText({ text, streaming = false }: { text: string; streaming?: boolean }) {
+export function AgentText({ text, streaming = false, completedAt }: {
+  text: string;
+  streaming?: boolean;
+  completedAt?: string;
+}) {
   const cite = useContext(CiteContext);
   const boxRef = useRef<HTMLDivElement>(null);
   const [pop, setPop] = useState<{ x: number; y: number; text: string } | null>(null);
@@ -164,7 +172,8 @@ export function AgentText({ text, streaming = false }: { text: string; streaming
     <div className="agent-text" ref={boxRef} onMouseUp={onMouseUp} {...press}>
       {sheet}
       <Prose text={displayText} />
-      <div className="copy-row">
+      <div className={`copy-row${completedAt ? ` ${styles.completedReply}` : ""}`}>
+        {completedAt && <MessageTimestamp at={completedAt} kind="completed" />}
         {cite && (
           <button
             type="button"

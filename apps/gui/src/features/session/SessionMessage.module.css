@@ -55,6 +55,12 @@
 :global(.turn .agent-text > .copy-row) {
   position: absolute; right: 0; top: 100%; z-index: 1; margin: 0;
 }
+:global(.turn .agent-text > .copy-row).completedReply {
+  display: flex; position: static; align-items: center; justify-content: flex-start;
+  gap: var(--space-1); margin-top: var(--space-1);
+}
+.completedReply > :global(.msg-copy:first-of-type) { margin-inline-start: auto; }
+.completedReply > time { align-self: center; }
 :global(.turn .agent-text > .copy-row .msg-copy) { background: var(--canvas); }
 :global(.turn .agent-text > .copy-row .msg-copy:hover:not(:disabled)), :global(.turn .agent-text > .copy-row .msg-copy:focus-visible) { background: linear-gradient(var(--hover), var(--hover)), var(--canvas); }
 
