@@ -305,6 +305,10 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test -p crossagents-hub --test tool_lifecycle --locked
+      - name: Native mock-agent approval lifecycle tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test approval_lifecycle --locked
       - name: Native mock-agent host commit evidence tests
         if: ${{ !cancelled() }}
         shell: bash

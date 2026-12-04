@@ -510,8 +510,75 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(before, after));
       assert.equal(checkCiWorkflows(okRoot).ok, false, label);
     }
+
+    const nativeEvidenceCommands = [
+      "cargo test -p crossagents-mock-agent --test approval_lifecycle --locked",
+      "cargo test -p crossagents-mock-agent --test host_commit_evidence --locked",
+      "cargo test -p crossagents-drivers --lib --locked host::wire::tests::frames_round_trip -- --exact",
+      "cargo test -p crossagents-drivers --lib --locked host::client::tests::storage_failure_never_acknowledges_a_source_frame -- --exact",
+      "cargo test -p crossagents-drivers --lib --locked host::serve::tests::replays_what_was_not_acknowledged -- --exact",
+      "cargo test -p crossagents-drivers --lib --locked host::serve::tests::retained_window_reports_evicted_unacknowledged_frames -- --exact",
+    ];
+    for (const cmd of nativeEvidenceCommands) {
+      const step = `if: \${{ !cancelled() }}\n        shell: bash\n        run: ${cmd}`;
+      assert.ok(validCi.includes(step), `missing independent native evidence step: ${cmd}`);
+      for (const replacement of [
+        step.replace(`run: ${cmd}`, "run: echo skipped"),
+        step.replace(`run: ${cmd}`, `# run: ${cmd}`),
+        step.replace("!cancelled()", "!cancelled() && runner.os != 'Windows'"),
+        step.replace("!cancelled()", "success()"),
+        step.replace(cmd, cmd.endsWith("--exact") ? cmd.replace(" -- --exact", "") : `${cmd} nonexistent_test`),
+        step.replace(cmd, cmd.endsWith("--exact") ? cmd.replace(" -- --exact", "_renamed -- --exact") : `${cmd} -- --ignored`),
+      ]) {
+        writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(step, replacement));
+        assert.ok(checkCiWorkflows(okRoot).failures.some(failure => failure.includes(cmd)), `undetected native evidence mutation: ${replacement}`);
+      }
+    }
+    const [approval, host] = nativeEvidenceCommands;
+    const combined = validCi.replace(`run: ${host}`, "run: echo skipped")
+      .replace(`run: ${approval}`, `run: |\n          ${approval}\n          ${host}`);
+    writeFileSync(join(okRoot, ".github/workflows/ci.yml"), combined);
+    assert.ok(checkCiWorkflows(okRoot).failures.some(failure => failure.includes(host)));
   } finally {
     rmSync(okRoot, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 preserves the native approval and host evidence targets and exact test declarations", () => {
+  const targets = ["crates/mock-agent/tests/approval_lifecycle.rs", "crates/mock-agent/tests/host_commit_evidence.rs"];
+  const cases = [
+    ["crates/drivers/src/host/wire.rs", "frames_round_trip"],
+    ["crates/drivers/src/host/client.rs", "storage_failure_never_acknowledges_a_source_frame"],
+    ["crates/drivers/src/host/serve/tests.rs", "replays_what_was_not_acknowledged"],
+    ["crates/drivers/src/host/serve/tests.rs", "retained_window_reports_evicted_unacknowledged_frames"],
+  ];
+  const files = Object.fromEntries([...targets, ...new Set(cases.map(([file]) => file))].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Native host evidence:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const file of targets) {
+      const missing = `Baseline test pyramid: required test file missing '${file}'`;
+      assert.ok(!checkAxis8(root).failures.includes(missing));
+      rmSync(join(root, file));
+      assert.ok(checkAxis8(root).failures.includes(missing));
+      writeFileSync(join(root, file), files[file]);
+    }
+    for (const [file, name] of cases) {
+      const declaration = files[file].match(new RegExp(`^\\s*#\\[(?:tokio::)?test\\]\\s*(?:async )?fn ${name}\\(`, "m"))?.[0];
+      assert.ok(declaration, `missing actual test ${name}`);
+      for (const replacement of [
+        declaration.replace(name, `${name}_renamed`),
+        declaration.replace(/#\[(?:tokio::)?test\]/, ""),
+        `/* ${declaration} */`,
+      ]) {
+        writeFileSync(join(root, file), files[file].replace(declaration, replacement));
+        assert.ok(failures().some(failure => failure.includes(name)), `undetected declaration mutation: ${replacement}`);
+      }
+      writeFileSync(join(root, file), files[file]);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
