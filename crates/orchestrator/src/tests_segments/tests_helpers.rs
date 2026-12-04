@@ -4,9 +4,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentClaim, AgentId, AgentStatus, CoreError, Envelope, EventBus, EventKind, LandMode,
-    MessageId, MessageSource, Run, RunConfig, RunId, RunPolicy, RunStatus, SegmentPlan, Store,
-    Task, TaskStatus,
+    Agent, AgentClaim, AgentId, AgentStatus, ClaimRole, CoreError, Envelope, EventBus, EventKind,
+    LandMode, MessageId, MessageSource, Run, RunConfig, RunId, RunPolicy, RunStatus, SegmentPlan,
+    Store, Task, TaskStatus,
 };
 use crossagents_store_sqlite::SqliteStore;
 use serde_json::{Value, json};
@@ -356,6 +356,14 @@ impl Fixture {
 
     pub(super) async fn agents(&self) -> usize {
         self.store.list_agents().await.unwrap().len()
+    }
+
+    /// The public run tools require a live lead claim in the owning work group.
+    pub(super) async fn claim_lead(&self) {
+        self.orchestrator
+            .claim(&self.lead, self.run.id, None, ClaimRole::Lead, false)
+            .await
+            .unwrap();
     }
 
     pub(super) async fn task_by_key(&self, key: &str) -> Task {
