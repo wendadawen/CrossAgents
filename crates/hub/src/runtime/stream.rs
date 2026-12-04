@@ -38,7 +38,10 @@ pub(super) async fn run_turns(
         };
         let ended = matches!(&result, Ok(StopReason::EndTurn));
         notices.settle(store.as_ref(), message_id, ended).await;
-        inbox.finish_turn();
+        // A delayed steer acknowledgement still belongs to this execution. Keep the
+        // turn open until its attempt has settled and its receipt is persisted.
+        let _steering = inbox.steering.lock().await;
+        let _admission = inbox.admit.lock().await;
         if !report_turn(&control, message_id, result, None).await {
             return;
         }
@@ -67,7 +70,10 @@ pub(super) async fn run_turns(
         // rows and counts one failed automatic wake.
         let ended = matches!(&result, Ok(StopReason::EndTurn));
         notices.settle(store.as_ref(), message_id, ended).await;
-        inbox.finish_turn();
+        // A delayed steer acknowledgement still belongs to this execution. Keep the
+        // turn open until its attempt has settled and its receipt is persisted.
+        let _steering = inbox.steering.lock().await;
+        let _admission = inbox.admit.lock().await;
         if !report_turn(&control, message_id, result, diff).await {
             return;
         }
@@ -124,6 +130,8 @@ async fn next_turn(
             Ready((MessageId, Prompt)),
         }
         let step = {
+            let _steering = inbox.steering.lock().await;
+            let _admission = inbox.admit.lock().await;
             let _turn = crate::lock_unpoisoned(&notices.turn);
             if let Some(message) = inbox.pop_turn() {
                 notices.mark_inflight(message.0);
@@ -244,6 +252,8 @@ async fn remember_context_window(
 }
 
 pub(super) struct ForwardEvents {
+    pub(super) inbox: Arc<Inbox>,
+    pub(super) runtime: Weak<RuntimeInner>,
     pub(super) bus: Arc<EventBus>,
     pub(super) id: AgentId,
     pub(super) events: mpsc::UnboundedReceiver<SessionEvent>,
@@ -261,6 +271,8 @@ pub(super) struct ForwardEvents {
 /// Turns session events and turn control into published events, coalescing output text.
 pub(super) async fn forward_events(ctx: ForwardEvents) {
     let ForwardEvents {
+        inbox,
+        runtime,
         bus,
         id,
         mut events,
@@ -294,7 +306,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                     if let Some(witness) = witness.as_mut() { witness.observe(&event); }
                     if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                     let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
-                    if handle_session_event(&bus, id, event, &mut out, &live, generation, &mut rules).await {
+                    if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules).await {
                         if let Some(message_id) = running.take() {
                             learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                             publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
@@ -303,6 +315,9 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                             setup.revoke_credential(token).await;
                         }
                         set_status(&bus, id, AgentStatus::Error).await;
+                        if let Some(inner) = runtime.upgrade() {
+                            Runtime { inner }.announce_delivery(id).await;
+                        }
                         return;
                     }
                 }
@@ -319,15 +334,18 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                         if let Some(witness) = witness.as_mut() { witness.observe(&event); }
                         if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                         let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
-                        if handle_session_event(&bus, id, event, &mut out, &live, generation, &mut rules).await {
+                        if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules).await {
                             if let Some(message_id) = running.take() {
                                 learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                                 publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
                             }
                             if let (Some(setup), Some(token)) = (&setup, &credential) {
-                            setup.revoke_credential(token).await;
-                        }
-                        set_status(&bus, id, AgentStatus::Error).await;
+                                setup.revoke_credential(token).await;
+                            }
+                            set_status(&bus, id, AgentStatus::Error).await;
+                            if let Some(inner) = runtime.upgrade() {
+                                Runtime { inner }.announce_delivery(id).await;
+                            }
                             return;
                         }
                     }
@@ -340,6 +358,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                         rules.turn_started();
                         set_status(&bus, id, AgentStatus::Running).await;
                         publish(&bus, EventKind::AgentTurnStarted { id, message_id }).await;
+                        inbox.mark_started(message_id);
                         announce_inbox(&bus, id, &live, generation).await;
                     }
                     Some(Control::Compacted) => rules.compacted(),
@@ -371,6 +390,10 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                             )
                             .await;
                         }
+                        // The turn loop holds admission until this report is published.
+                        // Release the running slot only after its start and output have
+                        // been forwarded, and immediately before its terminal event.
+                        inbox.finish_turn();
                         publish(
                             &bus,
                             EventKind::AgentTurnCompleted {
@@ -415,7 +438,7 @@ async fn handle_session_event(
     id: AgentId,
     event: SessionEvent,
     out: &mut Coalescer,
-    live: &LiveMap,
+    runtime: &Weak<RuntimeInner>,
     generation: u64,
     rules: &mut StreamRules,
 ) -> bool {
@@ -430,13 +453,7 @@ async fn handle_session_event(
                 // Handing the rule in may wait on the driver (a steer is a request, and an
                 // interrupt is not always instant), so it runs beside the pump: output keeps
                 // flowing while it does.
-                tokio::spawn(inject(
-                    bus.clone(),
-                    id,
-                    live.clone(),
-                    generation,
-                    injections,
-                ));
+                tokio::spawn(inject(runtime.clone(), id, generation, injections));
             }
             return false;
         }
@@ -542,12 +559,15 @@ async fn handle_session_event(
         } => {
             // The process died on its own: forget the session if it is still ours, and take
             // back what was waiting for it (it would never run).
-            let mut map = live.lock().await;
-            let gone = match map.get(&id) {
-                Some(l) if l.generation == generation => map.remove(&id),
-                _ => None,
+            let gone = if let Some(inner) = runtime.upgrade() {
+                let mut map = inner.live.lock().await;
+                match map.get(&id) {
+                    Some(l) if l.generation == generation => map.remove(&id),
+                    _ => None,
+                }
+            } else {
+                None
             };
-            drop(map);
             if let Some(gone) = gone {
                 let waiting: Vec<MessageId> = crate::lock_unpoisoned(&gone.inbox.waiting)
                     .drain(..)
@@ -580,13 +600,7 @@ async fn handle_session_event(
     if let Some(text) = tool_text {
         let injections = rules.on_tool(&text);
         if !injections.is_empty() {
-            tokio::spawn(inject(
-                bus.clone(),
-                id,
-                live.clone(),
-                generation,
-                injections,
-            ));
+            tokio::spawn(inject(runtime.clone(), id, generation, injections));
         }
     }
     false
@@ -625,7 +639,7 @@ mod tests {
                 id,
                 call.into(),
                 &mut coalescer,
-                &LiveMap::default(),
+                &Weak::new(),
                 0,
                 &mut rules,
             )

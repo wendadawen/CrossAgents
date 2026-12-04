@@ -116,6 +116,12 @@ struct Waiting {
     from: Option<MessageSource>,
 }
 
+/// A steered message waits for the model to read it, bound to its accepting turn.
+struct PendingSteer {
+    waiting: Waiting,
+    parent: MessageId,
+}
+
 /// The notices a message carries, from `notice.carried`.
 struct Carry {
     id: AgentId,
@@ -185,6 +191,8 @@ struct Lane {
 pub(crate) struct Rounds {
     lanes: HashMap<AgentId, Lane>,
     waiting: HashMap<MessageId, Waiting>,
+    steers: HashMap<MessageId, PendingSteer>,
+    early_reads: HashMap<MessageId, AgentId>,
     carried: HashMap<MessageId, Carry>,
     /// Messages whose turn has ended, oldest first.
     ended: VecDeque<MessageId>,
@@ -256,21 +264,41 @@ impl Rounds {
                 id,
                 message_id,
                 from,
+                parent_message_id,
                 ..
             } => {
-                // A steered message takes its source from here, as an input does.
-                self.waiting.insert(
-                    *message_id,
-                    Waiting {
-                        id: *id,
-                        from: from.clone(),
-                    },
-                );
+                let current = self
+                    .lanes
+                    .get(id)
+                    .and_then(|lane| lane.round.message_ids.first())
+                    .copied();
+                // Historical events lack a parent. Only those use the current round
+                // at the acceptance event's position in the log.
+                let parent = (*parent_message_id).or(current);
+                if let Some(parent) = parent.filter(|parent| Some(*parent) == current) {
+                    let pending = PendingSteer {
+                        waiting: Waiting {
+                            id: *id,
+                            from: from.clone(),
+                        },
+                        parent,
+                    };
+                    self.steers.insert(*message_id, pending);
+                    if self.early_reads.remove(message_id) == Some(*id) {
+                        self.read_steer(*id, *message_id);
+                    }
+                } else {
+                    self.early_reads.remove(message_id);
+                    self.end_messages(&[*message_id]);
+                }
             }
             EventKind::AgentInputWithdrawn { message_id, .. }
             | EventKind::AgentInputRefused { message_id, .. } => {
                 self.waiting.remove(message_id);
                 self.carried.remove(message_id);
+                self.early_reads.remove(message_id);
+                self.steers.remove(message_id);
+                self.end_messages(&[*message_id]);
             }
             EventKind::AgentTurnStarted { id, message_id } => {
                 let (waiting, carry) = (
@@ -283,15 +311,21 @@ impl Rounds {
                 lane.round.join(*message_id, waiting, carry);
             }
             EventKind::AgentSteerRead { id, message_id } => {
-                let (waiting, carry) = (
-                    self.waiting.remove(message_id),
-                    self.carried.remove(message_id),
-                );
-                self.lanes
-                    .entry(*id)
-                    .or_default()
-                    .round
-                    .join(*message_id, waiting, carry);
+                if self.steers.contains_key(message_id) {
+                    self.read_steer(*id, *message_id);
+                } else if !self.ended_set.contains(message_id)
+                    && !self
+                        .lanes
+                        .get(id)
+                        .is_some_and(|lane| lane.round.message_ids.contains(message_id))
+                {
+                    // Drivers can report a read before the write acknowledgement. Join
+                    // only after the acceptance identifies its source and parent.
+                    if self.early_reads.len() >= CARRIED_LIMIT {
+                        self.early_reads.clear();
+                    }
+                    self.early_reads.insert(*message_id, *id);
+                }
             }
             EventKind::AgentToolUsed { id, tool, ok } => {
                 let round = &mut self.lanes.entry(*id).or_default().round;
@@ -335,6 +369,17 @@ impl Rounds {
                 lane.start = None;
                 lane.usage_in_turn = false;
                 self.end_messages(&round.message_ids);
+                let unread: Vec<_> = self
+                    .steers
+                    .iter()
+                    .filter(|(_, steer)| steer.waiting.id == *id && steer.parent == *message_id)
+                    .map(|(message, _)| *message)
+                    .collect();
+                for message in &unread {
+                    self.steers.remove(message);
+                }
+                self.end_messages(&unread);
+                self.early_reads.retain(|_, agent| *agent != *id);
                 return Some(EventKind::AgentRound {
                     id: *id,
                     message_ids: round.message_ids,
@@ -353,6 +398,23 @@ impl Rounds {
             _ => {}
         }
         None
+    }
+
+    fn read_steer(&mut self, id: AgentId, message: MessageId) {
+        let Some(steer) = self.steers.remove(&message) else {
+            return;
+        };
+        if steer.waiting.id != id {
+            return;
+        }
+        if let Some(lane) = self
+            .lanes
+            .get_mut(&id)
+            .filter(|lane| lane.round.message_ids.first() == Some(&steer.parent))
+        {
+            lane.round
+                .join(message, Some(steer.waiting), self.carried.remove(&message));
+        }
     }
 
     /// Remembers that these messages' turn has ended.
@@ -374,6 +436,8 @@ impl Rounds {
         self.lanes.remove(&id);
         self.waiting.retain(|_, waiting| waiting.id != id);
         self.carried.retain(|_, carry| carry.id != id);
+        self.steers.retain(|_, steer| steer.waiting.id != id);
+        self.early_reads.retain(|_, agent| *agent != id);
     }
 }
 

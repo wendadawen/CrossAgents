@@ -173,6 +173,9 @@ pub trait DriverSession: Send + Sync {
     /// Hands a message to the running turn, without starting a new one. Fails when the
     /// driver cannot, or no turn runs: the hub then queues the message. The driver reports
     /// [`SessionEventKind::SteerRead`] once the model has read it.
+    /// The caller binds this request to its current prompt and must not start another
+    /// prompt on this session until the request settles. A conflict means the intended
+    /// turn can no longer accept the message; ambiguous delivery is `OutcomeUnknown`.
     async fn steer(
         &self,
         _message_id: crate::MessageId,

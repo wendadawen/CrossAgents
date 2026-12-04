@@ -73,7 +73,12 @@ impl Runtime {
             })
             .collect();
         if active.is_empty() {
-            return None;
+            return withdrawn.map(|message| Carried {
+                withdrawn: Some(message),
+                text: String::new(),
+                lines: Vec::new(),
+                rows: Vec::new(),
+            });
         }
         let (text, lines) = compose_notices(&active);
         Some(Carried {
@@ -106,7 +111,12 @@ impl Runtime {
 
     /// Tells the event log which notices a message carries from now on (`notice.carried`, read
     /// by round accounting). Published once the store has marked them.
-    async fn publish_carried(&self, id: AgentId, message: MessageId, rows: &[PendingNotice]) {
+    pub(super) async fn publish_carried(
+        &self,
+        id: AgentId,
+        message: MessageId,
+        rows: &[PendingNotice],
+    ) {
         let notices = rows
             .iter()
             .map(|row| CarriedNotice {
@@ -268,9 +278,13 @@ impl Runtime {
         message: MessageId,
         rows: &[PendingNotice],
     ) -> Result<bool, CoreError> {
-        if !self.message_is_waiting(agent, message).await {
-            // The turn already has this message. New rows stay free so the caller can
-            // queue them on their own; this one is not a withdrawn wake.
+        let Some(inbox) = self.active_inbox(agent.id).await else {
+            self.release_withdrawn(agent, message).await;
+            return Ok(false);
+        };
+        let _admission = inbox.admit.lock().await;
+        if !inbox.is_waiting(message) {
+            // The turn already has this message. New rows stay free for the next wake.
             if self.inner.notice_state.is_inflight(message) {
                 return Ok(false);
             }
@@ -289,20 +303,15 @@ impl Runtime {
             return Ok(true);
         }
         let (text, _) = compose_notices(rows);
-        let Some(inbox) = self.active_inbox(agent.id).await else {
-            self.release_withdrawn(agent, message).await;
-            return Ok(false);
-        };
         let updated = {
             let _turn = crate::lock_unpoisoned(&self.inner.notice_state.turn);
-            if !inbox.is_waiting(message) {
-                false
-            } else {
-                inbox.update(message, &text);
+            if inbox.update(message, &text) {
                 self.inner
                     .notice_state
                     .set_digest(agent.id, message, versions.clone());
                 true
+            } else {
+                false
             }
         };
         if !updated {
@@ -355,16 +364,16 @@ impl Runtime {
             reply_to: None,
             attachments: Vec::new(),
         };
-        if let Err(err) = self.deliver(agent.id, envelope, false, None, None).await {
+        if let Err(err) = self
+            .deliver_once(agent.id, envelope, false, None, None, rows)
+            .await
+        {
             if let Err(release) = self.store().settle_carried_notices(message, false).await {
                 tracing::warn!(agent = %agent.name, error = %release, "cannot release notices after a failed wake");
             }
             self.inner.notice_state.clear_digest_if(agent.id, message);
             return Err(err);
         }
-        // Published after the delivery, so a wake that failed to deliver leaves no record for
-        // round accounting (its notices were released above).
-        self.publish_carried(agent.id, message, rows).await;
         Ok(())
     }
 

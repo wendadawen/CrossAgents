@@ -17,6 +17,8 @@ pub(crate) struct Delivery {
     pub queued_reason: Option<QueuedReason>,
     /// It went into the running turn (`agent.steered`); `queued` is then `false`.
     pub steered: bool,
+    /// The driver's successful acknowledgement belongs to this execution.
+    pub parent_message_id: Option<MessageId>,
 }
 
 impl Delivery {
@@ -30,6 +32,7 @@ impl Delivery {
             queued,
             queued_reason,
             steered: false,
+            parent_message_id: None,
         }
     }
 }
@@ -37,8 +40,7 @@ impl Delivery {
 /// Why a steer produced no delivery.
 #[derive(Debug)]
 pub(crate) enum SteerFailure {
-    /// The message never reached the CLI: nothing was queued, and the sender decides
-    /// whether to send it again.
+    /// The driver reported a write failure or explicit refusal. Nothing was queued.
     Refused {
         reason: QueuedReason,
         error: String,
@@ -178,6 +180,10 @@ pub(super) struct Inbox {
     /// moment it is in line. Without it two sends can both be told they are next and then
     /// enter the queue in a different order than they were told
     pub(super) admit: Mutex<()>,
+    /// Prevents a subsequent driver prompt from starting during a steer acknowledgement.
+    pub(super) steering: Mutex<()>,
+    /// The running turn has a persisted start event, or was adopted from that event.
+    started: AtomicBool,
 }
 
 impl Inbox {
@@ -251,7 +257,9 @@ impl Inbox {
     }
 
     pub(super) fn finish_turn(&self) {
-        if let Some(id) = crate::lock_unpoisoned(&self.running).take() {
+        let mut running = crate::lock_unpoisoned(&self.running);
+        self.started.store(false, Ordering::SeqCst);
+        if let Some(id) = running.take() {
             crate::lock_unpoisoned(&self.from_person).remove(&id);
         }
         self.busy.store(false, Ordering::SeqCst);
@@ -300,7 +308,24 @@ impl Inbox {
         DeliveryStatus { state, queued }
     }
 
-    /// A turn runs: a message can be steered into it.
+    pub(super) fn mark_started(&self, message: MessageId) {
+        let running = crate::lock_unpoisoned(&self.running);
+        if *running == Some(message) {
+            self.started.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The turn a steer can target. The caller holds `steering` for the entire request.
+    pub(super) fn steer_parent(&self) -> Option<MessageId> {
+        let running = crate::lock_unpoisoned(&self.running);
+        if self.started.load(Ordering::SeqCst) {
+            *running
+        } else {
+            None
+        }
+    }
+
+    /// A turn runs.
     pub(super) fn is_running(&self) -> bool {
         self.busy.load(Ordering::SeqCst)
     }

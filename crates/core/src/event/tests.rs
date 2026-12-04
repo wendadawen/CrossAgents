@@ -269,6 +269,7 @@ fn all_event_kinds() -> Vec<EventKind> {
             message_id,
             text: "hi".into(),
             reason: QueuedReason::NoActiveTurn,
+            from: None,
         },
         EventKind::AgentInputUpdated { id, message_id, text: "hi2".into() },
         EventKind::AgentModelChanged {
@@ -282,6 +283,7 @@ fn all_event_kinds() -> Vec<EventKind> {
         EventKind::AgentSteered {
             id,
             message_id,
+            parent_message_id: Some(MessageId::new()),
             text: "steer".into(),
             from: None,
             attachments: vec![],
@@ -705,4 +707,21 @@ fn run_id_covers_every_run_and_task_variant() {
         .run_id(),
         Some(run)
     );
+}
+
+#[test]
+fn a_historical_steer_has_no_invented_parent() {
+    let id = AgentId::new();
+    let message_id = MessageId::new();
+    let event: EventKind = serde_json::from_value(serde_json::json!({
+        "type": "agent.steered", "data": { "id": id, "message_id": message_id, "text": "old" }
+    }))
+    .unwrap();
+    assert!(matches!(
+        event,
+        EventKind::AgentSteered {
+            parent_message_id: None,
+            ..
+        }
+    ));
 }

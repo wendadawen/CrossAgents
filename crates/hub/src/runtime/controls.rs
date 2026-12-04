@@ -28,11 +28,14 @@ impl Runtime {
                 self.inner.carried.lock().await.get(&agent.id).cloned()
             }
         };
-        let withdrawn = match inbox {
-            Some(inbox) => inbox.withdraw(message_id),
-            None => false,
+        let Some(inbox) = inbox else {
+            return Err(CoreError::Conflict(
+                "the message is not waiting: it already started, or is unknown".into(),
+            ));
         };
-        if !withdrawn {
+        let _notice_gate = self.inner.notice_state.gate.lock().await;
+        let _admission = inbox.admit.lock().await;
+        if !inbox.withdraw(message_id) {
             return Err(CoreError::Conflict(
                 "the message is not waiting: it already started, or is unknown".into(),
             ));

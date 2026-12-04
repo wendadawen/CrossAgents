@@ -389,6 +389,7 @@ fn steer(id: AgentId, message: MessageId, from: Option<MessageSource>) -> EventK
     EventKind::AgentSteered {
         id,
         message_id: message,
+        parent_message_id: None,
         text: "also".into(),
         from,
         attachments: vec![],
@@ -579,4 +580,51 @@ fn the_round_serializes_its_unknown_tokens_as_null() {
     assert_eq!(value["type"], "agent.round");
     assert!(value["data"]["tokens"].is_null());
     assert_eq!(value["data"]["sources"][0]["kind"], "human");
+}
+
+#[test]
+fn a_steer_read_binds_to_its_receipt_even_when_the_ack_is_late() {
+    let id = AgentId::new();
+    let (first, next, early, late) = (
+        MessageId::new(),
+        MessageId::new(),
+        MessageId::new(),
+        MessageId::new(),
+    );
+    let mut rounds = Rounds::default();
+    let accepted = |message_id, parent_message_id| EventKind::AgentSteered {
+        id,
+        message_id,
+        parent_message_id: Some(parent_message_id),
+        text: "also".into(),
+        from: Some(MessageSource::Notice),
+        attachments: vec![],
+    };
+    let ended = run(
+        &mut rounds,
+        vec![
+            started(id, first),
+            EventKind::AgentSteerRead {
+                id,
+                message_id: early,
+            },
+            accepted(early, first),
+            completed(id, first),
+            started(id, next),
+            accepted(late, first),
+            EventKind::AgentSteerRead {
+                id,
+                message_id: late,
+            },
+            completed(id, next),
+        ],
+    );
+    assert!(
+        matches!(&ended[0], EventKind::AgentRound { message_ids, sources, .. }
+        if message_ids == &[first, early] && sources == &[RoundSource::Notice])
+    );
+    assert!(
+        matches!(&ended[1], EventKind::AgentRound { message_ids, .. }
+        if message_ids == &[next])
+    );
 }
