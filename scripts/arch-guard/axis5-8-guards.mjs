@@ -350,6 +350,15 @@ function checkRequiredCiLanes(ci) {
   const nativeNode = byId("tauri-desktop-native", "native-node");
   requireLines(nativeNode, ["uses: actions/setup-node@v7", "node-version: 24"], "native executor Node runtime");
   if (/^\s*if:/m.test(nativeNode ?? "")) fail("native executor Node runtime must not be conditionally skipped");
+  const nativePython = byId("tauri-desktop-native", "native-python");
+  requireLines(nativePython, ["uses: actions/setup-python@v6", 'python-version: "3.12"'], "native Hub protocol fixture Python runtime");
+  if (/^\s*if:/m.test(nativePython ?? "")) fail("native Hub protocol fixture Python runtime must not be conditionally skipped");
+  requireLines(byId("tauri-desktop-native", "native-windows-python3"), [
+    "if: ${{ !cancelled() && runner.os == 'Windows' }}", "shell: pwsh",
+    "$python3 = Join-Path $env:pythonLocation 'python3.exe'",
+    "Copy-Item (Join-Path $env:pythonLocation 'python.exe') $python3",
+    "python3 --version",
+  ], "native Windows Hub protocol fixture executable");
 
   for (const cmd of [
     "node scripts/bump-version.mjs --check",
@@ -401,6 +410,10 @@ function checkRequiredCiLanes(ci) {
     "cargo test -p crossagents-core --lib --locked check_result_tests::",
     "cargo test -p crossagents-api-types --lib --locked trace::tests::",
     "cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources",
+    "cargo test -p crossagents-mock-agent --test continuation_wait --locked",
+    "cargo test -p crossagents-mock-agent --test review_workspace --locked",
+    "cargo test -p crossagents-mock-agent --test tool_lifecycle --locked",
+    "cargo test -p crossagents-hub --test tool_lifecycle --locked",
   ]) requireStep("tauri-desktop-native", cmd);
 
   for (const [job, commands] of Object.entries({
@@ -607,6 +620,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/src/lib/executionOutcome.test.ts",
     "apps/gui/scripts/e2e-real-hub/overlay-contract.mjs",
     "apps/gui/scripts/e2e-real-hub/detail-interaction.mjs",
+    "apps/gui/scripts/e2e-real-hub/tool-evidence.mjs",
     "apps/gui/scripts/e2e-real-hub/work-context.mjs",
     "apps/gui/scripts/e2e-real-hub/title-editor.mjs",
     "scripts/arch-guard.test.mjs",
@@ -671,6 +685,17 @@ export function checkAxis8(root = DEFAULT_ROOT) {
       failures.push(`Detail interaction E2E: ${entry} must await verifyDetailInteraction once with its browser, real fixture, mode and errors`);
     }
 
+    const toolFixture = "const toolFixture = await createToolEvidenceFixture(hub, agent.cwd);";
+    const toolCall = `await verifyToolEvidence(${browser}, toolFixture, ${errors});`;
+    const toolFixtureIndex = lines.indexOf(toolFixture);
+    const toolIndex = lines.indexOf(toolCall);
+    if (toolFixtureIndex < 0 || lines.lastIndexOf(toolFixture) !== toolFixtureIndex) {
+      failures.push(`Tool evidence E2E: ${entry} must await createToolEvidenceFixture once with its Hub and agent cwd`);
+    }
+    if (toolIndex <= toolFixtureIndex || lines.lastIndexOf(toolCall) !== toolIndex) {
+      failures.push(`Tool evidence E2E: ${entry} must await verifyToolEvidence once with its browser, real fixture and errors`);
+    }
+
     const workFixture = lines.indexOf("const workContext = await createWorkContext(hub);");
     const workCall = `await verifyWorkContext(${browser}, workContext, agent, ${mobile}, ${errors});`;
     const workIndex = lines.indexOf(workCall);
@@ -687,6 +712,9 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     }
     if (!lines.includes('import { createDetailInteractionFixture, verifyDetailInteraction } from "./detail-interaction.mjs";')) {
       failures.push(`Detail interaction E2E: ${file} must import createDetailInteractionFixture and verifyDetailInteraction`);
+    }
+    if (!lines.includes('import { createToolEvidenceFixture, verifyToolEvidence } from "./tool-evidence.mjs";')) {
+      failures.push(`Tool evidence E2E: ${file} must import createToolEvidenceFixture and verifyToolEvidence`);
     }
     const workImport = file === "chrome-tests.mjs"
       ? 'import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";'
