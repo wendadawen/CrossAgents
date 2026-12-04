@@ -7,6 +7,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import type { Event as HubEvent } from "@bindings/Event";
 import type { RunDetail } from "@bindings/RunDetail";
+import type { ToolLifecycle } from "@bindings/ToolLifecycle";
+import type { ToolCall } from "./toolcall.ts";
 import type { Transcript } from "@bindings/Transcript";
 
 const srcDir = resolvePath(dirname(fileURLToPath(import.meta.url)), "..");
@@ -91,6 +93,17 @@ function makeEvent(seq: number, tsStr: string, type: HubEvent["type"], data: Rec
   return { seq, id: `ev-${seq}`, ts: tsStr, schema: 1, type, data } as unknown as HubEvent;
 }
 
+const key = (message_id: string, vendor_call_id: string, agent_id = "agent-1", session_instance_id = "session-1") => ({ agent_id, message_id, vendor_call_id, session_instance_id });
+const running: ToolLifecycle = { state: "running" };
+const success: ToolLifecycle = { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "vendor_completed", driver: "codex-native" } } };
+const failure: ToolLifecycle = { state: "terminal", outcome: { kind: "failed", evidence: { source: "vendor_exit", driver: "codex-native", code: 7 } } };
+function observation(seq: number, ts: string, callKey: ReturnType<typeof key>, data: Partial<Extract<HubEvent, { type: "agent.tool_observed" }>["data"]>): HubEvent {
+  return makeEvent(seq, ts, "agent.tool_observed", { id: callKey.agent_id, key: callKey, started: false, title: null, kind: null, lifecycle: null, output_delta: null, detail_snapshot: null, ...data });
+}
+function detailCall(agent: string, turn: string, id: string): ToolCall {
+  return { type: "tool_call", key: key(turn, id, agent), tool_call_id: id, title: "ls", kind: "execute", lifecycle: success, has_detail: true };
+}
+
 test("applyEvent advances turn.last_output_at across turn_started, output, and tool events", () => {
   let t = makeTranscript([makeTurn("m1")], 10);
   t = applyEvent(t, makeEvent(11, "2026-12-01T00:01:00Z", "agent.turn_started", { id: "agent-1", message_id: "m1" }));
@@ -100,16 +113,16 @@ test("applyEvent advances turn.last_output_at across turn_started, output, and t
   t = applyEvent(t, makeEvent(12, "2026-12-01T00:01:15Z", "agent.output", { id: "agent-1", stream: "text", text: "hi" }));
   assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:01:15Z");
 
-  t = applyEvent(t, makeEvent(13, "2026-12-01T00:01:30Z", "agent.tool_call", { id: "agent-1", tool_call_id: "tc-1", title: "ls", kind: "execute", status: "in_progress" }));
+  t = applyEvent(t, observation(13, "2026-12-01T00:01:30Z", key("m1", "tc-1"), { title: "ls", kind: "execute", started: true, lifecycle: running }));
   assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:01:30Z");
 
-  t = applyEvent(t, makeEvent(14, "2026-12-01T00:01:45Z", "agent.tool_output", { id: "agent-1", tool_call_id: "tc-1", text: "a.txt\n" }));
+  t = applyEvent(t, observation(14, "2026-12-01T00:01:45Z", key("m1", "tc-1"), { output_delta: "a.txt\n" }));
   assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:01:45Z");
 
-  t = applyEvent(t, makeEvent(15, "2026-12-01T00:02:00Z", "agent.tool_call_updated", { id: "agent-1", tool_call_id: "tc-1", title: null, status: "completed" }));
+  t = applyEvent(t, observation(15, "2026-12-01T00:02:00Z", key("m1", "tc-1"), { title: null, lifecycle: success }));
   assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:02:00Z");
 
-  t = applyEvent(t, makeEvent(16, "2026-12-01T00:02:10Z", "agent.tool_detail", { id: "agent-1", tool_call_id: "tc-1", detail: { exit_code: 0, changes: [] } }));
+  t = applyEvent(t, observation(16, "2026-12-01T00:02:10Z", key("m1", "tc-1"), { detail_snapshot: { exit_code: 0, changes: [] } }));
   assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:02:10Z");
 });
 
@@ -123,7 +136,7 @@ test("output and tools before a new execution anchor belong only to the last sta
   assert.equal(t.messages[1].execution_seq, null);
   assert.equal(t.last_seq, 21);
   let fresh = makeTranscript([makeTurn("m-new")], 30);
-  fresh = applyEvent(fresh, makeEvent(31, "2026-12-01T00:01:00Z", "agent.tool_call", { id: "agent-1", tool_call_id: "tc-early", title: "Read", kind: "read", status: "in_progress" }));
+  fresh = applyEvent(fresh, observation(31, "2026-12-01T00:01:00Z", key("m-new", "tc-early"), { title: "Read", kind: "read", started: true, lifecycle: running }));
   assert.equal(turnsOf(fresh).length, 0);
   assert.equal(fresh.messages[0].execution_seq, null);
 });
@@ -167,7 +180,7 @@ test("quietBaseline derives baseline from last_output_at ?? started_at and only 
 
 test("toolCallNeedsDetail detects slimmed tool calls without detail or output", () => {
   assert.equal(
-    toolCallNeedsDetail({ type: "tool_call", tool_call_id: "1", title: "ls", kind: "execute", status: "completed", has_detail: true }),
+    toolCallNeedsDetail({ type: "tool_call", tool_call_id: "1", title: "ls", kind: "execute", key: key("turn", "1"), lifecycle: success, has_detail: true }),
     true,
   );
   assert.equal(
@@ -176,7 +189,7 @@ test("toolCallNeedsDetail detects slimmed tool calls without detail or output", 
       tool_call_id: "1",
       title: "ls",
       kind: "execute",
-      status: "completed",
+      key: key("turn", "1"), lifecycle: success,
       has_detail: true,
       detail: { command: "ls", changes: [] },
     }),
@@ -194,15 +207,16 @@ test("lazy detail requests and cache are isolated by agent, turn and tool call",
     return new Response(JSON.stringify({
       message_id: messageId,
       tool_call_id: decodeURIComponent(toolCallId),
+      key: key(messageId, decodeURIComponent(toolCallId), agentId), lifecycle: success,
       output: `${agentId}/${messageId}`,
     }), { status: 200 });
   }) as typeof fetch;
   try {
     const callId = "same/tool id";
-    const first = loadToolCallDetail("detail-a", "turn-1", callId);
-    assert.equal(loadToolCallDetail("detail-a", "turn-1", callId), first);
-    const second = loadToolCallDetail("detail-a", "turn-2", callId);
-    const otherAgent = loadToolCallDetail("detail-b", "turn-1", callId);
+    const first = loadToolCallDetail("detail-a", "turn-1", detailCall("detail-a", "turn-1", callId));
+    assert.equal(loadToolCallDetail("detail-a", "turn-1", detailCall("detail-a", "turn-1", callId)), first);
+    const second = loadToolCallDetail("detail-a", "turn-2", detailCall("detail-a", "turn-2", callId));
+    const otherAgent = loadToolCallDetail("detail-b", "turn-1", detailCall("detail-b", "turn-1", callId));
     const results = await Promise.all([first, second, otherAgent]);
     assert.deepEqual(results.map((response) => response.output), ["detail-a/turn-1", "detail-a/turn-2", "detail-b/turn-1"]);
     assert.deepEqual(requests, [
@@ -210,8 +224,8 @@ test("lazy detail requests and cache are isolated by agent, turn and tool call",
       "/v1/agents/detail-a/turns/turn-2/tools/same%2Ftool%20id",
       "/v1/agents/detail-b/turns/turn-1/tools/same%2Ftool%20id",
     ]);
-    assert.deepEqual(await loadToolCallDetail("detail-a", "turn-1", callId), results[0]);
-    assert.deepEqual(await loadToolCallDetail("detail-a", "turn-2", callId), results[1]);
+    assert.deepEqual(await loadToolCallDetail("detail-a", "turn-1", detailCall("detail-a", "turn-1", callId)), results[0]);
+    assert.deepEqual(await loadToolCallDetail("detail-a", "turn-2", detailCall("detail-a", "turn-2", callId)), results[1]);
     assert.equal(requests.length, 3);
   } finally {
     globalThis.fetch = originalFetch;
@@ -223,13 +237,32 @@ test("a lazy detail response for the wrong turn is rejected and never cached", a
   let requests = 0;
   globalThis.fetch = (async () => new Response(JSON.stringify({
     message_id: ++requests === 1 ? "wrong-turn" : "wanted-turn",
-    tool_call_id: "tool",
+    tool_call_id: "tool", key: key("wanted-turn", "tool", "mismatch-agent"), lifecycle: success,
     output: "result",
   }), { status: 200 })) as typeof fetch;
   try {
-    await assert.rejects(loadToolCallDetail("mismatch-agent", "wanted-turn", "tool"), /工具详情与当前调用不匹配/);
-    assert.equal((await loadToolCallDetail("mismatch-agent", "wanted-turn", "tool")).message_id, "wanted-turn");
+    await assert.rejects(loadToolCallDetail("mismatch-agent", "wanted-turn", detailCall("mismatch-agent", "wanted-turn", "tool")), /工具详情与当前调用不匹配/);
+    assert.equal((await loadToolCallDetail("mismatch-agent", "wanted-turn", detailCall("mismatch-agent", "wanted-turn", "tool"))).message_id, "wanted-turn");
     assert.equal(requests, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("lazy detail rejects another session and contradictory lifecycle on the same local route", async () => {
+  const originalFetch = globalThis.fetch;
+  const current = detailCall("strong-agent", "same-turn", "same-id");
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests++;
+    const responseKey = requests === 1 ? key("same-turn", "same-id", "strong-agent", "other-session") : current.key;
+    return new Response(JSON.stringify({ message_id: "same-turn", tool_call_id: "same-id", key: responseKey, lifecycle: requests === 2 ? failure : success, output: "detail" }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(loadToolCallDetail("strong-agent", "same-turn", current), /工具详情与当前调用不匹配/);
+    await assert.rejects(loadToolCallDetail("strong-agent", "same-turn", current), /工具详情与当前调用不匹配/);
+    assert.equal((await loadToolCallDetail("strong-agent", "same-turn", current)).output, "detail");
+    assert.equal(requests, 3);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -263,7 +296,7 @@ test("runTree helpers resolve affected run_id and fold status/task changes", () 
 test("noteTurn preserves server lastOutputAt baseline instead of resetting to Date.now()", () => {
   const since = Date.parse("2026-12-01T00:00:00Z");
   const lastOut = Date.parse("2026-12-01T00:01:00Z");
-  noteTurn("agent-pulse-test", since, [], lastOut);
+  noteTurn("agent-pulse-test", "pulse-turn", since, [], lastOut);
   assert.equal(pulseKnown("agent-pulse-test"), true);
   noteKnownSeq(100);
 });
@@ -294,14 +327,14 @@ test("api.transcript defaults to slim=true and limit=30 when pagination is omitt
 test("command detail updates retain earlier command metadata, output and exit code", () => {
   let t = makeTranscript([makeTurn("command-turn", { started_at: acceptedAt })]);
   const ts = "2026-12-01T00:01:00Z";
-  const data = { id: "agent-1", tool_call_id: "command-1" };
-  t = applyEvent(t, makeEvent(11, ts, "agent.tool_call", { ...data, title: "Run", kind: "execute", status: "in_progress" }));
-  t = applyEvent(t, makeEvent(12, ts, "agent.tool_detail", { ...data, detail: { command: "printf command-log", cwd: "/repo", changes: [] } }));
-  t = applyEvent(t, makeEvent(13, ts, "agent.tool_output", { ...data, text: "command-log" }));
-  t = applyEvent(t, makeEvent(14, ts, "agent.tool_detail", { ...data, detail: { exit_code: 7, duration_ms: 25, changes: [] } }));
-  t = applyEvent(t, makeEvent(15, ts, "agent.tool_call_updated", { ...data, title: "Finished", status: "failed" }));
+  const callKey = key("command-turn", "command-1");
+  t = applyEvent(t, observation(11, ts, callKey, { title: "Run", kind: "execute", started: true, lifecycle: running }));
+  t = applyEvent(t, observation(12, ts, callKey, { detail_snapshot: { command: "printf command-log", cwd: "/repo", changes: [] } }));
+  t = applyEvent(t, observation(13, ts, callKey, { output_delta: "command-log" }));
+  t = applyEvent(t, observation(14, ts, callKey, { detail_snapshot: { exit_code: 7, duration_ms: 25, changes: [] } }));
+  t = applyEvent(t, observation(15, ts, callKey, { title: "Finished", lifecycle: failure }));
   assert.deepEqual(turnsOf(t)[0].items[0], {
-    type: "tool_call", tool_call_id: "command-1", title: "printf command-log", kind: "execute", status: "failed",
+    type: "tool_call", tool_call_id: "command-1", title: "printf command-log", kind: "execute", key: callKey, lifecycle: failure,
     output: "command-log", detail: { command: "printf command-log", cwd: "/repo", exit_code: 7, duration_ms: 25, changes: [] },
   });
 });

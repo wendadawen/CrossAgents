@@ -13,7 +13,7 @@ import type { Transcript } from "@bindings/Transcript";
 import type { Work } from "@bindings/Work";
 import type { WorkDetail } from "@bindings/WorkDetail";
 import type { WorkId } from "@bindings/WorkId";
-import { RENDERING_RECEIPT, RENDERING_TURN, ROUND_STARTED } from "./transcript-fixture.ts";
+import { RENDERING_RECEIPT, RENDERING_TURN, ROUND_STARTED, renderingTurn } from "./transcript-fixture.ts";
 
 type HostDomain = {
   roster: ListAgentsResponse;
@@ -109,7 +109,7 @@ export function proDomain(capabilities: Capabilities, now = new Date().toISOStri
         { kind: "notice", id: "n-startup-1", seq: 11, at: RENDERING_RECEIPT.accepted_at, level: "warning", message: "MCP server startup warning: demo-server timed out" },
         RENDERING_TURN,
       ]),
-      [lead.id]: transcript(lead, capabilities, work.id, [worker.id], [ROUND_STARTED, { ...RENDERING_TURN, message_id: "rendering-team-regression" }]),
+      [lead.id]: transcript(lead, capabilities, work.id, [worker.id], [ROUND_STARTED, renderingTurn(lead.id, "rendering-team-regression")]),
       [worker.id]: transcript(worker, capabilities, work.id, [lead.id], []),
     },
   };

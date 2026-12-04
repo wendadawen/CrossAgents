@@ -215,125 +215,69 @@ test("isSessionEventRelevant rejects unrelated agents even before first transcri
   assert.equal(isSessionEventRelevant(inputEvent(7, "m4", "agent-other"), t, "agent-1"), false);
 });
 
-test("recovery snapshot and buffered SSE preserve the complete command log", () => {
-  const snapshot = makeTranscript(10, ["running"]);
-  const turn = seedTurn(snapshot);
-  turn.items = [{ type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "in_progress", output: "prefix\n", detail: { command: "printf log", changes: [] } }];
-  const call = { id: "agent-1", tool_call_id: "cmd" };
-  const event = (seq: number, type: HubEvent["type"], data: object) => ({ seq, type, data, ts: timestamp }) as HubEvent;
-  const result = reconcileTranscriptWithBuffer(snapshot, [
-    event(12, "agent.tool_detail", { ...call, detail: { exit_code: 7, changes: [] } }),
-    event(11, "agent.tool_output", { ...call, text: "suffix\n" }),
-    event(13, "agent.tool_call_updated", { ...call, title: "Finished", status: "failed" }),
-  ], applyEvent);
-  assert.deepEqual(turnsOf(result)[0].items[0], {
-    type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "failed",
-    output: "prefix\nsuffix\n", detail: { command: "printf log", exit_code: 7, changes: [] },
-  });
-  assert.equal(result.last_seq, 13);
+const running = { state: "running" } as const;
+const success = { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "vendor_completed", driver: "codex-native" } } } as const;
+const failure = { state: "terminal", outcome: { kind: "failed", evidence: { source: "vendor_exit", driver: "codex-native", code: 7 } } } as const;
+const unknown = { state: "terminal", outcome: { kind: "unknown", evidence: { source: "turn_ended_without_completion" } } } as const;
+const toolKey = (message_id: string, session_instance_id = "session", agent_id = "agent-1") => ({ agent_id, message_id, session_instance_id, vendor_call_id: "reused" });
+const event = (seq: number, type: HubEvent["type"], data: object): HubEvent => ({ seq, id: `ev-${seq}`, type, data, ts: timestamp, schema: 1 }) as HubEvent;
+function observed(seq: number, key: ReturnType<typeof toolKey>, fields: Partial<Extract<HubEvent, { type: "agent.tool_observed" }>["data"]> = {}) {
+  return event(seq, "agent.tool_observed", { id: key.agent_id, key, started: false, title: null, kind: null, lifecycle: null, output_delta: null, detail_snapshot: null, ...fields });
+}
+
+test("real identity isolates reused calls, late evidence, orphan and buffered replay", () => {
+  const initial = makeTranscript(10, ["first"]);
+  seedTurn(initial);
+  const first = toolKey("first");
+  const second = toolKey("second", "session-2");
+  const prefix = [
+    observed(11, first, { started: true, title: "Run", kind: "execute", lifecycle: running }),
+    observed(12, first, { detail_snapshot: { command: "printf log", cwd: "/repo", changes: [] } }),
+    observed(13, first, { output_delta: "prefix\n" }),
+  ];
+  const suffix = [
+    observed(14, first, { started: true, title: "Duplicate", lifecycle: running }),
+    observed(15, first, { detail_snapshot: { output: "prefix\nsuffix\n", changes: [] } }),
+    observed(16, first, { lifecycle: unknown }),
+    event(17, "agent.turn_completed", { id: first.agent_id, message_id: first.message_id, stop_reason: "end_turn" }),
+    inputEvent(18, "second"),
+    event(19, "agent.turn_started", { id: second.agent_id, message_id: second.message_id }),
+    observed(20, second, { started: true, title: "New turn", kind: "read", lifecycle: running }),
+    observed(21, first, { output_delta: "late\n" }),
+    observed(22, first, { lifecycle: failure, detail_snapshot: { exit_code: 7, changes: [] } }),
+    observed(23, first, { title: "Stale", lifecycle: success }),
+    observed(24, toolKey("second", "wrong-session"), { lifecycle: failure, output_delta: "wrong" }),
+    event(25, "agent.tool_orphan", { id: second.agent_id, session_instance_id: second.session_instance_id, vendor_call_id: second.vendor_call_id, reason: "missing_start", lifecycle: failure }),
+    observed(26, second, { output_delta: "second log", lifecycle: success }),
+    observed(27, toolKey("second", "session-2", "other-agent"), { started: true, lifecycle: failure }),
+  ];
+  const snapshot = prefix.reduce(applyEvent, initial);
+  const live = suffix.reduce(applyEvent, snapshot);
+  const recovered = reconcileTranscriptWithBuffer(snapshot, [...prefix, ...suffix].reverse(), applyEvent);
+  assert.deepEqual(recovered, live);
+  assert.equal(recovered.last_seq, 26);
+  assert.deepEqual(turnsOf(live)[0].items, [{ type: "tool_call", key: first, tool_call_id: first.vendor_call_id, title: "printf log", kind: "execute", lifecycle: failure, output: "prefix\nsuffix\nlate\n", detail: { command: "printf log", cwd: "/repo", output: "prefix\nsuffix\nlate\n", exit_code: 7, changes: [] } }]);
+  assert.deepEqual(turnsOf(live)[1].items, [{ type: "tool_call", key: second, tool_call_id: second.vendor_call_id, title: "New turn", kind: "read", lifecycle: success, output: "second log" }]);
+  assert.equal(receiptOf(live, "second")?.execution_seq, 19);
 });
 
-test("duplicate tool starts in the audited sequences preserve one row across snapshot recovery and live SSE", () => {
-  // Reproduce the two-start/one-completion ordering using representative payloads.
-  for (const [first, repeated, completed] of [[14519, 14551, 14659], [14641, 14865, 15094]]) {
-    const initial = makeTranscript(first - 1, ["first"]);
-    const turn = seedTurn(initial);
-    const call = { id: "agent-1", tool_call_id: "reused-call" };
-    const event = (seq: number, type: HubEvent["type"], data: object): HubEvent =>
-      ({ seq, id: `ev-${seq}`, type, data, ts: timestamp, schema: 1 }) as HubEvent;
-
-    const prefix = [
-      event(first, "agent.tool_call", { ...call, title: "Run", kind: "execute", status: "in_progress" }),
-      event(first + 1, "agent.tool_detail", { ...call, detail: { command: "printf log", cwd: "/repo", changes: [] } }),
-      event(first + 2, "agent.tool_output", { ...call, text: "prefix\n" }),
-      event(first + 3, "agent.output", { id: call.id, stream: "text", text: "interleaved" }),
-    ];
-    const suffix = [
-      event(repeated, "agent.tool_call", { ...call, title: "Run again", kind: null, status: "in_progress" }),
-      event(repeated + 1, "agent.tool_output", { ...call, text: "suffix\n" }),
-      event(repeated + 2, "agent.tool_detail", { ...call, detail: { exit_code: 7, changes: [] } }),
-      event(completed, "agent.tool_call_updated", { ...call, title: "Finished", status: "failed" }),
-      event(completed + 1, "agent.tool_call", { ...call, title: "Late start", kind: null, status: "in_progress" }),
-      event(completed + 2, "agent.tool_call_updated", { ...call, title: "Late update", status: "in_progress" }),
-      event(completed + 3, "agent.tool_call", { ...call, id: "other-agent", title: "Unrelated", kind: "read", status: "in_progress" }),
-      event(completed + 4, "agent.tool_output", { ...call, id: "other-agent", text: "unrelated" }),
-    ];
-    const live = [...prefix, ...suffix].reduce(applyEvent, initial);
-    // The HTTP response is already partway through the tool call, with later events buffered.
-    const snapshot = makeTranscript(first + 3, ["first"]);
-    const snapshotTurn = seedTurn(snapshot);
-    snapshotTurn.last_output_at = timestamp;
-    snapshotTurn.items = [
-      { type: "tool_call", tool_call_id: call.tool_call_id, title: "printf log", kind: "execute", status: "in_progress", output: "prefix\n", detail: { command: "printf log", cwd: "/repo", changes: [] } },
-      { type: "output", stream: "text", text: "interleaved" },
-    ];
-    const recovered = reconcileTranscriptWithBuffer(snapshot, [...prefix, ...suffix].reverse(), applyEvent);
-    const expected = [
-      { type: "tool_call", tool_call_id: call.tool_call_id, title: "printf log", kind: "execute", status: "failed", output: "prefix\nsuffix\n", detail: { command: "printf log", cwd: "/repo", exit_code: 7, changes: [] } },
-      { type: "output", stream: "text", text: "interleaved" },
-    ];
-    assert.deepEqual(turnsOf(live)[0].items, expected);
-    assert.deepEqual(recovered, live);
-    assert.equal(recovered.last_seq, completed + 2);
-
-    const next = [
-      event(completed + 5, "agent.turn_completed", { id: call.id, message_id: "first", stop_reason: "end_turn" }),
-      event(completed + 6, "agent.tool_output", { ...call, text: "late\n" }),
-      inputEvent(completed + 7, "next"),
-      event(completed + 8, "agent.tool_call", { ...call, title: "Late start after turn", kind: null, status: "in_progress" }),
-    ].reduce(applyEvent, recovered);
-    assert.equal(turnsOf(next).length, 1);
-    assert.equal(receiptOf(next, "next")?.execution_seq, null);
-    assert.deepEqual(turnsOf(next)[0].items, [{ ...expected[0], output: "prefix\nsuffix\nlate\n" }, expected[1]]);
-    const reused = [
-      event(completed + 9, "agent.turn_started", { id: call.id, message_id: "next" }),
-      event(completed + 10, "agent.tool_call", { ...call, title: "New turn", kind: "read", status: "in_progress" }),
-      event(completed + 11, "agent.tool_output", { ...call, text: "new turn" }),
-    ].reduce(applyEvent, next);
-    assert.deepEqual(turnsOf(reused)[0].items, turnsOf(next)[0].items);
-    assert.deepEqual(turnsOf(reused)[1].items, [
-      { type: "tool_call", tool_call_id: call.tool_call_id, title: "New turn", kind: "read", status: "in_progress", output: "new turn" },
-    ]);
-    const finished = [
-      event(completed + 12, "agent.tool_call_updated", { ...call, title: "Finished", status: "completed" }),
-      event(completed + 13, "agent.tool_call", { ...call, title: "Late start", kind: null, status: "in_progress" }),
-      event(completed + 14, "agent.tool_call_updated", { ...call, title: "Late update", status: "pending" }),
-    ].reduce(applyEvent, reused);
-    assert.deepEqual(turnsOf(finished)[0].items, turnsOf(reused)[0].items);
-    assert.deepEqual(turnsOf(finished)[1].items, [
-      { type: "tool_call", tool_call_id: call.tool_call_id, title: "Finished", kind: "read", status: "completed", output: "new turn" },
-    ]);
-  }
-});
-
-test("late tool events on slim history request a full prefix instead of presenting partial detail", () => {
+test("late tool events on slim history request recovery without changing evidence or output", () => {
   const slim = makeTranscript(20, ["completed"]);
   const turn = seedTurn(slim);
   turn.completed_at = timestamp;
-  const call = { id: "agent-1", tool_call_id: "cmd" };
-  turn.items = [{ type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "completed", has_detail: true }];
-  const event = (seq: number, type: HubEvent["type"], data: object) => ({ seq, type, data, ts: timestamp }) as HubEvent;
-  const suffix = [
-    event(21, "agent.tool_call", { ...call, title: "Late start", kind: null, status: "in_progress" }),
-    event(22, "agent.tool_output", { ...call, text: "suffix\n" }),
-    event(23, "agent.tool_detail", { ...call, detail: { exit_code: 0, changes: [] } }),
-  ];
-  for (const delta of suffix) {
-    const result = applyTranscriptEvent(slim, delta);
-    assert.equal(result.gap, true);
-    assert.equal(result.transcript, slim);
-  }
+  const key = toolKey("completed");
+  turn.items = [{ type: "tool_call", key, tool_call_id: key.vendor_call_id, title: "printf log", kind: "execute", lifecycle: unknown, has_detail: true }];
+  const delta = observed(21, key, { lifecycle: success, output_delta: "suffix\n" });
+  const result = applyTranscriptEvent(slim, delta);
+  assert.equal(result.gap, true);
+  assert.equal(result.transcript, slim);
   const full = makeTranscript(20, ["completed"]);
   const fullTurn = seedTurn(full);
   fullTurn.completed_at = timestamp;
-  fullTurn.items = [{ type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "completed", output: "prefix\n", detail: { command: "printf log", changes: [] } }];
-  const recovered = reconcileTranscriptWithBuffer(full, suffix, applyEvent);
-  assert.deepEqual(turnsOf(recovered)[0].items, [{
-    type: "tool_call", tool_call_id: "cmd", title: "printf log", kind: "execute", status: "completed", output: "prefix\nsuffix\n",
-    detail: { command: "printf log", exit_code: 0, changes: [] },
-  }]);
+  fullTurn.items = [{ type: "tool_call", key, tool_call_id: key.vendor_call_id, title: "printf log", kind: "execute", lifecycle: unknown, output: "prefix\n", detail: { command: "printf log", changes: [] } }];
+  const recovered = reconcileTranscriptWithBuffer(full, [delta], applyEvent);
+  assert.deepEqual(turnsOf(recovered)[0].items, [{ ...fullTurn.items[0], lifecycle: success, output: "prefix\nsuffix\n" }]);
 });
-
 
 test("Rust shared queue trace: incremental, replay and serialized reload preserve canonical anchors", () => {
   const trace = JSON.parse(readFileSync(new URL("../../../../crates/hub/src/runtime/transcript/tests/queue_trace.json", import.meta.url), "utf8")) as {

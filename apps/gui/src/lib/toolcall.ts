@@ -1,19 +1,54 @@
-// One judgement for a tool call: did it fail, why, and does it show the change it meant to make.
-// Pure, tested in toolcall.test.ts. Both places that draw a call use it: a step in the
-// conversation (ToolStep) and a card for the calls that change the team or the code (ActionCard).
-//
-// A call can fail two ways. The hub says so (`status === "failed"`), or the tool returns its
-// refusal as an ordinary result — `with-cli` answers "模型返回的待替换代码块未匹配到整行" instead of
-// applying an edit, and MCP tools wrap their reason in `content[0].text`. Either way what the
-// detail carries as `changes` is the diff the model *meant* to make, not a change that happened:
-// its +N −M would claim work that was never done.
-
+// The shared tool-card outcome and observation projection. Display payloads carry no evidence.
+import type { Event as HubEvent } from "@bindings/Event";
 import type { FileChange } from "@bindings/FileChange";
-import type { ToolDetail } from "@bindings/ToolDetail";
-import type { ToolStatus } from "@bindings/ToolStatus";
+import type { ToolCallKey } from "@bindings/ToolCallKey";
+import type { ToolLifecycle } from "@bindings/ToolLifecycle";
+import type { TranscriptItem } from "@bindings/TranscriptItem";
 
-/** What drawing a call needs of it: a transcript item's tool call. */
-export type Call = { status: ToolStatus; detail?: ToolDetail };
+export type ToolCall = Extract<TranscriptItem, { type: "tool_call" }>;
+export type Call = Pick<ToolCall, "key" | "lifecycle" | "detail">;
+export type ToolObservation = Extract<HubEvent, { type: "agent.tool_observed" }>["data"];
+
+export function sameToolKey(a: ToolCallKey | null, b: ToolCallKey | null): boolean {
+  return !!a && !!b && a.agent_id === b.agent_id && a.session_instance_id === b.session_instance_id &&
+    a.message_id === b.message_id && a.vendor_call_id === b.vendor_call_id;
+}
+
+export function toolKeyString(key: ToolCallKey): string {
+  return JSON.stringify([key.agent_id, key.session_instance_id, key.message_id, key.vendor_call_id]);
+}
+
+export function toolState(call: Call) {
+  if (!call.key) return "unknown";
+  return call.lifecycle.state === "terminal" ? call.lifecycle.outcome.kind : call.lifecycle.state;
+}
+
+export const toolRunning = (call: Call) => {
+  const state = toolState(call);
+  return state === "pending" || state === "running";
+};
+export const toolSucceeded = (call: Call) => toolState(call) === "succeeded";
+export const toolFailed = (call: Call) => toolState(call) === "failed";
+export const toolShowsStat = toolSucceeded;
+
+export function toolPresentation(call: Call) {
+  const state = toolState(call);
+  switch (state) {
+    case "pending": return { state, label: "等待中", tone: "running" } as const;
+    case "running": return { state, label: "进行中", tone: "running" } as const;
+    case "succeeded": return { state, label: "成功", tone: "ok" } as const;
+    case "failed": {
+      const outcome = call.lifecycle.state === "terminal" ? call.lifecycle.outcome : undefined;
+      const exitCode = outcome?.kind === "failed" && outcome.evidence.source === "vendor_exit" ? outcome.evidence.code : undefined;
+      return { state, label: "失败", tone: "danger", exitCode } as const;
+    }
+    case "refused": return { state, label: "已拒绝", tone: "danger" } as const;
+    case "cancelled": return { state, label: "已取消", tone: "warn" } as const;
+    case "unknown": return { state, label: "结果未知", tone: "warn" } as const;
+  }
+}
+
+export const toolCallNeedsDetail = (call: ToolCall) => !!call.has_detail && !call.detail && !call.output;
 
 /** A tool result as words: the text inside an MCP `content` wrapper (Codex reports it as is), or the result itself. */
 export function plainText(text?: string): string | undefined {
@@ -40,31 +75,74 @@ export function fields(text?: string): Record<string, unknown> {
   }
 }
 
-/** The call failed: the status says so, or an error was recorded with it (a refusal can come back `completed`). */
-export function toolFailed(call: Call): boolean {
-  return call.status === "failed" || !!call.detail?.error;
-}
-
-/**
- * Why it failed, in the tool's words: `detail.error`, else the result's text — tools that report
- * failures as prose (MCP wrappers, `with-cli`) put nothing in `detail.error`. Undefined when there
- * is nothing to show. The text can be a successful call's result, so read it together with
- * `toolFailed`.
- */
+/** Display the supplied reason only for a confirmed unsuccessful outcome. */
 export function toolError(call: Call): string | undefined {
-  const error = call.detail?.error;
-  if (error) return error;
-  // A JSON object result says what happened in its fields; only a plain-text one is a message.
+  const state = toolState(call);
+  if (state !== "failed" && state !== "refused" && state !== "cancelled") return undefined;
+  if (call.detail?.error) return call.detail.error;
   const result = fields(call.detail?.result);
   return Object.keys(result).length ? undefined : plainText(call.detail?.result);
 }
 
-/** The files this call changed. Empty for a failed call: the diff it carries is the one it meant to make. */
 export function toolChanges(call: Call): FileChange[] {
-  return toolFailed(call) ? [] : (call.detail?.changes ?? []);
+  return toolSucceeded(call) ? call.detail?.changes ?? [] : [];
 }
 
-/** Whether the call shows `+N −M`: a failed call changed nothing, so it shows no counts. */
-export function toolShowsStat(call: Call): boolean {
-  return !toolFailed(call);
+/** Canonical value equality for the generated lifecycle, including nested evidence. */
+export function toolLifecycleString(lifecycle: ToolLifecycle): string {
+  return JSON.stringify(lifecycle, (_key, value: unknown) => {
+    if (!value || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+  });
+}
+
+export function sameToolLifecycle(a: ToolLifecycle, b: ToolLifecycle): boolean {
+  return toolLifecycleString(a) === toolLifecycleString(b);
+}
+
+// Mirror the core lifecycle transition: confirmed terminal outcomes are immutable,
+// while a later confirmed observation can resolve an unknown outcome.
+function accepts(current: ToolLifecycle, next: ToolLifecycle): boolean {
+  if (sameToolLifecycle(current, next)) return true;
+  if (current.state === "terminal") {
+    return current.outcome.kind === "unknown" && next.state === "terminal" && next.outcome.kind !== "unknown";
+  }
+  return next.state === "terminal" || (current.state === "pending" && next.state === "running");
+}
+
+/** Applies one persisted observation inside its explicit turn, also used by the live sidebar. */
+export function projectToolObservation(items: readonly TranscriptItem[], event: ToolObservation):
+  { items: TranscriptItem[]; call: ToolCall } | "gap" | undefined {
+  const { key, started, title, kind, lifecycle, output_delta, detail_snapshot } = event;
+  if (key.agent_id !== event.id) return;
+  const index = items.findIndex(item => item.type === "tool_call" && sameToolKey(item.key, key));
+  if (index < 0) {
+    if (!started || !lifecycle) return;
+    const call: ToolCall = { type: "tool_call", key, tool_call_id: key.vendor_call_id, title: title ?? "", kind, lifecycle };
+    return { items: [...items, call], call };
+  }
+  const previous = items[index] as ToolCall;
+  if (previous.has_detail) return "gap";
+  let call = { ...previous };
+  if (!lifecycle || accepts(previous.lifecycle, lifecycle)) {
+    call.lifecycle = lifecycle ?? previous.lifecycle;
+    call.title = previous.detail?.command ?? title ?? previous.title;
+    call.kind = kind ?? previous.kind;
+  }
+  if (output_delta !== null) {
+    call.output = (call.output ?? "") + output_delta;
+    if (call.detail?.output !== undefined) call.detail = { ...call.detail, output: call.detail.output + output_delta };
+  }
+  if (detail_snapshot) {
+    call = {
+      ...call,
+      title: detail_snapshot.command ?? call.title,
+      output: detail_snapshot.output ?? call.output,
+      detail: { ...call.detail, ...detail_snapshot, changes: detail_snapshot.changes.length ? detail_snapshot.changes : call.detail?.changes ?? [] },
+    };
+    if (call.output === undefined) delete call.output;
+  }
+  const next = items.slice();
+  next[index] = call;
+  return { items: next, call };
 }

@@ -187,7 +187,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
       }
       if (next !== t) {
         current.current = next;
-        if (event.type === "agent.output" || event.type === "agent.tool_output") {
+        if (event.type === "agent.output" || (event.type === "agent.tool_observed" && event.data.output_delta !== null && !event.data.lifecycle && !event.data.started && !event.data.detail_snapshot)) {
           scheduleOutputFlush();
         } else {
           cancelScheduledFlush();

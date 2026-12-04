@@ -1,61 +1,58 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat, type Call } from "./toolcall.ts";
+import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat, toolState, sameToolKey, sameToolLifecycle, type Call } from "./toolcall.ts";
+import type { ToolLifecycle } from "@bindings/ToolLifecycle";
 
-const diff = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -12,1 +12,2 @@\n-## Quick start\n+## 快速开始\n+\n";
-const change = { path: "README.md", kind: "update", diff };
-const MISMATCH = "模型返回的待替换代码块未匹配到整行";
+const change = { path: "README.md", kind: "update", diff: "- old\n+ new" };
+const key = { agent_id: "agent", session_instance_id: "session", message_id: "turn", vendor_call_id: "call" };
+const succeeded: ToolLifecycle = { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "vendor_completed", driver: "codex-native" } } };
+const failed: ToolLifecycle = { state: "terminal", outcome: { kind: "failed", evidence: { source: "vendor_failed", driver: "codex-native" } } };
+const unknown: ToolLifecycle = { state: "terminal", outcome: { kind: "unknown", evidence: { source: "legacy_missing_evidence" } } };
 
-test("a failed edit shows no counts, and says why in the tool's words", () => {
-  // What with-cli answers when the block the model meant to replace is not there: the detail still
-  // carries the diff the model planned, which is why +2 −1 used to be shown for an edit that never
-  // touched the file.
-  const call: Call = { status: "failed", detail: { changes: [change], arguments: JSON.stringify({ path: "README.md" }), error: MISMATCH } };
-  assert.equal(toolFailed(call), true);
-  assert.equal(toolShowsStat(call), false);
-  assert.deepEqual(toolChanges(call), []);
-  assert.equal(toolError(call), MISMATCH);
+const call = (lifecycle: ToolLifecycle, detail?: Call["detail"]): Call => ({ key, lifecycle, detail });
+
+test("only confirmed success reports changed files, even with conflicting display text", () => {
+  const detail = { changes: [change], error: "permission denied", result: "conflict: not recruited", exit_code: 7 };
+  for (const lifecycle of [failed, unknown, { state: "running" } as const]) {
+    assert.equal(toolShowsStat(call(lifecycle, detail)), false);
+    assert.deepEqual(toolChanges(call(lifecycle, detail)), []);
+  }
+  assert.equal(toolFailed(call(succeeded, detail)), false);
+  assert.deepEqual(toolChanges(call(succeeded, detail)), [change]);
+  assert.equal(toolError(call(succeeded, detail)), undefined);
 });
 
-test("a successful edit keeps its counts and has no error", () => {
-  const call: Call = { status: "completed", detail: { changes: [change], result: JSON.stringify({ ok: true, changed: 1 }) } };
-  assert.equal(toolFailed(call), false);
-  assert.equal(toolShowsStat(call), true);
-  assert.deepEqual(toolChanges(call), [change]);
-  assert.equal(toolError(call), undefined);
+test("classification is independent of slim payloads, legacy identity and refusal prose", () => {
+  const detail = { changes: [], result: JSON.stringify({ content: [{ type: "text", text: "conflict: not recruited" }] }) };
+  const refused: ToolLifecycle = { state: "terminal", outcome: { kind: "refused", evidence: { source: "vendor_declined", driver: "codex-native" } } };
+  const cancelled: ToolLifecycle = { state: "terminal", outcome: { kind: "cancelled", evidence: { source: "vendor_cancelled", driver: "codex-native" } } };
+  for (const [lifecycle, state] of [[succeeded, "succeeded"], [failed, "failed"], [refused, "refused"], [cancelled, "cancelled"], [unknown, "unknown"]] as const) {
+    assert.equal(toolState(call(lifecycle)), state);
+    assert.equal(toolState(call(lifecycle, detail)), state);
+  }
+  assert.equal(toolState({ key: null, lifecycle: succeeded, detail }), "unknown");
+  assert.equal(toolError(call(refused, detail)), "conflict: not recruited");
+  assert.equal(toolError(call(unknown, detail)), undefined);
 });
 
-test("failed but no detail.error: the result's text is the reason", () => {
-  const call: Call = { status: "failed", detail: { changes: [change], result: MISMATCH } };
-  assert.equal(toolFailed(call), true);
-  assert.equal(toolError(call), MISMATCH);
-  assert.deepEqual(toolChanges(call), []);
+test("strong identity includes agent, session, turn and vendor call", () => {
+  assert.ok(sameToolKey(key, { ...key }));
+  for (const field of Object.keys(key) as (keyof typeof key)[]) {
+    assert.equal(sameToolKey(key, { ...key, [field]: "different" }), false);
+  }
+  assert.equal(sameToolKey(null, null), false);
 });
 
-test("an error recorded on a call that finished counts as failed", () => {
-  const call: Call = { status: "completed", detail: { changes: [change], error: "permission denied" } };
-  assert.equal(toolFailed(call), true);
-  assert.equal(toolShowsStat(call), false);
-  assert.deepEqual(toolChanges(call), []);
-  assert.equal(toolError(call), "permission denied");
-});
-
-test("an MCP result wrapped in content[0].text is read as the tool's words", () => {
-  const wrapped = JSON.stringify({ content: [{ type: "text", text: "conflict: not recruited" }] });
-  assert.equal(toolError({ status: "failed", detail: { changes: [], result: wrapped } }), "conflict: not recruited");
-});
-
-test("a JSON object result is fields, not a message", () => {
-  const call: Call = { status: "completed", detail: { changes: [], result: JSON.stringify({ agent: "Iris", model: "gpt-6-luna" }) } };
-  assert.equal(toolError(call), undefined);
-  assert.deepEqual(fields(call.detail?.result), { agent: "Iris", model: "gpt-6-luna" });
+test("MCP fields and plain text remain available for presentation", () => {
+  const result = JSON.stringify({ agent: "Iris", model: "gpt-6-luna" });
+  assert.deepEqual(fields(result), { agent: "Iris", model: "gpt-6-luna" });
   assert.equal(plainText(undefined), undefined);
 });
 
-test("a call with nothing reported is not a failure and has no counts", () => {
-  const call: Call = { status: "in_progress" };
-  assert.equal(toolFailed(call), false);
-  assert.deepEqual(toolChanges(call), []);
-  assert.equal(toolShowsStat(call), true);
-  assert.equal(toolError(call), undefined);
+test("lifecycle identity includes nested evidence and is independent of JSON field order", () => {
+  const processExit: ToolLifecycle = { state: "terminal", outcome: { kind: "failed", evidence: { source: "executor", reason: { reason: "exited", code: 75 } } } };
+  const same: ToolLifecycle = { outcome: { evidence: { reason: { code: 75, reason: "exited" }, source: "executor" }, kind: "failed" }, state: "terminal" };
+  const timeout: ToolLifecycle = { state: "terminal", outcome: { kind: "failed", evidence: { source: "executor", reason: { reason: "lock_timeout" } } } };
+  assert.equal(sameToolLifecycle(processExit, same), true);
+  assert.equal(sameToolLifecycle(processExit, timeout), false);
 });

@@ -1,6 +1,6 @@
 // Folding a turn's steps. Pure, tested in workGroups.test.ts.
 import type { TranscriptItem } from "@bindings/TranscriptItem";
-import { toolFailed } from "./toolcall.ts";
+import { toolPresentation } from "./toolcall.ts";
 
 export type Step =
   | Extract<TranscriptItem, { type: "tool_call" }>
@@ -96,7 +96,7 @@ const PHRASE: Record<Category, (n: number) => string> = {
 };
 const ORDER: Category[] = ["command", "edit", "read", "search", "tool"];
 
-export const failed = (step: Step) => step.type === "tool_call" && toolFailed(step);
+export const failed = (step: Step) => step.type === "tool_call" && toolPresentation(step).tone === "danger";
 
 /** One line for a folded run: what it did, by kind; reasoning is named only when alone. */
 export function summarize(steps: Step[]): string {
@@ -104,8 +104,13 @@ export function summarize(steps: Step[]): string {
   for (const step of steps) counts.set(stepCategory(step), (counts.get(stepCategory(step)) ?? 0) + 1);
   const parts = ORDER.filter((c) => counts.has(c)).map((c) => PHRASE[c](counts.get(c)!));
   if (!parts.length && counts.has("thought")) parts.push(PHRASE.thought(counts.get("thought")!));
-  const bad = steps.filter(failed).length;
-  if (bad) parts.push(`${bad} 个失败`);
+  const outcomes = new Map<string, number>();
+  for (const step of steps) {
+    if (step.type !== "tool_call") continue;
+    const { state, label, tone } = toolPresentation(step);
+    if (state !== "succeeded" && tone !== "running") outcomes.set(label, (outcomes.get(label) ?? 0) + 1);
+  }
+  for (const [label, count] of outcomes) parts.push(`${count} 个${label}`);
   return parts.join(" · ");
 }
 
