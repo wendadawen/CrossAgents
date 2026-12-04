@@ -82,12 +82,16 @@ test("real notice content remains accessible and contained on phone and desktop"
     await server.listen();
     const address = server.httpServer?.address();
     assert.ok(address && typeof address !== "string");
+    const bounded = `[document.documentElement, document.querySelector('.pane'), document.querySelector('.dock'), ...document.querySelectorAll('[data-timeline-notice], [data-error-detail]')]
+      .every(element => element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().right <= innerWidth + 1)`;
     for (const width of [320, 390, 1024]) {
-      const page = await launchCdpBrowser({ width, height: 800, mobile: width < 500 });
+      const mobile = width < 500;
+      const page = await launchCdpBrowser({ width, height: 800, mobile });
       try {
         const origin = `http://127.0.0.1:${address.port}`;
         await page.send("Browser.grantPermissions", { origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
         await page.navigate(`${origin}/fixture`);
+        await page.send("Page.bringToFront", {});
         const result = await page.evaluate(`(async () => {
           const deadline = Date.now() + 15000;
           while (document.querySelectorAll('[data-timeline-notice]').length < 3) {
@@ -99,22 +103,11 @@ test("real notice content remains accessible and contained on phone and desktop"
           const rowText = rows.map(row => row.innerText);
           const dockBefore = dock.innerText;
           const count = rows.length;
-          const bounded = () => [document.documentElement, document.querySelector('.pane'), dock, ...rows, ...document.querySelectorAll('[data-error-detail]')]
-            .every(element => element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().right <= innerWidth + 1);
-          const collapsed = bounded();
+          const collapsed = ${bounded};
           for (const summary of document.querySelectorAll('details > summary')) summary.click();
           const detail = rows.map(row => [...row.querySelectorAll('[data-error-detail]')].map(node => node.textContent));
-          const copy = rows[0].querySelector('button');
-          if (!copy) throw Error('copy control missing');
-          copy.click();
-          while (!copy.innerText.includes('已复制')) {
-            if (Date.now() > deadline) throw Error('copy failed');
-            await new Promise(resolve => setTimeout(resolve, 50));
-          }
-          const copied = await navigator.clipboard.readText();
-          return { count, rowText, detail, copied, collapsed, expanded: bounded(), dockBefore, dockDetail: dock.querySelector('[data-error-detail]')?.textContent };
-        })()`) as { count: number; rowText: string[]; detail: string[][]; copied: string | null; collapsed: boolean; expanded: boolean; dockBefore: string; dockDetail: string };
-        assert.ok(result.collapsed && result.expanded, `overflow at ${width}px`);
+          return { count, rowText, detail, collapsed, dockBefore, dockDetail: dock.querySelector('[data-error-detail]')?.textContent };
+        })()`) as { count: number; rowText: string[]; detail: string[][]; collapsed: boolean; dockBefore: string; dockDetail: string };
         assert.equal(result.count, 3);
         assert.match(result.rowText[0], /防国内 IP 直连保护已拦截/);
         assert.doesNotMatch(result.rowText[0], /vm2api|2408:|关闭/);
@@ -125,9 +118,50 @@ test("real notice content remains accessible and contained on phone and desktop"
         assert.deepEqual(result.detail[0], [conflict, conflict.replace("vm2api", "other")]);
         assert.deepEqual(result.detail[1], [longMessage]);
         assert.deepEqual(result.detail[2], []);
-        assert.equal(result.copied, conflict);
         assert.doesNotMatch(result.dockBefore, /ZZZZZZ/);
         assert.equal(result.dockDetail, dockMessage);
+
+        // Clipboard access is gated by focus and browser user activation. A DOM click
+        // only calls the handler and does not exercise the input path used by people.
+        const copySelector = '[data-timeline-notice="1"] button';
+        const { x, y } = await page.evaluate(`(() => {
+          if (!isSecureContext || !document.hasFocus() || !navigator.clipboard) throw Error('clipboard fixture is not ready');
+          const copy = document.querySelector(${JSON.stringify(copySelector)});
+          if (!copy) throw Error('copy control missing');
+          copy.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+          const rect = copy.getBoundingClientRect();
+          const x = rect.left + rect.width / 2;
+          const y = rect.top + rect.height / 2;
+          if (!copy.contains(document.elementFromPoint(x, y))) throw Error('copy control is not hittable');
+          copy.addEventListener('click', event => {
+            copy.dataset.copyActivation = String(event.isTrusted && navigator.userActivation.isActive && document.hasFocus());
+          }, { once: true });
+          return { x, y };
+        })()`) as { x: number; y: number };
+        if (mobile) {
+          await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+          await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        } else {
+          await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+          await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+        }
+        const { copied, expanded } = await page.evaluate(`(async () => {
+          const copy = document.querySelector(${JSON.stringify(copySelector)});
+          const status = copy.querySelector('[role="status"][aria-live="polite"]');
+          if (!status) throw Error('accessible copy status missing');
+          const deadline = Date.now() + 15000;
+          while (status.textContent !== '已复制' || !copy.innerText.includes('已复制')) {
+            if (status.textContent === '复制失败' || Date.now() > deadline) {
+              throw Error('copy failed: ' + status.textContent + ', active trusted click: ' + copy.dataset.copyActivation);
+            }
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          if (copy.dataset.copyActivation !== 'true') throw Error('copy did not receive an active trusted click');
+          const copied = await navigator.clipboard.readText();
+          return { copied, expanded: ${bounded} };
+        })()`) as { copied: string; expanded: boolean };
+        assert.ok(result.collapsed && expanded, `overflow at ${width}px`);
+        assert.equal(copied, conflict, `clipboard content at ${width}px`);
       } finally {
         await page.close();
       }
