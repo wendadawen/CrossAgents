@@ -216,6 +216,10 @@ impl SessionSetup for CollabSetup {
         self.tokens.revoke(token).await;
     }
 
+    async fn bind_mcp_session(&self, token: &str, binding: super::McpSessionBinding) {
+        self.tokens.bind_mcp_session(token, binding).await;
+    }
+
     async fn revoke_agent_credentials(&self, agent: AgentId) {
         self.tokens.revoke_agent(agent).await;
     }

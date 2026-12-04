@@ -23,6 +23,8 @@ test("the SSE activity projection uses the protocol values and the event's own a
   const owner = "agent-id";
   const message = { id: owner, message_id: "message" };
   const tool = { id: owner, tool_call_id: "tool" };
+  const approval = { agent_id: owner, session_instance_id: "session", message_id: "message", request_id: "approval" };
+  const request = { agent_id: owner, session_instance_id: "session", request_id: "request" };
   const active = [
     { ...envelope, type: "agent.input", data: { ...message, text: "input", queued: false } },
     { ...envelope, type: "agent.input_updated", data: { ...message, text: "updated" } },
@@ -35,14 +37,20 @@ test("the SSE activity projection uses the protocol values and the event's own a
     { ...envelope, type: "agent.tool_call_updated", data: { ...tool, title: null, status: "completed" } },
     { ...envelope, type: "agent.tool_output", data: { ...tool, text: "output" } },
     { ...envelope, type: "agent.tool_detail", data: { ...tool, detail: { changes: [] } } },
+    { ...envelope, type: "agent.tool_observed", data: { id: owner, key: { agent_id: owner, session_instance_id: "session", message_id: "message", vendor_call_id: "tool" }, started: true, title: "tool", kind: null, lifecycle: { state: "running" }, output_delta: null, detail_snapshot: null } },
     { ...envelope, type: "agent.turn_diff", data: { id: owner, diff: "" } },
     { ...envelope, type: "agent.permission", data: { id: owner, kind: "tool", title: "permission", decision: "allow" } },
+    { ...envelope, type: "agent.approval_resolved", data: { id: owner, key: approval, kind: "tool", title: "permission", resolution: { kind: "allowed", reason: "policy", scope: "once" }, link: null } },
+    { ...envelope, type: "agent.approval_delivered", data: { id: owner, key: approval, delivery: { action: "allow", evidence: { kind: "written" } }, link: null } },
     { ...envelope, type: "agent.compacted", data: { id: owner } },
     { ...envelope, type: "agent.turn_completed", data: { ...message, stop_reason: "end_turn" } },
     { ...envelope, type: "agent.tool_used", data: { id: owner, tool: "tool", ok: true } },
+    { ...envelope, type: "agent.mcp_request", data: { key: request, tool: "whoami", lifecycle: { state: "pending" } } },
+    { ...envelope, type: "agent.mcp_execution", data: { key: { request, execution_id: "execution" }, tool: "whoami", lifecycle: { state: "running" } } },
   ] satisfies HubEvent[];
   assert.deepEqual(new Set(active.map(event => event.type)), new Set(CONVERSATION_ACTIVITY_TYPES));
   for (const event of active) assert.equal(conversationActivityAgent(event), owner, event.type);
+  assert.equal(conversationActivityAgent({ ...envelope, type: "agent.mcp_caller_disconnected", data: { key: request } }), undefined);
   assert.equal(conversationActivityAgent({ ...envelope, type: "agent.input_refused", data: { id: owner, message_id: "message", text: "no", reason: "no_active_turn" } }), undefined);
   assert.equal(conversationActivityAgent({ ...envelope, type: "agent.error", data: { id: owner, message: "error" } }), undefined);
   assert.equal(conversationActivityAgent({ ...envelope, type: "agent.session_started", data: { id: owner, session_id: "session" } }), undefined);

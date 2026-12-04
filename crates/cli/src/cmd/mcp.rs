@@ -1,22 +1,32 @@
 //! `crossagents mcp`: the stdio MCP server mounted into solo and team sessions. It is a thin
 //! proxy; tool definitions and logic live in the hub (`/v1/me/tools`).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use crossagents_api_types::{ApiError, ListToolsResponse};
-use crossagents_drivers::jsonrpc::{RpcError, RpcHandler, RpcPeer};
+use crossagents_api_types::{ApiError, ErrorCode, ListToolsResponse};
+use crossagents_core::tool_lifecycle::{
+    FailureEvidence, McpFailureReason, McpRequestId, McpTransportFailureReason, RefusalEvidence,
+    ToolOutcome, UnknownEvidence,
+};
+use crossagents_drivers::jsonrpc::{RpcError, RpcHandler, RpcPeer, RpcReply};
 use serde_json::{Value, json};
 
 use crossagents_hub::collab::{TOKEN_ENV, URL_ENV};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
+const REQUEST_ID_HEADER: &str = "x-crossagents-mcp-request-id";
+const OUTCOME_HEADER: &str = "x-crossagents-mcp-outcome";
 
 struct McpProxy {
     http: reqwest::Client,
     url: Option<String>,
     token: Option<String>,
+    // MCP request ids may not be reused within one protocol session. Retain only
+    // the opaque mapping, never arguments or results.
+    requests: Mutex<HashMap<String, McpRequestId>>,
 }
 
 impl McpProxy {
@@ -57,44 +67,166 @@ impl McpProxy {
         Ok(json!({ "tools": tools }))
     }
 
-    async fn call_tool(&self, params: Value) -> Result<Value, RpcError> {
+    async fn call_tool(&self, request_id: McpRequestId, params: Value) -> Result<Value, RpcError> {
         let name = params["name"]
             .as_str()
-            .ok_or_else(|| RpcError::invalid_params("missing tool name"))?;
+            .ok_or_else(|| {
+                let mut error = RpcError::invalid_params("missing tool name");
+                error.data = Some(json!({"request_id": request_id, "outcome": ToolOutcome::Failed { evidence: FailureEvidence::McpResult { reason: McpFailureReason::InvalidRequest } }}));
+                error
+            })?;
         let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
         let Some((url, token)) = self.endpoint() else {
-            return Ok(json!({
-                "content": [{
-                    "type": "text",
-                    "text": "This process has no CrossAgents session credentials, so Hub tools are not available."
-                }],
-                "isError": true
-            }));
+            return Ok(error_result(
+                request_id,
+                ToolOutcome::Refused {
+                    evidence: RefusalEvidence::McpAdmissionDenied,
+                },
+                None,
+                "This process has no CrossAgents session credentials, so Hub tools are not available.",
+            ));
         };
+        let wire_id = serde_json::to_value(request_id).expect("MCP request id serializes");
         let resp = self
             .http
             .post(format!("{url}/v1/me/tools/{name}"))
             .bearer_auth(token)
+            .header(
+                REQUEST_ID_HEADER,
+                wire_id.as_str().expect("MCP request id is a string"),
+            )
             .json(&arguments)
             .send()
             .await;
-        // Tool failures are reported to the model as results, not protocol errors.
-        let (text, is_error) = match resp {
-            Err(err) => (format!("cannot reach the CrossAgents hub: {err}"), true),
-            Ok(resp) if resp.status().is_success() => {
-                let value: Value = resp.json().await.unwrap_or(Value::Null);
-                return Ok(json!({ "content": tool_content(value), "isError": false }));
-            }
-            Ok(resp) => {
-                let status = resp.status();
-                match resp.json::<ApiError>().await {
-                    Ok(err) => (err.error.message, true),
-                    Err(_) => (format!("hub returned {status}"), true),
-                }
+        let resp = match resp {
+            Ok(resp) => resp,
+            Err(err) => {
+                let outcome = if err.is_builder() {
+                    ToolOutcome::Failed {
+                        evidence: FailureEvidence::McpRequestNotSent {
+                            reason: McpTransportFailureReason::WriteRejected,
+                        },
+                    }
+                } else if err.is_connect() {
+                    ToolOutcome::Failed {
+                        evidence: FailureEvidence::McpRequestNotSent {
+                            reason: McpTransportFailureReason::ConnectionFailed,
+                        },
+                    }
+                } else {
+                    unknown(UnknownEvidence::McpTransportLost)
+                };
+                return Ok(error_result(
+                    request_id,
+                    outcome,
+                    None,
+                    "CrossAgents Hub transport failed; check the request outcome before trying again.",
+                ));
             }
         };
-        Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
+        let status = resp.status();
+        // Only the matching response to this request can establish execution evidence.
+        let echoed_id = resp
+            .headers()
+            .get(REQUEST_ID_HEADER)
+            .and_then(|header| header.to_str().ok())
+            .and_then(|id| {
+                serde_json::from_value::<McpRequestId>(Value::String(id.to_owned())).ok()
+            });
+        let outcome = (echoed_id == Some(request_id))
+            .then(|| {
+                resp.headers().get(OUTCOME_HEADER).and_then(|header| {
+                    serde_json::from_slice::<ToolOutcome>(header.as_bytes()).ok()
+                })
+            })
+            .flatten();
+        if status.is_success() {
+            return Ok(match (outcome, resp.json::<Value>().await) {
+                (Some(outcome @ ToolOutcome::Succeeded { .. }), Ok(value)) => {
+                    result(request_id, outcome, None, tool_content(value), false)
+                }
+                (Some(outcome), Ok(value)) if !matches!(outcome, ToolOutcome::Succeeded { .. }) => {
+                    result(request_id, outcome, None, tool_content(value), true)
+                }
+                (_, Err(err)) if err.is_body() || err.is_timeout() => error_result(
+                    request_id,
+                    unknown(UnknownEvidence::McpTransportLost),
+                    None,
+                    "CrossAgents Hub response was interrupted.",
+                ),
+                _ => error_result(
+                    request_id,
+                    unknown(UnknownEvidence::McpMalformedResponse),
+                    None,
+                    "CrossAgents Hub returned no confirmed tool result.",
+                ),
+            });
+        }
+        Ok(match resp.json::<ApiError>().await {
+            Ok(err) => {
+                let outcome = outcome
+                    .filter(|outcome| !matches!(outcome, ToolOutcome::Succeeded { .. }))
+                    .or_else(|| match (status.as_u16(), err.error.code) {
+                        (401, ErrorCode::Unauthorized) | (403, ErrorCode::Forbidden) => {
+                            Some(ToolOutcome::Refused {
+                                evidence: RefusalEvidence::McpAdmissionDenied,
+                            })
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| unknown(UnknownEvidence::McpOutcomeUnconfirmed));
+                error_result(
+                    request_id,
+                    outcome,
+                    Some(err.error.code),
+                    &err.error.message,
+                )
+            }
+            Err(err) if err.is_body() || err.is_timeout() => error_result(
+                request_id,
+                unknown(UnknownEvidence::McpTransportLost),
+                None,
+                "CrossAgents Hub response was interrupted.",
+            ),
+            Err(_) => error_result(
+                request_id,
+                unknown(UnknownEvidence::McpMalformedResponse),
+                None,
+                "CrossAgents Hub returned an invalid error response.",
+            ),
+        })
     }
+}
+
+fn unknown(evidence: UnknownEvidence) -> ToolOutcome {
+    ToolOutcome::Unknown { evidence }
+}
+
+fn result(
+    request_id: McpRequestId,
+    outcome: ToolOutcome,
+    code: Option<ErrorCode>,
+    content: Vec<Value>,
+    is_error: bool,
+) -> Value {
+    json!({ "content": content, "isError": is_error,
+        "_meta": { "crossagents.dev/evidence": { "request_id": request_id, "outcome": outcome, "api_error_code": code } }
+    })
+}
+
+fn error_result(
+    request_id: McpRequestId,
+    outcome: ToolOutcome,
+    code: Option<ErrorCode>,
+    text: &str,
+) -> Value {
+    result(
+        request_id,
+        outcome,
+        code,
+        vec![json!({"type": "text", "text": text})],
+        true,
+    )
 }
 
 /// A tool's result as MCP content: the JSON as text, and its `images` (`{ mime, data }`,
@@ -130,9 +262,38 @@ impl RpcHandler for McpProxy {
             })),
             "ping" => Ok(json!({})),
             "tools/list" => self.list_tools().await,
-            "tools/call" => self.call_tool(params).await,
+            "tools/call" => self.call_tool(McpRequestId::new(), params).await,
             _ => Err(RpcError::method_not_found(method)),
         }
+    }
+
+    async fn request_with_id(&self, id: &Value, method: &str, params: Value) -> RpcReply {
+        if method != "tools/call" {
+            return RpcReply::plain(self.request(method, params).await);
+        }
+        if !(id.is_string() || id.is_i64() || id.is_u64()) {
+            return RpcReply::plain(Err(RpcError::invalid_params("invalid request id")));
+        }
+        let (request_id, replayed) = {
+            use std::collections::hash_map::Entry;
+            let mut requests = self
+                .requests
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match requests.entry(id.to_string()) {
+                Entry::Occupied(entry) => (*entry.get(), true),
+                Entry::Vacant(entry) => (*entry.insert(McpRequestId::new()), false),
+            }
+        };
+        if replayed {
+            return RpcReply::plain(Ok(error_result(
+                request_id,
+                unknown(UnknownEvidence::McpOutcomeUnconfirmed),
+                None,
+                "This MCP request id was already used. Its result is not replayed.",
+            )));
+        }
+        RpcReply::plain(self.call_tool(request_id, params).await)
     }
 
     async fn notification(&self, _method: &str, _params: Value) {}
@@ -156,7 +317,12 @@ pub async fn run() -> Result<()> {
         .ok()
         .filter(|value| !value.is_empty());
     let http = build_http_client()?;
-    let proxy = Arc::new(McpProxy { http, url, token });
+    let proxy = Arc::new(McpProxy {
+        http,
+        url,
+        token,
+        requests: Mutex::default(),
+    });
     let (_peer, reader) = RpcPeer::spawn(tokio::io::stdin(), tokio::io::stdout(), proxy);
     let _ = reader.await;
     Ok(())
@@ -167,7 +333,7 @@ mod tests {
     use std::process::Stdio;
     use std::time::Duration;
 
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::process::{ChildStdin, ChildStdout, Command};
 
     use super::*;
@@ -190,6 +356,61 @@ mod tests {
             json!({ "type": "image", "mimeType": "image/png", "data": "aW1n" })
         );
         assert_eq!(tool_content(json!({ "ok": true })).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn invalid_success_body_is_unknown_even_with_a_matching_success_header() {
+        use crossagents_core::tool_lifecycle::SuccessEvidence;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let request_id = McpRequestId::new();
+        let wire_id = serde_json::to_value(request_id).unwrap();
+        let sent_id = wire_id.as_str().unwrap().to_owned();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut headers = String::new();
+            loop {
+                let mut line = String::new();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                headers.push_str(&line);
+            }
+            assert!(headers.contains(&format!("{REQUEST_ID_HEADER}: {sent_id}")));
+            let len = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap();
+            let mut body = vec![0; len];
+            stream.read_exact(&mut body).await.unwrap();
+            let outcome = serde_json::to_string(&ToolOutcome::Succeeded {
+                evidence: SuccessEvidence::McpResult,
+            })
+            .unwrap();
+            stream.get_mut().write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 7\r\n{REQUEST_ID_HEADER}: {sent_id}\r\n{OUTCOME_HEADER}: {outcome}\r\nConnection: close\r\n\r\nnotjson").as_bytes()).await.unwrap();
+        });
+        let proxy = McpProxy {
+            http: build_http_client().unwrap(),
+            url: Some(format!("http://{addr}")),
+            token: Some("fixture".into()),
+            requests: Mutex::default(),
+        };
+        let result = proxy
+            .call_tool(request_id, json!({"name":"whoami","arguments":{}}))
+            .await
+            .unwrap();
+        assert_eq!(result["isError"], true);
+        assert_eq!(
+            result["_meta"]["crossagents.dev/evidence"]["outcome"],
+            serde_json::to_value(unknown(UnknownEvidence::McpMalformedResponse)).unwrap()
+        );
+        server.await.unwrap();
     }
 
     // The test executable doubles as a real stdio MCP child. Its environment
@@ -369,12 +590,20 @@ mod tests {
         let teammate = make("Nico", json!({ "spawned_by_run": "run-1" }));
         store.insert_agent(&conversation).await.unwrap();
         store.insert_team_agent(&teammate).await.unwrap();
-        store.insert_work(&crossagents_core::Work {
-            id: crossagents_core::WorkId::new(), title: "Team".into(), repo: teammate.cwd.clone(),
-            lead: teammate.id, team: vec![], team_permission: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(), archived_at: None,
-        }).await.unwrap();
+        store
+            .insert_work(&crossagents_core::Work {
+                id: crossagents_core::WorkId::new(),
+                title: "Team".into(),
+                repo: teammate.cwd.clone(),
+                lead: teammate.id,
+                team: vec![],
+                team_permission: None,
+                created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
+                archived_at: None,
+            })
+            .await
+            .unwrap();
         let conversation_token = hub.issue_agent_token(conversation.id).await;
         let teammate_token = hub.issue_agent_token(teammate.id).await;
         assert_ne!(conversation_token, teammate_token);
@@ -404,10 +633,24 @@ mod tests {
         assert_eq!(init["serverInfo"]["name"], "crossagents");
         let names = tool_names(&tools);
         assert_eq!(names.len(), 13, "{tools}");
-        assert!(names.iter().all(|name| name.starts_with("browser_")), "{tools}");
+        assert!(
+            names.iter().all(|name| name.starts_with("browser_")),
+            "{tools}"
+        );
         let who = who.unwrap();
         assert_eq!(who["isError"], true);
-        assert!(who["content"][0]["text"].as_str().unwrap().contains("not available"));
+        assert_eq!(
+            who["_meta"]["crossagents.dev/evidence"]["outcome"],
+            json!({
+                "kind": "refused", "evidence": { "source": "mcp_admission_denied" }
+            })
+        );
+        assert!(
+            who["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("not available")
+        );
 
         let (_, teammate_tools, teammate_who) = teammate_turn;
         assert!(tool_names(&teammate_tools).contains(&"whoami"));
@@ -429,6 +672,12 @@ mod tests {
 
         let denied = denied.2.unwrap();
         assert_eq!(denied["isError"], true, "{denied}");
+        assert_eq!(
+            denied["_meta"]["crossagents.dev/evidence"]["outcome"],
+            json!({
+                "kind": "refused", "evidence": { "source": "mcp_admission_denied" }
+            })
+        );
         assert!(
             denied["content"][0]["text"]
                 .as_str()

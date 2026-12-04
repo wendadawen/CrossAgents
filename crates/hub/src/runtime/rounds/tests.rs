@@ -1,6 +1,46 @@
 use crossagents_core::{AgentId, CarriedNotice, MessageId, NoticeClass, RunId, StopReason};
 
 use super::*;
+use crossagents_core::exec::ExecutionId;
+use crossagents_core::tool_lifecycle::{
+    McpRequestId, McpRequestKey, RefusalEvidence, SuccessEvidence,
+};
+
+fn mcp_session(id: AgentId, instance: SessionInstanceId) -> EventKind {
+    EventKind::AgentToolSession {
+        id,
+        session_instance_id: instance,
+        vendor_session_id: None,
+        message_id: None,
+    }
+}
+
+fn mcp_key(id: AgentId, instance: SessionInstanceId) -> McpExecutionKey {
+    McpExecutionKey {
+        request: McpRequestKey {
+            agent_id: id,
+            session_instance_id: Some(instance),
+            request_id: McpRequestId::new(),
+        },
+        execution_id: ExecutionId::new(),
+    }
+}
+
+fn mcp(key: &McpExecutionKey, tool: &str, lifecycle: ToolLifecycle) -> EventKind {
+    EventKind::AgentMcpExecution {
+        key: key.clone(),
+        tool: tool.into(),
+        lifecycle,
+    }
+}
+
+fn succeeded() -> ToolLifecycle {
+    ToolLifecycle::Terminal {
+        outcome: ToolOutcome::Succeeded {
+            evidence: SuccessEvidence::McpResult,
+        },
+    }
+}
 
 fn usage(input: u64, output: u64, requests: Option<u64>) -> TokenUsage {
     TokenUsage {
@@ -131,11 +171,16 @@ fn a_turn_collects_its_message_notices_tools_and_usage() {
     let id = AgentId::new();
     let message = MessageId::new();
     let run_id = RunId::new();
+    let instance = SessionInstanceId::new();
+    let read = mcp_key(id, instance);
+    let change = mcp_key(id, instance);
+    let repeated = mcp_key(id, instance);
     let mut rounds = Rounds::default();
     let ended = run(
         &mut rounds,
         vec![
             session_started(id),
+            mcp_session(id, instance),
             usage_event(id, usage(100, 20, Some(2))),
             carried(
                 id,
@@ -162,21 +207,12 @@ fn a_turn_collects_its_message_notices_tools_and_usage() {
             ),
             started(id, message),
             EventKind::AgentPromptViaFile { id },
-            EventKind::AgentToolUsed {
-                id,
-                tool: "workspace_read".into(),
-                ok: true,
-            },
-            EventKind::AgentToolUsed {
-                id,
-                tool: "task_complete".into(),
-                ok: true,
-            },
-            EventKind::AgentToolUsed {
-                id,
-                tool: "task_complete".into(),
-                ok: true,
-            },
+            mcp(&read, "workspace_read", ToolLifecycle::Running),
+            mcp(&read, "workspace_read", succeeded()),
+            mcp(&change, "task_complete", ToolLifecycle::Running),
+            mcp(&change, "task_complete", succeeded()),
+            mcp(&repeated, "task_complete", ToolLifecycle::Running),
+            mcp(&repeated, "task_complete", succeeded()),
             usage_event(id, usage(160, 35, Some(5))),
             completed(id, message),
         ],
@@ -363,18 +399,26 @@ fn a_reminder_or_watch_notice_is_a_reminder_source_and_other_notices_are_not() {
 #[test]
 fn a_failed_decision_does_not_count() {
     let id = AgentId::new();
+    let instance = SessionInstanceId::new();
+    let key = mcp_key(id, instance);
     let message = MessageId::new();
     let mut rounds = Rounds::default();
     let ended = run(
         &mut rounds,
         vec![
+            mcp_session(id, instance),
             input(id, message, Some(MessageSource::Notice)),
             started(id, message),
-            EventKind::AgentToolUsed {
-                id,
-                tool: "agent_send".into(),
-                ok: false,
-            },
+            mcp(&key, "agent_send", ToolLifecycle::Running),
+            mcp(
+                &key,
+                "agent_send",
+                ToolLifecycle::Terminal {
+                    outcome: ToolOutcome::Refused {
+                        evidence: RefusalEvidence::McpBusinessRefused,
+                    },
+                },
+            ),
             completed(id, message),
         ],
     );
@@ -397,21 +441,21 @@ fn steer(id: AgentId, message: MessageId, from: Option<MessageSource>) -> EventK
 }
 
 #[test]
-fn tools_before_the_turn_and_steered_messages_join_the_round() {
+fn independent_tools_before_the_turn_do_not_join_steered_messages() {
     let id = AgentId::new();
     let (first, steered) = (MessageId::new(), MessageId::new());
     let teammate = AgentId::new();
+    let instance = SessionInstanceId::new();
+    let key = mcp_key(id, instance);
     let mut rounds = Rounds::default();
     // A steered message comes with its own event only: no input is written for it.
     let ended = run(
         &mut rounds,
         vec![
-            EventKind::AgentToolUsed {
-                id,
-                tool: "task_update".into(),
-                ok: true,
-            },
+            mcp_session(id, instance),
+            mcp(&key, "task_update", ToolLifecycle::Running),
             started(id, first),
+            mcp(&key, "task_update", succeeded()),
             steer(
                 id,
                 steered,
@@ -443,8 +487,11 @@ fn tools_before_the_turn_and_steered_messages_join_the_round() {
         &vec![RoundSource::Teammate { agent_id: teammate }],
         "the steered message's source is recorded"
     );
-    assert!(decided, "task_update changes a task");
-    assert_eq!(tools, &vec!["task_update".to_owned()]);
+    assert!(
+        !decided,
+        "the independent execution did not start during this turn"
+    );
+    assert!(tools.is_empty());
 }
 
 #[test]
@@ -626,5 +673,32 @@ fn a_steer_read_binds_to_its_receipt_even_when_the_ack_is_late() {
     assert!(
         matches!(&ended[1], EventKind::AgentRound { message_ids, .. }
         if message_ids == &[next])
+    );
+}
+
+#[test]
+fn late_execution_terminal_cannot_decide_the_next_round() {
+    let id = AgentId::new();
+    let instance = SessionInstanceId::new();
+    let key = mcp_key(id, instance);
+    let first = MessageId::new();
+    let second = MessageId::new();
+    let ended = run(
+        &mut Rounds::default(),
+        vec![
+            mcp_session(id, instance),
+            started(id, first),
+            mcp(&key, "task_complete", ToolLifecycle::Running),
+            completed(id, first),
+            started(id, second),
+            mcp(&key, "task_complete", succeeded()),
+            completed(id, second),
+        ],
+    );
+    assert!(
+        matches!(&ended[0], EventKind::AgentRound { tools, decided: false, .. } if tools == &["task_complete"])
+    );
+    assert!(
+        matches!(&ended[1], EventKind::AgentRound { tools, decided: false, .. } if tools.is_empty())
     );
 }

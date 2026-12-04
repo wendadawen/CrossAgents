@@ -169,8 +169,8 @@ impl Browser {
 
         let answer = match tokio::time::timeout(self.timeout, rx).await {
             Ok(Ok(answer)) => answer,
-            // The sender went without an answer (the table lost it); treat it like a timeout.
-            Ok(Err(_)) => return Err(CoreError::Conflict(NEED_GUI.into())),
+            // A claimed request may have reached the browser even if its answer was lost.
+            Ok(Err(_)) => return Err(CoreError::OutcomeUnknown("browser reply was lost".into())),
             Err(_) => {
                 let claimed = lock(&self.requests)
                     .get(&id)
@@ -178,9 +178,10 @@ impl Browser {
                 let _ = bus
                     .publish(EventKind::BrowserRequestDone { id, ok: false })
                     .await;
-                let error = if claimed {
-                    TIMEOUT_CLAIMED
-                } else if self.viewers.count() == 0 {
+                if claimed {
+                    return Err(CoreError::OutcomeUnknown(TIMEOUT_CLAIMED.into()));
+                }
+                let error = if self.viewers.count() == 0 {
                     NEED_GUI
                 } else {
                     TIMEOUT_UNCLAIMED
@@ -586,7 +587,9 @@ mod tests {
                 },
             )
             .unwrap();
-        let err = call.await.unwrap().unwrap_err().to_string();
+        let err = call.await.unwrap().unwrap_err();
+        assert!(matches!(&err, CoreError::Conflict(_)), "{err}");
+        let err = err.to_string();
         assert!(err.contains(said), "the GUI's words are kept: {err}");
         assert!(err.contains("交还"), "{err}");
     }
@@ -755,7 +758,9 @@ mod tests {
         let (id, tool) = next_request(&mut events).await;
         assert_eq!(tool, "browser_wait");
         browser.claim(&id, Some("gui".into())).unwrap();
-        let err = call.await.unwrap().unwrap_err().to_string();
+        let err = call.await.unwrap().unwrap_err();
+        assert!(matches!(&err, CoreError::OutcomeUnknown(_)), "{err}");
+        let err = err.to_string();
         assert!(err.contains("浏览器操作超时"), "{err}");
         assert!(!err.contains(NEED_GUI), "{err}");
         assert_eq!(next_done(&mut events).await, (id, false));

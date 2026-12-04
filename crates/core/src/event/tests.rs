@@ -20,11 +20,11 @@ use crate::note::NoteScope;
 use crate::state::TaskStatus;
 use crate::tool_lifecycle::{
     ApprovalDelivery, ApprovalDenialReason, ApprovalKey, ApprovalRequestId, ApprovalResolution,
-    DeliveryEvidence, SessionInstanceId, ToolCallKey, ToolLifecycle,
+    DeliveryEvidence, McpExecutionKey, McpRequestId, McpRequestKey, SessionInstanceId, ToolCallKey, ToolLifecycle,
 };
 use crate::{Device, DeviceLevel, NoticeClass};
 
-const VARIANT_COUNT: usize = 87;
+const VARIANT_COUNT: usize = 90;
 
 fn sample_agent(id: AgentId) -> Agent {
     let now = Utc::now();
@@ -209,6 +209,9 @@ fn variant_index(kind: &EventKind) -> usize {
         EventKind::AgentToolOrphan { .. } => 84,
         EventKind::AgentApprovalResolved { .. } => 85,
         EventKind::AgentApprovalDelivered { .. } => 86,
+        EventKind::AgentMcpRequest { .. } => 87,
+        EventKind::AgentMcpExecution { .. } => 88,
+        EventKind::AgentMcpCallerDisconnected { .. } => 89,
     }
 }
 
@@ -223,6 +226,7 @@ fn all_event_kinds() -> Vec<EventKind> {
         request_id: ApprovalRequestId::new(),
     };
     let session_instance_id = SessionInstanceId::new();
+    let mcp_request = McpRequestKey { agent_id: id, session_instance_id: Some(session_instance_id), request_id: McpRequestId::new() };
     let run_id = RunId::new();
     let task_id = TaskId::new();
     let work_id = WorkId::new();
@@ -432,6 +436,9 @@ fn all_event_kinds() -> Vec<EventKind> {
             tool: "task_complete".into(),
             ok: true,
         },
+        EventKind::AgentMcpRequest { key: mcp_request.clone(), tool: Some("whoami".into()), lifecycle: ToolLifecycle::Pending },
+        EventKind::AgentMcpExecution { key: McpExecutionKey { request: mcp_request.clone(), execution_id: crate::exec::ExecutionId::new() }, tool: "whoami".into(), lifecycle: ToolLifecycle::Running },
+        EventKind::AgentMcpCallerDisconnected { key: mcp_request },
         EventKind::AgentPromptViaFile { id },
         EventKind::AgentRound {
             id,

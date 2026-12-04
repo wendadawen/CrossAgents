@@ -2,13 +2,18 @@
 import type { AgentId } from "./AgentId";
 import type { CommandTrace } from "./CommandTrace";
 import type { LaneMark } from "./LaneMark";
+import type { McpRequestTrace } from "./McpRequestTrace";
 import type { Spent } from "./Spent";
 import type { TurnTrace } from "./TurnTrace";
 
 /**
  * The agents that worked on something, and what they did.
  */
-export type LaneTrace = { agents: Array<AgentId>, turns: Array<TurnTrace>, commands: Array<CommandTrace>, spent: Spent, 
+export type LaneTrace = { agents: Array<AgentId>, turns: Array<TurnTrace>, commands: Array<CommandTrace>, 
+/**
+ * Actual Hub MCP requests, independent of vendor tool observations.
+ */
+mcp_requests: Array<McpRequestTrace>, spent: Spent, 
 /**
  * Model switches, compactions, questions to the person and their answers, oldest first.
  */

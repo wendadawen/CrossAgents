@@ -316,6 +316,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         .context("cannot write hub.json")?;
 
     let shutdown = CancellationToken::new();
+    let mcp_evidence = runtime::mcp_evidence::McpEvidence::open(bus.clone(), shutdown.clone()).await?;
     // Vendor status/model probes can take tens of seconds. Serve first; account.created
     // events refresh clients as local logins are discovered, without delaying hub readiness.
     let account_start = tokio::spawn({
@@ -355,6 +356,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     let state = Arc::new(api::AppState {
         devices: Default::default(),
         bus: bus.clone(),
+        mcp_evidence: mcp_evidence.clone(),
         runtime: runtime.clone(),
         orchestrator: orchestrator.clone(),
         accounts: accounts.clone(),
@@ -404,6 +406,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
                 .await;
             // Make sure SSE streams end even if serve failed.
             shutdown.cancel();
+            mcp_evidence.drain().await;
             link.stop().await;
             let _ = account_start.await;
             terminals.stop_all();

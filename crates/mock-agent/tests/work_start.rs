@@ -4,6 +4,7 @@ mod common;
 
 use common::{TestHub, call, git_repo};
 use crossagents_core::{EventKind, SessionDomain};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -37,8 +38,8 @@ async fn solo_process_browser_round_trip_through_a_browser_host() {
     assert!(response.status().is_success());
     let response = t.post(&format!("/v1/browser/requests/{id}/result"), json!({"ok":true,"output":[]})).await;
     assert!(response.status().is_success());
-    w.until("successful browser tool", |e| matches!(&e.kind, EventKind::AgentToolUsed { id, tool, ok }
-        if *id == solo.id && tool == "browser_tabs" && *ok)).await;
+    w.until("successful browser tool", |e| matches!(&e.kind, EventKind::AgentMcpExecution { key, tool, lifecycle: ToolLifecycle::Terminal { outcome: ToolOutcome::Succeeded { .. } } }
+        if key.request.agent_id == solo.id && key.request.session_instance_id.is_some() && tool == "browser_tabs")).await;
     w.turn_completed().await;
     assert!(w.output().contains("called browser_tabs"), "{}", w.output());
     let tokens: Value = serde_json::from_slice(&std::fs::read(t.paths.home.join("agent-tokens.json")).unwrap()).unwrap();
@@ -66,7 +67,7 @@ async fn explicit_team_process_has_scoped_mcp_and_first_round() {
     let run: crossagents_core::Run = response.json().await.unwrap();
     let work = run.work_id.unwrap();
     assert_eq!(run.planner, lead.id);
-    w.until("collaboration tool", |e| matches!(&e.kind, EventKind::AgentToolUsed { id, tool, ok } if *id == lead.id && tool == "whoami" && *ok)).await;
+    w.until("collaboration tool", |e| matches!(&e.kind, EventKind::AgentMcpExecution { key, tool, lifecycle: ToolLifecycle::Terminal { outcome: ToolOutcome::Succeeded { .. } } } if key.request.agent_id == lead.id && key.request.session_instance_id.is_some() && tool == "whoami")).await;
     w.turn_completed().await;
     assert!(w.output().contains("whoami"));
     assert_eq!(t.hub.bus.store().team_work(lead.id).await.unwrap(), Some(work));

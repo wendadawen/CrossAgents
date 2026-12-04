@@ -355,9 +355,10 @@ pub fn summary(kind: &EventKind) -> String {
         EventKind::AgentTurnCompleted {
             id, stop_reason, ..
         } => format!("{} {}", short(id), enum_name(stop_reason)),
-        EventKind::AgentToolUsed { id, tool, ok } => {
-            format!("{} {tool} {}", short(id), if *ok { "ok" } else { "failed" })
-        }
+        EventKind::AgentToolUsed { id, tool, .. } => format!("{} {tool} unknown (historical evidence)", short(id)),
+        EventKind::AgentMcpRequest { key, tool, lifecycle } => format!("{} {:?} {} {:?}", short(&key.agent_id), key.request_id, tool.as_deref().unwrap_or("unknown tool"), lifecycle),
+        EventKind::AgentMcpExecution { key, tool, lifecycle } => format!("{} {:?} {tool} {:?}", short(&key.request.agent_id), key.execution_id, lifecycle),
+        EventKind::AgentMcpCallerDisconnected { key } => format!("{} {:?} caller disconnected", short(&key.agent_id), key.request_id),
         EventKind::AgentPromptViaFile { id } => format!("{} prompt in a file", short(id)),
         EventKind::AgentRound {
             id,

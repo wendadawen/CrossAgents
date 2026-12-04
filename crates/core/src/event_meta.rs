@@ -46,8 +46,11 @@ impl EventKind {
             AgentCompacted => "agent.compacted",
             AgentTurnCompleted => "agent.turn_completed",
             AgentToolUsed => "agent.tool_used",
+            AgentMcpRequest => "agent.mcp_request",
+            AgentMcpExecution => "agent.mcp_execution",
         }
         other {
+            Self::AgentMcpCallerDisconnected { .. } => "agent.mcp_caller_disconnected",
             Self::DeviceCreated { .. } => "device.created",
             Self::DeviceRevoked { .. } => "device.revoked",
             Self::DeviceUpdated { .. } => "device.updated",
@@ -232,6 +235,10 @@ impl EventKind {
             | Self::AgentExited { id, .. }
             | Self::AgentAdopted { id, .. }
             | Self::AgentError { id, .. } => Some(*id),
+            Self::AgentMcpRequest { key, .. } | Self::AgentMcpCallerDisconnected { key } => {
+                Some(key.agent_id)
+            }
+            Self::AgentMcpExecution { key, .. } => Some(key.request.agent_id),
         }
     }
 

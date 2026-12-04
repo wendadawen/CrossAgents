@@ -22,7 +22,18 @@ function isConversationActivity(event: HubEvent): event is ConversationActivityE
   return activityTypes.has(event.type);
 }
 export function conversationActivityAgent(event: HubEvent): string | undefined {
-  return isConversationActivity(event) ? event.data.id : undefined;
+  if (!isConversationActivity(event)) return undefined;
+  return "id" in event.data ? event.data.id : mcpEvidenceAgent(event);
+}
+
+/** Actual MCP observations have one owner encoded in their typed request key. */
+export function mcpEvidenceAgent(event: HubEvent): string | undefined {
+  switch (event.type) {
+    case "agent.mcp_request":
+    case "agent.mcp_caller_disconnected": return event.data.key.agent_id;
+    case "agent.mcp_execution": return event.data.key.request.agent_id;
+    default: return undefined;
+  }
 }
 
 const eventListeners = new Set<(event: HubEvent) => void>();

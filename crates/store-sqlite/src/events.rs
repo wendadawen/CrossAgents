@@ -103,6 +103,18 @@ impl SqliteStore {
             .collect()
     }
 
+    pub(super) async fn mcp_events_impl(
+        &self,
+        after: u64,
+        limit: u32,
+    ) -> Result<Vec<Event>, CoreError> {
+        sqlx::query("SELECT * FROM events WHERE type IN ('agent.mcp_request', 'agent.mcp_execution', 'agent.mcp_caller_disconnected') AND seq > ? ORDER BY seq LIMIT ?")
+            .bind(after as i64)
+            .bind(i64::from(limit))
+            .fetch_all(&self.pool).await.map_err(storage)?
+            .iter().map(event_from_row).collect()
+    }
+
     pub(super) async fn find_message_impl(
         &self,
         id: MessageId,

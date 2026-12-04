@@ -371,3 +371,151 @@ async fn actual_codex_wire_late_old_terminal_does_not_settle_reused_item_in_new_
     hub.shutdown();
     hub.wait().await.unwrap();
 }
+
+// A genuine Hub process can disappear after recording execution start. It has
+// no opportunity to record an outcome. Recovery must settle that same identity.
+#[tokio::test]
+#[ignore = "started by the abrupt MCP Hub recovery test"]
+async fn mcp_recovery_hub_child() {
+    let home =
+        std::path::PathBuf::from(std::env::var_os("CROSSAGENTS_MCP_RECOVERY_FIXTURE").unwrap());
+    let hub = crossagents_hub::start(HubConfig::new(Paths::new(&home), 0))
+        .await
+        .unwrap();
+    let client = Client::new();
+    let agent: Agent = client
+        .post(url(&hub, "/v1/agents"))
+        .bearer_auth(&hub.token)
+        .json(&json!({"name":"mcp-crash-fixture","plugin":"claude","cwd":home}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = hub.issue_agent_token(agent.id).await;
+    let ready = json!({"agent":agent.id,"url":format!("http://{}",hub.addr),"hub_token":hub.token,"agent_token":token});
+    std::fs::write(home.join("mcp-fixture-ready.json"), ready.to_string()).unwrap();
+    hub.wait().await.unwrap();
+}
+
+#[tokio::test]
+async fn abrupt_hub_restart_settles_unfinished_mcp_execution_without_replaying_it() {
+    use crossagents_core::Store;
+    use crossagents_core::tool_lifecycle::{McpRequestId, UnknownEvidence};
+    use std::process::Stdio;
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::new(home.path());
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "mcp_recovery_hub_child",
+            "--nocapture",
+        ])
+        .env("CROSSAGENTS_MCP_RECOVERY_FIXTURE", home.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let ready: serde_json::Value = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Ok(bytes) = std::fs::read(home.path().join("mcp-fixture-ready.json"))
+                && let Ok(ready) = serde_json::from_slice(&bytes)
+            {
+                break ready;
+            }
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "fixture Hub exited early"
+            );
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("fixture Hub did not start");
+    let agent: crossagents_core::AgentId = serde_json::from_value(ready["agent"].clone()).unwrap();
+    let base = ready["url"].as_str().unwrap();
+    let token = ready["agent_token"].as_str().unwrap();
+    let client = Client::new();
+    let viewer = client
+        .get(format!("{base}/v1/events?live=true&browser=true"))
+        .bearer_auth(ready["hub_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let request_id = McpRequestId::new();
+    let wire_id = serde_json::to_value(request_id).unwrap();
+    let request = client
+        .post(format!("{base}/v1/me/tools/browser_tabs"))
+        .bearer_auth(token)
+        .header("x-crossagents-mcp-request-id", wire_id.as_str().unwrap())
+        .json(&json!({}));
+    let pending = tokio::spawn(async move { request.send().await });
+    let store = crossagents_store_sqlite::SqliteStore::open(&paths.db())
+        .await
+        .unwrap();
+    let execution = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let events = store.events_since(0, 1000).await.unwrap();
+            let execution = events.iter().find_map(|event| match &event.kind {
+                EventKind::AgentMcpExecution { key, lifecycle:ToolLifecycle::Running, .. } if key.request.request_id == request_id => Some(key.clone()),
+                _ => None,
+            });
+            if events.iter().any(|event| matches!(&event.kind, EventKind::BrowserRequest { agent: caller, tool, .. } if caller.id == agent && tool == "browser_tabs"))
+                && let Some(execution) = execution { break execution; }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }).await.expect("actual execution did not begin");
+    store.close().await;
+    child.kill().await.unwrap();
+    drop(viewer);
+    assert!(
+        pending.await.unwrap().is_err(),
+        "an interrupted HTTP request must not return success"
+    );
+    let hub = crossagents_hub::start(HubConfig::new(paths, 0))
+        .await
+        .unwrap();
+    let events = hub.bus.store().agent_events(agent, 0, 1000).await.unwrap();
+    let actual = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            EventKind::AgentMcpExecution { key, lifecycle, .. } if key == &execution => {
+                Some(*lifecycle)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        vec![
+            ToolLifecycle::Running,
+            ToolLifecycle::Terminal {
+                outcome: ToolOutcome::Unknown {
+                    evidence: UnknownEvidence::HubRestart
+                }
+            }
+        ]
+    );
+    let token = hub.issue_agent_token(agent).await;
+    let replay = client
+        .post(url(&hub, "/v1/me/tools/browser_tabs"))
+        .bearer_auth(token)
+        .header("x-crossagents-mcp-request-id", wire_id.as_str().unwrap())
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), 504);
+    let events = hub.bus.store().agent_events(agent, 0, 1000).await.unwrap();
+    assert_eq!(events.iter().filter(|event| matches!(&event.kind, EventKind::AgentMcpExecution { key, .. } if key.request.request_id == request_id)).count(), 2);
+    hub.shutdown();
+    hub.wait().await.unwrap();
+}

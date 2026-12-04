@@ -5,7 +5,8 @@ use ts_rs::TS;
 use crate::agents::AttachmentUpload;
 use crossagents_core::exec::{ExecutionId, ExecutionOutcome};
 use crossagents_core::tool_lifecycle::{
-    FailureEvidence, SuccessEvidence, ToolCallKey, ToolLifecycle, ToolOutcome,
+    FailureEvidence, McpExecutionKey, McpRequestKey, SuccessEvidence, ToolCallKey, ToolLifecycle,
+    ToolOutcome,
 };
 use crossagents_core::{Agent, AgentId, CheckResult, Handoff, MessageId, StopReason};
 
@@ -226,11 +227,35 @@ pub struct LaneTrace {
     pub agents: Vec<AgentId>,
     pub turns: Vec<TurnTrace>,
     pub commands: Vec<CommandTrace>,
+    /// Actual Hub MCP requests, independent of vendor tool observations.
+    pub mcp_requests: Vec<McpRequestTrace>,
     pub spent: Spent,
     /// Model switches, compactions, questions to the person and their answers, oldest first.
     #[serde(default)]
     #[ts(as = "Option<Vec<LaneMark>>", optional)]
     pub marks: Vec<LaneMark>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct McpRequestTrace {
+    /// Historical boolean-only records have no authoritative request identity.
+    pub key: Option<McpRequestKey>,
+    pub agent: AgentId,
+    pub tool: Option<String>,
+    pub at: DateTime<Utc>,
+    pub lifecycle: ToolLifecycle,
+    pub caller_disconnected: bool,
+    pub execution: Option<McpExecutionTrace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct McpExecutionTrace {
+    pub key: McpExecutionKey,
+    pub started_at: DateTime<Utc>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub lifecycle: ToolLifecycle,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

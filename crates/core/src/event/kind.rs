@@ -15,8 +15,8 @@ use crate::model::{Agent, AgentStatus, CheckResult, Landing, Run, RunStatus};
 use crate::note::NoteScope;
 use crate::state::TaskStatus;
 use crate::tool_lifecycle::{
-    ApprovalDelivery, ApprovalKey, ApprovalResolution, ProtocolToolCallLink, SessionInstanceId,
-    ToolCallKey, ToolLifecycle,
+    ApprovalDelivery, ApprovalKey, ApprovalResolution, McpExecutionKey, McpRequestKey,
+    ProtocolToolCallLink, SessionInstanceId, ToolCallKey, ToolLifecycle,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -298,10 +298,27 @@ pub enum EventKind {
         message_id: MessageId,
         notices: Vec<CarriedNotice>,
     },
-    /// A hub tool the agent called, once it returned (`ok`: it succeeded). The hub's round
-    /// accounting reads these; they are not shown as work.
+    /// Historical observation without a request identity or typed execution evidence.
     #[serde(rename = "agent.tool_used")]
     AgentToolUsed { id: AgentId, tool: String, ok: bool },
+    /// The authenticated MCP request, even when admission refuses it. A registered
+    /// tool label can be saved; unknown route segments and arguments are excluded.
+    #[serde(rename = "agent.mcp_request")]
+    AgentMcpRequest {
+        key: McpRequestKey,
+        tool: Option<String>,
+        lifecycle: ToolLifecycle,
+    },
+    /// The actual independently identified execution, durably started before dispatch.
+    #[serde(rename = "agent.mcp_execution")]
+    AgentMcpExecution {
+        key: McpExecutionKey,
+        tool: String,
+        lifecycle: ToolLifecycle,
+    },
+    /// The HTTP caller stopped receiving the reply. This is not a tool cancellation.
+    #[serde(rename = "agent.mcp_caller_disconnected")]
+    AgentMcpCallerDisconnected { key: McpRequestKey },
     /// A prompt went to the agent as a file it reads, because it could not go on the command
     /// line (`argv::prompt_via_file`).
     #[serde(rename = "agent.prompt_via_file")]

@@ -233,6 +233,31 @@ pub trait Store: Send + Sync {
     async fn append_event(&self, kind: EventKind) -> Result<Event, CoreError>;
     /// Events with `seq > after`, oldest first.
     async fn events_since(&self, after: u64, limit: u32) -> Result<Vec<Event>, CoreError>;
+    /// Durable MCP receipt observations in global sequence order. SQLite can use the
+    /// event-type index instead of reading conversation payloads during Hub recovery.
+    async fn mcp_events(&self, after: u64, limit: u32) -> Result<Vec<Event>, CoreError> {
+        let mut found = Vec::new();
+        let mut cursor = after;
+        while found.len() < limit as usize {
+            let events = self.events_since(cursor, 1000).await?;
+            let Some(last) = events.last() else { break };
+            cursor = last.seq;
+            for event in events {
+                if matches!(
+                    event.kind,
+                    EventKind::AgentMcpRequest { .. }
+                        | EventKind::AgentMcpExecution { .. }
+                        | EventKind::AgentMcpCallerDisconnected { .. }
+                ) {
+                    found.push(event);
+                    if found.len() == limit as usize {
+                        return Ok(found);
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
     /// The highest `seq` stored, or 0.
     async fn latest_event_seq(&self) -> Result<u64, CoreError>;
     /// The vendor session id the agent's last session reported (`agent.session_started`).

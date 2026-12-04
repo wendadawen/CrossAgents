@@ -353,6 +353,9 @@ impl Runtime {
             super::tool_evidence::SessionOrigin::Adopted { running },
         )
         .await?;
+        if let Some(setup) = &self.inner.setup && let Some(token) = &credential {
+            setup.bind_mcp_session(token, super::McpSessionBinding::Adopted(tool_evidence.instance())).await;
+        }
         if let Some(handler) = &permissions {
             handler.bind_approval_session(tool_evidence.instance());
         }

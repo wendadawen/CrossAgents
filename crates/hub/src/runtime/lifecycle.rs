@@ -24,6 +24,7 @@ pub(crate) trait SessionSetup: Send + Sync {
     async fn prepare(&self, agent: &Agent) -> Result<SessionExtras, CoreError>;
 
     async fn revoke_credential(&self, _token: &str) {}
+    async fn bind_mcp_session(&self, _token: &str, _binding: super::McpSessionBinding) {}
     async fn revoke_agent_credentials(&self, _agent: AgentId) {}
     async fn adoption_credential(&self, _agent: &Agent) -> Result<Option<String>, CoreError> {
         Ok(None)
@@ -453,6 +454,9 @@ impl Runtime {
             }
         };
         let mut permissions = extras.permissions.clone();
+        if let Some(setup) = &self.inner.setup && let Some(token) = &extras.credential {
+            setup.bind_mcp_session(token, super::McpSessionBinding::Opened(tool_evidence.instance())).await;
+        }
         if let Some(handler) = &permissions {
             handler.bind_approval_session(tool_evidence.instance());
         }
@@ -548,6 +552,9 @@ impl Runtime {
                             super::tool_evidence::SessionOrigin::Opened,
                         )
                         .await?;
+                        if let Some(setup) = &self.inner.setup && let Some(token) = &extras.credential {
+                            setup.bind_mcp_session(token, super::McpSessionBinding::ReusedAfterFailedLaunch).await;
+                        }
                         if let Some(handler) = &permissions {
                             handler.bind_approval_session(tool_evidence.instance());
                         }
