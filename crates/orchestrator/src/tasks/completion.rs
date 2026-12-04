@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crossagents_core::{
-    Agent, AgentId, CoreError, EventKind, FindingAnswer, Run, Task, TaskId, TaskRunOutcome,
-    TaskStatus,
+    Agent, AgentId, CheckResult, CoreError, EventKind, FindingAnswer, Run, Task, TaskId,
+    TaskRunOutcome, TaskStatus,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -68,8 +68,17 @@ impl Orchestrator {
             if task.report.result == result
                 && task.report.answers == answers
                 && !task.report.interrupted
+                && task.report.failure.is_none()
+                && task.report.forced.is_none()
                 && task.report.verified_sha.as_deref().is_some_and(|sha| {
                     task.receipt_matches(sha, task.reviewer_template.or(run.config.reviewer))
+                })
+                && task.report.receipt.as_ref().is_some_and(|receipt| {
+                    if receipt.commands.is_empty() {
+                        task.report.unchecked && task.report.checks.is_empty()
+                    } else {
+                        CheckResult::matches_commands(&task.report.checks, &receipt.commands)
+                    }
                 })
                 && !self.brings_new_work(&run, &task, &summary).await
             {
@@ -251,7 +260,7 @@ impl Orchestrator {
                     && !committed
                     && same_receipt
                     && &passed.sha == sha
-                    && super::checks_match(&passed.checks, &commands) =>
+                    && CheckResult::matches_commands(&passed.checks, &commands) =>
             {
                 Some(passed.checks.clone())
             }
@@ -298,7 +307,7 @@ impl Orchestrator {
             task.record_verification_receipt(sha, plan.declared.clone(), reviewer);
         }
         if let Some(sha) = sha.clone()
-            && super::checks_match(&checks, &plan.declared)
+            && CheckResult::matches_commands(&checks, &plan.declared)
         {
             task.report.passed_on = Some(crossagents_core::PassedChecks {
                 sha,
@@ -307,8 +316,8 @@ impl Orchestrator {
         }
         task.report.verified_sha = sha;
         if !unchecked
-            && checks.iter().all(|c| c.passed)
-            && !super::checks_match(&checks, &plan.declared)
+            && checks.iter().all(|c| c.passed())
+            && !CheckResult::matches_commands(&checks, &plan.declared)
         {
             task.report.failure = Some("not all acceptance commands ran".into());
         }
@@ -327,7 +336,7 @@ impl Orchestrator {
                 run_id: run.id,
                 id,
                 key: task.key.clone(),
-                passed: super::checks_match(&checks, &plan.declared),
+                expected_commands: plan.declared.clone(),
                 checks,
             })
             .await;
@@ -448,33 +457,52 @@ impl Orchestrator {
                 .report
                 .checks
                 .iter()
-                .filter(|c| !c.passed)
+                .filter(|c| !c.passed())
                 .map(|c| c.command.clone())
                 .collect();
-            if failed.is_empty() {
-                return Err(CoreError::Conflict(format!(
-                    "#{} has no failed checks to rerun (none failed, or none ran); call task_verify without only_failed to run them all",
-                    task.key
-                )));
-            }
             let commands = task
                 .report
                 .receipt
                 .as_ref()
                 .map(|r| {
-                    r.commands
+                    if CheckResult::matches_commands(&task.report.checks, &r.commands) {
+                        return Vec::new();
+                    }
+                    // Duplicate commands cannot be associated with a single prior result
+                    // by name. Rerun the complete declaration in its original order.
+                    if r.commands
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        != r.commands.len()
+                    {
+                        return r.commands.clone();
+                    }
+                    let missing: Vec<String> = r
+                        .commands
                         .iter()
                         .filter(|command| {
                             !task
                                 .report
                                 .checks
                                 .iter()
-                                .any(|check| &check.command == *command && check.passed)
+                                .any(|check| &check.command == *command && check.passed())
                         })
                         .cloned()
-                        .collect()
+                        .collect();
+                    if missing.is_empty() {
+                        r.commands.clone()
+                    } else {
+                        missing
+                    }
                 })
                 .unwrap_or(failed);
+            if commands.is_empty() {
+                return Err(CoreError::Conflict(format!(
+                    "#{} has no failed checks to rerun (none failed, or none ran); call task_verify without only_failed to run them all",
+                    task.key
+                )));
+            }
             Some(Recheck {
                 commands,
                 previous: task.report.checks.clone(),

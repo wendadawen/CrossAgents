@@ -1,8 +1,8 @@
 use chrono::Utc;
+use crossagents_core::exec::{Completion, ExecutionOutcome, NotStartedReason, TreeDisposition};
 use crossagents_core::{Agent, CheckResult, ChecksState, CoreError, Run, RunId};
 
 use crate::engine::Orchestrator;
-use crate::verify::all_passed;
 use crate::{brief, project};
 
 use super::passed_on;
@@ -111,15 +111,23 @@ impl Orchestrator {
             .await;
         self.record_checks(run.id, ChecksState::Ran, results.clone(), snapshot, commit)
             .await?;
-        if all_passed(&results) {
+        if CheckResult::matches_commands(&results, &commands) {
             return Ok(());
         }
-        let Some(bad) = results.iter().find(|r| !r.passed) else {
-            return Ok(());
+        let Some(bad) = results.iter().find(|r| !r.passed()) else {
+            return Err(CoreError::Conflict(format!(
+                "the project's configured checks returned incomplete execution results; run {tool} again"
+            )));
         };
         // The checks hold the checkout's build directory; when it did
         // not come free in time nothing ran, and that says nothing about the change.
-        if bad.exit_code == Some(crossagents_core::exec::EXIT_TEMPFAIL) {
+        if matches!(
+            bad.outcome,
+            ExecutionOutcome::NotStarted {
+                reason: NotStartedReason::LockTimeout,
+                ..
+            }
+        ) {
             return Err(CoreError::Conflict(format!(
                 "the project's checks ({}) did not run: {}\nThe checks wait for whatever \
                  builds in this checkout; this is not a problem in your change: call {tool} \
@@ -128,22 +136,50 @@ impl Orchestrator {
                 bad.output
             )));
         }
-        // A file the system says another process holds is the machine, not the change: say
-        // so, or the lead goes looking for a bug that is not there.
-        if crate::running::in_use_failure(&bad.output) {
+        if matches!(bad.outcome, ExecutionOutcome::NotStarted { .. }) {
             return Err(CoreError::Conflict(format!(
-                "the project's checks ({}) could not run cleanly: a file they use was held by \
-                 another process (a build or test running at the same time?), which is not a \
-                 problem in your change: {}\nMake sure nothing else is building or testing in \
-                 this checkout, then call {tool} again.",
+                "the project's checks ({}) did not start: {}\nResolve the execution problem and call {tool} again.",
                 project::FILE,
                 brief::checks(&results)
             )));
         }
+        let incomplete = match bad.outcome {
+            ExecutionOutcome::Started {
+                completion: Completion::TimedOut { .. },
+                ..
+            } => Some("timed out"),
+            ExecutionOutcome::Started {
+                completion: Completion::Cancelled { .. },
+                ..
+            } => Some("were cancelled"),
+            ExecutionOutcome::Started {
+                tree: TreeDisposition::Unknown | TreeDisposition::Inherited,
+                ..
+            } => Some("have unconfirmed process-tree cleanup"),
+            ExecutionOutcome::Unknown { .. }
+            | ExecutionOutcome::Started {
+                completion: Completion::Unknown { .. },
+                ..
+            } => Some("have an unknown execution result"),
+            _ => None,
+        };
+        if let Some(reason) = incomplete {
+            return Err(CoreError::Conflict(format!(
+                "the project's checks ({}) {reason}: {}\nResolve the execution problem and call {tool} again.",
+                project::FILE,
+                brief::checks(&results)
+            )));
+        }
+        // Output can suggest a diagnosis, but cannot establish the failure's cause.
+        let hint = if crate::running::in_use_failure(&bad.output) {
+            "\nThe output suggests a file may be in use. Check for concurrent builds or tests."
+        } else {
+            ""
+        };
         Err(CoreError::Conflict(format!(
             "the project's checks ({}) failed: {}\nFix it in your checkout and call {tool} \
              again. If a check itself is wrong, tell the person: they can still land or end the \
-             run from the run page.",
+             run from the run page.{hint}",
             project::FILE,
             brief::checks(&results)
         )))

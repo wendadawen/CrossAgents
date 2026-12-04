@@ -14,6 +14,8 @@ import type { ContinuationState } from "./ContinuationState";
 import type { DeliveryStatus } from "./DeliveryStatus";
 import type { Device } from "./Device";
 import type { DiffSource } from "./DiffSource";
+import type { ExecutionId } from "./ExecutionId";
+import type { ExecutionOutcome } from "./ExecutionOutcome";
 import type { ExitCause } from "./ExitCause";
 import type { Handoff } from "./Handoff";
 import type { HumanItem } from "./HumanItem";
@@ -146,7 +148,12 @@ session_id: string | null, } } | { "type": "hub.build_cache", "data": { used: nu
 /**
  * The account the worker runs on; `None` when routing knew no account.
  */
-account: string | null, candidates: Array<AccountCandidate>, } } | { "type": "task.handed_off", "data": { run_id: RunId, handoff: Handoff, } } | { "type": "task.command", "data": { run_id: RunId, id: TaskId, key: string, by: AgentId, command: string, exit_code: number | null, duration_ms: number, } } | { "type": "task.checked", "data": { run_id: RunId, id: TaskId, key: string, passed: boolean, checks: Array<CheckResult>, } } | { "type": "cli.install.started", "data": { plugin: string, action: string, argv: Array<string>, 
+account: string | null, candidates: Array<AccountCandidate>, } } | { "type": "task.handed_off", "data": { run_id: RunId, handoff: Handoff, } } | { "type": "task.command", "data": { run_id: RunId, id: TaskId, key: string, by: AgentId, command: string, execution_id: ExecutionId | null, outcome: ExecutionOutcome, duration_ms: number, } } | { "type": "task.checked", "data": { run_id: RunId, id: TaskId, key: string, 
+/**
+ * The complete effective command list. Empty for historical events without
+ * coverage evidence, which cannot establish that the group passed.
+ */
+expected_commands: Array<string>, checks: Array<CheckResult>, } } | { "type": "cli.install.started", "data": { plugin: string, action: string, argv: Array<string>, 
 /**
  * Where the description that says how came from.
  */

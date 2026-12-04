@@ -159,12 +159,11 @@ async fn a_reviewed_task_is_accepted_plainly_only_on_the_commit_its_review_appro
     let mut task = f.task().await;
     task.status = TaskStatus::Passed;
     task.report.summary = Some("wrote a".into());
-    task.report.checks = vec![crossagents_core::CheckResult {
-        command: "cargo test".into(),
-        exit_code: Some(0),
-        passed: true,
-        output: String::new(),
-    }];
+    task.report.checks = vec![crate::verify::test_check(
+        "cargo test".into(),
+        0,
+        String::new(),
+    )];
     task.report.verified_sha = Some("aaaaaaa".into());
     task.report.review_attempt = 1;
     task.report.verdict = Some(crossagents_core::model::ReviewVerdict::Merge);
@@ -528,12 +527,11 @@ async fn a_required_review_that_never_opened_cannot_be_accepted_plainly() {
     task.status = TaskStatus::Passed;
     task.reviewer_template = Some(reviewer.id);
     task.report.verified_sha = Some("1111111".into());
-    task.report.checks = vec![crossagents_core::CheckResult {
-        command: "cargo test".into(),
-        exit_code: Some(0),
-        passed: true,
-        output: String::new(),
-    }];
+    task.report.checks = vec![crate::verify::test_check(
+        "cargo test".into(),
+        0,
+        String::new(),
+    )];
     task.record_verification_receipt(
         "1111111".into(),
         task.spec.acceptance.clone(),

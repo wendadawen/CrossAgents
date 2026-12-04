@@ -567,14 +567,20 @@ fn all_event_kinds() -> Vec<EventKind> {
             key: "a".into(),
             by: id,
             command: "echo".into(),
-            exit_code: Some(0),
+            execution_id: Some(crate::exec::ExecutionId::new()),
+            outcome: crate::exec::ExecutionOutcome::Started {
+                pid: None,
+                root: crate::exec::RootExit::Exited { code: 0 },
+                tree: crate::exec::TreeDisposition::Empty,
+                completion: crate::exec::Completion::Finished,
+            },
             duration_ms: 1,
         },
         EventKind::TaskChecked {
             run_id,
             id: task_id,
             key: "a".into(),
-            passed: true,
+            expected_commands: vec![],
             checks: vec![],
         },
         EventKind::CliInstallStarted {

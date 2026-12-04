@@ -257,15 +257,16 @@ impl Verifier for FixedChecks {
         commands
             .iter()
             .enumerate()
-            .map(|(i, command)| crossagents_core::CheckResult {
-                command: command.clone(),
-                exit_code: Some(if self.answers.get(i).copied().unwrap_or(true) {
-                    0
-                } else {
-                    1
-                }),
-                passed: self.answers.get(i).copied().unwrap_or(true),
-                output: String::new(),
+            .map(|(i, command)| {
+                crate::verify::test_check(
+                    command.clone(),
+                    if self.answers.get(i).copied().unwrap_or(true) {
+                        0
+                    } else {
+                        1
+                    },
+                    String::new(),
+                )
             })
             .collect()
     }

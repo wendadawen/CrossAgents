@@ -125,18 +125,8 @@ async fn only_failed_reruns_the_failed_checks_and_keeps_the_passing_ones() {
     task.status = TaskStatus::Passed;
     task.report.summary = Some("wrote a".into());
     task.report.checks = vec![
-        crossagents_core::CheckResult {
-            command: "check-a".into(),
-            exit_code: Some(0),
-            passed: true,
-            output: String::new(),
-        },
-        crossagents_core::CheckResult {
-            command: "check-b".into(),
-            exit_code: Some(1),
-            passed: false,
-            output: "boom".into(),
-        },
+        crate::verify::test_check("check-a".into(), 0, String::new()),
+        crate::verify::test_check("check-b".into(), 1, "boom".into()),
     ];
     let sha = "fake-head".to_owned();
     task.report.verified_sha = Some(sha.clone());
@@ -158,7 +148,7 @@ async fn only_failed_reruns_the_failed_checks_and_keeps_the_passing_ones() {
         task.report
             .checks
             .iter()
-            .map(|c| (c.command.as_str(), c.passed))
+            .map(|c| (c.command.as_str(), c.passed()))
             .collect::<Vec<_>>(),
         [("check-a", true), ("check-b", true)],
         "{task:?}"
@@ -170,12 +160,11 @@ async fn only_failed_with_nothing_failed_is_refused() {
     let f = Fixture::with_checks(&["check-a"], vec![true]).await;
     let mut task = f.task().await;
     task.status = TaskStatus::Passed;
-    task.report.checks = vec![crossagents_core::CheckResult {
-        command: "check-a".into(),
-        exit_code: Some(0),
-        passed: true,
-        output: String::new(),
-    }];
+    task.report.checks = vec![crate::verify::test_check(
+        "check-a".into(),
+        0,
+        String::new(),
+    )];
     f.store.update_task(&task).await.unwrap();
 
     let refused = f
@@ -191,6 +180,37 @@ async fn only_failed_with_nothing_failed_is_refused() {
     let task = f.task().await;
     assert_eq!(task.status, TaskStatus::Passed, "{task:?}");
     assert_eq!(task.report.checks.len(), 1, "{task:?}");
+}
+
+#[tokio::test]
+async fn only_failed_reruns_a_declared_command_that_has_never_run() {
+    let f = Fixture::new(&["check-a", "check-b"]).await;
+    let mut task = f.task().await;
+    task.status = TaskStatus::Passed;
+    task.report.checks = vec![crate::verify::test_check(
+        "check-a".into(),
+        0,
+        String::new(),
+    )];
+    let first_id = task.report.checks[0].execution_id;
+    task.report.verified_sha = Some("fake-head".into());
+    task.record_verification_receipt("fake-head".into(), task.spec.acceptance.clone(), None);
+    f.store.update_task(&task).await.unwrap();
+
+    f.orchestrator
+        .task_verify(&f.lead, json!({"task": "a", "only_failed": true}))
+        .await
+        .unwrap();
+    let verified = f.settled().await;
+    assert_eq!(
+        f.checks.seen.lock().await.as_slice(),
+        &[vec!["check-b".to_owned()]]
+    );
+    assert!(crossagents_core::CheckResult::matches_commands(
+        &verified.report.checks,
+        &verified.spec.acceptance,
+    ));
+    assert_eq!(verified.report.checks[0].execution_id, first_id);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -370,12 +390,11 @@ async fn a_forced_accept_reports_the_commit_it_merged() {
     let mut task = f.task().await;
     task.status = TaskStatus::Passed;
     task.report.summary = Some("wrote a".into());
-    task.report.checks = vec![crossagents_core::CheckResult {
-        command: "cargo test".into(),
-        exit_code: Some(1),
-        passed: false,
-        output: "boom".into(),
-    }];
+    task.report.checks = vec![crate::verify::test_check(
+        "cargo test".into(),
+        1,
+        "boom".into(),
+    )];
     task.report.verified_sha = Some("aaaaaaa".into());
     f.store.update_task(&task).await.unwrap();
     // What the forced merge commits is not what the checks ran on.
@@ -546,14 +565,22 @@ async fn a_report_on_a_commit_that_passed_already_does_not_run_the_checks_again(
     task.report.verified_sha = None;
     f.store.update_task(&task).await.unwrap();
     f.orchestrator
-        .complete(&f.worker, f.task.id, "nothing to change: it was right".into())
+        .complete(
+            &f.worker,
+            f.task.id,
+            "nothing to change: it was right".into(),
+        )
         .await
         .unwrap();
     let second = f.settled().await;
     assert_eq!(second.status, TaskStatus::Passed, "{second:?}");
-    assert_eq!(*f.checks.rounds.lock().await, 1, "the same commit is not checked twice");
+    assert_eq!(
+        *f.checks.rounds.lock().await,
+        1,
+        "the same commit is not checked twice"
+    );
     assert_eq!(second.report.verified_sha.as_deref(), Some("1111111"));
-    assert!(second.report.checks.iter().all(|c| c.passed) && second.report.checks.len() == 1);
+    assert!(second.report.checks.iter().all(|c| c.passed()) && second.report.checks.len() == 1);
 
     // A new commit is checked again.
     let mut task = f.task().await;
@@ -725,10 +752,246 @@ async fn workspace_run_uses_orchestrator_verifier() {
         )
         .await
         .unwrap();
-    assert_eq!(out["passed"], true);
+    let outcome: crossagents_core::exec::ExecutionOutcome =
+        serde_json::from_value(out["outcome"].clone()).unwrap();
+    assert!(outcome.passed());
+    assert!(out.get("passed").is_none() && out.get("exit_code").is_none());
     assert_eq!(
         f.checks.seen.lock().await.as_slice(),
         &[vec!["echo check-via-verifier".to_owned()]]
     );
 }
 
+#[tokio::test]
+async fn historical_unproven_checks_cannot_be_promoted_by_a_diagnostic_check() {
+    let f = Fixture::with_checks(&["check"], vec![true]).await;
+    let mut task = f.task().await;
+    task.status = TaskStatus::Passed;
+    task.report.summary = Some("same report".into());
+    task.report.verified_sha = Some("fake-head".into());
+    task.record_verification_receipt("fake-head".into(), task.spec.acceptance.clone(), None);
+    task.report.checks = serde_json::from_value(json!([{
+        "command": "check", "passed": true, "exit_code": 0, "output": "old"
+    }]))
+    .unwrap();
+    task.report.passed_on = Some(crossagents_core::PassedChecks {
+        sha: "fake-head".into(),
+        checks: task.report.checks.clone(),
+    });
+    f.store.update_task(&task).await.unwrap();
+
+    let diagnostic = f
+        .orchestrator
+        .checks_run(&f.lead, json!({"task": "a"}))
+        .await
+        .unwrap();
+    let checks: Vec<crossagents_core::CheckResult> =
+        serde_json::from_value(diagnostic["checks"].clone()).unwrap();
+    let expected: Vec<String> =
+        serde_json::from_value(diagnostic["expected_commands"].clone()).unwrap();
+    assert!(crossagents_core::CheckResult::matches_commands(
+        &checks, &expected
+    ));
+    assert!(diagnostic.get("passed").is_none());
+    let stored = f.task().await;
+    assert_eq!(stored.report.checks, task.report.checks);
+    assert!(!stored.report.checks[0].passed());
+    let rejected = f
+        .orchestrator
+        .task_accept(&f.lead, json!({"task": "a"}))
+        .await
+        .unwrap_err();
+    assert!(
+        rejected
+            .to_string()
+            .contains("checks did not all run and pass"),
+        "{rejected}"
+    );
+
+    // The old receipt, SHA, summary and cached results cannot suppress a real verification.
+    f.orchestrator
+        .complete(&f.worker, task.id, "same report".into())
+        .await
+        .unwrap();
+    let verified = f.settled().await;
+    assert!(crossagents_core::CheckResult::matches_commands(
+        &verified.report.checks,
+        &task.spec.acceptance,
+    ));
+    assert!(verified.report.checks[0].execution_id.is_some());
+    assert_eq!(*f.checks.rounds.lock().await, 2); // diagnostic plus formal verification
+    f.orchestrator
+        .complete(&f.worker, task.id, "same report".into())
+        .await
+        .unwrap();
+    assert_eq!(*f.checks.rounds.lock().await, 2); // actual verified result can be reused
+}
+
+#[tokio::test]
+async fn real_git_checks_persist_execution_evidence_and_landing_distinguishes_exit_75() {
+    use crossagents_core::exec::{self, Completion, ExecutionOutcome, NotStartedReason, RootExit};
+    use crossagents_core::{EventBus, EventKind};
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    async fn git(dir: &Path, args: &[&str]) {
+        let result = tokio::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .await
+            .unwrap();
+        assert!(result.status.success(), "{args:?}: {:?}", result);
+    }
+
+    let command = "git rev-parse --verify HEAD && exit 75";
+    let f = Fixture::new(&[command]).await;
+    let locks = f._home.path().join("locks");
+    let orchestrator = crate::engine::Orchestrator::new(
+        f.store.clone(),
+        Arc::new(EventBus::new(f.store.clone())),
+        f.host.clone(),
+        crate::engine::OrchestratorConfig {
+            worktrees: f.worktrees.clone(),
+            locks: locks.clone(),
+            tool_dirs: Vec::new(),
+            build_cache_limit: u64::MAX,
+        },
+    );
+    let repo = &f.run.repo;
+    git(repo, &["init", "-b", "main"]).await;
+    std::fs::write(
+        repo.join("crossagents.toml"),
+        format!("[run]\nchecks = [\"{command}\"]\ntimeout_secs = 3\n[resources]\nbuild = {{ path = \"{{build}}/assets\" }}\n"),
+    ).unwrap();
+    git(repo, &["add", "."]).await;
+    git(repo, &["commit", "--no-gpg-sign", "-m", "base"]).await;
+    let integration = orchestrator.integration_path(&f.run);
+    let task_dir = f.task.worktree.as_ref().unwrap();
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            &f.run.branch,
+            integration.to_str().unwrap(),
+            "main",
+        ],
+    )
+    .await;
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            f.task.branch.as_deref().unwrap(),
+            task_dir.to_str().unwrap(),
+            &f.run.branch,
+        ],
+    )
+    .await;
+    std::fs::write(integration.join("change.txt"), "changed").unwrap();
+    git(&integration, &["add", "."]).await;
+    git(&integration, &["commit", "--no-gpg-sign", "-m", "change"]).await;
+
+    let workspace_run = orchestrator
+        .workspace_run(&f.lead, json!({"task": "a", "command": command}))
+        .await
+        .unwrap();
+    let outcome: ExecutionOutcome =
+        serde_json::from_value(workspace_run["outcome"].clone()).unwrap();
+    assert_eq!(outcome.exit_code(), Some(75));
+    assert!(!outcome.passed());
+    assert!(workspace_run.get("exit_code").is_none() && workspace_run.get("passed").is_none());
+    assert_eq!(workspace_run["outcome"]["root"]["code"], 75);
+    let events = f.store.events_since(0, 100).await.unwrap();
+    let event = events
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::TaskCommand {
+                execution_id,
+                outcome,
+                ..
+            } => Some((execution_id, outcome)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(event.0).unwrap(),
+        workspace_run["execution_id"]
+    );
+    assert_eq!(
+        serde_json::to_value(event.1).unwrap(),
+        workspace_run["outcome"]
+    );
+    let checked = orchestrator
+        .checks_run(&f.lead, json!({"task": "a"}))
+        .await
+        .unwrap();
+    let task = f.task().await;
+    assert_eq!(
+        serde_json::to_value(&task.report.checks).unwrap(),
+        checked["checks"]
+    );
+    assert_eq!(task.report.checks[0].exit_code(), Some(75));
+
+    let resources = crate::workspace::worktree_run_env(&f.worktrees, &integration)
+        .unwrap()
+        .unwrap()
+        .resources;
+    for resource in &resources {
+        std::fs::create_dir_all(&resource.path).unwrap();
+    }
+    let request = exec::Request::new(
+        "another real resource holder",
+        resources
+            .into_iter()
+            .map(|r| exec::Resource::new(r.name, r.path, r.access))
+            .collect(),
+    );
+    let held = exec::acquire(&locks, &request, |_| {}).await.unwrap();
+    let blocked = orchestrator
+        .run_finish_tool(&f.lead, json!({"summary": "done"}))
+        .await
+        .unwrap_err();
+    assert!(blocked.to_string().contains("did not run"), "{blocked}");
+    let run = f.run().await;
+    assert_eq!(run.checks[0].exit_code(), None);
+    assert!(matches!(
+        run.checks[0].outcome,
+        ExecutionOutcome::NotStarted {
+            reason: NotStartedReason::LockTimeout,
+            ..
+        }
+    ));
+    drop(held);
+
+    let failed = tokio::time::timeout(
+        Duration::from_secs(30),
+        orchestrator.run_finish_tool(&f.lead, json!({"summary": "done"})),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(
+        failed
+            .to_string()
+            .contains("checks (crossagents.toml) failed"),
+        "{failed}"
+    );
+    let run = f.run().await;
+    assert_eq!(run.checks[0].exit_code(), Some(75));
+    assert!(matches!(
+        run.checks[0].outcome,
+        ExecutionOutcome::Started {
+            root: RootExit::Exited { code: 75 },
+            completion: Completion::Finished,
+            ..
+        }
+    ));
+    assert_eq!(run.status, RunStatus::Running);
+}

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::agents::AttachmentUpload;
+use crossagents_core::exec::{ExecutionId, ExecutionOutcome};
 use crossagents_core::{Agent, AgentId, CheckResult, Handoff, MessageId, StopReason};
 
 /// Checks rerun in the person's directory after applying merged files.
@@ -247,22 +248,38 @@ pub struct CommandTrace {
     /// Who ran it: the agent itself, or a checker through `workspace_run`.
     pub agent: AgentId,
     pub command: String,
-    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub execution_id: Option<ExecutionId>,
+    #[serde(default)]
+    pub outcome: ExecutionOutcome,
     #[ts(type = "number | null")]
     pub duration_ms: Option<u64>,
     pub at: DateTime<Utc>,
     /// `true` for `workspace_run`.
     pub checker: bool,
-    /// The end of its output, when it failed.
+    /// The end of the reported output, when available.
     pub output_tail: Option<String>,
+}
+
+impl CommandTrace {
+    pub fn exit_code(&self) -> Option<i32> {
+        self.outcome.exit_code()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CheckTrace {
     pub at: DateTime<Utc>,
-    pub passed: bool,
-    pub checks: Vec<crossagents_core::CheckResult>,
+    #[serde(default)]
+    pub expected_commands: Vec<String>,
+    pub checks: Vec<CheckResult>,
+}
+
+impl CheckTrace {
+    pub fn passed(&self) -> bool {
+        CheckResult::matches_commands(&self.checks, &self.expected_commands)
+    }
 }
 
 /// `POST /v1/runs/{key}/land`; merge when `mode` is omitted.

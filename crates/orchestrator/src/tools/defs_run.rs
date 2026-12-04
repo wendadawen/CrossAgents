@@ -331,7 +331,7 @@ pub(super) const TOOLS_RUN: &[ToolDef] = &[
     },
     ToolDef {
         name: "workspace_run",
-        description: "Run a shell command in a task's worktree (tests, builds) and get exit code and output. Default limit 300 s, at most 1800.",
+        description: "Run a shell command in a task's worktree (tests, builds) and get its typed execution outcome and output. Default limit 300 s, at most 1800.",
         groups: RUN,
         schema: || {
             task_schema(
@@ -360,7 +360,7 @@ pub(super) const TOOLS_RUN: &[ToolDef] = &[
     },
     ToolDef {
         name: "checks_run",
-        description: "Run a task's spec.acceptance commands and get the results.",
+        description: "Run the task's acceptance checks and get their typed execution outcomes and the complete expected command list.",
         groups: RUN,
         schema: || task_schema(json!({})),
     },

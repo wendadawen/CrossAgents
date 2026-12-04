@@ -233,7 +233,14 @@ assets = { path = "{checkout}/out" }
     let run: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
     let checks = run["run"]["checks"].as_array().unwrap();
     assert_eq!(checks.len(), 3, "{run}");
-    assert!(checks.iter().all(|check| check["passed"] == true), "{run}");
+    assert!(
+        checks.iter().all(|check| {
+            serde_json::from_value::<crossagents_core::CheckResult>(check.clone())
+                .unwrap()
+                .passed()
+        }),
+        "{run}"
+    );
     assert!(
         checks[0]["output"]
             .as_str()

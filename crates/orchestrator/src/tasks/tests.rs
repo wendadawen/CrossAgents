@@ -20,12 +20,7 @@ impl Orchestrator {
 }
 
 fn check(command: &str, passed: bool) -> CheckResult {
-    CheckResult {
-        command: command.into(),
-        exit_code: Some(if passed { 0 } else { 1 }),
-        passed,
-        output: String::new(),
-    }
+    crate::verify::test_check(command.into(), if passed { 0 } else { 1 }, String::new())
 }
 
 #[test]
@@ -35,7 +30,7 @@ fn checks_ok_tells_a_failed_verification_from_none() {
     assert_eq!(checks_ok(&report), None);
     report.checks = vec![check("a", true), check("b", true)];
     assert_eq!(checks_ok(&report), Some(true));
-    report.checks[1].passed = false;
+    report.checks[1] = check("b", false);
     assert_eq!(checks_ok(&report), Some(false));
 }
 
@@ -49,7 +44,7 @@ fn a_recheck_keeps_the_results_it_did_not_run() {
     assert_eq!(
         merged
             .iter()
-            .map(|c| (c.command.as_str(), c.passed))
+            .map(|c| (c.command.as_str(), c.passed()))
             .collect::<Vec<_>>(),
         [("a", true), ("b", true), ("c", false)]
     );

@@ -6,15 +6,15 @@ mod merge;
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, ChecksState, CoreError, EventKind, HumanItem, HumanItemKind, HumanItemStatus,
-    Landing, Run, RunId, RunStatus, Task, TaskId, TaskReport, TaskSpec, TaskStatus,
+    Agent, CheckResult, ChecksState, CoreError, EventKind, HumanItem, HumanItemKind,
+    HumanItemStatus, Landing, Run, RunId, RunStatus, Task, TaskId, TaskReport, TaskSpec,
+    TaskStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::engine::{Orchestrator, first_line};
 use crate::tools::args;
-use crate::verify::all_passed;
 use crate::{brief, project};
 
 /// What landing did: landed, or waits for a task that resolves conflicts with the base.
@@ -41,12 +41,8 @@ pub(super) const LAND_ATTEMPTS: usize = 3;
 pub(super) fn passed_on(run: &Run, commit: &str, commands: &[String]) -> bool {
     run.checks_state == Some(ChecksState::Ran)
         && run.checks_commit.as_deref() == Some(commit)
-        && all_passed(&run.checks)
-        && commands
-            .iter()
-            .all(|c| run.checks.iter().any(|r| &r.command == c && r.passed))
+        && CheckResult::matches_commands(&run.checks, commands)
 }
-
 
 impl Orchestrator {
     pub(crate) async fn sync_resolved(&self, run: &mut Run, task: &Task) -> Result<(), CoreError> {
@@ -365,13 +361,13 @@ impl Orchestrator {
             _ => {}
         }
         if !run.checks.is_empty() {
-            let passed = run.checks.iter().filter(|c| c.passed).count();
+            let passed = run.checks.iter().filter(|c| c.passed()).count();
             text.push_str(&format!(
                 "\n验收（{}）：{passed}/{} 通过",
                 project::FILE,
                 run.checks.len()
             ));
-            if let Some(bad) = run.checks.iter().find(|c| !c.passed) {
+            if let Some(bad) = run.checks.iter().find(|c| !c.passed()) {
                 text.push_str(&format!("，没通过的是 `{}`", bad.command));
             }
         }

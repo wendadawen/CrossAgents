@@ -6,12 +6,10 @@ use crossagents_core::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::{READ_LIMIT, RUN_DEFAULT, RUN_MAX, clip, inside};
 use crate::brief;
 use crate::engine::Orchestrator;
 use crate::tools::args;
-use crate::verify::all_passed;
-
-use super::{READ_LIMIT, RUN_DEFAULT, RUN_MAX, clip, inside};
 
 impl Orchestrator {
     pub(crate) async fn ask(
@@ -239,11 +237,8 @@ impl Orchestrator {
             .await
             .into_iter()
             .next()
-            .unwrap_or_else(|| crossagents_core::CheckResult {
-                command: a.command.clone(),
-                exit_code: None,
-                passed: false,
-                output: "empty command".into(),
+            .unwrap_or_else(|| {
+                crate::verify::invalid_command(a.command.clone(), "empty command".into())
             });
         let duration_ms = started.elapsed().as_millis() as u64;
         self.publish(EventKind::TaskCommand {
@@ -252,13 +247,17 @@ impl Orchestrator {
             key: task.key.clone(),
             by: caller.id,
             command: a.command,
-            exit_code: result.exit_code,
+            execution_id: result.execution_id,
+            outcome: result.outcome,
             duration_ms,
         })
         .await;
-        Ok(
-            json!({ "exit_code": result.exit_code, "passed": result.passed, "duration_ms": duration_ms, "output": result.output }),
-        )
+        Ok(json!({
+            "execution_id": result.execution_id,
+            "outcome": result.outcome,
+            "duration_ms": duration_ms,
+            "output": result.output,
+        }))
     }
 
     pub(crate) async fn checks_run(
@@ -283,11 +282,21 @@ impl Orchestrator {
             .check_with(&dir, &plan.declared, plan.timeout, &plan.env)
             .await;
         let check_ms = started.elapsed().as_millis() as u64;
-        let passed = all_passed(&checks);
         let _guard = self.lock(run.id).await;
+        let before = task.updated_at;
         let mut task = self.store.get_task(task.id).await?;
-        task.report.checks = checks.clone();
-        self.store_task(&mut task).await?;
+        // A diagnostic invocation has no verification token or verified Git SHA. Its
+        // event and response are authoritative about that execution alone; they must
+        // never replace results already bound to a formal verification receipt.
+        if task.updated_at == before
+            && !task.status.is_terminal()
+            && task.status != TaskStatus::Verifying
+            && task.report.receipt.is_none()
+            && task.report.verified_sha.is_none()
+        {
+            task.report.checks = checks.clone();
+            self.store_task(&mut task).await?;
+        }
         self.publish(EventKind::TaskCheckTimed {
             run_id: run.id,
             id: task.id,
@@ -299,10 +308,12 @@ impl Orchestrator {
             run_id: run.id,
             id: task.id,
             key: task.key.clone(),
-            passed,
+            expected_commands: plan.declared.clone(),
             checks: checks.clone(),
         })
         .await;
-        Ok(json!({ "passed": passed, "summary": brief::checks(&checks), "checks": checks }))
+        Ok(
+            json!({ "expected_commands": plan.declared, "summary": brief::checks(&checks), "checks": checks }),
+        )
     }
 }

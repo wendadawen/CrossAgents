@@ -1,6 +1,4 @@
-use crossagents_core::{
-    CheckResult, ChecksState, LandMode, Landing, RunStatus, TaskId, TaskStatus,
-};
+use crossagents_core::{ChecksState, LandMode, Landing, RunStatus, TaskId, TaskStatus};
 
 use super::tests_helpers::Fixture;
 
@@ -89,11 +87,8 @@ async fn round_outcomes_keep_delivery_task_and_check_states_distinct() {
         run.checks_state = checks_state;
         run.checks = passed
             .into_iter()
-            .map(|passed| CheckResult {
-                command: "check".into(),
-                exit_code: Some(if passed { 0 } else { 1 }),
-                passed,
-                output: String::new(),
+            .map(|passed| {
+                crate::verify::test_check("check".into(), if passed { 0 } else { 1 }, String::new())
             })
             .collect();
         f.store.update_run(&run).await.unwrap();

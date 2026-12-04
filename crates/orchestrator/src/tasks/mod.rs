@@ -15,7 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Utc;
-use crossagents_core::{Agent, CoreError, Run, Task, TaskId, TaskReport, TaskStatus};
+use crossagents_core::{Agent, CheckResult, CoreError, Run, Task, TaskId, TaskReport, TaskStatus};
 use serde_json::{Value, json};
 
 use crate::engine::Orchestrator;
@@ -44,18 +44,8 @@ pub(super) fn checks_ok(report: &TaskReport) -> Option<bool> {
     if report.checks.is_empty() {
         None
     } else {
-        Some(report.checks.iter().all(|c| c.passed))
+        Some(report.checks.iter().all(|c| c.passed()))
     }
-}
-
-/// Every effective acceptance command ran and succeeded, in declaration order.
-pub(super) fn checks_match(checks: &[crossagents_core::CheckResult], commands: &[String]) -> bool {
-    !commands.is_empty()
-        && checks.len() == commands.len()
-        && checks
-            .iter()
-            .zip(commands)
-            .all(|(check, command)| check.passed && &check.command == command)
 }
 
 /// A verification that reruns only some of the checks (`task_verify` with `only_failed`): the
@@ -131,12 +121,9 @@ impl Orchestrator {
         if !receipt_current {
             unchecked.push("its verification receipt is missing or stale".into());
         }
-        if !task
-            .report
-            .receipt
-            .as_ref()
-            .is_some_and(|receipt| checks_match(&task.report.checks, &receipt.commands))
-        {
+        if !task.report.receipt.as_ref().is_some_and(|receipt| {
+            CheckResult::matches_commands(&task.report.checks, &receipt.commands)
+        }) {
             unchecked.push("its checks did not all run and pass".into());
         }
         if reviewer.is_some() || task.report.review_attempt > 0 {
@@ -250,7 +237,7 @@ pub(super) fn task_json(task: &Task) -> Value {
                 && task.report.verified_sha.as_ref().is_some_and(|sha| {
                     task.report.receipt.as_ref().is_some_and(|receipt| {
                         receipt.sha == *sha && receipt.spec == task.spec
-                            && checks_match(&task.report.checks, &receipt.commands)
+                            && CheckResult::matches_commands(&task.report.checks, &receipt.commands)
                     })
                 })
         }),

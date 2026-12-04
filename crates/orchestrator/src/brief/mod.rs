@@ -629,14 +629,14 @@ pub(crate) fn facts(task: &Task) -> String {
 
 /// "2/2 passed", or the first failure with its output.
 pub(crate) fn checks(checks: &[CheckResult]) -> String {
-    let passed = checks.iter().filter(|c| c.passed).count();
-    match checks.iter().find(|c| !c.passed) {
+    let passed = checks.iter().filter(|c| c.passed()).count();
+    match checks.iter().find(|c| !c.passed()) {
         None => format!("{passed}/{} passed", checks.len()),
         Some(bad) => format!(
-            "{passed}/{} passed; failed: $ {} (exit {})\n{}",
+            "{passed}/{} passed; did not pass: $ {} ({})\n{}",
             checks.len(),
             bad.command,
-            bad.exit_code.map_or("none".into(), |c| c.to_string()),
+            bad.outcome.description(),
             bad.output
         ),
     }
