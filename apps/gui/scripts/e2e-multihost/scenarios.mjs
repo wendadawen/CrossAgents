@@ -4,8 +4,28 @@ import { assertNoLegacyCopy, noSandbox, saveShot, sleep, waitUntil } from "./har
 import { DESKTOP_TAURI_INIT_SCRIPT } from "./mock-desktop.mjs";
 import { MOBILE_TAURI_INIT_SCRIPT } from "./mock-mobile.mjs";
 
-async function verifyExpandedTranscript(page) {
-  const turn = '[data-turn="rendering-regression"]';
+// The sidebar is the user-facing projection of the Hub's persisted solo/team identity.
+const PRO_ROWS = {
+  "agent:a-pro-1": ["#/s/a-pro-1", "优化 MacBook Pro 构建链路"],
+  "team:w-pro-1": ["#/work/w-pro-1", "多端统一时间线与架构重构专项任务"],
+};
+const AIR_ROWS = { "agent:a-air-1": ["#/s/a-air-1", "MacBook Air 视觉稿评审"] };
+
+async function verifyConversationRows(page, expected, label) {
+  const matches = `(() => {
+    const rows = [...document.querySelectorAll('[data-row-key]')];
+    const expected = ${JSON.stringify(expected)};
+    return rows.length === Object.keys(expected).length && Object.entries(expected).every(([key, [href, title]]) => {
+      const row = rows.find(row => row.dataset.rowKey === key);
+      const link = row?.querySelector('a');
+      return link?.getAttribute('href') === href && link.innerText.includes(title);
+    });
+  })()`;
+  await waitUntil(page, matches, label);
+}
+
+async function verifyExpandedTranscript(page, messageId) {
+  const turn = `[data-turn="${messageId}"]`;
   await waitUntil(page, `!!document.querySelector('${turn} table')`, "five-column table rendered");
   const table = await page.evaluate(`Array.from(document.querySelectorAll('${turn} table tr'), row => Array.from(row.cells, cell => cell.textContent))`);
   assert.deepEqual(table, [["Name", "Code", "Filter", "Value", "Result"], ["row", "a|b", "x|y", "value", "done"]]);
@@ -50,6 +70,8 @@ export async function runDesktopTests(desktopUrl) {
     // -------------------------------------------------------------------------
     await waitUntil(page, '!!document.querySelector(\'nav[aria-label="Hub 栏"]\')', "HostRail visible");
     await waitUntil(page, 'document.body.innerText.includes("优化 MacBook Pro 构建链路")', "local host conversation loaded");
+
+    await verifyConversationRows(page, PRO_ROWS, "Local solo and team each have one correctly routed row");
 
     const railInit = await page.evaluate(`(() => {
       const rail = document.querySelector('nav[aria-label="Hub 栏"]');
@@ -156,6 +178,7 @@ export async function runDesktopTests(desktopUrl) {
       })()`,
       "Switched cleanly to Host B conversations with zero Host A leak",
     );
+    await verifyConversationRows(page, AIR_ROWS, "Remote solo row with no local solo or team rows");
     await saveShot(page, "ca-e2e-04-host-switch.png");
 
     // Sharing and current Hub labels follow the selected remote Hub.
@@ -181,6 +204,7 @@ export async function runDesktopTests(desktopUrl) {
       })()`,
       "Switched back to Host A conversations cleanly",
     );
+    await verifyConversationRows(page, PRO_ROWS, "Local solo and team rows restored with no remote row");
     console.log("[PASS] E2E Test 3 — Multi-host scope isolation across host switches");
 
     // -------------------------------------------------------------------------
@@ -232,15 +256,20 @@ export async function runDesktopTests(desktopUrl) {
     // -------------------------------------------------------------------------
     // Test 5b — Startup Warning Timeline Entry, Wide Team Header Zero-Truncation, and Self-Pairing Block
     // -------------------------------------------------------------------------
-    await page.evaluate(`location.hash = "#/s/a-pro-1"`);
+    await page.evaluate(`document.querySelector('[data-row-key="agent:a-pro-1"] a').click()`);
     await waitUntil(
       page,
       'document.body.innerText.includes("MCP server startup warning: demo-server timed out")',
       "Startup driver warning rendered on session timeline",
     );
-    await verifyExpandedTranscript(page);
+    await waitUntil(page, `document.querySelector('[data-timeline-notice="n-startup-1"][data-notice-level="warning"]')?.innerText.includes('MCP server startup warning: demo-server timed out')`, "Startup notice uses the Hub warning severity");
+    await verifyExpandedTranscript(page, "rendering-regression");
+    await waitUntil(page, `location.hash === '#/s/a-pro-1'
+      && document.querySelector('.topbar .ca-chat-title')?.innerText === '优化 MacBook Pro 构建链路'
+      && !!document.querySelector('[data-row-key="agent:a-pro-1"] [aria-current="page"]')
+      && !document.querySelector('button[aria-label^="上下文"], button[aria-label^="收起上下文"], aside[aria-label="上下文"], [data-round]')`, "Solo conversation opens independently with no team context");
 
-    await page.evaluate(`location.hash = "#/work/w-pro-1"`);
+    await page.evaluate(`document.querySelector('[data-row-key="team:w-pro-1"] a').click()`);
     await waitUntil(
       page,
       'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
@@ -321,10 +350,29 @@ export async function runDesktopTests(desktopUrl) {
         `Wide team .rail must dock to the right of the composer, not inline above it: ${JSON.stringify(wideTeamCheck)}`,
       );
     }
-    await page.evaluate(`document.querySelector('.topbar .ca-chat-who [role="link"]').click()`);
-    await waitUntil(page, `location.hash === '#/s/a-lead-1' && !!document.querySelector('[data-round="r-pro-1"]')`, "Team Leader opens its original single conversation with the same round history");
+    // The Leader's header name edits the name now. Member links carry the work's round,
+    // and direct Leader links resolve by the persisted team identity.
+    await page.evaluate(`if (!document.querySelector('aside[aria-label="上下文"]')) document.querySelector('button[aria-label="上下文"], button[aria-label="收起上下文"]').click()`);
+    const memberLink = 'aside[aria-label="上下文"] a[href="#/s/a-pro-worker/round/r-pro-1"]';
+    await waitUntil(page, `!!document.querySelector(${JSON.stringify(memberLink)})`, "Team member link carries the authoritative round");
+    await page.evaluate(`document.querySelector(${JSON.stringify(memberLink)}).click()`);
+    await waitUntil(page, `location.hash === '#/s/a-pro-worker/round/r-pro-1'
+      && document.querySelector('.topbar .ca-chat-title, .topbar .title')?.innerText === 'Pro-Team-Worker'
+      && document.querySelector('.topbar [role="status"]')?.textContent === '卡住'
+      && !!document.querySelector('[data-row-key="team:w-pro-1"] [aria-current="page"]')`, "Team member opens its own conversation in the same round and team");
     await page.evaluate(`history.back()`);
-    await waitUntil(page, `location.hash === '#/work/w-pro-1' && document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Returning to the team preserves its round and status");
+    await waitUntil(page, `location.hash === '#/work/w-pro-1' && document.querySelector('.topbar [role="status"]')?.textContent === '卡住' && !!document.querySelector('[data-round="r-pro-1"]')`, "Returning to the team preserves its round and status");
+
+    await page.evaluate(`location.hash = '#/s/a-lead-1/round/r-pro-1'`);
+    await waitUntil(page, `location.hash === '#/s/a-lead-1/round/r-pro-1'
+      && document.querySelector('.topbar [role="status"]')?.textContent === '卡住'
+      && !!document.querySelector('[data-round="r-pro-1"]')
+      && !!document.querySelector('[data-row-key="team:w-pro-1"] [aria-current="page"]')`, "Leader's round-specific conversation link preserves the same round history");
+    await page.evaluate(`history.back()`);
+    await waitUntil(page, `location.hash === '#/work/w-pro-1' && document.querySelector('.topbar [role="status"]')?.textContent === '卡住' && !!document.querySelector('[data-round="r-pro-1"]')`, "Returning from the Leader's round link preserves the team history and status");
+
+    await page.evaluate(`location.hash = '#/s/a-lead-1'`);
+    await waitUntil(page, `location.hash === '#/work/w-pro-1' && document.querySelector('.topbar [role="status"]')?.textContent === '卡住' && !!document.querySelector('[data-round="r-pro-1"]')`, "Leader's bare conversation link resolves to its canonical team with the same round history");
 
     // Test self-pairing rejection on #/settings/hosts using a valid ca1- invite targeting local host
     const selfCode = `ca1-${Buffer.from(
@@ -429,7 +477,9 @@ export async function runMobileTest(androidUrl) {
     await saveShot(page, "ca-e2e-06-mobile-picker.png");
 
     // Verify Narrow 390x844 Team page renders cleanly without topbar title crush or horizontal overflow
-    await page.evaluate(`location.hash = "#/work/w-pro-1"`);
+    await page.evaluate(`location.hash = "#/"`);
+    await verifyConversationRows(page, PRO_ROWS, "Mobile solo and team each have one correctly routed row");
+    await page.evaluate(`document.querySelector('[data-row-key="team:w-pro-1"] a').click()`);
     await waitUntil(
       page,
       'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
@@ -437,7 +487,7 @@ export async function runMobileTest(androidUrl) {
     );
     await waitUntil(page, `document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Hub-projected stalled round on narrow team header");
     await waitUntil(page, `document.querySelector('[data-round="r-pro-1"]')?.innerText.includes('第 1 轮')`, "Authoritative round number in narrow team conversation");
-    await verifyExpandedTranscript(page);
+    await verifyExpandedTranscript(page, "rendering-team-regression");
     const narrowTeamCheck = await page.evaluate(`(() => {
       const topbar = document.querySelector(".topbar");
       const titleEl = [...(topbar?.querySelectorAll("h1, h2, .ca-chat-titles, .title, button, span") || [])]

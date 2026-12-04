@@ -1,4 +1,4 @@
-import { RENDERING_TURN, ROUND_STARTED } from "./transcript-fixture.mjs";
+import { airDomain, proDomain } from "./domain-fixture.mjs";
 
 /**
  * Shared init script injected before page boot for Desktop Tests 1-5.
@@ -125,25 +125,6 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
     ],
   };
 
-  function makeAgent(id, name, topic, cwd) {
-    return {
-      id,
-      name,
-      name_source: "chosen",
-      topic,
-      archived_at: null,
-      plugin: "claude",
-      driver: null,
-      model: "claude-sonnet-4-5",
-      home: cwd,
-      cwd,
-      config: {},
-      status: "idle",
-      created_at: nowIso(),
-      updated_at: nowIso(),
-    };
-  }
-
   const hostData = {
     "host-pro": {
       id: "host-pro",
@@ -158,62 +139,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       status: "connected",
       waitingCount: 0,
       runningCount: 0,
-      agents: [
-        makeAgent("a-pro-1", "Pro-Coder", "优化 MacBook Pro 构建链路", "/Users/dev/pro-repo"),
-        makeAgent("a-lead-1", "Team-Lead", "多端统一时间线与架构重构专项任务", "/Users/dev/pro-repo"),
-      ],
-      works: [
-        {
-          id: "w-pro-1",
-          title: "多端统一时间线与架构重构专项任务",
-          repo: "/Users/dev/pro-repo",
-          lead: "a-lead-1",
-          team: ["a-lead-1", "a-pro-1"],
-          created_at: nowIso(),
-          updated_at: nowIso(),
-        },
-      ],
-      runs: [
-        {
-          origin_chat_id: null,
-          work_id: "w-pro-1",
-          continuation: null,
-          id: "r-pro-1",
-          title: "多端统一时间线与架构重构专项任务",
-          request: "完成多端同步引擎与团队顶栏统一优化",
-          planner: "a-lead-1",
-          status: "running",
-          config: {
-            worker: "a-pro-1",
-            reviewer: null,
-            auto_approve: false,
-            max_attempts: 3,
-            team: ["a-lead-1", "a-pro-1"],
-            policy: {
-              continuation: null,
-              plan_approval: "auto",
-              land: "auto",
-              human_ask: "wait",
-              ask_timeout_minutes: 30,
-              spawn: false,
-              max_agents: 2,
-              spawn_models: null,
-              approvals: "auto",
-            },
-          },
-          repo: "/Users/dev/pro-repo",
-          base_branch: "main",
-          branch: "ca/r-pro-1",
-          mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
-          error: null,
-          plan: [],
-          plan_attempts: 0,
-          checks: { state: "idle", results: [] },
-          landing: null,
-          created_at: nowIso(),
-          updated_at: nowIso(),
-        },
-      ],
+      ...${JSON.stringify(proDomain())},
       // Open kind="notice" question must NOT inflate waitingCount.
       questions: [
         {
@@ -259,9 +185,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       rttMs: 12,
       waitingCount: 0,
       runningCount: 0,
-      agents: [
-        makeAgent("a-air-1", "Air-Designer", "MacBook Air 视觉稿评审", "/Users/dev/air-design"),
-      ],
+      ...${JSON.stringify(airDomain())},
       questions: [],
       devices: [
         {
@@ -317,7 +241,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
     activeEventsChannel.onmessage({
       type: "event",
       id: String(seq),
-      data: JSON.stringify({ seq, timestamp: nowIso(), ...evt }),
+      data: JSON.stringify({ seq, id: crypto.randomUUID(), ts: nowIso(), schema: 1, ...evt }),
     });
   }
 
@@ -353,48 +277,34 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       pushHubEvent({ type: "hub.changed", data: { id: host.hubId } });
       return jsonReply(200, infoPayload(host));
     }
-    if (method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: host.agents.map((agent) => ({ ...agent, unguarded: false, delivery: { state: "idle", queued: 0 }, now: null })) });
+    if (method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: host.agents });
     if (method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/execution")) return jsonReply(200, { execution: null });
     if (method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/transcript")) {
       const aid = decodeURIComponent(path.split("/")[3]);
-      const ag = host.agents.find((a) => a.id === aid) || host.agents[0];
+      const transcript = host.transcripts[aid];
+      if (!transcript) return jsonReply(404, { error: { code: "not_found", message: "agent not found" } });
       return jsonReply(200, {
-        agent: ag,
+        ...transcript,
         driver: "claude-native",
         capabilities: PLUGINS[0].capabilities,
         delivery: { state: "idle", queued: 0 },
-        entries:
-          aid === "a-pro-1"
-            ? [
-                {
-                  kind: "notice",
-                  id: "n-startup-1",
-                  seq: 11,
-                  at: nowIso(),
-                  level: "warn",
-                  message: "MCP server startup warning: demo-server timed out",
-                },
-                ${JSON.stringify(RENDERING_TURN)},
-              ]
-            : aid === "a-lead-1" ? [${JSON.stringify(ROUND_STARTED)}] : [],
         usage: null,
-        work_id: aid === "a-lead-1" ? "w-pro-1" : null,
-        team: aid === "a-lead-1" ? ["a-lead-1", "a-pro-1"] : [],
+        conversation_cost_usd: null,
         last_seq: 12,
       });
     }
-    if (method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: host.runs || [] });
-    if (method === "GET" && path === "/v1/works") return jsonReply(200, { works: host.works || [] });
+    if (method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: host.runs });
+    if (method === "GET" && path === "/v1/works") return jsonReply(200, { works: host.works });
     if (method === "GET" && path.startsWith("/v1/works/") && path.split("/").length === 4) {
       const wid = decodeURIComponent(path.split("/")[3]);
-      const work = (host.works || []).find((w) => w.id === wid);
+      const work = host.works.find((w) => w.id === wid);
       if (!work) return jsonReply(404, { error: { code: "not_found", message: "work not found" } });
-      const runs = (host.runs || []).filter((r) => r.work_id === wid);
+      const runs = host.runs.filter((r) => r.work_id === wid);
       return jsonReply(200, { work, runs, history: [], rounds: runs.map((run, index) => ({ run_id: run.id, round: index + 1, deleted: false, activity: "stalled" })) });
     }
     if (method === "GET" && path.startsWith("/v1/runs/") && path.split("/").length === 4) {
       const rid = decodeURIComponent(path.split("/")[3]);
-      const run = (host.runs || []).find((r) => r.id === rid);
+      const run = host.runs.find((r) => r.id === rid);
       if (!run) return jsonReply(404, { error: { code: "not_found", message: "run not found" } });
       return jsonReply(200, { run, round: 1, tasks: [], activity: "stalled" });
     }
@@ -404,10 +314,10 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
     if (method === "GET" && path === "/v1/devices") return jsonReply(200, { devices: host.devices });
     if (method === "GET" && path === "/v1/terminals") return jsonReply(200, { terminals: [] });
     if (method === "GET" && path === "/v1/notes") return jsonReply(200, { notes: [] });
-    if (method === "GET" && path === "/v1/background") return jsonReply(200, { reminders: [], jobs: [] });
-    if (method === "GET" && path === "/v1/history") return jsonReply(200, { runs: [] });
+    if (method === "GET" && path === "/v1/background") return jsonReply(200, { reminders: [], watches: [], verifying: [] });
+    if (method === "GET" && path === "/v1/history") return jsonReply(200, { history: [] });
     if (method === "GET" && path === "/v1/session-candidates") return jsonReply(200, { candidates: [] });
-    if (method === "GET" && path === "/v1/usage") return jsonReply(200, { total_cost_usd: 0, entries: [], by_day: [], by_model: [] });
+    if (method === "GET" && path === "/v1/usage") return jsonReply(200, { by: new URLSearchParams(rawPath.split("?")[1]).get("by") || "agent", rows: [], total_cost_usd: 0 });
     if (method === "GET" && path === "/v1/link") {
       return jsonReply(200, {
         enabled: true,

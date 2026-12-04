@@ -1,4 +1,4 @@
-import { RENDERING_TURN, ROUND_STARTED } from "./transcript-fixture.mjs";
+import { proDomain } from "./domain-fixture.mjs";
 
 /**
  * Init script for Mobile Test 6 (Android shell: real `installRemoteBridge("android")` +
@@ -6,6 +6,7 @@ import { RENDERING_TURN, ROUND_STARTED } from "./transcript-fixture.mjs";
  */
 export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
   const nowIso = () => new Date().toISOString();
+  const domain = ${JSON.stringify(proDomain())};
   const HUBS_KEY_V2 = "crossagents.mobile.hubs.v2";
 
   // Pre-seed 1 paired Mac host into mobile v2 storage.
@@ -16,6 +17,7 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
       hubs: [
         {
           id: "mac-pro-mobile",
+          hubId: "hub-pro-uuid",
           mode: "iroh",
           endpoint: "ep-macbook-pro-mobile",
           relay: "https://relay.example.test",
@@ -141,6 +143,7 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
           const path = String(args.path || "").split("?")[0];
           if (args.method === "GET" && path === "/v1/info") {
             return jsonReply(200, {
+              hub_id: "hub-pro-uuid",
               version: "0.6.0",
               debug: false,
               api: "v3",
@@ -152,162 +155,34 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
               summary: { waiting_count: 0, running_count: 0 },
             });
           }
-          if (args.method === "GET" && path === "/v1/agents") {
-            return jsonReply(200, {
-              agents: [
-                {
-                  id: "a-lead-1",
-                  name: "Team-Lead",
-                  name_source: "chosen",
-                  topic: "多端统一时间线与架构重构专项任务",
-                  archived_at: null,
-                  plugin: "claude",
-                  driver: null,
-                  model: "claude-sonnet-4-5",
-                  home: "/Users/dev/pro-repo",
-                  cwd: "/Users/dev/pro-repo",
-                  config: {},
-                  status: "idle",
-                  unguarded: false,
-                  delivery: { state: "idle", queued: 0 },
-                  now: null,
-                  created_at: nowIso(),
-                  updated_at: nowIso(),
-                },
-              ],
-            });
-          }
+          if (args.method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: domain.agents });
           if (args.method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/execution")) return jsonReply(200, { execution: null });
           if (args.method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/transcript")) {
+            const aid = decodeURIComponent(path.split("/")[3]);
+            const transcript = domain.transcripts[aid];
+            if (!transcript) return jsonReply(404, { error: { code: "not_found", message: "agent not found" } });
             return jsonReply(200, {
-              agent: {
-                id: "a-lead-1",
-                name: "Team-Lead",
-                name_source: "chosen",
-                topic: "多端统一时间线与架构重构专项任务",
-                archived_at: null,
-                plugin: "claude",
-                driver: null,
-                model: "claude-sonnet-4-5",
-                home: "/Users/dev/pro-repo",
-                cwd: "/Users/dev/pro-repo",
-                config: {},
-                status: "idle",
-                created_at: nowIso(),
-                updated_at: nowIso(),
-              },
+              ...transcript,
               driver: "claude-native",
               capabilities: PLUGINS[0].capabilities,
               delivery: { state: "idle", queued: 0 },
-              entries: [${JSON.stringify(ROUND_STARTED)}, ${JSON.stringify(RENDERING_TURN)}],
               usage: null,
-              work_id: "w-pro-1",
-              team: ["a-lead-1"],
+              conversation_cost_usd: null,
               last_seq: 12,
             });
           }
-          if (args.method === "GET" && path === "/v1/runs") {
-            return jsonReply(200, {
-              runs: [
-                {
-                  origin_chat_id: null,
-                  work_id: "w-pro-1",
-                  continuation: null,
-                  id: "r-pro-1",
-                  title: "多端统一时间线与架构重构专项任务",
-                  request: "完成多端同步引擎与团队顶栏统一优化",
-                  planner: "a-lead-1",
-                  status: "running",
-                  config: { worker: "a-lead-1", reviewer: null, auto_approve: false, max_attempts: 3, team: ["a-lead-1"], policy: { continuation: null, plan_approval: "auto", land: "auto", human_ask: "wait", ask_timeout_minutes: 30, spawn: false, max_agents: 2, spawn_models: null, approvals: "auto" } },
-                  repo: "/Users/dev/pro-repo",
-                  base_branch: "main",
-                  branch: "ca/r-pro-1",
-                  mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
-                  error: null,
-                  plan: [],
-                  plan_attempts: 0,
-                  checks: { state: "idle", results: [] },
-                  landing: null,
-                  created_at: nowIso(),
-                  updated_at: nowIso(),
-                },
-              ],
-            });
-          }
-          if (args.method === "GET" && path === "/v1/works") {
-            return jsonReply(200, {
-              works: [
-                {
-                  id: "w-pro-1",
-                  title: "多端统一时间线与架构重构专项任务",
-                  repo: "/Users/dev/pro-repo",
-                  lead: "a-lead-1",
-                  team: ["a-lead-1"],
-                  created_at: nowIso(),
-                  updated_at: nowIso(),
-                },
-              ],
-            });
-          }
+          if (args.method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: domain.runs });
+          if (args.method === "GET" && path === "/v1/works") return jsonReply(200, { works: domain.works });
           if (args.method === "GET" && path === "/v1/works/w-pro-1") {
             return jsonReply(200, {
-              work: { id: "w-pro-1", title: "多端统一时间线与架构重构专项任务", repo: "/Users/dev/pro-repo", lead: "a-lead-1", team: ["a-lead-1"], created_at: nowIso(), updated_at: nowIso() },
-              runs: [
-                {
-                  origin_chat_id: null,
-                  work_id: "w-pro-1",
-                  continuation: null,
-                  id: "r-pro-1",
-                  title: "多端统一时间线与架构重构专项任务",
-                  request: "完成多端同步引擎与团队顶栏统一优化",
-                  planner: "a-lead-1",
-                  status: "running",
-                  config: { worker: "a-lead-1", reviewer: null, auto_approve: false, max_attempts: 3, team: ["a-lead-1"], policy: { continuation: null, plan_approval: "auto", land: "auto", human_ask: "wait", ask_timeout_minutes: 30, spawn: false, max_agents: 2, spawn_models: null, approvals: "auto" } },
-                  repo: "/Users/dev/pro-repo",
-                  base_branch: "main",
-                  branch: "ca/r-pro-1",
-                  mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
-                  error: null,
-                  plan: [],
-                  plan_attempts: 0,
-                  checks: { state: "idle", results: [] },
-                  landing: null,
-                  created_at: nowIso(),
-                  updated_at: nowIso(),
-                },
-              ],
+              work: domain.works[0],
+              runs: domain.runs,
               history: [],
               rounds: [{ run_id: "r-pro-1", round: 1, deleted: false, activity: "stalled" }],
             });
           }
           if (args.method === "GET" && path === "/v1/runs/r-pro-1") {
-            return jsonReply(200, {
-              run: {
-                origin_chat_id: null,
-                work_id: "w-pro-1",
-                continuation: null,
-                id: "r-pro-1",
-                title: "多端统一时间线与架构重构专项任务",
-                request: "完成多端同步引擎与团队顶栏统一优化",
-                planner: "a-lead-1",
-                status: "running",
-                config: { worker: "a-lead-1", reviewer: null, auto_approve: false, max_attempts: 3, team: ["a-lead-1"], policy: { continuation: null, plan_approval: "auto", land: "auto", human_ask: "wait", ask_timeout_minutes: 30, spawn: false, max_agents: 2, spawn_models: null, approvals: "auto" } },
-                repo: "/Users/dev/pro-repo",
-                base_branch: "main",
-                branch: "ca/r-pro-1",
-                mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
-                error: null,
-                plan: [],
-                plan_attempts: 0,
-                checks: { state: "idle", results: [] },
-                landing: null,
-                created_at: nowIso(),
-                updated_at: nowIso(),
-              },
-              tasks: [],
-              round: 1,
-              activity: "stalled",
-            });
+            return jsonReply(200, { run: domain.runs[0], tasks: [], round: 1, activity: "stalled" });
           }
           if (args.method === "GET" && path === "/v1/questions") return jsonReply(200, { items: [] });
           if (args.method === "GET" && path === "/v1/plugins") return jsonReply(200, { plugins: PLUGINS });
@@ -315,7 +190,9 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
           if (args.method === "GET" && path === "/v1/devices") return jsonReply(200, { devices: [] });
           if (args.method === "GET" && path === "/v1/terminals") return jsonReply(200, { terminals: [] });
           if (args.method === "GET" && path === "/v1/notes") return jsonReply(200, { notes: [] });
-          if (args.method === "GET" && path === "/v1/background") return jsonReply(200, { reminders: [], jobs: [] });
+          if (args.method === "GET" && path === "/v1/history") return jsonReply(200, { history: [] });
+          if (args.method === "GET" && path === "/v1/session-candidates") return jsonReply(200, { candidates: [] });
+          if (args.method === "GET" && path === "/v1/background") return jsonReply(200, { reminders: [], watches: [], verifying: [] });
           return jsonReply(200, {});
         }
         default:
@@ -333,8 +210,11 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
           type: "event",
           data: JSON.stringify({
             seq: 999,
+            id: crypto.randomUUID(),
+            ts: nowIso(),
+            schema: 1,
             type: "device.revoked",
-            data: { device: { id: "dev-mobile-pro", name: "我的 Android" } },
+            data: { device: { id: "dev-mobile-pro", name: "我的 Android", level: "admin", created_at: nowIso(), os: "android" } },
           }),
         });
         ch.onmessage({
