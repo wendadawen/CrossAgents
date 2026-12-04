@@ -148,7 +148,7 @@ async function wheel(page, deltaY) {
   assert.ok(point.hit, `wheel must hit the conversation scrollport: ${JSON.stringify(point)}`);
   await beginGesture(page);
   await page.mouseWheel(point.x, point.y, 0, deltaY);
-  await endGesture(page, "wheel");
+  await endGesture(page, "wheel", Math.sign(deltaY));
 }
 
 async function beginGesture(page) {
@@ -157,27 +157,34 @@ async function beginGesture(page) {
     probe.gestureCleanup?.abort();
     const cleanup = new AbortController();
     probe.gestureCleanup = cleanup;
-    probe.gestureEvents = [{ type: "start", ...probe.read() }];
-    probe.scrollEnded = false;
+    probe.previousGesture = probe.gestureEvents;
+    probe.gestureEvents = [{ type: "start", time: performance.now(), ...probe.read() }];
     const el = document.querySelector(".convo");
     for (const type of ["wheel", "touchstart", "touchmove", "touchend", "touchcancel", "scroll", "scrollend"]) {
       el.addEventListener(type, event => {
         if ((type === "scroll" || type === "scrollend") && event.target !== el) return;
-        probe.gestureEvents.push({ type, trusted: event.isTrusted, deltaY: event.deltaY, ...probe.read() });
-        if (type === "scrollend") probe.scrollEnded = true;
+        probe.gestureEvents.push({ type, trusted: event.isTrusted, time: event.timeStamp,
+          deltaY: event.deltaY, touchY: event.changedTouches?.[0]?.clientY, ...probe.read() });
       }, { capture: true, passive: true, signal: cleanup.signal });
     }
   })()`);
 }
 
-async function endGesture(page, inputType) {
+async function endGesture(page, inputType, direction = 0) {
   try {
-    const completed = inputType
-      ? `window.__keyboardScrollProbe.gestureEvents.some((event, index, events) => event.type === ${JSON.stringify(inputType)} && event.trusted && events.slice(index + 1).some(next => next.type === 'scrollend'))`
-      : "window.__keyboardScrollProbe.scrollEnded";
+    const completed = `(() => {
+      const events = window.__keyboardScrollProbe.gestureEvents;
+      const end = events.at(-1);
+      const inputType = ${JSON.stringify(inputType ?? null)};
+      const direction = ${direction};
+      if (end.type !== "scrollend" || !end.trusted) return false;
+      return inputType === null || events.slice(0, -1).some(event =>
+        event.type === inputType && event.trusted &&
+        (direction === 0 || Math.sign(end.top - event.top) === direction));
+    })()`;
     await waitUntil(page, completed, "user scroll gesture completed", 5_000);
   } catch (error) {
-    const state = await page.evaluate("({ current: window.__keyboardScrollProbe.read(), gesture: window.__keyboardScrollProbe.gestureEvents })");
+    const state = await page.evaluate("({ current: window.__keyboardScrollProbe.read(), gesture: window.__keyboardScrollProbe.gestureEvents, previousGesture: window.__keyboardScrollProbe.previousGesture })");
     throw new Error(`${error.message}\nGesture: ${JSON.stringify(state)}`, { cause: error });
   } finally {
     await page.evaluate("window.__keyboardScrollProbe.gestureCleanup.abort()");
@@ -207,7 +214,10 @@ async function swipeToHistory(page) {
   } finally {
     await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
-  await endGesture(page);
+  // A generic scrollend can be left over from layout or arrive while the finger is down.
+  // Wait for the native touch release and its final scrollend before sending another input.
+  // Chromium keeps dispatching scroll events during a touchscreen fling after touchEnd.
+  await endGesture(page, "touchend");
 }
 
 async function dragThumb(page, toBottom) {
@@ -243,7 +253,7 @@ async function assertFollowing(page, label) {
     await waitUntil(page,
       "(() => { const s = window.__keyboardScrollProbe.read(); return s.following && Math.abs(s.max - s.top) <= 1; })()", label, 5_000);
   } catch (error) {
-    const state = await page.evaluate("({ current: window.__keyboardScrollProbe.read(), gesture: window.__keyboardScrollProbe.gestureEvents })");
+    const state = await page.evaluate("({ current: window.__keyboardScrollProbe.read(), gesture: window.__keyboardScrollProbe.gestureEvents, previousGesture: window.__keyboardScrollProbe.previousGesture })");
     throw new Error(`${error.message}\nGesture: ${JSON.stringify(state)}`, { cause: error });
   }
 }
