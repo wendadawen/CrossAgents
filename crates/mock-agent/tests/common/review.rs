@@ -17,10 +17,11 @@ use std::time::Duration;
 /// The native CLI runs in a real runtime host, and its conversation survives the
 /// process being stopped. Its resume must find the original session on disk in the
 /// same checkout, even when the checkout itself was recreated.
-pub fn reviewer_fixture(config: &mut HubConfig) {
-    let sessions = config.paths.home.join("review-sessions");
-    std::fs::create_dir_all(&sessions).unwrap();
-    assert!(sessions.is_absolute(), "session storage must survive a cwd change");
+fn reviewer_fixture(config: &mut HubConfig, sessions: &Path) {
+    // Vendor state belongs outside Hub home: on first startup its data-format check
+    // moves preexisting, unversioned data into a sibling backup directory.
+    assert!(sessions.is_absolute() && sessions.is_dir(), "session storage must exist and survive a cwd change");
+    assert!(!sessions.starts_with(&config.paths.home), "native state must survive Hub initialization");
     assert!(Path::new(MOCK_AGENT).is_file(), "missing native fixture: {MOCK_AGENT}");
     super::native::claude_with(&["--mock-sessions", sessions.to_str().unwrap()])(config);
     let host = crossagents_bin();
@@ -29,23 +30,23 @@ pub fn reviewer_fixture(config: &mut HubConfig) {
 }
 
 #[derive(Clone, Copy)]
-pub enum ReviewerDriver {
+pub enum ReviewerDriver<'a> {
     Mock,
-    Native,
+    Native(&'a Path),
 }
 
 /// Start the real Hub with the usual planner, worker and a separate reviewer.
 pub async fn team(
-    driver: ReviewerDriver,
+    driver: ReviewerDriver<'_>,
 ) -> (tempfile::TempDir, TestHub, AgentId, AgentId, AgentId, Watcher) {
     let repo = git_repo();
-    let t = if matches!(driver, ReviewerDriver::Native) {
-        TestHub::start_with(reviewer_fixture).await
+    let t = if let ReviewerDriver::Native(sessions) = driver {
+        TestHub::start_with(|config| reviewer_fixture(config, sessions)).await
     } else {
         TestHub::start().await
     };
     let (boss, coder) = add_team(&t, repo.path()).await;
-    let reviewer = if matches!(driver, ReviewerDriver::Native) {
+    let reviewer = if matches!(driver, ReviewerDriver::Native(_)) {
         let response = t.post_expect("/v1/team-agents", json!({
             "name": "critic", "plugin": "native", "model": "mock-native", "cwd": repo.path(),
             // This native CLI is a local protocol fixture. Its startup must not probe the
@@ -81,6 +82,7 @@ pub async fn task(t: &TestHub, run: RunId) -> Task {
 
 pub async fn review_ready(
     t: &TestHub,
+    sessions: &Path,
     run: RunId,
     reviewer: AgentId,
     file: &str,
@@ -120,12 +122,25 @@ pub async fn review_ready(
                         if id == reviewer && message_id == message
                 ))) {
                     let session = task.reviewer_session.as_deref().unwrap();
+                    let new = format!("session={session} (new)");
+                    let resumed = format!("session={session} (resumed)");
+                    assert!(events.iter().any(|event| matches!(&event.kind,
+                        EventKind::AgentOutput { id, text, .. } if *id == reviewer
+                            && (text.contains(&new) || text.contains(&resumed))
+                    )), "native CLI did not report the review session {session}");
                     assert!(host::records(&t.paths.runtimes()).iter().any(|host|
-                        !host.exited && host.owner.ends_with(&format!(":{session}"))
+                        !host.exited && host.owner == format!("claude-native:claude:{session}")
                     ), "reviewer session {session} has no live runtime host");
-                    let kept = t.paths.home.join("review-sessions").join(format!("{session}.json"));
-                    let contents = std::fs::read_to_string(&kept)
-                        .unwrap_or_else(|err| panic!("native session {} was not persisted: {err}", kept.display()));
+                    // stream-json writes --mock-sessions DIR/<--session-id or --resume>.json
+                    // before initialize, and completes turn writes before emitting result.
+                    let kept = sessions.join(format!("{session}.json"));
+                    let contents = match std::fs::read_to_string(&kept) {
+                        Ok(contents) => contents,
+                        Err(err) => {
+                            review_diagnostics(t, sessions, &agent, after, &hosts).await;
+                            panic!("native session {} was not persisted: {err}", kept.display());
+                        }
+                    };
                     let saved: serde_json::Value = serde_json::from_str(&contents).unwrap();
                     let cwd = std::fs::canonicalize(&path).unwrap();
                     assert_eq!(saved["cwd"].as_str(), cwd.to_str(), "native session {session}: {saved}");
@@ -141,7 +156,7 @@ pub async fn review_ready(
         Ok(None) | Err(_) => {
             let task = task(t, run).await;
             let agent = t.agent(reviewer).await;
-            review_failure(t, &task, &agent, after, &hosts).await;
+            review_failure(t, sessions, &task, &agent, after, &hosts).await;
         }
     }
 }
@@ -151,18 +166,20 @@ pub async fn review_ready(
 /// may have been removed by the time the review claim is returned to its home checkout.
 async fn review_failure(
     t: &TestHub,
+    sessions: &Path,
     task: &Task,
     agent: &Agent,
     after: u64,
     hosts: &BTreeMap<String, HostRecord>,
 ) -> ! {
     eprintln!("review task {task:#?}");
-    review_diagnostics(t, agent, after, hosts).await;
+    review_diagnostics(t, sessions, agent, after, hosts).await;
     panic!("review attempt {} never completed its brief and reminder in its independent checkout; task {:?}, agent {:?} at {}", task.report.review_attempt, task.status, agent.status, agent.cwd.display());
 }
 
 async fn review_diagnostics(
     t: &TestHub,
+    sessions: &Path,
     agent: &Agent,
     after: u64,
     hosts: &BTreeMap<String, HostRecord>,
@@ -175,12 +192,11 @@ async fn review_diagnostics(
     eprintln!(
         "native reviewer {agent:#?}\nstored reviewer events (including agent.error and driver stderr): {events:#?}"
     );
-    let sessions = t.paths.home.join("review-sessions");
     eprintln!(
         "native CLI: {MOCK_AGENT} stream-json --mock-sessions {}\nruntime host: {} runtime-host",
         sessions.display(), crossagents_bin().display()
     );
-    if let Ok(entries) = std::fs::read_dir(&sessions) {
+    if let Ok(entries) = std::fs::read_dir(sessions) {
         for entry in entries.flatten() {
             eprintln!("persisted native session {}: {:?}", entry.path().display(), std::fs::read_to_string(entry.path()));
         }
@@ -213,7 +229,7 @@ async fn review_diagnostics(
     }
 }
 
-pub async fn send_and_finish(t: &TestHub, agent: AgentId, text: &str) -> String {
+pub async fn send_and_finish(t: &TestHub, sessions: &Path, agent: AgentId, text: &str) -> String {
     let after = t.hub.bus.store().latest_event_seq().await.unwrap();
     let hosts = host::records(&t.paths.runtimes()).into_iter().map(|record| (record.id.clone(), record)).collect();
     let message: MessageId = t.send(agent, text).await["message_id"]
@@ -242,7 +258,7 @@ pub async fn send_and_finish(t: &TestHub, agent: AgentId, text: &str) -> String 
             _ => None,
         }).collect(),
         Ok(None) | Err(_) => {
-            review_diagnostics(t, &t.agent(agent).await, after, &hosts).await;
+            review_diagnostics(t, sessions, &t.agent(agent).await, after, &hosts).await;
             panic!("native fixture did not complete turn {message}: {text}");
         }
     }
@@ -263,6 +279,7 @@ pub fn verdict(task: &Task, attempt: u32, notes: &str) -> String {
 
 pub async fn restart_hub(
     t: TestHub,
+    sessions: &Path,
     reviewer: AgentId,
     repo: &Path,
     missing: Option<&Path>,
@@ -279,5 +296,5 @@ pub async fn restart_hub(
     if let Some(path) = missing {
         remove_released_worktree(repo, path).await;
     }
-    TestHub::start_in(home, reviewer_fixture).await
+    TestHub::start_in(home, |config| reviewer_fixture(config, sessions)).await
 }
