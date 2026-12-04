@@ -5,7 +5,7 @@ import { stClass } from "../../lib/taskWord";
 import { Dot } from "../../ui/Dot";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
 import { navigate } from "../../state/router";
-import { runWord } from "./runModel";
+import { runWord } from "../../lib/runDelivery";
 import workStyles from "./WorkSide.module.css";
 
 /**

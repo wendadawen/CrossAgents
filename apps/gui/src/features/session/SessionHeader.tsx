@@ -4,17 +4,15 @@ import type { Agent } from "@bindings/Agent";
 import type { RosterEntry } from "@bindings/RosterEntry";
 import type { SessionTitle } from "../../lib/sessionTitle";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
-import { activityWord, taskWord } from "../../lib/taskWord";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { ContextUsageButton } from "./ContextUsageButton";
-import { relationKind } from "../../lib/relations";
-import { runHash } from "../../lib/routes";
 import { useArmed } from "../../lib/useArmed";
 import { NarrowBackButton } from "../../shell/BackButton";
 import { ErrorBox } from "../../ui";
+import { headerTask } from "./sessionViewModel";
 import { SessionHeaderTitle } from "./SessionHeaderTitle";
 import { SessionMoreMenu } from "./SessionMoreMenu";
 import { ResumePanel } from "./SessionResume";
@@ -74,20 +72,7 @@ export function SessionHeader({
   const [error, setError] = useState<string>();
   const stop = useArmed();
   const { narrow, items: view } = useViewItems();
-  const kind = relationKind(agent);
-  const leading = kind ? kind === "lead" : x?.role === "lead";
-  const taskDetail = x ? runs.find((d) => d.run.id === x.run_id) : undefined;
-  const taskRun = taskDetail?.run;
-  const assignedTask = taskDetail?.tasks.find((t) => t.id === x?.task_id);
-  const task =
-    x && !leading && x.task_id && x.task_key
-      ? {
-          id: x.task_id,
-          key: x.task_key,
-          href: taskRun ? runHash(taskRun, x.task_id) : undefined,
-          word: assignedTask && taskDetail ? taskWord(assignedTask, taskDetail.tasks, taskDetail.task_activity?.[assignedTask.id], taskDetail.task_verification?.[assignedTask.id]) : activityWord(undefined),
-        }
-      : undefined;
+  const task = headerTask(agent, x, runs);
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
