@@ -15,12 +15,97 @@ import {
   eventDocument,
   hubRequest,
   noSandbox,
+  openTeamPane,
   sleep,
   startGuiProxyServer,
+  TEAM_PANE,
+  TEAM_TAB,
+  TOOL_CONTROL,
   trackEventDocuments,
   waitForEventWire,
   waitUntil,
 } from "./harness.mjs";
+
+async function verifyRightToolColumnLayout(page, viewport, consoleErrors, team = null) {
+  const context = `${viewport}px ${team ? "team member" : "solo"}`;
+  const ready = (expr, label) => waitUntil(page, expr, `${context}: ${label}`, 10_000, consoleErrors);
+  const control = `document.querySelector(${JSON.stringify(TOOL_CONTROL)})`;
+  const columnSelector = '.frame-panel .tool-column[data-tabdock="right"]';
+  const closeSelector = `${columnSelector} button[aria-label="收起工具列"]`;
+  const closed = `${control}?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.frame-panel, .tool-column[data-tabdock="right"]')`;
+  const assertNoOverflow = async () => {
+    const widths = await page.evaluate(`({ viewport: innerWidth, doc: document.documentElement.scrollWidth, body: document.body.scrollWidth })`);
+    assert.equal(widths.viewport, viewport, `${context}: unexpected viewport ${JSON.stringify(widths)}`);
+    assert.ok(widths.doc <= viewport && widths.body <= viewport, `${context}: horizontal overflow ${JSON.stringify(widths)}`);
+  };
+
+  if (team) {
+    await page.evaluate(`location.hash = ${JSON.stringify(`#/s/${team.member.id}`)}`);
+    await ready(`!!document.querySelector('[data-row-key="team:${team.work}"] [aria-current="page"]')`, "member conversation selected");
+  }
+  await ready(`!!${control}`, "conversation tool control rendered");
+  assert.equal(await page.evaluate(`document.querySelectorAll(${JSON.stringify(TOOL_CONTROL)}).length`), 1);
+  await page.evaluate(`if (${control}.getAttribute('aria-pressed') === 'true') ${control}.click()`);
+  await ready(closed, "right tool column initially closed");
+  await assertNoOverflow();
+
+  await page.evaluate(`${control}.click()`);
+  await ready(`${control}?.getAttribute('aria-pressed') === 'true' && !!document.querySelector(${JSON.stringify(closeSelector)})`, "right tool column opened from the header");
+  if (team) {
+    await openTeamPane(page, consoleErrors);
+    await ready(`document.querySelector(${JSON.stringify(`${TEAM_PANE} ul[aria-label="任务"]`)})?.innerText.includes(${JSON.stringify(team.tasks[1].title)})`, "real team task rendered in the tool column");
+  }
+  for (const selector of [TEAM_TAB, TEAM_PANE]) {
+    assert.equal(await page.evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`), team ? 1 : 0, `${context}: unexpected ${selector} count`);
+  }
+
+  const geometry = await page.evaluate(`(() => {
+    const frame = document.querySelector('.frame');
+    const main = document.querySelector('.frame-main');
+    const panel = document.querySelector('.frame-panel');
+    const column = document.querySelector(${JSON.stringify(columnSelector)});
+    const rect = el => el.getBoundingClientRect().toJSON();
+    const closeButton = column.querySelector('button[aria-label="收起工具列"]');
+    const close = rect(closeButton);
+    return {
+      frame: rect(frame), main: rect(main), panel: rect(panel), column: rect(column),
+      composer: rect(main.querySelector('.composer')),
+      position: getComputedStyle(panel).position,
+      panelDisplay: getComputedStyle(panel).display,
+      columnDisplay: getComputedStyle(column).display,
+      columnDirection: getComputedStyle(column).flexDirection,
+      panels: document.querySelectorAll('.frame-panel').length,
+      rightColumns: document.querySelectorAll('.tool-column[data-tabdock="right"]').length,
+      close,
+      closeReachable: closeButton.contains(document.elementFromPoint(close.left + close.width / 2, close.top + close.height / 2)),
+    };
+  })()`);
+  const info = `${context}: ${JSON.stringify(geometry)}`;
+  const { frame, main, panel, column, composer, close } = geometry;
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  const inside = (a, b) => a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+  assert.equal(geometry.panels, 1, info);
+  assert.equal(geometry.rightColumns, 1, info);
+  assert.equal(geometry.panelDisplay, "flex", info);
+  assert.equal(geometry.columnDisplay, "flex", info);
+  assert.equal(geometry.columnDirection, "column", info);
+  assert.ok(panel.width > 0 && panel.height > 0 && column.width > 0 && column.height > 0, info);
+  assert.ok(inside(panel, frame) && inside(column, panel) && near(column.width, panel.width) && near(column.height, panel.height), info);
+  assert.ok(inside(close, column) && close.width > 0 && close.height > 0 && geometry.closeReachable, `${info}: close button must be visible and reachable`);
+  assert.ok(near(panel.right, frame.right) && near(panel.top, frame.top) && near(panel.bottom, frame.bottom), info);
+  if (viewport < 720) {
+    assert.ok(["absolute", "fixed"].includes(geometry.position), `${info}: narrow panel must overlay the frame`);
+    assert.ok(near(panel.left, frame.left) && near(main.width, frame.width), `${info}: narrow panel must cover the frame without shrinking the conversation`);
+  } else {
+    assert.equal(geometry.position, "static", info);
+    assert.ok(main.width > 0 && near(panel.left, main.right) && panel.left >= composer.right - 1, `${info}: wide panel must sit independently to the right of the conversation`);
+  }
+  await assertNoOverflow();
+
+  await page.evaluate(`document.querySelector(${JSON.stringify(closeSelector)}).click()`);
+  await ready(closed, "right tool column closed from its own header");
+  await assertNoOverflow();
+}
 
 /**
  * Verifies real-DOM v0.6.1 UX contracts on an active wide desktop session page:
@@ -32,7 +117,7 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
   const hintCount = await page.evaluate("document.querySelectorAll('.composer-hint').length");
   assert.equal(hintCount, 0, "Layout-jumping .composer-hint row must not exist under session composer");
 
-  // Guard against bundler dropping session/composer/rail stylesheets in production builds:
+  // Guard against bundler dropping session/composer stylesheets in production builds:
   // verify real computed styles and bounding boxes, not just DOM text presence.
   const layoutState = await page.evaluate(`(() => {
     const pane = document.querySelector(".pane");
@@ -42,13 +127,11 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
     const sendBtn = composer?.querySelector("button.send");
     const leading = textarea?.nextElementSibling;
     const trailing = sendBtn?.parentElement;
-    const rail = document.querySelector(".pane .rail");
     const paneCs = pane ? getComputedStyle(pane) : null;
     const compCs = composer ? getComputedStyle(composer) : null;
     const taCs = textarea ? getComputedStyle(textarea) : null;
     const leadingCs = leading ? getComputedStyle(leading) : null;
     const trailingCs = trailing ? getComputedStyle(trailing) : null;
-    const railCs = rail ? getComputedStyle(rail) : null;
     const topRect = topbar?.getBoundingClientRect();
     const firstRect = leading?.getBoundingClientRect();
     const sendRect = sendBtn?.getBoundingClientRect();
@@ -69,7 +152,6 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
       trailingWrap: trailingCs?.flexWrap,
       controlRowDelta: firstRect && sendRect ? Math.abs(Math.round(firstRect.top - sendRect.top)) : 999,
       sendRightOfChips: !!(firstRect && sendRect && sendRect.left > firstRect.left),
-      railPos: railCs?.position ?? null,
     };
   })()`);
   assert.equal(layoutState.paneDisplay, "flex", `Session .pane lost flex layout: ${JSON.stringify(layoutState)}`);
@@ -92,13 +174,6 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
     layoutState.controlRowDelta <= 16 && layoutState.sendRightOfChips,
     `Session composer controls collapsed onto separate rows: ${JSON.stringify(layoutState)}`,
   );
-  if (layoutState.railPos !== null) {
-    assert.ok(
-      layoutState.railPos === "absolute" || layoutState.railPos === "fixed",
-      `Session .rail dropped into normal document flow (position=${layoutState.railPos}): ${JSON.stringify(layoutState)}`,
-    );
-  }
-
   const tokens = await page.evaluate(`(() => {
     const cs = getComputedStyle(document.documentElement);
     return {
@@ -626,6 +701,7 @@ export async function runWideChromeDom(hub, initialInfo, agent) {
           assert.equal(redundantAuthor, 0, `[wide ${hash}] Redundant per-reply avatar/name header (.ca-chat-by) must not appear`);
 
           await verifyMarkdownCodeOverflow(page, consoleErrors);
+          await verifyRightToolColumnLayout(page, 1280, consoleErrors);
           await verifySessionUxAndFloatingViewer(page, consoleErrors);
           await verifyCommandLogChrome(page, consoleErrors);
           await verifyPdfChrome(page, consoleErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
@@ -682,6 +758,7 @@ export async function runWideChromeDom(hub, initialInfo, agent) {
       await verifyKeyboardScroll(page, hub, keyboardFixture, false, consoleErrors);
       const workContext = await createWorkContext(hub);
       await verifyConversationActivity(page, workContext, agent, uiSrv, consoleErrors);
+      await verifyRightToolColumnLayout(page, 1280, consoleErrors, workContext);
       await verifyWorkContext(page, workContext, agent, false, consoleErrors);
       await verifyCommitGraph(page, hub, consoleErrors);
       await verifyWorkspaceLabel(page, hub, consoleErrors);
@@ -781,6 +858,7 @@ export async function runNarrowChromeDom(hub, agent) {
         }
         if (hash.startsWith("#/s/")) {
           await verifyMarkdownCodeOverflow(phone, mobileErrors, true);
+          await verifyRightToolColumnLayout(phone, 390, mobileErrors);
           await verifyCommandLogChrome(phone, mobileErrors);
           await verifyPdfChrome(phone, mobileErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
           assert.equal(await phone.evaluate("document.documentElement.scrollWidth > innerWidth"), false);
@@ -800,6 +878,7 @@ export async function runNarrowChromeDom(hub, agent) {
       }
       await verifyKeyboardScroll(phone, hub, keyboardFixture, true, mobileErrors);
       const workContext = await createWorkContext(hub);
+      await verifyRightToolColumnLayout(phone, 390, mobileErrors, workContext);
       await verifyWorkContext(phone, workContext, agent, true, mobileErrors);
       await verifyCommitGraph(phone, hub, mobileErrors);
       await verifyWorkspaceLabel(phone, hub, mobileErrors);
