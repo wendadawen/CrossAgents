@@ -2,7 +2,8 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Keyb
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { SegmentMark } from "../../lib/segments";
 import { entryAt, entryKey } from "../../lib/transcriptFold";
-import { HISTORY_PAGE, sessionScroll } from "./model";
+import { HISTORY_PAGE } from "./model";
+import { sessionScroll } from "./scrollMemory";
 import { ScrollAnchor, type ScrollGeometry, type ScrollInput } from "./scrollAnchor";
 import sl from "./StreamLayout.module.css";
 

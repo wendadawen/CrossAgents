@@ -5,7 +5,20 @@
 import { useEffect, useState, type RefObject } from "react";
 import sl from "./StreamLayout.module.css";
 
-export type MapEntry = { id: string; text: string };
+import type { TimelineEntry } from "@bindings/TimelineEntry";
+import type { Transcript } from "@bindings/Transcript";
+import { entryKey, receiptOf } from "../../lib/transcriptFold";
+import { isPerson } from "../../lib/conversation";
+
+type MapEntry = { id: string; text: string };
+
+export function turnMapEntries(entries: readonly TimelineEntry[], transcript: Transcript): MapEntry[] {
+  return entries.flatMap((entry) => {
+    if (entry.kind !== "receipt") return [];
+    const receipt = receiptOf(transcript, entry.message_id);
+    return receipt && isPerson(receipt.from) ? [{ id: entryKey(entry), text: receipt.input }] : [];
+  });
+}
 
 export function TurnMap({ scroller, entries, onJump }: { scroller: RefObject<HTMLDivElement | null>; entries: MapEntry[]; onJump: (id: string) => void }) {
   const [current, setCurrent] = useState(0);

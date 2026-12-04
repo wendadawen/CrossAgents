@@ -6,25 +6,26 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ApprovalReceipt } from "@bindings/ApprovalReceipt";
 import type { Transcript } from "@bindings/Transcript";
+import type { AgentExecution } from "@bindings/AgentExecution";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import type { ToolLifecycle } from "@bindings/ToolLifecycle";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import {
-  actionCardModel,
-  approvalPresentation,
-  linkedApprovalTurn,
   byTime,
   clampRailWidth,
   createEpochTracker,
   moderationTurn,
-  needsToolDetail,
   selectWorkingTask,
-  summarizeProcessSteps,
   turnStopNote,
 } from "./model.ts";
-import { awaitsLanding, deliveryWord, headWord, linesOf, runWord, terminalRunNote, verificationWord } from "./runModel.ts";
+import { actionCardModel, summarizeProcessSteps } from "./processModel.ts";
+import { toolCallNeedsDetail } from "../../lib/toolcallObservation.ts";
+import { approvalPresentation, linkedApprovalTurn } from "./approvalModel.ts";
+import { headerTask } from "./sessionViewModel.ts";
+import { linesOf, terminalRunNote } from "./runModel.ts";
+import { headWord, runWord } from "../../lib/runDelivery.ts";
 import type { Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
@@ -172,37 +173,6 @@ test("turnStopNote returns null on end_turn and danger metadata on failure stops
   assert.equal(errored?.danger, true);
 });
 
-test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => {
-  const awaitingLand = makeRun({ status: "completed", delivery: { state: "pending", target: "main", reference: "round", version: "sha", verification: "unverified" } });
-  assert.equal(awaitsLanding(awaitingLand), true);
-  assert.equal(runWord(awaitingLand).word, "等你");
-  assert.equal(headWord(awaitingLand)?.word, "等你");
-
-  const doneLanded = makeRun({
-    status: "completed",
-    landed: { mode: "merge", by: "person", reference: "abc123", at: "2026-12-01T00:00:00Z" },
-    delivery: { state: "merged", target: "main", reference: "abc123", version: "abc123", verification: "stale" },
-  });
-  assert.equal(awaitsLanding(doneLanded), false);
-  assert.equal(runWord(doneLanded).word, "完成");
-  assert.equal(headWord(doneLanded), undefined);
-
-  const failed = makeRun({ ...awaitingLand, status: "failed" });
-  assert.equal(awaitsLanding(failed), true);
-  assert.equal(runWord(failed).word, "失败");
-  assert.match(runWord(failed).detail ?? "", /待合并/);
-  const pr = makeRun({ ...doneLanded, delivery: { state: "pr_opened", target: "main", reference: "https://example.test/pull/1", version: "sha", verification: "stale" } });
-  assert.equal(awaitsLanding(pr), false);
-  assert.equal(deliveryWord(pr), "已创建 PR");
-  assert.equal(runWord(pr).detail, "已创建 PR");
-  assert.equal(verificationWord(pr), "旧版本有检查记录，当前版本未验证");
-  assert.equal(awaitsLanding(makeRun({ status: "completed" })), false);
-
-  const cancelled = makeRun({ status: "cancelled" });
-  assert.equal(runWord(cancelled).word, "取消");
-  assert.equal(headWord(cancelled), undefined);
-});
-
 test("a failed request and the round's activity are independent", () => {
   assert.equal(turnStopNote(makeTurn({ message_id: "failed", started_at: "2026-12-01T10:00:00Z", stop_reason: "error" }))?.text, "本次请求失败");
   const run = makeRun({ status: "running" });
@@ -216,6 +186,30 @@ test("a failed request and the round's activity are independent", () => {
   assert.equal(linesOf(run, [task], [], { task: "retrying" })[0].word.word, "待重试");
   assert.equal(linesOf(run, [task], [], { task: "waiting_human" })[0].word.word, "等你");
   assert.equal(linesOf(run, [task], [], { task: "working" })[0].word.word, "在做");
+});
+
+test("headerTask projects the active worker and its observed activity", () => {
+  const run = makeRun();
+  const task = makeTask();
+  const agent = makeAgent();
+  const execution: AgentExecution = {
+    run_id: run.id,
+    run_title: run.title,
+    task_id: task.id,
+    task_key: task.key,
+    role: "worker",
+    fresh: false,
+    since: run.created_at,
+  };
+  const detail = { run, tasks: [task], task_activity: { [task.id]: "stalled" as const } };
+  const header = headerTask(agent, execution, [detail]);
+  assert.equal(header?.id, task.id);
+  assert.equal(header?.key, task.key);
+  assert.equal(header?.href, runHash(run, task.id));
+  assert.equal(header?.word.word, "卡住");
+  assert.equal(headerTask(agent, { ...execution, role: "lead" }, [detail]), undefined);
+  assert.equal(headerTask(agent, undefined, [detail]), undefined);
+  assert.equal(headerTask(agent, execution, [])?.href, undefined);
 });
 
 test("linesOf matches assignees strictly by agent.id and builds task detail links", () => {
@@ -246,7 +240,7 @@ const failedTool: ToolLifecycle = { state: "terminal", outcome: { kind: "failed"
 const unknownTool: ToolLifecycle = { state: "terminal", outcome: { kind: "unknown", evidence: { source: "turn_ended_without_completion" } } };
 const toolKey = (vendor_call_id: string) => ({ agent_id: "agent", session_instance_id: "session", message_id: "turn", vendor_call_id });
 
-test("actionCardModel and needsToolDetail detect slim calls and refusals", () => {
+test("actionCardModel and toolCallNeedsDetail detect slim calls and refusals", () => {
   const slimCall: ToolCall = {
     type: "tool_call",
     tool_call_id: "tc-1",
@@ -255,8 +249,8 @@ test("actionCardModel and needsToolDetail detect slim calls and refusals", () =>
     key: toolKey("tc-1"), lifecycle: completedTool,
     has_detail: true,
   };
-  assert.equal(needsToolDetail(slimCall), true);
-  assert.equal(needsToolDetail({ ...slimCall, output: "ok" }), false);
+  assert.equal(toolCallNeedsDetail(slimCall), true);
+  assert.equal(toolCallNeedsDetail({ ...slimCall, output: "ok" }), false);
 
   const refusedSpawn: ToolCall = {
     type: "tool_call",

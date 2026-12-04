@@ -5,15 +5,14 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { Transcript } from "@bindings/Transcript";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { SegmentMark } from "../../lib/segments";
-import { entryAt, entryKey, receiptOf } from "../../lib/transcriptFold";
-import { isPerson } from "../../lib/conversation";
+import { entryAt } from "../../lib/transcriptFold";
 import type { WorkDecision } from "../../lib/workNotes";
 import { AgentImageContext, FileScopeProvider, useFileScope } from "../../ui/Prose";
 import { ScrollThumb } from "../../shell/scrollthumb";
 import { ConversationItem, conversationItemKey, mergeStreamNotes } from "./ConversationItem";
 import { groupTimelineNotices } from "./TimelineNoticeModel";
 import { ConversationEmpty, type RoundMark } from "./ConversationNotes";
-import { TurnMap, type MapEntry } from "./TurnMap";
+import { TurnMap, turnMapEntries } from "./TurnMap";
 import { byTime } from "./model";
 import { useConversationScroll } from "./scrollConversation";
 import { CwdContext } from "./sessionContext";
@@ -71,11 +70,7 @@ export function ConversationStream({
     useConversationScroll({ agentId: agent.id, rawEntries: streamEntries, hasMore, fetchEarlier, focusMessageId, focusSegment, segments });
   const outerScope = useFileScope();
   const fileScope = useMemo(() => outerScope ?? { kind: "agent" as const, agent: agent.id }, [outerScope, agent.id]);
-  const mapEntries = useMemo<MapEntry[]>(() => entries.flatMap((entry) => {
-    if (entry.kind !== "receipt") return [];
-    const receipt = receiptOf(transcript, entry.message_id);
-    return receipt && isPerson(receipt.from) ? [{ id: entryKey(entry), text: receipt.input }] : [];
-  }), [entries, transcript]);
+  const mapEntries = useMemo(() => turnMapEntries(entries, transcript), [entries, transcript]);
   const notes = useMemo(
     () => mergeStreamNotes(entries, handoffs, works, rounds, segments),
     [entries, handoffs, works, rounds, segments],
