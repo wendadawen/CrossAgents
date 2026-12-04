@@ -70,7 +70,9 @@ async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
     let t = TestHub::start().await;
     let checkout = t.home.path().join("worktrees/run01/task one");
     let cwd = checkout.join("src");
+    let assets = checkout.join("asset output");
     std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir(&assets).unwrap();
     std::fs::write(
         checkout.join("crossagents.toml"),
         "[resources]\nassets = { path = \"{checkout}/asset output\", access = \"shared\" }\n",
@@ -100,10 +102,17 @@ async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
         .expect("the agent process reported its resources");
     let json = json.lines().next().unwrap();
     let resources: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(resources.as_array().unwrap().len(), 1);
     assert_eq!(resources[0]["name"], "assets");
     assert_eq!(resources[0]["access"], "shared");
     let path = std::path::Path::new(resources[0]["path"].as_str().unwrap());
-    assert_eq!(path, checkout.join("asset output"));
+    assert!(path.is_absolute());
+    // The Hub resolves the checkout, while the test home may use a Windows short
+    // name or a symlink. Both paths must identify the actual asset directory.
+    assert_eq!(
+        std::fs::canonicalize(path).unwrap(),
+        std::fs::canonicalize(&assets).unwrap()
+    );
 }
 
 #[tokio::test]
