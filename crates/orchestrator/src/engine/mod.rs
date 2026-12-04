@@ -497,10 +497,17 @@ impl Orchestrator {
     pub(crate) fn send_in_background(&self, to: AgentId, envelope: Envelope) {
         let host = self.host.clone();
         let store = self.store.clone();
+        let workspaces = self.workspaces.clone();
+        let workspace_root = self.config.worktrees.clone();
         let handle = tokio::spawn(async move {
             // A teammate on a task is put back in the task's session before the message
-            // reaches it.
-            crate::claims::rejoin_segment(store.as_ref(), host.as_ref(), to).await;
+            // reaches it. A review cannot run in another checkout.
+            if let Err(err) = crate::claims::rejoin_segment(
+                store.as_ref(), host.as_ref(), workspaces.as_ref(), &workspace_root, to,
+            ).await {
+                tracing::warn!(agent = %to, error = %err, "cannot deliver to the task's checkout");
+                return;
+            }
             if let Err(err) = host.send_envelope(to, envelope, false).await {
                 tracing::warn!(agent = %to, error = %err, "cannot deliver message");
             }

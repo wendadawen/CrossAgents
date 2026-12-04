@@ -6,6 +6,7 @@ use crossagents_core::{
 
 use crate::brief;
 use crate::engine::Orchestrator;
+use crate::workspace::ReviewWorkspace;
 
 use super::{
     Submission, effective_verdict, findings_for_worker, not_open, number_findings, review_notes,
@@ -65,6 +66,21 @@ impl Orchestrator {
                 "the review's verification receipt is stale; nothing changed".into(),
             ));
         }
+        let review = ReviewWorkspace::issued(&self.review_root(&run), &run, &task)?;
+        let claim = self.store.claim_of(caller.id).await?;
+        if !claim.is_some_and(|claim| {
+            claim.run_id == run.id
+                && claim.task_id == Some(task.id)
+                && claim.role == ClaimRole::Reviewer
+        }) || self.store.get_agent(caller.id).await?.cwd != review.path
+        {
+            return Err(CoreError::Conflict(
+                "the reviewer is not in this attempt's checkout".into(),
+            ));
+        }
+        self.ws_for(&run)
+            .validate_review(&run.repo, &review)
+            .await?;
         let mut findings = submission.findings;
         let previous = task.report.findings.clone();
         number_findings(&mut findings, &previous, &mut task.report.finding_seq);
@@ -80,19 +96,19 @@ impl Orchestrator {
         task.report.findings = findings.clone();
         task.report.verdict = Some(verdict);
         task.report.review = Some(notes.clone());
-        // Its review is in; the run lets go of the reviewer.
+        // Persist the verdict before releasing the review's checkout. A restart after this
+        // transition can clean the retired checkout without reopening the accepted attempt.
         task.reviewer = None;
+        self.transition(&mut task, TaskStatus::Passed).await?;
         let _ = self
             .let_go_task(run.id, task.id, Some(ClaimRole::Reviewer))
             .await;
         if submission.approve {
-            self.transition(&mut task, TaskStatus::Passed).await?;
             self.ready_to_accept(&run, &task, issuer).await;
             return Ok(());
         }
-        // Changes are needed: the work goes back along its route, as a failed check does
-        // (`return_work`). The task is Passed while the route decides.
-        self.transition(&mut task, TaskStatus::Passed).await?;
+        // Changes are needed: the work goes back along its route, as a failed check does.
+        // The task is Passed while the route decides.
         let head = format!(
             "Review of #{} (round {}): changes needed ({})",
             task.key,
@@ -279,8 +295,7 @@ impl Orchestrator {
         if !crate::engine::lock_unpoisoned(&self.review_reminders).insert(key) {
             return false;
         }
-        let envelope = self.relay_envelope(issuer, verdict_reminder(task));
-        self.send_in_background(reviewer, envelope);
+        self.relay_review(task, reviewer, issuer, verdict_reminder(task));
         true
     }
 }

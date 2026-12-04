@@ -131,6 +131,8 @@ impl Orchestrator {
                 == Some(crossagents_core::model::ReviewVerdict::Merge)
                 && task.report.reviewed_sha.is_some()
                 && task.report.reviewed_sha == verified
+                && crate::workspace::ReviewWorkspace::issued(&self.review_root(run), run, task)
+                    .is_ok()
                 && receipt_current;
             if !approved {
                 unchecked.push("its review did not approve this commit".into());
