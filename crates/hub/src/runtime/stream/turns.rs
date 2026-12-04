@@ -46,7 +46,14 @@ pub(in crate::runtime) async fn run_turns(
             Some(dir) => crate::workspace::snapshot::take(dir).await,
             None => None,
         };
-        let _ = control.send(Control::TurnStarted(message_id));
+        let (ready, forwarded) = tokio::sync::oneshot::channel();
+        if control
+            .send(Control::TurnStarted(message_id, ready))
+            .is_err()
+            || forwarded.await.is_err()
+        {
+            return;
+        }
         let result = session
             .prompt_with(&prompt)
             .await

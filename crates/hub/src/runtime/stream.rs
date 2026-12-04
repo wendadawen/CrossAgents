@@ -182,8 +182,8 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
     let mut turn_error: Option<String> = None;
     loop {
         tokio::select! {
-            // Not while a control waits: the prompt of a turn being announced may already
-            // be out, and its output must be read after the announcement, not before.
+            // Controls drain queued events when closing a turn. A new prompt waits for
+            // ownership confirmation from the TurnStarted control below.
             event = events.recv(), if events_open && control.is_empty() => match event {
                 Some(event) => {
                     if let SessionEventKind::ContextWindow { model, size } = &event.kind {
@@ -221,7 +221,8 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                 },
             },
             ctl = control.recv() => {
-                // Everything the session emitted before this point is already queued (except on TurnStarted).
+                // Finish controls are sent after the session's last turn events. A start
+                // control establishes ownership before the driver may emit its new events.
                 if !matches!(ctl, Some(Control::TurnStarted(..))) {
                     while let Ok(event) = events.try_recv() {
                         if let SessionEventKind::ContextWindow { model, size } = &event.kind {
@@ -252,8 +253,12 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                 }
                 out.flush(&bus, id).await;
                 match ctl {
-                    Some(Control::TurnStarted(message_id)) => {
+                    Some(Control::TurnStarted(message_id, ready)) => {
                         running = Some(message_id);
+                        // Establish the message owner before the driver can enqueue its
+                        // first event. This same pump publishes the turn before it can
+                        // process any of those events, including synchronous ACP starts.
+                        let _ = ready.send(());
                         turn_agent = bus.store().get_agent(id).await.ok();
                         rules.turn_started();
                         set_status(&bus, id, AgentStatus::Running).await;
