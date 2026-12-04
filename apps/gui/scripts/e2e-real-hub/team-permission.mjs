@@ -4,7 +4,12 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { hubRequest, waitUntil } from "./harness.mjs";
 
-const select = 'aside[aria-label="上下文"] select[aria-label="权限"]';
+const panel = 'aside.rail[aria-label="上下文"]';
+const openPanel = [
+  '.ca-chat-head button.view-toggle[aria-pressed="false"][aria-label="上下文"]',
+  '.ca-chat-titles button[aria-expanded="false"][aria-label^="上下文 ·"]',
+].join(", ");
+const select = `${panel} select[aria-label="权限"]`;
 
 /** The actual React panel, HTTP mutation and persisted work state, on both layouts. */
 export async function verifyTeamPermission(page, hub, narrow, consoleErrors = []) {
@@ -40,9 +45,12 @@ export async function verifyTeamPermission(page, hub, narrow, consoleErrors = []
 
   const picker = `document.querySelector(${JSON.stringify(select)})`;
   const ensurePanel = async () => {
-    await ready(`!!document.querySelector('button[aria-label^="上下文"], button[aria-label^="收起上下文"]')`, "Work inspector opened");
+    const rail = `document.querySelector(${JSON.stringify(panel)})`;
+    const trigger = `document.querySelector(${JSON.stringify(openPanel)})`;
+    await ready(`!!${rail} || !!${trigger}`, "Work inspector available");
     await page.evaluate(`document.querySelector('button[aria-label="工具与浏览器"][aria-pressed="true"]')?.click()`);
-    await page.evaluate(`if (!document.querySelector('aside[aria-label="上下文"]')) document.querySelector('button[aria-label^="上下文"]')?.click()`);
+    await ready(`!!${rail} || !!${trigger}`, "Work inspector available after closing tools");
+    await page.evaluate(`if (!${rail}) ${trigger}?.click()`);
     await ready(`[...document.querySelectorAll('aside[aria-label="上下文"] button[aria-expanded]')].some(b => b.textContent.includes('团队成员'))`, "Team members section");
     await page.evaluate(`[...document.querySelectorAll('aside[aria-label="上下文"] button[aria-expanded="false"]')].find(b => b.textContent.includes('团队成员'))?.click()`);
     await ready(`!!${picker}`, "Team permission picker visible");

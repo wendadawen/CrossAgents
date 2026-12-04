@@ -92,7 +92,7 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     const calls = window.__titleEditorCalls = {fetch, writes};
     window.fetch = (...args) => {
       if (args[1]?.method === 'POST') {
-        const path = String(args[0]);
+        const path = new URL(String(args[0]), location.href).pathname;
         writes.push(path);
         const rejection = calls.rejection;
         if (rejection?.path === path && !rejection.sent) {
