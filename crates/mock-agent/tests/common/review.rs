@@ -1,13 +1,22 @@
 //! Reusable native review checkout fixture, recovery and verdict helpers.
-use super::git::text as git;
-use super::native::claude as reviewer_plugin;
-use super::{TestHub, call, crossagents_bin, mock_plugins};
-use crossagents_core::{AgentId, AgentStatus, EventKind, MessageId, RunId, Store, Task, TaskStatus};
+use super::git::remove_released_worktree;
+use super::{TestHub, call, crossagents_bin, host::stop_hosted_hub};
+use crossagents_core::{AgentId, AgentStatus, EventKind, MessageId, RunId, StopReason, Store, Task, TaskStatus};
 use crossagents_hub::HubConfig;
 use crossagents_store_sqlite::SqliteStore;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The native CLI runs in a real runtime host, and its conversation survives the
+/// process being stopped. Its resume must find the original session on disk in the
+/// same checkout, even when the checkout itself was recreated.
+pub fn reviewer_fixture(config: &mut HubConfig) {
+    let sessions = config.paths.home.join("review-sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    super::native::claude_with(&["--mock-sessions", sessions.to_str().unwrap()])(config);
+    config.runtime_host = Some(vec![crossagents_bin().display().to_string(), "runtime-host".into()]);
+}
 
 pub async fn task(t: &TestHub, run: RunId) -> Task {
     t.tasks(run).await.remove(0)
@@ -19,8 +28,9 @@ pub async fn review_ready(
     reviewer: AgentId,
     file: &str,
     contents: &str,
+    after: u64,
 ) -> (Task, PathBuf) {
-    tokio::time::timeout(super::wait_limit(), async {
+    let ready = tokio::time::timeout(super::wait_limit(), async {
         loop {
             let task = task(t, run).await;
             let agent = t.agent(reviewer).await;
@@ -31,27 +41,62 @@ pub async fn review_ready(
                 && agent.status == AgentStatus::Idle
                 && std::fs::read_to_string(path.join(file)).is_ok_and(|text| text == contents)
             {
-                return (task, path);
+                // An idle snapshot between the brief and its automatic verdict reminder
+                // is not a quiet reviewer. Wait for the *actual* reminder turn to end,
+                // so the next explicit prompt cannot overlap it or be steered into it.
+                let events = t.events(&format!("since={after}&follow=false")).await;
+                let reminder = events.iter().find_map(|event| match &event.kind {
+                    EventKind::AgentInput { id, message_id, text, .. }
+                        if *id == reviewer && text.contains("ended without a verdict, and the review is still yours")
+                        && text.contains(&format!("review_attempt: {}", task.report.review_attempt)) => Some(*message_id),
+                    _ => None,
+                });
+                if reminder.is_some_and(|message| events.iter().any(|event| matches!(event.kind,
+                    EventKind::AgentTurnCompleted { id, message_id, stop_reason: StopReason::EndTurn }
+                        if id == reviewer && message_id == message
+                ))) {
+                    let session = task.reviewer_session.as_deref().unwrap();
+                    assert!(crossagents_drivers::host::records(&t.paths.runtimes()).iter().any(|host|
+                        !host.exited && host.owner.ends_with(&format!(":{session}"))
+                    ), "reviewer session {session} has no live runtime host");
+                    return (task, path);
+                }
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
-    .await
-    .expect("reviewer never reached its independent checkout")
+    .await;
+    match ready {
+        Ok(review) => review,
+        Err(_) => {
+            let task = task(t, run).await;
+            let agent = t.agent(reviewer).await;
+            let events = t.hub.bus.store().agent_events(reviewer, after, 500).await.unwrap();
+            panic!(
+                "review attempt {} never completed its brief and reminder in its independent checkout; task {:?}, agent {:?} at {}, events {:?}",
+                task.report.review_attempt, task.status, agent.status, agent.cwd.display(), super::types(&events)
+            );
+        }
+    }
 }
 
-pub async fn send_and_finish(t: &TestHub, agent: AgentId, text: &str) {
+pub async fn send_and_finish(t: &TestHub, agent: AgentId, text: &str) -> String {
     let mut w = t.watch().await;
     let message: MessageId = t.send(agent, text).await["message_id"]
         .as_str()
         .unwrap()
         .parse()
         .unwrap();
-    w.until("fixture completed the requested turn", |e| {
+    let completed = w.until(&format!("fixture completed turn {message}: {text}"), |e| {
         matches!(e.kind, EventKind::AgentTurnCompleted { id, message_id, .. }
             if id == agent && message_id == message)
     })
     .await;
+    assert!(matches!(completed.kind, EventKind::AgentTurnCompleted { stop_reason: StopReason::EndTurn, .. }), "{completed:?}");
+    w.seen.iter().filter_map(|event| match &event.kind {
+        EventKind::AgentOutput { id, text, .. } if *id == agent => Some(text.as_str()),
+        _ => None,
+    }).collect()
 }
 
 pub fn verdict(task: &Task, attempt: u32, notes: &str) -> String {
@@ -68,29 +113,22 @@ pub fn verdict(task: &Task, attempt: u32, notes: &str) -> String {
 }
 
 pub async fn restart_hub(
-    mut t: TestHub,
+    t: TestHub,
     reviewer: AgentId,
     repo: &Path,
     missing: Option<&Path>,
 ) -> TestHub {
-    t.hub.shutdown();
-    t.hub.wait().await.unwrap();
+    let paths = t.paths.clone();
+    // A normal hosted Hub shutdown deliberately leaves the CLI process behind. These
+    // fault windows require a cold restart: stop it and wait for host exit first.
+    let home = stop_hosted_hub(t).await;
     // Shutdown closes the Hub's pool. Inject the durable crash state offline through
     // an independent connection, then close it before the new Hub recovers the review.
-    let store = SqliteStore::open(&t.paths.db()).await.unwrap();
+    let store = SqliteStore::open(&paths.db()).await.unwrap();
     store.update_agent_cwd(reviewer, repo).await.unwrap();
     store.close().await;
     if let Some(path) = missing {
-        git(
-            repo,
-            &["worktree", "remove", "--force", path.to_str().unwrap()],
-        );
+        remove_released_worktree(repo, path).await;
     }
-    let mut config = HubConfig::new(t.paths.clone(), 0);
-    config.plugins = mock_plugins();
-    reviewer_plugin(&mut config);
-    config.mcp_command = Some(vec![crossagents_bin().display().to_string(), "mcp".into()]);
-    t.hub = crossagents_hub::start(config).await.unwrap();
-    t.base = format!("http://{}", t.hub.addr);
-    t
+    TestHub::start_in(home, reviewer_fixture).await
 }

@@ -412,6 +412,13 @@ impl TestHub {
             .await;
     }
 
+    /// Stops the real session and its process without releasing its task claim.
+    pub async fn stop_agent(&self, agent: AgentId) {
+        self.post_expect(&format!("/v1/agents/{agent}/stop"), json!({}), 204)
+            .await;
+        assert_eq!(self.agent(agent).await.status, crossagents_core::AgentStatus::Stopped);
+    }
+
     pub async fn tasks(&self, id: RunId) -> Vec<Task> {
         self.hub.bus.store().list_tasks(id).await.unwrap()
     }
