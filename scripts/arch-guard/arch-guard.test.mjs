@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -396,41 +396,7 @@ test("checkGuiLayerEdges flags ui/ -> shell/ when enabled and enforces maxFeatur
 });
 
 test("checkCiWorkflows bans macos-latest across all workflow files and requires cargo test -p <crate>", () => {
-  const validCi = [
-    "cargo clippy --workspace --all-targets --locked -- -D warnings",
-    "cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings",
-    "cargo clippy --manifest-path apps/mobile/src-tauri/Cargo.toml --all-targets -- -D warnings",
-    "cargo clippy --manifest-path crates/link-wasm/Cargo.toml --all-targets -- -D warnings",
-    "node scripts/bump-version.mjs --check",
-    "cargo test -p crossagents-core --locked",
-    "cargo test -p crossagents-api-types --locked",
-    "cargo test -p crossagents-store-sqlite --locked",
-    "cargo test -p crossagents-orchestrator --locked",
-    "cargo test -p crossagents-drivers --locked",
-    "cargo test -p crossagents-plugins --locked",
-    "cargo test -p crossagents-link --locked",
-    "cargo test -p crossagents-cli --locked",
-    "cargo test -p crossagents-hub --locked",
-    "cargo test -p crossagents-mock-agent --locked",
-    "cargo test --manifest-path crates/link-wasm/Cargo.toml --locked",
-    "cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml",
-    "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked",
-    "jobs:",
-    "  tauri-desktop-native:",
-    "    os: [macos-15-intel, windows-latest]",
-    "    cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::",
-    "    cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion",
-    "    cargo test -p crossagents-mock-agent --test work_start --locked",
-    "  gui:",
-    "node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/session-domain-guard.test.mjs",
-    "npm --prefix apps/gui test",
-    "npm --prefix apps/desktop run build:frontend",
-    "npm --prefix apps/mobile run build",
-    "npm --prefix apps/web run build",
-    "npm --prefix apps/gui run test:e2e",
-    "npm --prefix apps/gui run test:e2e:real-hub",
-    "rm -rf packages/protocol/bindings/* && cargo test -p crossagents-api-types && git diff --exit-code packages/protocol/bindings/",
-  ].join("\n");
+  const validCi = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
   const validPwa = "key: ${{ hashFiles('crates/link-wasm/**', 'crates/link/src/**', 'Cargo.lock') }}\n";
 
   const badRoot = makeTempRepo({
@@ -467,18 +433,40 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
   try {
     const res = checkCiWorkflows(okRoot);
     assert.equal(res.ok, true, res.failures.join("\n"));
-    for (const command of [
-      "cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::",
-      "cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion",
-      "cargo test -p crossagents-mock-agent --test work_start --locked",
-    ]) {
-      writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(`    ${command}`, `    # ${command}`));
-      assert.equal(checkCiWorkflows(okRoot).ok, false, `native runtime test was removed: ${command}`);
-      writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(`    ${command}`, `    echo ${command}`));
-      assert.equal(checkCiWorkflows(okRoot).ok, false, `native runtime test was replaced by echo: ${command}`);
+    const mutations = [
+      ["native ACP test removed", "          cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::", "          echo skipped"],
+      ["native session migration test replaced", "run: cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion", "run: echo skipped"],
+      ["native work start process test commented", "run: cargo test -p crossagents-mock-agent --test work_start --locked", "# run: cargo test -p crossagents-mock-agent --test work_start --locked"],
+      ["native executor test removed", "run: cargo test -p crossagents-cli --test exec --locked exec_project_contract_uses_absolute_argv_and_the_declared_locks", "run: echo skipped"],
+      ["native collaboration test removed", "run: cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources", "run: echo skipped"],
+      ["session-domain guard missing", " scripts/session-domain-guard.test.mjs", ""],
+      ["unit failure blocks bundle creation", "  bundles:\n", "  bundles:\n    needs: gui\n"],
+      ["failed build masks unrelated Real-Hub tests", "    needs: bundles\n    if: ${{ !cancelled() }}", "    needs: bundles"],
+      ["GUI dependency installation skipped", "id: npm\n        run: npm --prefix apps/gui ci", "id: npm\n        if: false\n        run: npm --prefix apps/gui ci"],
+      ["GUI unit failure masks remote tests", "if: ${{ !cancelled() && steps.npm.outcome == 'success' }}", "if: success()"],
+      ["native failure masks later process tests", "if: ${{ !cancelled() }}\n        shell: bash\n        run: cargo test -p crossagents-mock-agent --test work_start --locked", "shell: bash\n        run: cargo test -p crossagents-mock-agent --test work_start --locked"],
+      ["native tests merged into one failing shell", "        run: |\n          cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::\n      - name: Native session identity migration tests\n        if: ${{ !cancelled() }}\n        shell: bash\n        run: cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion", "        run: |\n          cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::\n          cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion"],
+      ["native platform fail-fast restored", "fail-fast: false", "fail-fast: true"],
+      ["E2E scenario masked by preceding failure", "id: narrow\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}", "id: narrow\n        if: success()"],
+      ["E2E failure ignored", "id: wide\n", "id: wide\n        continue-on-error: true\n"],
+      ["E2E scenario replaced by a duplicate", "--scenario=web 2>&1", "--scenario=wide 2>&1"],
+      ["E2E shell hides exit code from tee", "shell: bash\n        run: |\n          mkdir -p e2e-logs", "run: |\n          mkdir -p e2e-logs"],
+      ["E2E blocked scenario missing from report", 'const required = ["desktop", "android"];', 'const required = ["desktop"];'],
+      ["E2E report accepts failure", 'if (state !== "PASS") process.exitCode = 1;', 'process.exitCode = 0;'],
+      ["bundle upload swallows missing build", "if-no-files-found: error", "if-no-files-found: ignore"],
+      ["wrong bundle path", "path: apps/mobile/dist", "path: apps/gui/dist"],
+      ["gate omits required lane", "browser, bundles, multi-host-e2e, real-hub-e2e]", "browser, bundles, real-hub-e2e]"],
+      ["gate does not run after failure", "real-hub-e2e]\n    if: always()", "real-hub-e2e]\n    if: success()"],
+      ["gate accepts failure", 'all(.[]; .result == "success")', 'any(.[]; .result == "success")'],
+      ["time budget relaxed", "timeout-minutes: 25", "timeout-minutes: 26"],
+      ["WASM cache loses link source key", "'crates/link/src/**', 'Cargo.lock'", "'Cargo.lock'"],
+      ["generation check skips untracked bindings", 'test -z "$(git status --porcelain packages/protocol/bindings/)"', "echo skipped"],
+    ];
+    for (const [label, before, after] of mutations) {
+      assert.ok(validCi.includes(before), `regression mutation did not match: ${label}`);
+      writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(before, after));
+      assert.equal(checkCiWorkflows(okRoot).ok, false, label);
     }
-    writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(" scripts/session-domain-guard.test.mjs", ""));
-    assert.equal(checkCiWorkflows(okRoot).ok, false, "session-domain guard missing from CI");
   } finally {
     rmSync(okRoot, { recursive: true, force: true });
   }

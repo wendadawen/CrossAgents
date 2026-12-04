@@ -8,6 +8,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const activeBrowsers = new Set();
+let recentStderr = "";
+
+export function formatCdpBrowserLogs() {
+  return recentStderr ? `\n--- Chromium stderr ---\n${recentStderr}\n` : "";
+}
+
+export async function closeActiveCdpBrowsers() {
+  await Promise.all([...activeBrowsers].map(close => close()));
+}
 
 function onPath(names) {
   const cmd = process.platform === "win32" ? "where" : "which";
@@ -143,46 +153,70 @@ export async function launchCdpBrowser({
 
   const child = spawn(executable, args, { stdio: ["ignore", "ignore", "pipe"] });
   let ws = null;
-  let closed = false;
+  let closePromise;
+  recentStderr = "";
+  child.stderr.on("data", chunk => {
+    recentStderr = (recentStderr + chunk.toString("utf8")).slice(-32_768);
+  });
+  child.on("error", err => {
+    recentStderr = (recentStderr + String(err)).slice(-32_768);
+  });
 
   const cleanupDir = async () => {
     for (let i = 0; i < 6; i++) {
       try {
         rmSync(userDataDir, { recursive: true, force: true });
         return;
-      } catch {
+      } catch (err) {
+        if (i === 5) throw err;
         await sleep(100);
       }
     }
   };
 
-  const close = async () => {
-    if (closed) return;
-    closed = true;
+  const close = () => closePromise ??= (async () => {
     try {
       ws?.close();
     } catch {
-      // Ignore close errors.
+      // Ignore socket close errors.
     }
-    if (child.exitCode === null && !child.killed) {
-      child.kill();
-      await new Promise((resolve) => {
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      await new Promise((resolve, reject) => {
+        let killDeadline;
+        const cleanup = () => {
+          clearTimeout(timer);
+          clearTimeout(killDeadline);
+          child.off("exit", onExit);
+        };
+        const onExit = () => {
+          cleanup();
+          resolve();
+        };
         const timer = setTimeout(() => {
           try {
             child.kill("SIGKILL");
-          } catch {
-            // Already exited.
+            killDeadline = setTimeout(() => {
+              cleanup();
+              reject(new Error("Chromium did not exit after SIGKILL"));
+            }, 1000);
+          } catch (err) {
+            cleanup();
+            reject(err);
           }
-          resolve();
         }, 3000);
-        child.once("exit", () => {
-          clearTimeout(timer);
-          resolve();
-        });
+        child.once("exit", onExit);
+        try {
+          child.kill();
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
       });
     }
     await cleanupDir();
-  };
+    activeBrowsers.delete(close);
+  })();
+  activeBrowsers.add(close);
 
   try {
     const port = await waitForDebugPort(child);
@@ -313,6 +347,6 @@ export async function launchCdpBrowser({
     };
   } catch (err) {
     await close();
-    throw err;
+    throw new Error(`Chromium launch failed: ${err.message}${formatCdpBrowserLogs()}`, { cause: err });
   }
 }

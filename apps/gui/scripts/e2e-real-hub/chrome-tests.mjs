@@ -389,12 +389,11 @@ export async function verifyPdfChrome(page, errors = [], expectedPdf) {
   console.log(`[PASS] Real-Hub Chrome PDF — every page rendered with expected pixels${expectedPdf ? " and downloaded original bytes" : ""}`);
 }
 
-export async function runTest3RealChromeDom(hub, initialInfo, agent) {
+export async function runWideChromeDom(hub, initialInfo, agent) {
   seedMarkdownOverflow(hub, agent);
   const keyboardFixture = await createKeyboardScrollFixture(hub, agent.cwd);
   const timestampFixture = await createMessageTimestampFixture(hub, agent.cwd);
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
-  let workContext;
   try {
     const consoleErrors = [];
     const page = await launchCdpBrowser({
@@ -675,7 +674,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
 
       await verifyMessageTimestamps(page, timestampFixture, 1280, consoleErrors);
       await verifyKeyboardScroll(page, hub, keyboardFixture, false, consoleErrors);
-      workContext = await createWorkContext(hub);
+      const workContext = await createWorkContext(hub);
       await verifyConversationActivity(page, workContext, agent, uiSrv, consoleErrors);
       await verifyWorkContext(page, workContext, agent, false, consoleErrors);
       const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
@@ -697,7 +696,21 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
     } finally {
       await page.close();
     }
+  } finally {
+    await uiSrv.close();
+  }
+}
 
+export async function runNarrowChromeDom(hub, agent) {
+  seedMarkdownOverflow(hub, agent);
+  const keyboardFixture = await createKeyboardScrollFixture(hub, agent.cwd);
+  const timestampFixture = await createMessageTimestampFixture(hub, agent.cwd);
+  const renamed = await hubRequest(hub.port, "POST", "/v1/hub/name", {
+    token: hub.token, body: { name: "Real-Hub-Alpha" },
+  });
+  assert.equal(renamed.status, 200, renamed.text);
+  const uiSrv = await startGuiProxyServer(hub.port, hub.token);
+  try {
     // Test 4 — Real Mobile Narrow (390x844) Chrome DOM against REAL Hub
     const mobileErrors = [];
     const phone = await launchCdpBrowser({
@@ -803,6 +816,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         await waitUntil(phone, "innerWidth === 390", "390px timestamp viewport restored", 5_000, mobileErrors);
       }
       await verifyKeyboardScroll(phone, hub, keyboardFixture, true, mobileErrors);
+      const workContext = await createWorkContext(hub);
       await verifyWorkContext(phone, workContext, agent, true, mobileErrors);
       const uncaught = await phone.evaluate("window.__REAL_HUB_MOBILE_ERRORS__ || []");
       assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);

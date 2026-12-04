@@ -286,6 +286,195 @@ export function checkAxis7(root, ratchet) {
   };
 }
 
+// CI uses explicit jobs and steps so the dependency and failure rules can be checked
+// without loading a third-party YAML parser before npm dependencies are installed.
+function checkRequiredCiLanes(ci) {
+  const failures = [];
+  const fail = message => failures.push(`Baseline CI wiring: ${message}`);
+  const jobs = new Map();
+  const jobSource = ci.split(/^jobs:\s*$/m)[1] ?? "";
+  for (const match of jobSource.matchAll(/^  ([\w-]+):\n([\s\S]*?)(?=^  [\w-]+:\n|$(?![\s\S]))/gm)) {
+    const [header, ...steps] = match[2].split(/^      - /m);
+    jobs.set(match[1], { header, steps });
+  }
+  const timeouts = {
+    guard: 30, rust: 30, wasm: 30, "tauri-desktop": 30, "tauri-desktop-native": 30,
+    gui: 25, browser: 25, bundles: 25, "multi-host-e2e": 25, "real-hub-e2e": 25, "ci-gate": 5,
+  };
+  const jobNames = Object.keys(timeouts);
+  const requiredJobs = jobNames.filter(name => name !== "ci-gate");
+  const independent = "${{ !cancelled() }}";
+  const after = id => `\${{ !cancelled() && steps.${id}.outcome == 'success' }}`;
+  const lines = section => (section ?? "").split("\n").map(line => line.trim());
+  const exact = (section, line) => lines(section).includes(line);
+  const byId = (job, id) => jobs.get(job)?.steps.find(step => exact(step, `id: ${id}`));
+  const commandStep = (job, cmd) => jobs.get(job)?.steps.find(step => exact(step, `run: ${cmd}`) || (exact(step, "run: |") && exact(step, cmd)));
+  const requiredSteps = new Map();
+  const requireStep = (job, cmd, condition = independent, label = cmd) => {
+    const step = commandStep(job, cmd);
+    const used = requiredSteps.get(job) ?? new Set();
+    if (!step || used.has(step) || (condition && !exact(step, `if: ${condition}`))) {
+      fail(`${job} must run ${label} independently with its required prerequisites`);
+    }
+    used.add(step);
+    requiredSteps.set(job, used);
+    return step;
+  };
+  const requireLines = (section, required, label) => {
+    for (const line of required) {
+      if (!exact(section, line)) fail(`${label} missing ${line}`);
+    }
+  };
+
+  const requireNpmInstall = job => {
+    const install = byId(job, "npm");
+    requireLines(install, ["run: npm --prefix apps/gui ci"], `${job} dependencies`);
+    if (/^\s*if:/m.test(install ?? "")) fail(`${job} dependencies must not be conditionally skipped`);
+  };
+
+  if (jobs.size !== jobNames.length || jobNames.some(job => !jobs.has(job))) {
+    fail("all required jobs and CI gate must be declared");
+  }
+  if (/^\s*continue-on-error:/m.test(ci)) fail("required jobs and steps must propagate failure");
+  for (const [job, timeout] of Object.entries(timeouts)) {
+    const header = jobs.get(job)?.header;
+    requireLines(header, [`timeout-minutes: ${timeout}`], job);
+    if (job === "multi-host-e2e" || job === "real-hub-e2e") {
+      requireLines(header, ["needs: bundles", `if: ${independent}`], job);
+    } else if (job !== "ci-gate" && /^\s*(needs|if):/m.test(header ?? "")) {
+      fail(`${job} must not depend on other test results`);
+    }
+  }
+  const nativeHeader = jobs.get("tauri-desktop-native")?.header;
+  requireLines(nativeHeader, ["fail-fast: false", "os: [macos-15-intel, windows-latest]", "runs-on: ${{ matrix.os }}"], "native desktop matrix");
+
+  for (const cmd of [
+    "node scripts/bump-version.mjs --check",
+    "node scripts/arch-guard.mjs",
+    "node scripts/arch-guard.mjs --require-cargo",
+    "node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/session-domain-guard.test.mjs",
+  ]) requireStep("guard", cmd);
+  requireStep("rust", "cargo check --workspace --tests --locked");
+  requireStep("rust", "cargo clippy --workspace --all-targets --locked -- -D warnings");
+  const crates = ["core", "api-types", "store-sqlite", "orchestrator", "drivers", "plugins", "link", "cli", "hub", "mock-agent"];
+  const crateStep = commandStep("rust", "failed=()");
+  for (const crate of crates) {
+    if (!exact(crateStep, `cargo test -p crossagents-${crate} --locked --no-fail-fast || failed+=(crossagents-${crate})`)) {
+      fail(`rust must run ${crate === "core" ? "Core" : crate} tests with the full-crate failure aggregate`);
+    }
+  }
+  requireLines(crateStep, [`if: ${independent}`, 'if ((${#failed[@]})); then', "exit 1"], "Full crate tests");
+  const bindings = requireStep("rust", "rm -rf packages/protocol/bindings/*", independent, "Clean ts-rs bindings regeneration check");
+  requireLines(bindings, [
+    "cargo test -p crossagents-api-types --locked -- --nocapture",
+    "git diff --exit-code packages/protocol/bindings/",
+    'test -z "$(git status --porcelain packages/protocol/bindings/)"',
+  ], "Clean ts-rs bindings regeneration check");
+
+  for (const cmd of [
+    "cargo clippy --manifest-path crates/link-wasm/Cargo.toml --all-targets --locked -- -D warnings",
+    "cargo test --manifest-path crates/link-wasm/Cargo.toml --locked",
+  ]) requireStep("wasm", cmd);
+  const desktopClippy = "cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings";
+  const desktopTests = "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked";
+  for (const cmd of [
+    desktopClippy, desktopTests,
+    "cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features bundled-hub --locked",
+    "cargo clippy --manifest-path apps/mobile/src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml",
+  ]) requireStep("tauri-desktop", cmd);
+  for (const cmd of [
+    "cargo check --workspace --tests --locked", desktopClippy, desktopTests,
+    "cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::",
+    "cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion",
+    "cargo test -p crossagents-mock-agent --test work_start --locked",
+    "cargo test -p crossagents-cli --test exec --locked exec_project_contract_uses_absolute_argv_and_the_declared_locks",
+    "cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources",
+  ]) requireStep("tauri-desktop-native", cmd);
+
+  for (const [job, commands] of Object.entries({
+    gui: ["npm --prefix apps/gui run typecheck", "npm --prefix apps/gui test"],
+    browser: ["npm --prefix apps/gui run test:browser-ui", "npm --prefix apps/gui run test:browser-page"],
+  })) {
+    requireNpmInstall(job);
+    for (const cmd of commands) requireStep(job, cmd, after("npm"));
+  }
+  requireStep("gui", "node --test packages/core/src/host.test.ts apps/mobile/scripts/patch-android-manifest.test.mjs");
+
+  const artifacts = [
+    ["gui", "apps/gui/dist", "npm --prefix apps/gui run build", "real-hub-e2e"],
+    ["desktop", "apps/desktop/dist", "npm --prefix apps/desktop run build:frontend", "multi-host-e2e"],
+    ["android", "apps/mobile/dist", "npm --prefix apps/mobile run build", "multi-host-e2e"],
+    ["web", "apps/web/dist", "npm --prefix apps/web run build", "real-hub-e2e"],
+  ];
+  requireNpmInstall("bundles");
+  for (const [kind, path, cmd, consumer] of artifacts) {
+    const condition = kind === "web"
+      ? "${{ !cancelled() && steps.npm.outcome == 'success' && (steps.wasm-pkg-cache.outputs.cache-hit == 'true' || steps.wasm-build.outcome == 'success') }}"
+      : after("npm");
+    requireLines(byId("bundles", `build-${kind}`), [`run: ${cmd}`, `if: ${condition}`], `Build ${kind} bundle`);
+    requireLines(byId("bundles", `upload-${kind}`), [
+      `if: ${after(`build-${kind}`)}`, "uses: actions/upload-artifact@v7",
+      `name: e2e-${kind}-bundle`, `path: ${path}`, "if-no-files-found: error",
+    ], `Upload ${kind} bundle`);
+    requireLines(jobs.get("bundles")?.header, [`${kind}: \${{ steps.upload-${kind}.outcome }}`], `Output ${kind} bundle`);
+    requireLines(byId(consumer, `download-${kind}`), [
+      `if: \${{ !cancelled() && needs.bundles.outputs.${kind} == 'success' }}`,
+      "uses: actions/download-artifact@v8", `name: e2e-${kind}-bundle`, `path: ${path}`,
+    ], `Download ${kind} bundle`);
+  }
+  requireLines(byId("bundles", "wasm-pkg-cache"), [
+    `if: ${independent}`, "uses: actions/cache@v6", "path: packages/link-wasm/pkg",
+    "key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('crates/link-wasm/**', 'crates/link/Cargo.toml', 'crates/link/src/**', 'Cargo.lock') }}",
+  ], "WASM package cache");
+  const wasmSteps = [
+    ["wasm-toolchain", "${{ !cancelled() && steps.wasm-pkg-cache.outcome == 'success' && steps.wasm-pkg-cache.outputs.cache-hit != 'true' }}", "rustup target add wasm32-unknown-unknown"],
+    ["wasm-rust-cache", after("wasm-toolchain"), "shared-key: wasm32", "cache-on-failure: true"],
+    ["wasm-system", after("wasm-rust-cache"), "run: sudo apt-get update && sudo apt-get install -y clang binaryen"],
+    ["wb-ver", after("wasm-system"), 'echo "version=${WB_VER}" >> "$GITHUB_OUTPUT"'],
+    ["wb-cache", after("wb-ver"), "path: ~/.cache/wasm-bindgen", "key: ${{ runner.os }}-wasm-bindgen-${{ steps.wb-ver.outputs.version }}"],
+    ["wb-install", after("wb-cache"), '"$WB_DIR/wasm-bindgen" --version'],
+  ];
+  for (const [id, condition, ...checks] of wasmSteps) {
+    requireLines(byId("bundles", id), [`if: ${condition}`, ...checks], id);
+  }
+  requireLines(byId("bundles", "wasm-build"), [
+    `if: ${after("wb-install")}`, "working-directory: crates/link-wasm", "cargo build --release --target wasm32-unknown-unknown --locked",
+  ], "WASM bundle build");
+
+  requireLines(byId("real-hub-e2e", "hub-build"), ["run: cargo build -p crossagents-cli --bin crossagents --locked"], "Shared Hub binary");
+  const realScenarios = {
+    "http-routes": null, "command-log": null, pdf: null, "sse-revocation": null,
+    wide: "gui", narrow: "gui", web: "web", mismatch: "gui", "mobile-resume": null,
+  };
+  for (const [job, scenarios] of Object.entries({ "multi-host-e2e": { desktop: "desktop", android: "android" }, "real-hub-e2e": realScenarios })) {
+    for (const [id, bundle] of Object.entries(scenarios)) {
+      const real = job === "real-hub-e2e";
+      const condition = real
+        ? `\${{ !cancelled() && steps.hub-build.outcome == 'success'${bundle ? ` && steps.download-${bundle}.outcome == 'success'` : ""} }}`
+        : after(`download-${bundle}`);
+      const cmd = `${real ? "CROSSAGENTS_BIN=./target/debug/crossagents " : ""}npm --prefix apps/gui run test:e2e${real ? ":real-hub" : ""} -- --scenario=${id} 2>&1 | tee e2e-logs/${id}.log`;
+      requireLines(byId(job, id), [`if: ${condition}`, "shell: bash", cmd], `${job} scenario ${id}`);
+    }
+    const summary = jobs.get(job)?.steps.find(step => step.startsWith("name: Report required E2E scenarios\n"));
+    requireLines(summary, [
+      "if: always()", "STEPS: ${{ toJSON(steps) }}",
+      `const required = ${JSON.stringify(Object.keys(scenarios)).replaceAll(",", ", ")};`,
+      'if (state !== "PASS") process.exitCode = 1;',
+    ], `${job} required scenario report`);
+    const logs = jobs.get(job)?.steps.find(step => step.startsWith("name: Upload scenario logs\n"));
+    requireLines(logs, ["if: always()", "uses: actions/upload-artifact@v7", "path: e2e-logs"], `${job} diagnostics`);
+  }
+
+  const gate = jobs.get("ci-gate");
+  requireLines(gate?.header, [`needs: [${requiredJobs.join(", ")}]`, "if: always()"], "CI gate");
+  requireLines(gate?.steps[0], [
+    "RESULTS: ${{ toJSON(needs) }}",
+    `jq -e 'length == 10 and all(.[]; .result == "success")' <<< "$RESULTS"`,
+  ], "CI gate failure propagation");
+  return failures;
+}
+
 export function checkCiWorkflows(root = DEFAULT_ROOT) {
   const failures = [];
 
@@ -295,53 +484,7 @@ export function checkCiWorkflows(root = DEFAULT_ROOT) {
     failures.push("Baseline CI wiring: missing .github/workflows/ci.yml");
   } else {
     const ci = readFileSync(ciPath, "utf8").replace(/^\s*#.*$/gm, "");
-    const requiredChecks = [
-      { label: "Workspace Clippy --all-targets warnings-as-errors", re: /cargo\s+clippy\s+--workspace\s+--all-targets[^\n]*-D\s+warnings/ },
-      { label: "Desktop Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/desktop\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
-      { label: "Android Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/mobile\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
-      { label: "Link WASM Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+crates\/link-wasm\/Cargo\.toml[^\n]*-D\s+warnings/ },
-      { label: "All-repo version parity check", re: /node\s+scripts\/bump-version\.mjs\s+--check\b/ },
-      { label: "Core tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-core\b/ },
-      { label: "API types tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-api-types\b/ },
-      { label: "SQLite store tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-store-sqlite\b/ },
-      { label: "Orchestrator tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-orchestrator\b/ },
-      { label: "Drivers tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-drivers\b/ },
-      { label: "Plugins tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-plugins\b/ },
-      { label: "Link tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-link\b/ },
-      { label: "CLI tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-cli\b/ },
-      { label: "Hub tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-hub\b/ },
-      { label: "Mock-agent integration tests", re: /cargo\s+test\s+(?:[^\n]*\s)?-p\s+crossagents-mock-agent\b/ },
-      { label: "Session-domain guard tests", re: /node\s+--test[^\n]*\bscripts\/session-domain-guard\.test\.mjs\b/ },
-      { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+crates\/link-wasm\/Cargo\.toml\b/ },
-      { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/mobile\/src-tauri\/Cargo\.toml\b/ },
-      { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/desktop\/src-tauri\/Cargo\.toml\b/ },
-      { label: "Desktop native macOS (fast runner)/Windows CI", re: /macos-15-intel[\s\S]*windows-latest/ },
-      { label: "Desktop frontend build", re: /npm\s+--prefix\s+apps\/desktop\s+run\s+build:frontend\b/ },
-      { label: "Android frontend build", re: /npm\s+--prefix\s+apps\/mobile\s+run\s+build\b/ },
-      { label: "Web/PWA frontend build", re: /npm\s+--prefix\s+apps\/web\s+run\s+build\b/ },
-      { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
-      { label: "Multi-host E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
-      { label: "Real-Hub E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e:real-hub\b/ },
-      {
-        label: "Clean ts-rs bindings regeneration check",
-        re: /rm\s+-rf\s+packages\/protocol\/bindings\/\*[\s\S]*cargo\s+test\s+-p\s+crossagents-api-types[\s\S]*git\s+(?:diff\s+--exit-code|status\s+--porcelain)\s+packages\/protocol\/bindings\//,
-      },
-    ];
-    for (const check of requiredChecks) {
-      if (!check.re.test(ci)) {
-        failures.push(`Baseline CI wiring: .github/workflows/ci.yml must run ${check.label}`);
-      }
-    }
-    const native = ci.split("\n  tauri-desktop-native:\n")[1]?.split(/\n  [\w-]+:\n/)[0] ?? "";
-    for (const check of [
-      { label: "Cursor ACP tests", re: /^ +cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp:: *$/m },
-      { label: "session identity migration tests", re: /^ +cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion *$/m },
-      { label: "real collaboration process tests", re: /^ +cargo test -p crossagents-mock-agent --test work_start --locked *$/m },
-    ]) {
-      if (!check.re.test(native)) {
-        failures.push(`Baseline CI wiring: native desktop matrix must run ${check.label}`);
-      }
-    }
+    failures.push(...checkRequiredCiLanes(ci));
   }
 
   // Scan ALL .github/workflows/*.yml files to ban macos-latest (queue starvation)
@@ -448,11 +591,15 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     if (!testScript.includes("src/remote/*.test.ts")) {
       failures.push("Baseline test pyramid: apps/gui/package.json scripts.test must include 'src/remote/*.test.ts'");
     }
-    if (!pkg.scripts?.["test:e2e"]) {
-      failures.push("Baseline test pyramid: apps/gui/package.json missing scripts['test:e2e']");
-    }
-    if (!pkg.scripts?.["test:e2e:real-hub"]) {
-      failures.push("Baseline test pyramid: apps/gui/package.json missing scripts['test:e2e:real-hub']");
+    for (const [name, command] of [
+      ["test:e2e", "node scripts/e2e-multihost.mjs"],
+      ["test:e2e:real-hub", "node scripts/e2e-real-hub.mjs"],
+      ["test:browser-ui", 'node --test --test-concurrency=1 "scripts/browser-tests/*.test.ts"'],
+      ["test:browser-page", "node --test scripts/browser-page.test.mjs"],
+    ]) {
+      if (pkg.scripts?.[name] !== command) {
+        failures.push(`Baseline test pyramid: apps/gui/package.json scripts['${name}'] must run ${command}`);
+      }
     }
   }
 

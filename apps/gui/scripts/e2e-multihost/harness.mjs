@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { createServer as createHttpServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer as createViteServer } from "vite";
 
 const guiRoot = fileURLToPath(new URL("../../", import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,6 +50,8 @@ export async function startFrontendServer(kind) {
     };
   }
 
+  assert.ok(!process.env.CI, `Missing built ${kind} bundle at ${distDir}`);
+  const { createServer: createViteServer } = await import("vite");
   const vite = await createViteServer({
     root: guiRoot,
     configFile: join(guiRoot, "vite.config.ts"),

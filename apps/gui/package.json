@@ -9,7 +9,7 @@
     "screenshot": "node scripts/screenshot.mjs",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"src/lib/*.test.ts\" \"src/app/*.test.ts\" \"src/features/**/*.test.ts\" \"src/platform/*.test.ts\" \"src/remote/*.test.ts\" \"src/shell/*.test.ts\" \"src/state/*.test.ts\" \"src/ui/*.test.ts\" \"src/views/**/*.test.ts\" && node --test scripts/packaging.test.mjs scripts/ui-metrics.test.mjs ../../scripts/arch-guard.test.mjs",
+    "test": "node --test \"src/lib/*.test.ts\" \"src/app/*.test.ts\" \"src/features/**/*.test.ts\" \"src/platform/*.test.ts\" \"src/remote/*.test.ts\" \"src/shell/*.test.ts\" \"src/state/*.test.ts\" \"src/ui/*.test.ts\" \"src/views/**/*.test.ts\" scripts/packaging.test.mjs scripts/ui-metrics.test.mjs ../../scripts/arch-guard.test.mjs",
     "check:ui-metrics": "node --test scripts/ui-metrics.test.mjs",
     "test:e2e": "node scripts/e2e-multihost.mjs",
     "test:e2e:real-hub": "node scripts/e2e-real-hub.mjs",
