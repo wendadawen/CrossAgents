@@ -6,8 +6,9 @@ import type { CheckResult } from "@bindings/CheckResult";
 import { useTaskTranscript } from "../../lib/useTaskTranscript";
 import { parseHash, replaceNavigate } from "../../state/router";
 import { request } from "../../lib/apiClient";
-import { checkGroupOutcome, executionOutcome, verificationOutcome } from "../../lib/executionOutcome";
+import { checkGroupOutcome, commandTraceOutcome, executionOutcome, verificationOutcome } from "../../lib/executionOutcome";
 import { taskState } from "../../lib/taskState";
+import { toolKeyString } from "../../lib/toolcall";
 import { agentName, sessionHref } from "../../lib/text";
 import { full as time, when as ago } from "../../lib/time";
 import { ErrorBox } from "../../ui";
@@ -178,10 +179,13 @@ function VerificationHistory({ runId, taskId }: { runId: string; taskId: string 
         );
       })}
       {history?.lane.commands.map((command, i) => {
-        const outcome = executionOutcome(command);
+        const evidence = command.evidence;
+        const outcome = commandTraceOutcome(evidence);
+        const identity = evidence.kind === "local_executor" ? evidence.execution_id
+          : evidence.kind === "vendor_tool" ? toolKeyString(evidence.key) : undefined;
         return (
-          <details key={command.execution_id ?? i} className={rw.checkResult} data-history-command={outcome.kind}>
-            <summary title={command.execution_id ?? undefined}><code>{command.command}</code> · {outcome.word}</summary>
+          <details key={identity ?? i} className={rw.checkResult} data-history-command={outcome.kind} data-history-command-domain={evidence.kind}>
+            <summary title={identity}><code>{command.command}</code> · {outcome.word}</summary>
             <p className="muted small">{outcome.detail} · {ago(command.at)}</p>
             {command.output_tail && <pre>{command.output_tail}</pre>}
           </details>

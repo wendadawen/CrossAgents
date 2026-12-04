@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { CheckResult } from "@bindings/CheckResult";
 import type { CommandTrace } from "@bindings/CommandTrace";
 import type { Task } from "@bindings/Task";
-import { checkGroupOutcome, executionOutcome, verificationOutcome } from "./executionOutcome.ts";
+import { checkGroupOutcome, commandTraceOutcome, executionOutcome, verificationOutcome } from "./executionOutcome.ts";
 
 const started = { kind: "started", pid: 42, root: { kind: "exited", code: 0 }, tree: "empty", completion: { kind: "finished" } } as const;
 const check: CheckResult = { command: "check", execution_id: "execution-1", outcome: started, output: "real output" };
@@ -13,6 +13,17 @@ const report: Task["report"] = {
   review: null, rework: [], verification: null, verified_sha: "sha", interrupted: false, unchecked: false, forced: null,
   receipt: { sha: "sha", spec, commands: ["check"], reviewer: null, reviewer_fresh: true },
 };
+
+test("command history preserves vendor lifecycle without claiming acceptance", () => {
+  const vendor = { kind: "vendor_tool", key: { agent_id: "agent", session_instance_id: "instance", message_id: "turn", vendor_call_id: "call" } } as const;
+  assert.equal(commandTraceOutcome({ ...vendor, lifecycle: { state: "pending" } }).kind, "pending");
+  assert.equal(commandTraceOutcome({ ...vendor, lifecycle: { state: "running" } }).kind, "running");
+  assert.equal(commandTraceOutcome({ ...vendor, lifecycle: { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "vendor_completed", driver: "codex-native" } } } }).kind, "succeeded");
+  const failed = commandTraceOutcome({ ...vendor, lifecycle: { state: "terminal", outcome: { kind: "failed", evidence: { source: "vendor_exit", driver: "codex-native", code: 7 } } } });
+  assert.equal(failed.kind, "failed");
+  assert.match(failed.detail, /退出码 7/);
+  assert.equal(commandTraceOutcome({ ...vendor, lifecycle: { state: "terminal", outcome: { kind: "unknown", evidence: { source: "turn_ended_without_completion" } } } }).word, "结果未知");
+});
 
 test("execution disposition uses completion, root exit and confirmed cleanup, including history", () => {
   assert.equal(executionOutcome(check).kind, "passed");
@@ -28,12 +39,12 @@ test("execution disposition uses completion, root exit and confirmed cleanup, in
   assert.match(cleanup.detail, /退出码 0.*进程清理未确认/);
   assert.equal(executionOutcome({ outcome: { ...started, tree: "inherited" } }).kind, "unknown");
   const history: CommandTrace = {
-    agent: "agent", command: "check", execution_id: null, outcome: { kind: "unknown", phase: "unknown", reason: "evidence_unavailable", pid: null },
-    duration_ms: null, at: "2026-12-01", checker: true, output_tail: "old output",
+    agent: "agent", command: "check", evidence: { kind: "unknown", checker: true },
+    duration_ms: null, at: "2026-12-01", output_tail: "old output",
   };
-  assert.equal(executionOutcome(history).word, "历史结果未知");
-  assert.equal(executionOutcome({ ...history, checker: false }).word, "执行结果未知");
-  assert.equal(executionOutcome({ ...history, execution_id: "observed" }).word, "执行结果未知");
+  assert.equal(commandTraceOutcome(history.evidence).word, "历史结果未知");
+  assert.equal(commandTraceOutcome({ kind: "unknown", checker: false }).detail, "缺少厂商工具证据");
+  assert.equal(commandTraceOutcome({ kind: "local_executor", execution_id: "observed", outcome: { kind: "unknown", phase: "unknown", reason: "evidence_unavailable", pid: null } }).word, "执行结果未知");
   assert.equal(executionOutcome({ outcome: undefined }).kind, "unknown");
 });
 

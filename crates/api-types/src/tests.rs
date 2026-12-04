@@ -364,3 +364,81 @@ fn tool_detail_and_transcript_use_the_same_lifecycle_contract() {
     assert!(event_binding.contains("agent.tool_orphan"));
 
 }
+
+#[test]
+fn command_trace_wire_has_one_authority_and_rejects_mixed_evidence() {
+    use crossagents_core::exec::{ExecutionId, ExecutionOutcome};
+    use crossagents_core::tool_lifecycle::{SessionInstanceId, ToolCallKey, ToolLifecycle};
+    use crossagents_core::{AgentId, MessageId};
+    use serde_json::json;
+
+    let agent = AgentId::new();
+    let execution_id = ExecutionId::new();
+    let key = ToolCallKey {
+        agent_id: agent,
+        session_instance_id: SessionInstanceId::new(),
+        message_id: MessageId::new(),
+        vendor_call_id: "call".into(),
+    };
+    let evidence = [
+        CommandTraceEvidence::LocalExecutor {
+            execution_id,
+            outcome: ExecutionOutcome::default(),
+        },
+        CommandTraceEvidence::VendorTool {
+            key: key.clone(),
+            lifecycle: ToolLifecycle::Running,
+        },
+        CommandTraceEvidence::Unknown { checker: false },
+    ];
+    for evidence in evidence {
+        let command = CommandTrace {
+            agent,
+            command: "echo evidence".into(),
+            evidence,
+            duration_ms: None,
+            at: Utc::now(),
+            output_tail: Some("evidence".into()),
+        };
+        let wire = serde_json::to_value(&command).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CommandTrace>(wire.clone()).unwrap(),
+            command
+        );
+        let mut old = wire;
+        old["execution_id"] = json!(execution_id);
+        assert!(serde_json::from_value::<CommandTrace>(old).is_err());
+    }
+    for invalid in [
+        json!({"kind":"local_executor","outcome": ExecutionOutcome::default()}),
+        json!({"kind":"vendor_tool","key":key}),
+        json!({"kind":"vendor_tool","key":key,"lifecycle":ToolLifecycle::Running,"execution_id":execution_id}),
+        json!({"kind":"unknown","checker":true,"outcome": ExecutionOutcome::default()}),
+    ] {
+        assert!(serde_json::from_value::<CommandTraceEvidence>(invalid).is_err());
+    }
+
+    let cfg = ts_rs::Config::from_env();
+    let command_binding = CommandTrace::export_to_string(&cfg).unwrap();
+    assert!(command_binding.contains("evidence: CommandTraceEvidence"));
+    for field in [
+        "tool_call_key:",
+        "tool_lifecycle:",
+        "execution_id:",
+        "outcome:",
+        "checker:",
+    ] {
+        assert!(!command_binding.contains(field));
+    }
+    let evidence_binding = CommandTraceEvidence::export_to_string(&cfg).unwrap();
+    for field in [
+        "local_executor",
+        "vendor_tool",
+        "unknown",
+        "execution_id: ExecutionId",
+        "key: ToolCallKey",
+        "lifecycle: ToolLifecycle",
+    ] {
+        assert!(evidence_binding.contains(field), "missing {field}");
+    }
+}

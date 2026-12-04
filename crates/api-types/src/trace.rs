@@ -15,8 +15,9 @@ use crossagents_core::{
 };
 
 use crate::{
-    CheckTrace, CommandTrace, DispatchTrace, LaneMark, LaneMarkKind, LaneTrace, McpExecutionTrace,
-    McpRequestTrace, RunTrace, Spent, StatusTrace, TaskTrace, TurnTrace,
+    CheckTrace, CommandTrace, CommandTraceEvidence, DispatchTrace, LaneMark, LaneMarkKind,
+    LaneTrace, McpExecutionTrace, McpRequestTrace, RunTrace, Spent, StatusTrace, TaskTrace,
+    TurnTrace,
 };
 
 /// A context below this many tokens is too small for a drop to mean a compaction.
@@ -51,7 +52,7 @@ pub struct Tracer {
     commands: HashMap<(AgentId, String), Option<(Lane, usize)>>,
     legacy_seen: HashSet<(AgentId, String)>,
     keyed_commands: HashMap<ToolCallKey, (Lane, usize)>,
-    turn_lanes: HashMap<MessageId, Lane>,
+    turn_lanes: HashMap<(AgentId, MessageId), Lane>,
     mcp_requests: HashMap<McpRequestKey, (Lane, usize)>,
 }
 
@@ -193,13 +194,17 @@ impl Tracer {
                 self.lane_mut(Lane::Task(*id)).commands.push(CommandTrace {
                     agent: *by,
                     command: command.clone(),
-                    tool_call_key: None,
-                    tool_lifecycle: None,
-                    execution_id: *execution_id,
-                    outcome: *outcome,
+                    evidence: match execution_id {
+                        Some(execution_id) if *outcome != ExecutionOutcome::default() => {
+                            CommandTraceEvidence::LocalExecutor {
+                                execution_id: *execution_id,
+                                outcome: *outcome,
+                            }
+                        }
+                        _ => CommandTraceEvidence::Unknown { checker: true },
+                    },
                     duration_ms: Some(*duration_ms),
                     at: event.ts,
-                    checker: true,
                     output_tail: None,
                 });
             }
@@ -256,7 +261,7 @@ impl Tracer {
         }
         if *started && kind.as_deref() == Some("execute") && !self.keyed_commands.contains_key(key)
         {
-            let Some(&lane) = self.turn_lanes.get(&key.message_id) else {
+            let Some(&lane) = self.turn_lanes.get(&(key.agent_id, key.message_id)) else {
                 return;
             };
             let Some(lifecycle) = lifecycle else {
@@ -266,13 +271,12 @@ impl Tracer {
             commands.push(CommandTrace {
                 agent: *id,
                 command: title.clone().unwrap_or_default(),
-                tool_call_key: Some(key.clone()),
-                tool_lifecycle: Some(*lifecycle),
-                execution_id: None,
-                outcome: ExecutionOutcome::default(),
+                evidence: CommandTraceEvidence::VendorTool {
+                    key: key.clone(),
+                    lifecycle: *lifecycle,
+                },
                 duration_ms: None,
                 at: event.ts,
-                checker: false,
                 output_tail: None,
             });
             let index = commands.len() - 1;
@@ -282,17 +286,22 @@ impl Tracer {
             return;
         };
         let command = &mut self.lane_mut(lane).commands[index];
-        if let Some(lifecycle) = lifecycle
-            && let Some(previous) = command.tool_lifecycle
-        {
-            let mut record = LifecycleRecord::new(key.clone(), previous);
+        let CommandTraceEvidence::VendorTool {
+            key: previous_key,
+            lifecycle: previous,
+        } = &mut command.evidence
+        else {
+            return;
+        };
+        if let Some(lifecycle) = lifecycle {
+            let mut record = LifecycleRecord::new(previous_key.clone(), *previous);
             if matches!(
                 record.observe(key, *lifecycle),
-                MergeResult::Stale | MergeResult::Conflict
+                MergeResult::Stale | MergeResult::Conflict | MergeResult::IdentityMismatch
             ) {
                 return;
             }
-            command.tool_lifecycle = Some(*record.lifecycle());
+            *previous = *record.lifecycle();
         }
         if let Some(detail) = detail_snapshot {
             if let Some(text) = &detail.command {
@@ -422,7 +431,7 @@ impl Tracer {
             }
             EventKind::AgentTurnStarted { message_id, .. } => {
                 self.commands.retain(|(owner, _), _| *owner != agent);
-                self.turn_lanes.insert(*message_id, lane);
+                self.turn_lanes.insert((agent, *message_id), lane);
                 self.lane_mut(lane).turns.push(TurnTrace {
                     agent,
                     message_id: *message_id,
@@ -472,17 +481,9 @@ impl Tracer {
                 commands.push(CommandTrace {
                     agent,
                     command: title.clone(),
-                    tool_call_key: None,
-                    tool_lifecycle: Some(ToolLifecycle::Terminal {
-                        outcome: ToolOutcome::Unknown {
-                            evidence: UnknownEvidence::LegacyMissingEvidence,
-                        },
-                    }),
-                    execution_id: None,
-                    outcome: ExecutionOutcome::default(),
+                    evidence: CommandTraceEvidence::Unknown { checker: false },
                     duration_ms: None,
                     at: event.ts,
-                    checker: false,
                     output_tail: None,
                 });
                 let index = commands.len() - 1;
@@ -599,12 +600,11 @@ fn first_failure(task: &TaskTrace) -> Option<String> {
         });
         (c.at, format!("acceptance check did not pass: {what}"))
     });
-    let commands = task
-        .lane
-        .commands
-        .iter()
-        .filter(|c| c.checker && !c.outcome.passed())
-        .map(|c| (c.at, format!("`{}` {}", c.command, c.outcome.description())));
+    let commands = task.lane.commands.iter().filter_map(|c| {
+        c.evidence
+            .checker_problem()
+            .map(|problem| (c.at, format!("`{}` {problem}", c.command)))
+    });
     let turns = task
         .lane
         .turns
@@ -904,10 +904,13 @@ mod tests {
         assert_eq!(a.lane.turns[0].stop_reason, Some(StopReason::EndTurn));
         let cmd = &a.lane.commands[0];
         assert_eq!(
-            (cmd.command.as_str(), cmd.exit_code()),
+            (cmd.command.as_str(), cmd.evidence.exit_code()),
             ("cargo test -p auth", None)
         );
-        assert_eq!(cmd.outcome, ExecutionOutcome::default());
+        assert_eq!(
+            cmd.evidence,
+            CommandTraceEvidence::Unknown { checker: false }
+        );
         assert!(cmd.output_tail.as_deref().unwrap().contains("FAILED"));
         assert_eq!(a.lane.spent.tokens, 3000);
         assert!((trace.spent.cost_usd - 0.30).abs() < 1e-9);
@@ -954,6 +957,11 @@ mod tests {
         data.remove("execution_id");
         data.remove("outcome");
         data.insert("exit_code".into(), 75.into());
+        s.events.push(serde_json::from_value(old.clone()).unwrap());
+        let mut partial = old.clone();
+        partial["data"]["execution_id"] = serde_json::to_value(receipts[0].id).unwrap();
+        s.events.push(serde_json::from_value(partial).unwrap());
+        old["data"]["outcome"] = serde_json::to_value(receipts[1].outcome).unwrap();
         s.events.push(serde_json::from_value(old).unwrap());
         let mut tracer = Tracer::new(run);
         for event in &s.events {
@@ -962,19 +970,146 @@ mod tests {
         let trace = tracer.finish();
         let commands = &trace.tasks[0].lane.commands;
         for (command, receipt) in commands.iter().zip(&receipts) {
-            assert_eq!(command.execution_id, Some(receipt.id));
-            assert_eq!(command.outcome, receipt.outcome);
+            assert_eq!(
+                command.evidence,
+                CommandTraceEvidence::LocalExecutor {
+                    execution_id: receipt.id,
+                    outcome: receipt.outcome,
+                }
+            );
         }
-        assert_eq!(commands[0].exit_code(), None);
-        assert_eq!(commands[1].exit_code(), Some(75));
-        assert_eq!(commands[2].execution_id, None);
-        assert_eq!(commands[2].outcome, ExecutionOutcome::default());
-        assert_eq!(commands[2].exit_code(), None);
+        assert_eq!(commands[0].evidence.exit_code(), None);
+        assert_eq!(commands[1].evidence.exit_code(), Some(75));
+        assert_eq!(commands.len(), 5);
+        for command in &commands[2..] {
+            assert_eq!(
+                command.evidence,
+                CommandTraceEvidence::Unknown { checker: true }
+            );
+            assert_eq!(command.evidence.exit_code(), None);
+            assert!(command.evidence.checker_problem().is_some());
+        }
         for command in commands {
             let wire = serde_json::to_value(command).unwrap();
-            assert!(wire.get("exit_code").is_none());
-            assert!(wire.get("passed").is_none());
+            for field in [
+                "exit_code",
+                "passed",
+                "execution_id",
+                "outcome",
+                "tool_call_key",
+                "tool_lifecycle",
+                "checker",
+            ] {
+                assert!(wire.get(field).is_none(), "obsolete field {field}");
+            }
         }
+    }
+
+    #[test]
+    fn vendor_commands_use_only_explicit_keyed_lifecycle_evidence() {
+        use crossagents_core::driver::DriverKind;
+        use crossagents_core::tool_lifecycle::{
+            FailureEvidence, SessionInstanceId, SuccessEvidence,
+        };
+        let (run, task, next, worker) =
+            (RunId::new(), TaskId::new(), TaskId::new(), AgentId::new());
+        let mut s = Script {
+            events: vec![],
+            at: Utc::now(),
+        };
+        let assign = |id, key: &str| EventKind::TaskStatusChanged {
+            run_id: run,
+            id,
+            key: key.into(),
+            from: TaskStatus::Pending,
+            to: TaskStatus::Running,
+            assignee: Some(worker),
+        };
+        let first = ToolCallKey {
+            agent_id: worker,
+            session_instance_id: SessionInstanceId::new(),
+            message_id: MessageId::new(),
+            vendor_call_id: "reused".into(),
+        };
+        let second = ToolCallKey {
+            message_id: MessageId::new(),
+            ..first.clone()
+        };
+        let started = |key: &ToolCallKey| EventKind::AgentToolObserved {
+            id: worker,
+            key: key.clone(),
+            started: true,
+            title: Some("echo result".into()),
+            kind: Some("execute".into()),
+            lifecycle: Some(ToolLifecycle::Running),
+            output_delta: None,
+            detail_snapshot: None,
+        };
+        let observe = |key: &ToolCallKey, lifecycle, output: &str| EventKind::AgentToolObserved {
+            id: worker,
+            key: key.clone(),
+            started: false,
+            title: None,
+            kind: None,
+            lifecycle: Some(lifecycle),
+            output_delta: Some(output.into()),
+            detail_snapshot: None,
+        };
+        let success = ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Succeeded {
+                evidence: SuccessEvidence::VendorExitZero {
+                    driver: DriverKind::CodexNative,
+                },
+            },
+        };
+        let failure = ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Failed {
+                evidence: FailureEvidence::VendorExit {
+                    driver: DriverKind::CodexNative,
+                    code: std::num::NonZeroI32::new(7).unwrap(),
+                },
+            },
+        };
+        s.push(assign(task, "first"));
+        s.push(EventKind::AgentTurnStarted {
+            id: worker,
+            message_id: first.message_id,
+        });
+        s.push(started(&first));
+        s.push(observe(&first, ToolLifecycle::Running, "first "));
+        s.push(assign(next, "next"));
+        s.push(EventKind::AgentTurnStarted {
+            id: worker,
+            message_id: second.message_id,
+        });
+        s.push(started(&second));
+        s.push(observe(&second, failure, "second"));
+        s.push(observe(&first, success, "done"));
+        s.push(observe(&first, failure, "conflicting result"));
+
+        let mut tracer = Tracer::new(run);
+        for event in s.events {
+            let persisted: Event =
+                serde_json::from_value(serde_json::to_value(event).unwrap()).unwrap();
+            tracer.push(&persisted);
+        }
+        let trace = tracer.finish();
+        for (lane, key, lifecycle, exit, output) in [
+            (&trace.tasks[0].lane, first, success, 0, "first done"),
+            (&trace.tasks[1].lane, second, failure, 7, "second"),
+        ] {
+            assert_eq!(lane.commands.len(), 1);
+            let cmd = &lane.commands[0];
+            assert_eq!(
+                cmd.evidence,
+                CommandTraceEvidence::VendorTool { key, lifecycle }
+            );
+            assert_eq!(cmd.evidence.exit_code(), Some(exit));
+            assert_eq!(cmd.output_tail.as_deref(), Some(output));
+            assert!(cmd.evidence.checker_problem().is_none());
+            assert!(lane.mcp_requests.is_empty());
+        }
+        assert!(trace.tasks.iter().all(|task| task.first_failure.is_none()));
     }
 
     #[test]
