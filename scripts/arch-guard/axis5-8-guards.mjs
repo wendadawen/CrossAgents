@@ -295,6 +295,27 @@ const nativeHostCases = [
   ["crates/drivers/src/host/serve/tests.rs", "host::serve::tests::retained_window_reports_evicted_unacknowledged_frames"],
 ];
 
+const nativeExecutionCases = [
+  ["crates/mock-agent/tests/mcp_execution_evidence.rs", "one_mutation_one_durable_receipt_across_rpc_and_http_replay_and_restart"],
+  ["crates/mock-agent/tests/mcp_execution_evidence.rs", "killing_stdio_caller_does_not_cancel_a_detached_browser_result"],
+  ["crates/mock-agent/tests/landing.rs", "merged_tasks_with_a_reverted_net_diff_have_no_pending_delivery"],
+  ["crates/mock-agent/tests/landing.rs", "failed_round_with_work_has_a_durable_pending_clock_and_can_land"],
+  ["crates/mock-agent/tests/landing.rs", "checks_on_an_old_sha_do_not_fail_or_verify_new_round_content"],
+  ["crates/mock-agent/tests/landing.rs", "plan_pending_clock_is_from_submission_and_survives_restart_and_metadata"],
+  ["crates/mock-agent/tests/landing.rs", "successful_checks_are_bound_to_their_input_sha_not_the_later_merge"],
+  ["crates/orchestrator/src/tests_verification/tests_finish.rs", "tests_verification::tests_finish::round_outcomes_keep_delivery_task_and_check_states_distinct"],
+  ["crates/orchestrator/src/tests_verification/tests_finish.rs", "tests_verification::tests_finish::explicit_wait_survives_idle_and_clock_ticks_until_resumed"],
+  ["crates/orchestrator/src/tests_verification/tests_finish.rs", "tests_verification::tests_finish::an_open_pr_receipt_is_not_a_local_merge_or_a_current_verified_version"],
+  ["crates/store-sqlite/src/tests/notices.rs", "tests::notices::approval_receipt_is_single_settlement_with_independent_delivery"],
+];
+
+const nativeExecutionModules = [
+  ["crates/orchestrator/src/lib.rs", "tests_verification"],
+  ["crates/orchestrator/src/tests_verification/mod.rs", "tests_finish"],
+  ["crates/store-sqlite/src/lib.rs", "tests"],
+  ["crates/store-sqlite/src/tests/mod.rs", "notices"],
+];
+
 // CI uses explicit jobs and steps so the dependency and failure rules can be checked
 // without loading a third-party YAML parser before npm dependencies are installed.
 function checkRequiredCiLanes(ci) {
@@ -424,6 +445,10 @@ function checkRequiredCiLanes(ci) {
     "cargo test -p crossagents-mock-agent --test tool_lifecycle --locked",
     "cargo test -p crossagents-hub --test tool_lifecycle --locked",
     "cargo test -p crossagents-mock-agent --test approval_lifecycle --locked",
+    "cargo test -p crossagents-mock-agent --test mcp_execution_evidence --locked",
+    "cargo test -p crossagents-mock-agent --test landing --locked",
+    "cargo test -p crossagents-orchestrator --lib --locked tests_verification::tests_finish::",
+    "cargo test -p crossagents-store-sqlite --lib --locked tests::notices::approval_receipt_is_single_settlement_with_independent_delivery -- --exact",
     "cargo test -p crossagents-mock-agent --test host_commit_evidence --locked",
     ...nativeHostCases.map(([, name]) => `cargo test -p crossagents-drivers --lib --locked ${name} -- --exact`),
   ]) requireStep("tauri-desktop-native", cmd);
@@ -620,6 +645,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "crates/hub/tests/hub_purify.rs",
     "crates/mock-agent/tests/approval_lifecycle.rs",
     "crates/mock-agent/tests/host_commit_evidence.rs",
+    ...new Set(nativeExecutionCases.map(([file]) => file)),
     "apps/desktop/src-tauri/src/remote/tests.rs",
     "apps/mobile/src-tauri/src/pool.rs",
     "apps/gui/src/lib/hostScope.test.ts",
@@ -649,13 +675,22 @@ export function checkAxis8(root = DEFAULT_ROOT) {
       failures.push(`Baseline test pyramid: required test file missing '${rel}'`);
     }
   }
-  for (const [file, selector] of nativeHostCases) {
+  for (const [cases, label] of [[nativeHostCases, "Native host evidence"], [nativeExecutionCases, "Native execution evidence"]]) {
+    for (const [file, selector] of cases) {
+      const path = resolve(root, file);
+      const source = existsSync(path) ? stripComments(readFileSync(path, "utf8"), { rust: true }) : "";
+      const name = selector.split("::").at(-1);
+      const declaration = new RegExp(`^\\s*#\\[(?:tokio::)?test\\]\\s*(?:async )?fn ${name}\\(`, "m");
+      if (!declaration.test(source)) {
+        failures.push(`${label}: ${file} must declare test ${selector}`);
+      }
+    }
+  }
+  for (const [file, name] of nativeExecutionModules) {
     const path = resolve(root, file);
     const source = existsSync(path) ? stripComments(readFileSync(path, "utf8"), { rust: true }) : "";
-    const name = selector.split("::").at(-1);
-    const declaration = new RegExp(`^\\s*#\\[(?:tokio::)?test\\]\\s*(?:async )?fn ${name}\\(`, "m");
-    if (!declaration.test(source)) {
-      failures.push(`Native host evidence: ${file} must declare test ${selector}`);
+    if (!source.split("\n").map(line => line.trim()).includes(`mod ${name};`)) {
+      failures.push(`Native execution evidence: ${file} must declare module ${name}`);
     }
   }
 

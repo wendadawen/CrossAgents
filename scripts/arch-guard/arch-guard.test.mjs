@@ -521,13 +521,18 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       "cargo test -p crossagents-drivers --lib --locked host::client::tests::storage_failure_never_acknowledges_a_source_frame -- --exact",
       "cargo test -p crossagents-drivers --lib --locked host::serve::tests::replays_what_was_not_acknowledged -- --exact",
       "cargo test -p crossagents-drivers --lib --locked host::serve::tests::retained_window_reports_evicted_unacknowledged_frames -- --exact",
+      "cargo test -p crossagents-mock-agent --test mcp_execution_evidence --locked",
+      "cargo test -p crossagents-mock-agent --test landing --locked",
+      "cargo test -p crossagents-orchestrator --lib --locked tests_verification::tests_finish::",
+      "cargo test -p crossagents-store-sqlite --lib --locked tests::notices::approval_receipt_is_single_settlement_with_independent_delivery -- --exact",
     ];
+    const runLine = cmd => cmd.endsWith("::") ? `run: |\n          ${cmd}` : `run: ${cmd}`;
     for (const cmd of nativeEvidenceCommands) {
-      const step = `if: \${{ !cancelled() }}\n        shell: bash\n        run: ${cmd}`;
+      const step = `if: \${{ !cancelled() }}\n        shell: bash\n        ${runLine(cmd)}`;
       assert.ok(validCi.includes(step), `missing independent native evidence step: ${cmd}`);
       for (const replacement of [
-        step.replace(`run: ${cmd}`, "run: echo skipped"),
-        step.replace(`run: ${cmd}`, `# run: ${cmd}`),
+        step.replace(runLine(cmd), "run: echo skipped"),
+        step.replace(runLine(cmd), `# run: ${cmd}`),
         step.replace("!cancelled()", "!cancelled() && runner.os != 'Windows'"),
         step.replace("!cancelled()", "success()"),
         step.replace(cmd, cmd.endsWith("--exact") ? cmd.replace(" -- --exact", "") : `${cmd} nonexistent_test`),
@@ -537,11 +542,12 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
         assert.ok(checkCiWorkflows(okRoot).failures.some(failure => failure.includes(cmd)), `undetected native evidence mutation: ${replacement}`);
       }
     }
-    const [approval, host] = nativeEvidenceCommands;
-    const combined = validCi.replace(`run: ${host}`, "run: echo skipped")
-      .replace(`run: ${approval}`, `run: |\n          ${approval}\n          ${host}`);
-    writeFileSync(join(okRoot, ".github/workflows/ci.yml"), combined);
-    assert.ok(checkCiWorkflows(okRoot).failures.some(failure => failure.includes(host)));
+    for (const [first, second] of [nativeEvidenceCommands.slice(0, 2), nativeEvidenceCommands.slice(-4, -2), nativeEvidenceCommands.slice(-2)]) {
+      const combined = validCi.replace(runLine(second), "run: echo skipped")
+        .replace(runLine(first), `run: |\n          ${first}\n          ${second}`);
+      writeFileSync(join(okRoot, ".github/workflows/ci.yml"), combined);
+      assert.ok(checkCiWorkflows(okRoot).failures.some(failure => failure.includes(second)));
+    }
   } finally {
     rmSync(okRoot, { recursive: true, force: true });
   }
@@ -578,6 +584,64 @@ test("Axis8 preserves the native approval and host evidence targets and exact te
         writeFileSync(join(root, file), files[file].replace(declaration, replacement));
         assert.ok(failures().some(failure => failure.includes(name)), `undetected declaration mutation: ${replacement}`);
       }
+      writeFileSync(join(root, file), files[file]);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 preserves native MCP, landing, round finish and SQLite settlement coverage", () => {
+  const cases = [
+    ["crates/mock-agent/tests/mcp_execution_evidence.rs", "one_mutation_one_durable_receipt_across_rpc_and_http_replay_and_restart"],
+    ["crates/mock-agent/tests/mcp_execution_evidence.rs", "killing_stdio_caller_does_not_cancel_a_detached_browser_result"],
+    ["crates/mock-agent/tests/landing.rs", "merged_tasks_with_a_reverted_net_diff_have_no_pending_delivery"],
+    ["crates/mock-agent/tests/landing.rs", "failed_round_with_work_has_a_durable_pending_clock_and_can_land"],
+    ["crates/mock-agent/tests/landing.rs", "checks_on_an_old_sha_do_not_fail_or_verify_new_round_content"],
+    ["crates/mock-agent/tests/landing.rs", "plan_pending_clock_is_from_submission_and_survives_restart_and_metadata"],
+    ["crates/mock-agent/tests/landing.rs", "successful_checks_are_bound_to_their_input_sha_not_the_later_merge"],
+    ["crates/orchestrator/src/tests_verification/tests_finish.rs", "round_outcomes_keep_delivery_task_and_check_states_distinct"],
+    ["crates/orchestrator/src/tests_verification/tests_finish.rs", "explicit_wait_survives_idle_and_clock_ticks_until_resumed"],
+    ["crates/orchestrator/src/tests_verification/tests_finish.rs", "an_open_pr_receipt_is_not_a_local_merge_or_a_current_verified_version"],
+    ["crates/store-sqlite/src/tests/notices.rs", "approval_receipt_is_single_settlement_with_independent_delivery"],
+  ];
+  const modules = [
+    ["crates/orchestrator/src/lib.rs", "tests_verification"],
+    ["crates/orchestrator/src/tests_verification/mod.rs", "tests_finish"],
+    ["crates/store-sqlite/src/lib.rs", "tests"],
+    ["crates/store-sqlite/src/tests/mod.rs", "notices"],
+  ];
+  const targets = [...new Set(cases.map(([file]) => file))];
+  const files = Object.fromEntries([...targets, ...modules.map(([file]) => file)].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Native execution evidence:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const file of targets) {
+      const missing = `Baseline test pyramid: required test file missing '${file}'`;
+      assert.ok(!checkAxis8(root).failures.includes(missing));
+      rmSync(join(root, file));
+      assert.ok(checkAxis8(root).failures.includes(missing));
+      writeFileSync(join(root, file), files[file]);
+    }
+    for (const [file, name] of cases) {
+      const declaration = files[file].match(new RegExp(`^\\s*#\\[(?:tokio::)?test\\]\\s*(?:async )?fn ${name}\\(`, "m"))?.[0];
+      assert.ok(declaration, `missing actual test ${name}`);
+      for (const replacement of [
+        declaration.replace(name, `${name}_renamed`),
+        declaration.replace(/#\[(?:tokio::)?test\]/, ""),
+        `/* ${declaration} */`,
+      ]) {
+        writeFileSync(join(root, file), files[file].replace(declaration, replacement));
+        assert.ok(failures().some(failure => failure.includes(name)), `undetected declaration mutation: ${replacement}`);
+      }
+      writeFileSync(join(root, file), files[file]);
+    }
+    for (const [file, name] of modules) {
+      const declaration = `mod ${name};`;
+      assert.ok(files[file].includes(declaration));
+      writeFileSync(join(root, file), files[file].replace(declaration, `// ${declaration}`));
+      assert.ok(failures().includes(`Native execution evidence: ${file} must declare module ${name}`));
       writeFileSync(join(root, file), files[file]);
     }
   } finally {

@@ -309,6 +309,23 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test -p crossagents-mock-agent --test approval_lifecycle --locked
+      - name: Native mock-agent MCP execution evidence tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test mcp_execution_evidence --locked
+      - name: Native mock-agent round landing tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test landing --locked
+      - name: Native round finish and delivery tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo test -p crossagents-orchestrator --lib --locked tests_verification::tests_finish::
+      - name: Native SQLite approval settlement test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-store-sqlite --lib --locked tests::notices::approval_receipt_is_single_settlement_with_independent_delivery -- --exact
       - name: Native mock-agent host commit evidence tests
         if: ${{ !cancelled() }}
         shell: bash
