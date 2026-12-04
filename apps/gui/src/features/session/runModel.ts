@@ -1,6 +1,7 @@
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
+import type { RunDetail } from "@bindings/RunDetail";
 import type { Task } from "@bindings/Task";
 import { runHash } from "../../lib/routes.ts";
 import { doerOf } from "../../lib/doer.ts";
@@ -76,10 +77,10 @@ export function roundProgress(tasks: readonly Pick<Task, "status">[], plannedCou
 }
 
 /** Builds the rows shown in RunSide: tasks once created, else planned tasks waiting to start. */
-export function linesOf(run: Run, tasks: Task[], agents?: Agent[], taskActivity?: Record<string, ExecutionActivity | undefined>, agentId?: string): Line[] {
+export function linesOf(run: Run, tasks: Task[], agents?: Agent[], taskActivity?: Record<string, ExecutionActivity | undefined>, agentId?: string, taskVerification?: RunDetail["task_verification"]): Line[] {
   if (tasks.length) {
     return [...tasks].sort((a, b) => a.created_at.localeCompare(b.created_at)).map((task) => {
-      const word = taskWord(task, tasks, taskActivity?.[task.id]);
+      const word = taskWord(task, tasks, taskActivity?.[task.id], taskVerification?.[task.id]);
       const going = !["merged", "failed", "cancelled"].includes(task.status);
       const assignee = doerOf(task, agents);
       const who = assignee?.agent ?? agents?.find((agent) => agent.id === (task.assignee ?? task.worker_template));

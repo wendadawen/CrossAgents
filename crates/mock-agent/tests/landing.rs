@@ -283,6 +283,63 @@ async fn verified_task(
 }
 
 #[tokio::test]
+async fn run_detail_observes_the_same_current_contract_as_acceptance() {
+    let repo = git_repo();
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut w = t.watch().await;
+    let (run, task) = verified_task(&t, &mut w, boss, coder).await;
+    let mut run = t.hub.bus.store().get_run(run.id).await.unwrap();
+    let lead = t.agent(boss).await;
+    let path = format!("/v1/runs/{}", run.id);
+    let key = task.id.to_string();
+    let tree = task.worktree.as_deref().unwrap();
+    let original = task.report.receipt.as_ref().unwrap();
+    let current: Value = t.get(&path).await.json().await.unwrap();
+    assert_eq!(current["task_verification"][key.as_str()], "current");
+
+    // A reviewer inherited from the run affects the contract without modifying the task row.
+    assert!(task.reviewer_template.is_none());
+    run.config.reviewer = Some(coder);
+    t.hub.bus.store().update_run(&run).await.unwrap();
+    let stale: Value = t.get(&path).await.json().await.unwrap();
+    assert_eq!(stale["task_verification"][key.as_str()], "stale");
+    let o = &t.hub.orchestrator;
+    let refused = o.call_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap_err();
+    assert!(refused.to_string().contains("verification receipt is missing or stale"), "{refused}");
+    run.config.reviewer = None;
+    t.hub.bus.store().update_run(&run).await.unwrap();
+
+    std::fs::write(tree.join("late.txt"), "second commit").unwrap();
+    git_ok(tree, &["add", "late.txt"]);
+    git_ok(tree, &["commit", "-m", "late commit"]);
+    let stale: Value = t.get(&path).await.json().await.unwrap();
+    assert_eq!(stale["task_verification"][key.as_str()], "stale");
+    assert_eq!(stale["tasks"][0]["report"]["receipt"]["sha"], original.sha);
+    let refused = o.call_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap_err();
+    assert!(refused.to_string().contains("changed after its checks"), "{refused}");
+
+    std::fs::write(tree.join("crossagents.toml"), "[run]\nchecks = [{ command = 'echo required', level = 'task' }]\n").unwrap();
+    let stale: Value = t.get(&path).await.json().await.unwrap();
+    assert_eq!(stale["task_verification"][key.as_str()], "stale");
+    let refused = o.call_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap_err();
+    let reason = refused.to_string();
+    assert!(reason.contains("uncommitted changes since its checks"), "{reason}");
+    assert!(reason.contains("effective acceptance commands changed"), "{reason}");
+    assert_eq!(t.hub.bus.store().get_task(task.id).await.unwrap().status, TaskStatus::Passed);
+
+    o.call_tool(&lead, "task_verify", json!({ "task": "a" })).await.unwrap();
+    w.until("new checks completed", task_is("a", TaskStatus::Passed)).await;
+    let verified: Value = t.get(&path).await.json().await.unwrap();
+    assert_eq!(verified["task_verification"][key.as_str()], "current");
+    assert_eq!(verified["tasks"][0]["report"]["receipt"]["commands"], json!(["git grep -q from -- a.txt", "echo required"]));
+    assert_ne!(verified["tasks"][0]["report"]["receipt"]["sha"], original.sha);
+    let accepted = o.call_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap();
+    assert_eq!(accepted["as"], "verified");
+    let merged: Value = t.get(&path).await.json().await.unwrap();
+    assert_eq!(merged["task_verification"][key.as_str()], "current");
+}
+
+#[tokio::test]
 async fn changing_the_contract_invalidates_the_report_even_on_the_same_commit() {
     let repo = git_repo();
     let (t, boss, coder) = setup_team(repo.path()).await;
@@ -421,6 +478,10 @@ async fn a_missing_checkout_requires_actual_integration_even_with_force() {
         &["worktree", "remove", "--force", tree.to_str().unwrap()],
     );
     assert!(!tree.exists());
+    let path = format!("/v1/runs/{}", run.id);
+    let key = task.id.to_string();
+    let detail: Value = t.get(&path).await.json().await.unwrap();
+    assert_eq!(detail["task_verification"][key.as_str()], "unknown");
     let o = &t.hub.orchestrator;
     for args in [
         json!({ "task": "a" }),
@@ -448,6 +509,8 @@ async fn a_missing_checkout_requires_actual_integration_even_with_force() {
     // task's persisted status and merge receipt never reached storage.
     git_ok(&lead.cwd, &["merge", "--no-ff", "--no-edit", sha]);
     assert_eq!(git(repo.path(), &["merge-base", &run.branch, sha]), sha);
+    let detail: Value = t.get(&path).await.json().await.unwrap();
+    assert_eq!(detail["task_verification"][key.as_str()], "current");
     drop(w);
     let t = restart_hub(t).await;
     let lead = t.agent(boss).await;

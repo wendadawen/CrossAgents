@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
-import { hubRequest, noSandbox, sleep, startGuiProxyServer, waitUntil } from "./harness.mjs";
+import { hubRequest, noSandbox, openTeamPane, sleep, startGuiProxyServer, waitUntil } from "./harness.mjs";
 
 const directive = (tool, args) => `[call ${tool} ${JSON.stringify(args)}]`;
 
@@ -20,12 +20,14 @@ models = ["fixture"]
 ` });
   const repo = join(hub.home, "verification-repo");
   mkdirSync(repo);
-  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  const gitAt = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const git = (...args) => gitAt(repo, ...args);
   git("init", "-b", "main");
   git("config", "user.name", "Verification E2E");
   git("config", "user.email", "verification@example.invalid");
   writeFileSync(join(repo, "base.txt"), "base\n");
-  git("add", "base.txt");
+  writeFileSync(join(repo, "crossagents.toml"), "[run]\nchecks = ['git grep -q allowed -- pass.txt']\n");
+  git("add", "base.txt", "crossagents.toml");
   git("commit", "-m", "base");
 
   const call = async (method, path, body) => {
@@ -46,18 +48,24 @@ models = ["fixture"]
   const lead = await call("POST", "/v1/team-agents", { name: "Verification Lead", cwd: repo, plugin: "verification", model: "fixture" });
   const worker = await call("POST", "/v1/team-agents", { name: "Verification Worker", cwd: repo, plugin: "verification", model: "fixture" });
   const plan = [
-    { key: "pass", title: "Actual passing check", spec: { goal: `[write pass.txt=pass] ${directive("task_complete", { task_id: "{task_id}", summary: "pass reported" })}`, acceptance: ["echo passing-evidence"] } },
+    { key: "pass", title: "Actual passing check", spec: { goal: directive("task_ask", { task_id: "{task_id}", question: "Ready to verify the passing task?" }), acceptance: ["echo passing-evidence"] } },
     { key: "fail", title: "Actual failing check", depends_on: ["pass"], spec: { goal: `[write fail.txt=fail] ${directive("task_complete", { task_id: "{task_id}", summary: "failure reported" })}`, acceptance: ["echo failure-evidence; exit 7"] } },
   ];
   const run = await call("POST", "/v1/works", {
-    request: directive("plan_submit", { tasks: plan }), planner: lead.id, worker: worker.id, team: [worker.id], lead_place: "in_place",
+    request: directive("plan_submit", { tasks: plan }), planner: lead.id, worker: worker.id, team: [worker.id], lead_place: "worktree",
   });
   const path = `/v1/runs/${run.id}`;
   const read = () => call("GET", path);
   const byKey = (detail, key) => detail.tasks.find(task => task.key === key);
   const taskAt = async (key, status) => byKey(await until(read, d => byKey(d, key)?.status === status, `${key} is ${status}`), key);
+  const send = text => call("POST", `/v1/agents/${run.planner}/messages`, { text });
   await until(read, d => d.run.status === "awaiting_approval", "plan waits for approval");
   await call("POST", `${path}/approve`, {});
+  await taskAt("pass", "waiting_answer");
+  await send(directive("task_answer", {
+    task: "pass",
+    answer: `[write pass.txt=pass] ${directive("task_complete", { task_id: "{task_id}", summary: "pass reported" })}`,
+  }));
   const passed = await taskAt("pass", "passed");
   const accepted = passed.report.checks[0];
   assert.ok(accepted.execution_id);
@@ -70,7 +78,14 @@ models = ["fixture"]
   assert.equal(Object.hasOwn(accepted, "passed"), false);
   assert.equal(Object.hasOwn(accepted, "exit_code"), false);
 
-  const send = text => call("POST", `/v1/agents/${lead.id}/messages`, { text });
+  const transcript = () => call("GET", `/v1/agents/${run.planner}/transcript`);
+  const sendAndWait = async text => {
+    const { message_id } = await send(text);
+    const find = t => t.entries.find(entry => entry.kind === "turn" && entry.message_id === message_id);
+    return find(await until(transcript, t => !!find(t)?.completed_at, "lead tool call completed"));
+  };
+  const disposition = (detail, task) => detail.task_verification?.[task.id];
+  assert.equal(disposition(await read(), passed), "current");
   await send(directive("workspace_run", { task: "pass", command: "echo timeout-evidence; sleep 4", timeout_secs: 1 }));
   const readTrace = () => call("GET", `${path}/trace`);
   const traced = await until(readTrace, t => t.tasks.find(task => task.task_id === passed.id)?.lane.commands.some(c => c.checker), "workspace_run recorded its execution");
@@ -79,13 +94,6 @@ models = ["fixture"]
   assert.equal(command.outcome.kind, "started");
   assert.equal(command.outcome.completion.kind, "timed_out");
   assert.equal(Object.hasOwn(command, "exit_code"), false);
-
-  await send(directive("task_accept", { task: "pass" }));
-  const merged = await taskAt("pass", "merged");
-  assert.equal(merged.report.merged_sha, passed.report.receipt.sha);
-  const failed = await taskAt("fail", "passed");
-  assert.deepEqual(failed.report.checks[0].outcome.root, { kind: "exited", code: 7 });
-  assert.match(failed.report.checks[0].output, /failure-evidence/);
 
   let proxy;
   let page;
@@ -96,12 +104,86 @@ models = ["fixture"]
     const route = task => `#/work/${run.work_id}/${run.id}/${task.id}`;
     const ready = (expression, label) => waitUntil(page, expression, label, 12_000, errors);
     const detailSelector = task => `document.querySelector('[data-task-detail="${task.id}"]')`;
+    let navigation = 0;
     const show = async (task, disposition) => {
-      await page.evaluate(`location.hash = ${JSON.stringify(route(task))}`);
+      await page.navigate(`${proxy.url}/?verification=${++navigation}${route(task)}`);
       await ready(`!!${detailSelector(task)}?.querySelector('[data-verification="${disposition}"]')`, `${task.key} displays ${disposition}`);
+      if (task.key === "pass") {
+        const receipt = `document.querySelector('[data-task-card-message="${task.id}"] > button')`;
+        const card = `document.querySelector('[data-task-card="${task.id}"]')`;
+        await ready(`!!${receipt}`, "actual worker question is visible in lead conversation");
+        await page.evaluate(`${receipt}.click()`);
+        await ready(`!!${card}`, "task card opened from the worker question");
+        await page.evaluate(`${card}.querySelector('button').click()`);
+        await ready(`!!${card}?.querySelector('[data-verification="${disposition}"]')`, `task card also displays ${disposition}`);
+      }
     };
-    await page.navigate(`${proxy.url}/${route(merged)}`);
-    await ready(`!!${detailSelector(merged)}?.querySelector('[data-verification="passed"]')`, "verified merge displays real passage");
+    const assertStaleRefusal = async (reason, previous, additionalReason) => {
+      const detail = await read();
+      assert.equal(disposition(detail, passed), "stale");
+      assert.equal(byKey(detail, "pass").report.receipt.sha, previous.report.receipt.sha);
+      assert.deepEqual(byKey(detail, "pass").report.checks, previous.report.checks);
+      await show(passed, "stale");
+      const refused = await sendAndWait(directive("task_accept", { task: "pass" }));
+      assert.match(JSON.stringify(refused.items), /not verified/);
+      assert.match(JSON.stringify(refused.items), reason);
+      if (additionalReason) assert.match(JSON.stringify(refused.items), additionalReason);
+      assert.equal(byKey(await read(), "pass").status, "passed");
+    };
+    const reverify = async previous => {
+      await sendAndWait(directive("task_verify", { task: "pass" }));
+      const detail = await until(read, d => disposition(d, passed) === "current" &&
+        byKey(d, "pass").report.checks[0]?.execution_id !== previous.report.checks[0].execution_id, "new verification completed");
+      await show(passed, "passed");
+      return byKey(detail, "pass");
+    };
+
+    await show(passed, "passed");
+    const tree = passed.worktree;
+    assert.ok(tree);
+    writeFileSync(join(tree, "late.txt"), "committed after verification\n");
+    gitAt(tree, "add", "late.txt");
+    gitAt(tree, "-c", "user.name=Verification E2E", "-c", "user.email=verification@example.invalid", "commit", "-m", "late commit");
+    await assertStaleRefusal(/changed after its checks/, passed);
+    const recommitted = await reverify(passed);
+    assert.equal(recommitted.report.verified_sha, gitAt(tree, "rev-parse", "HEAD"));
+
+    // Changing the checked-in project declaration changes the effective task commands.
+    writeFileSync(join(tree, "crossagents.toml"), "[run]\nchecks = ['git grep -q allowed -- pass.txt', { command = 'echo effective-command', level = 'task' }]\n");
+    assert.equal(gitAt(tree, "rev-parse", "HEAD"), recommitted.report.verified_sha);
+    await assertStaleRefusal(/effective acceptance commands changed/, recommitted, /uncommitted changes since its checks/);
+    const rechecked = await reverify(recommitted);
+    assert.ok(rechecked.report.receipt.commands.includes("echo effective-command"));
+
+    // The run's inherited reviewer is part of the effective requirement, even when
+    // the task has no explicit reviewer. Persist the change without modifying its receipt.
+    assert.equal(rechecked.reviewer_template, null);
+    const setReviewer = reviewer => {
+      const db = new DatabaseSync(join(hub.home, "state.db"));
+      try {
+        db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+        const { data } = db.prepare("SELECT data FROM runs WHERE id = ?").get(run.id);
+        const row = JSON.parse(data);
+        const before = row.config.reviewer;
+        row.config.reviewer = reviewer;
+        db.prepare("UPDATE runs SET data = ? WHERE id = ?").run(JSON.stringify(row), run.id);
+        db.exec("COMMIT");
+        return before;
+      } finally { db.close(); }
+    };
+    const originalReviewer = setReviewer(worker.id);
+    await assertStaleRefusal(/verification receipt is missing or stale/, rechecked);
+    setReviewer(originalReviewer);
+    const renewed = await reverify(rechecked);
+
+    await send(directive("task_accept", { task: "pass" }));
+    const merged = await taskAt("pass", "merged");
+    assert.equal(merged.report.merged_sha, renewed.report.receipt.sha);
+    assert.equal(disposition(await read(), merged), "current");
+    const failed = await taskAt("fail", "passed");
+    assert.deepEqual(failed.report.checks[0].outcome.root, { kind: "exited", code: 7 });
+    assert.match(failed.report.checks[0].output, /failure-evidence/);
+    await show(merged, "passed");
     await page.evaluate(`${detailSelector(merged)}.querySelector('[data-testid="verification-history"] > summary').click()`);
     await ready(`!!${detailSelector(merged)}?.querySelector('[data-history-command="timed_out"]') && !!${detailSelector(merged)}?.querySelector('[data-history-check="passed"]')`, "typed command timeout and actual check history");
     await show(failed, "failed");
@@ -112,6 +194,31 @@ models = ["fixture"]
     assert.equal(forced.report.forced, "manual override evidence");
     await show(forced, "forced");
     assert.ok(await page.evaluate(`${detailSelector(forced)}.innerText.includes("manual override evidence") && ${detailSelector(forced)}.innerText.includes("failure-evidence")`));
+
+    await sendAndWait(directive("run_finish", { summary: "run-level check failed" }));
+    const runFailed = await until(read, d => d.run.delivery?.verification === "failed", "actual run check failed");
+    assert.equal(runFailed.run.delivery.state, "pending");
+    const finished = await call("POST", `${path}/finish`, { summary: "retain the failed round's work" });
+    assert.equal(finished.run.status, "failed");
+    assert.equal(finished.run.delivery.state, "pending");
+    assert.equal(finished.run.delivery.verification, "failed");
+    const showDelivery = async (round, state, delivery, verification) => {
+      const roundRoute = `#/work/${round.work_id}/${round.id}`;
+      await page.navigate(`${proxy.url}/?verification=${++navigation}${roundRoute}`);
+      await openTeamPane(page, errors);
+      const ending = `Array.from(document.querySelectorAll('[role="status"]')).find(e => e.innerText.includes(${JSON.stringify(state)}) && [...e.querySelectorAll('button')].some(b => b.innerText === "详情"))`;
+      await ready(`!!(${ending})`, `round shows ${state}`);
+      await page.evaluate(`[...(${ending}).querySelectorAll('button')].find(b => b.innerText === "详情").click()`);
+      await ready(`document.body.innerText.includes(${JSON.stringify(delivery)}) && document.body.innerText.includes(${JSON.stringify(verification)})`, `round shows ${delivery} and ${verification}`);
+    };
+    await showDelivery(run, "执行失败", "改动待合并到 main", "当前版本检查失败");
+    const landed = await call("POST", `${path}/land`, { mode: "squash" });
+    assert.equal(landed.run.status, "failed");
+    assert.equal(landed.run.delivery.state, "squashed");
+    assert.equal(landed.run.delivery.verification, "stale");
+    assert.equal(landed.run.delivery.version, git("rev-parse", "HEAD"));
+    assert.notEqual(landed.run.delivery.version, landed.run.checks_commit);
+    await showDelivery(run, "执行失败", "已压缩合并到 main", "旧版本有检查记录，当前版本未验证");
 
     // A pre-receipt historical row has only unreliable legacy fields. Read it through the real Hub's
     // deserializer and then the same UI, rather than stubbing a modern unknown result in the browser.
@@ -130,6 +237,51 @@ models = ["fixture"]
     await page.navigate(`${proxy.url}/?history=1${route(old)}`);
     await ready(`!!${detailSelector(old)}?.querySelector('[data-verification="unknown"]')`, "historical purported pass is unknown");
     assert.ok(await page.evaluate(`${detailSelector(old)}.innerText.includes("历史结果未知") && ${detailSelector(old)}.innerText.includes("historical evidence")`));
+    // A real successful run check is current on its checked commit, then stale after
+    // the actual merge incorporates changes from the advancing main branch.
+    const secondRepo = join(hub.home, "delivery-repo");
+    mkdirSync(secondRepo);
+    const secondGit = (...args) => gitAt(secondRepo, ...args);
+    secondGit("init", "-b", "main");
+    secondGit("config", "user.name", "Delivery E2E");
+    secondGit("config", "user.email", "delivery@example.invalid");
+    writeFileSync(join(secondRepo, "crossagents.toml"), "[run]\nchecks = ['git rev-parse --verify HEAD']\n");
+    secondGit("add", "crossagents.toml");
+    secondGit("commit", "-m", "base");
+    const secondLead = await call("POST", "/v1/team-agents", { name: "Delivery Lead", cwd: secondRepo, plugin: "verification", model: "fixture" });
+    const secondWorker = await call("POST", "/v1/team-agents", { name: "Delivery Worker", cwd: secondRepo, plugin: "verification", model: "fixture" });
+    const secondPlan = [{ key: "checked", title: "Checked delivery", spec: {
+      goal: `[write result.txt=checked] ${directive("task_complete", { task_id: "{task_id}", summary: "checked task" })}`,
+      acceptance: ["git grep -q checked -- result.txt"],
+    } }];
+    const second = await call("POST", "/v1/works", {
+      request: directive("plan_submit", { tasks: secondPlan }), planner: secondLead.id, worker: secondWorker.id,
+      team: [secondWorker.id], lead_place: "worktree",
+    });
+    const secondPath = `/v1/runs/${second.id}`;
+    const secondRead = () => call("GET", secondPath);
+    const secondSend = text => call("POST", `/v1/agents/${second.planner}/messages`, { text });
+    await until(secondRead, d => d.run.status === "awaiting_approval", "delivery plan awaits approval");
+    await call("POST", `${secondPath}/approve`, {});
+    await until(secondRead, d => byKey(d, "checked")?.status === "passed", "delivery task checked");
+    await secondSend(directive("task_accept", { task: "checked" }));
+    await until(secondRead, d => byKey(d, "checked")?.status === "merged", "delivery task accepted");
+    await secondSend(directive("run_finish", { summary: "verified delivery" }));
+    const checkedDelivery = await until(secondRead, d => d.run.status === "completed" &&
+      d.run.delivery?.verification === "verified", "delivery check verified actual run version");
+    assert.equal(checkedDelivery.run.delivery.state, "pending");
+    assert.equal(checkedDelivery.run.delivery.version, checkedDelivery.run.checks_commit);
+    await showDelivery(second, "做完了", "改动待合并到 main", "当前版本已验证");
+    writeFileSync(join(secondRepo, "base-advance.txt"), "main advanced\n");
+    secondGit("add", "base-advance.txt");
+    secondGit("commit", "-m", "main advanced");
+    const mergedDelivery = await call("POST", `${secondPath}/land`, { mode: "merge" });
+    assert.equal(mergedDelivery.run.delivery.state, "merged");
+    assert.equal(mergedDelivery.run.delivery.verification, "stale");
+    assert.equal(mergedDelivery.run.delivery.version, secondGit("rev-parse", "HEAD"));
+    assert.equal(mergedDelivery.run.checks_commit, checkedDelivery.run.checks_commit);
+    assert.notEqual(mergedDelivery.run.delivery.version, mergedDelivery.run.checks_commit);
+    await showDelivery(second, "做完了", "已合并到 main", "旧版本有检查记录，当前版本未验证");
     assert.deepEqual(errors, [], "Chrome verification outcome errors");
   } finally {
     await page?.close();

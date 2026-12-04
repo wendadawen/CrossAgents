@@ -45,7 +45,7 @@ export function PeerMessage({ turn, agents, tree, agentId }: { turn: MessageRece
   const card = found ?? askedTask;
 
   return (
-    <div className={`${rw.peer} ${open ? rw.open : ""}`}>
+    <div className={`${rw.peer} ${open ? rw.open : ""}`} data-task-card-message={card?.task.id}>
       <button className={rw.peerLine} onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className={rw.peerArrow} aria-hidden="true">
           ↙
@@ -58,7 +58,7 @@ export function PeerMessage({ turn, agents, tree, agentId }: { turn: MessageRece
             </span>
             <span className={rw.peerTask}>
               · <code>#{asked.key}</code>
-              {askedTask && <StateWord state={taskState(askedTask.task, askedTask.tasks)} />}
+              {askedTask && <StateWord state={taskState(askedTask.task, askedTask.tasks, undefined, askedTask.verification)} />}
             </span>
             <span className={msgStyles.peerBadge} title="这是问 Leader 的，你不用回答">
               Leader 处理
@@ -80,7 +80,7 @@ export function PeerMessage({ turn, agents, tree, agentId }: { turn: MessageRece
         {found && (
           <span className={rw.peerTask}>
             <code>#{found.task.key}</code>
-            <StateWord state={taskState(found.task, found.tasks)} />
+            <StateWord state={taskState(found.task, found.tasks, undefined, found.verification)} />
           </span>
         )}
         {!found && run && <span className={rw.peerRun}>{run.title}</span>}
@@ -91,7 +91,7 @@ export function PeerMessage({ turn, agents, tree, agentId }: { turn: MessageRece
       </button>
       {open && (
         <div className={`peer-body ${rw.peerBody}`}>
-          {card && <TaskCard task={card.task} run={card.run} agents={agents} siblings={card.tasks} />}
+          {card && <TaskCard task={card.task} run={card.run} agents={agents} siblings={card.tasks} verification={card.verification} />}
           <div className={rw.peerText}>{body}</div>
           <TurnFiles agent={agentId} files={turn.attachments ?? []} />
           <MessageTimestamp at={turn.accepted_at} kind="received" />

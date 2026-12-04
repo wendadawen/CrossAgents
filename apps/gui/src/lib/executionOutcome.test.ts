@@ -37,22 +37,22 @@ test("execution disposition uses completion, root exit and confirmed cleanup, in
   assert.equal(executionOutcome({ outcome: undefined }).kind, "unknown");
 });
 
-test("verification requires the current receipt and every declared command in order", () => {
-  const result = (changes: Partial<Task["report"]> = {}, current = spec) => verificationOutcome({ report: { ...report, ...changes }, spec: current });
-  assert.equal(result().kind, "passed");
-  assert.equal(result({ forced: "accepted manually" }).kind, "forced");
-  assert.equal(result({ interrupted: true }).kind, "interrupted");
-  assert.equal(result({ unchecked: true, checks: [] }).kind, "unchecked");
-  assert.equal(result({ receipt: null }).kind, "stale");
-  assert.equal(result({ verified_sha: "other" }).kind, "stale");
-  assert.equal(result({ merged_sha: "other" }).kind, "stale");
-  assert.equal(result({ failure: "specification changed", receipt: null, verified_sha: null, checks: [] }).detail, "specification changed");
-  assert.equal(result({}, { ...spec, acceptance: ["new command"] }).kind, "stale");
-  assert.equal(result({ receipt: { ...report.receipt!, commands: ["check", "another"] } }).kind, "unchecked");
-  assert.equal(result({ checks: [{ ...check, outcome: { ...started, root: { kind: "exited", code: 2 } } }] }).kind, "failed");
+test("verification trusts the Hub's current observation and retains historical execution evidence", () => {
+  const task = { report, status: "passed" as const };
+  assert.equal(verificationOutcome(task, "current").kind, "passed");
+  assert.equal(verificationOutcome(task, "stale").kind, "stale");
+  assert.equal(verificationOutcome(task, "unchecked").kind, "unchecked");
+  assert.equal(verificationOutcome(task, "unknown").kind, "unknown");
+  assert.equal(verificationOutcome(task).kind, "unknown");
+  assert.equal(verificationOutcome({ report: { ...report, forced: "accepted manually" } }, "stale").kind, "forced");
+  assert.equal(verificationOutcome({ report: { ...report, interrupted: true } }).kind, "interrupted");
+  assert.equal(verificationOutcome({ report: { ...report, unchecked: true, checks: [] } }).kind, "unchecked");
+  assert.equal(verificationOutcome({ report: { ...report, failure: "verification failed", receipt: null, verified_sha: null, checks: [] } }).detail, "verification failed");
+  const failed = { ...check, outcome: { ...started, root: { kind: "exited" as const, code: 2 } } };
+  assert.equal(verificationOutcome({ report: { ...report, checks: [failed] } }, "unchecked").kind, "failed");
   const historical = { ...check, execution_id: null, outcome: { kind: "unknown", phase: "unknown", reason: "evidence_unavailable", pid: null } } satisfies CheckResult;
-  assert.equal(result({ receipt: null, checks: [historical] }).kind, "unknown");
-  assert.equal(result({ receipt: null, checks: [], verified_sha: null }).kind, "unchecked");
+  assert.equal(verificationOutcome({ report: { ...report, receipt: null, checks: [historical] } }, "unknown").kind, "unknown");
+  assert.equal(verificationOutcome({ report: { ...report, receipt: null, checks: [], verified_sha: null } }).kind, "unchecked");
   assert.equal(checkGroupOutcome({ checks: [check], expected_commands: [] }).kind, "unchecked");
   assert.equal(checkGroupOutcome({ checks: [check], expected_commands: ["check"] }).kind, "passed");
 });

@@ -61,7 +61,7 @@ export function RunSideView({
   onDismiss: (itemId: string) => Promise<void>;
 }) {
   const narrow = usePlatform().layout === "narrow";
-  const lines = linesOf(run, tasks, agents, taskActivity, agentId);
+  const lines = linesOf(run, tasks, agents, taskActivity, agentId, detail.data?.task_verification);
   const word = runWord(run, activity);
 
   return (

@@ -16,7 +16,7 @@ pub use run::{
 };
 pub use task::{
     CheckResult, FindingAnswer, FindingStatus, PassedChecks, PlannedTask, ReviewFinding,
-    ReviewSeverity, ReviewVerdict, Scope, Task, TaskReport, TaskRun, TaskRunOutcome, TaskSpec,
+    ReviewSeverity, ReviewVerdict, Scope, Task, TaskReport, TaskRun, TaskRunOutcome, TaskSpec, TaskVerification,
 };
 
 #[cfg(test)]

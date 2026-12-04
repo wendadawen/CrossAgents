@@ -148,7 +148,7 @@ export function ConversationItem({
     const role = item.role === "reviewer" ? "reviewer" : "worker";
     const detail = tree.find((entry) => entry.run.id === item.run_id);
     const task = detail?.tasks.find((task) => task.id === item.task_id);
-    const word = task && detail ? taskWord(task, detail.tasks, detail.task_activity?.[task.id]) : activityWord(undefined);
+    const word = task && detail ? taskWord(task, detail.tasks, detail.task_activity?.[task.id], detail.task_verification?.[task.id]) : activityWord(undefined);
     return (
       <div data-entry={entryKey(item)}>
         <SegmentDivider

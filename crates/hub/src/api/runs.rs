@@ -84,7 +84,14 @@ async fn run_detail(state: &AppState, id: RunId) -> ApiResult<Json<RunDetail>> {
     let round = state.store().round_index().await?.get(&id).map(|place| place.round);
     let tasks = state.store().list_tasks(id).await?;
     let execution = state.execution(&run, &tasks).await?;
+    let mut task_verification = std::collections::BTreeMap::new();
+    for task in &tasks {
+        if let Some(verification) = state.orchestrator.task_verification(&run, task).await {
+            task_verification.insert(task.id, verification);
+        }
+    }
     Ok(Json(RunDetail {
+        task_verification: (!task_verification.is_empty()).then_some(task_verification),
         activity: execution.activity,
         task_activity: Some(execution.tasks),
         round: round.or_else(|| run.work_id.is_none().then_some(1)),

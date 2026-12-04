@@ -3,6 +3,7 @@
 
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { Task } from "@bindings/Task";
+import type { TaskVerification } from "@bindings/TaskVerification";
 import { taskState } from "./taskState.ts";
 
 /** The look a state word and a tick take: v3's state colours, plus 检查's lighter blue. */
@@ -26,11 +27,11 @@ export function activityWord(activity: ExecutionActivity | undefined): Word {
 }
 
 /** A task in one word: 排队 / 在做 / 检查 / 退回 / 完成, and 失败 / 取消 / 卡住 when it ended or stopped. */
-export function taskWord(task: Task, tasks: Task[], activity?: ExecutionActivity): Word {
+export function taskWord(task: Task, tasks: Task[], activity?: ExecutionActivity, current?: TaskVerification): Word {
   const reported = task.status === "passed" || task.status === "merged" || task.status === "failed" || task.status === "cancelled";
   if (!reported && activity && activity !== "working") return activityWord(activity);
   if (activity === "working" && ["stalled", "retrying", "escalated"].includes(task.status)) return activityWord(activity);
-  const state = taskState(task, tasks);
+  const state = taskState(task, tasks, undefined, current);
   const detail = state.word;
   const w = (word: string, tone: Tone): Word => ({ word, tone, detail });
   switch (task.status) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Task } from "@bindings/Task";
+import type { TaskVerification } from "@bindings/TaskVerification";
 import type { TaskStatus } from "@bindings/TaskStatus";
 import { checksPassed, groupTasks, progress, runState, taskState } from "./taskState.ts";
 
@@ -50,9 +51,11 @@ test("every state is a glyph and a word, and says what it waits for", () => {
 });
 
 test("passed says what was actually checked, never 'done' for unchecked", () => {
-  const passed = (r: Task["report"]) => taskState(task("passed", { report: r }));
-  assert.equal(passed(report({ checks: [check(true)] })).word, "检查通过");
-  assert.equal(passed(report({ checks: [check(true)] })).tone, "ok");
+  const passed = (r: Task["report"], current?: TaskVerification) => taskState(task("passed", { report: r }), undefined, undefined, current);
+  assert.equal(passed(report({ checks: [check(true)] }), "current").word, "检查通过");
+  assert.equal(passed(report({ checks: [check(true)] }), "current").tone, "ok");
+  assert.equal(passed(report({ checks: [check(true)] }), "stale").word, "验收已过期");
+  assert.equal(passed(report({ checks: [check(true)] })).word, "验收当前性未知");
   // Failed checks are not a pass, and are not quiet either.
   const failed = passed(report({ checks: [check(false)] }));
   assert.equal(failed.word, "验收未过");
