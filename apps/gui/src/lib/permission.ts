@@ -4,7 +4,6 @@
 import type { JsonValue } from "@bindings/serde_json/JsonValue";
 import type { Work } from "@bindings/Work";
 import type { PermissionPolicy } from "@bindings/PermissionPolicy";
-import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
 
 /** The agent's own permission; `null` follows the round / the plugin's default. */
 export type PermissionChoice = PermissionPolicy | null;
@@ -48,4 +47,4 @@ export function permissionOf(agent: { config?: unknown }): PermissionChoice {
 }
 
 /** The wire value in the hub's agent list, reported only for the resolved native Cursor driver. */
-export type CursorMcpStatus = NonNullable<ListAgentsResponse["agents"][number]["cursor_mcp"]>;
+export type { CursorMcpStatus } from "@bindings/CursorMcpStatus";

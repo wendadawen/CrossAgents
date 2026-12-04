@@ -107,6 +107,24 @@ fn agent_roster_wire_format_is_the_agent_plus_extras() {
     );
 }
 
+#[test]
+fn agent_roster_binding_uses_the_cursor_mcp_status_enum() {
+    let cfg = ts_rs::Config::from_env();
+    let roster = ListAgentsResponse::export_to_string(&cfg).unwrap();
+    assert!(
+        roster.contains("cursor_mcp?: import('./CursorMcpStatus').CursorMcpStatus,"),
+        "unexpected roster binding: {roster}"
+    );
+
+    let wire = serde_json::to_string(&CursorMcpStatus::InvalidAcpId).unwrap();
+    assert_eq!(wire, "\"invalid_acp_id\"");
+    let status = CursorMcpStatus::export_to_string(&cfg).unwrap();
+    assert!(
+        status.contains(wire.as_str()),
+        "unexpected status binding: {status}"
+    );
+}
+
 /// Core types are not `#[ts(export)]` themselves; export them (and everything they
 /// reference) from here so all bindings come from one place.
 #[test]
