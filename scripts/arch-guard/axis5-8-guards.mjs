@@ -353,12 +353,18 @@ function checkRequiredCiLanes(ci) {
   const lines = section => (section ?? "").split("\n").map(line => line.trim());
   const exact = (section, line) => lines(section).includes(line);
   const byId = (job, id) => jobs.get(job)?.steps.find(step => exact(step, `id: ${id}`));
-  const commandStep = (job, cmd) => jobs.get(job)?.steps.find(step => exact(step, `run: ${cmd}`) || (exact(step, "run: |") && exact(step, cmd)));
+  const stepRun = step => step?.split(/^ {8}run: /m)[1]?.split(/^ {8}\S/m)[0].trim();
+  const commandStep = (job, cmd) => jobs.get(job)?.steps.find(step => {
+    // Every native gate has its own single-command script and failure result.
+    if (job === "tauri-desktop-native") return [cmd, `|\n          ${cmd}`].includes(stepRun(step));
+    return exact(step, `run: ${cmd}`) || (exact(step, "run: |") && exact(step, cmd));
+  });
   const requiredSteps = new Map();
   const requireStep = (job, cmd, condition = independent, label = cmd) => {
     const step = commandStep(job, cmd);
     const used = requiredSteps.get(job) ?? new Set();
-    if (!step || used.has(step) || (condition && !exact(step, `if: ${condition}`))) {
+    if (!step || used.has(step) || (condition && !exact(step, `if: ${condition}`)) ||
+        (job === "tauri-desktop-native" && !exact(step, "shell: bash"))) {
       fail(`${job} must run ${label} independently with its required prerequisites`);
     }
     used.add(step);
@@ -484,11 +490,22 @@ function checkRequiredCiLanes(ci) {
   }
 
   for (const [job, commands] of Object.entries({
-    gui: ["npm --prefix apps/gui run typecheck", "npm --prefix apps/gui test"],
+    gui: ["npm --prefix apps/gui run typecheck"],
     browser: ["npm --prefix apps/gui run test:browser-ui", "npm --prefix apps/gui run test:browser-page"],
   })) {
     requireNpmInstall(job);
     for (const cmd of commands) requireStep(job, cmd, after("npm"));
+  }
+  const guiRust = byId("gui", "gui-rust-toolchain");
+  if (!exact(guiRust, `if: ${independent}`) || stepRun(guiRust) !== "|\n          rustup install\n          cargo --version") {
+    fail("GUI Rust toolchain must explicitly install the repository toolchain and verify Cargo independently");
+  }
+  const guiUnit = requireStep("gui", "npm --prefix apps/gui test",
+    "${{ !cancelled() && steps.npm.outcome == 'success' && steps.gui-rust-toolchain.outcome == 'success' }}");
+  const guiSteps = jobs.get("gui")?.steps ?? [];
+  const guiCheckout = guiSteps.find(step => exact(step, "uses: actions/checkout@v7"));
+  if (!guiCheckout || !guiRust || !guiUnit || guiSteps.indexOf(guiRust) <= guiSteps.indexOf(guiCheckout) || guiSteps.indexOf(guiRust) >= guiSteps.indexOf(guiUnit)) {
+    fail("GUI Rust toolchain must be initialized after checkout and before the parallel unit tests");
   }
   requireStep("gui", "node --test packages/core/src/host.test.ts apps/mobile/scripts/patch-android-manifest.test.mjs");
 

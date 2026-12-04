@@ -82,6 +82,10 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       ["failed build masks unrelated Real-Hub tests", "    needs: bundles\n    if: ${{ !cancelled() }}", "    needs: bundles"],
       ["GUI dependency installation skipped", "id: npm\n        run: npm --prefix apps/gui ci", "id: npm\n        if: false\n        run: npm --prefix apps/gui ci"],
       ["GUI unit failure masks remote tests", "if: ${{ !cancelled() && steps.npm.outcome == 'success' }}", "if: success()"],
+      ["GUI Rust setup removed", "          rustup install\n          cargo --version", "          echo skipped"],
+      ["GUI Rust setup ignores the repository toolchain", "          rustup install\n          cargo --version", "          rustup install stable\n          cargo --version"],
+      ["GUI Rust setup masked by typecheck failure", "id: gui-rust-toolchain\n        if: ${{ !cancelled() }}", "id: gui-rust-toolchain\n        if: success()"],
+      ["GUI unit tests start before successful Rust setup", " && steps.gui-rust-toolchain.outcome == 'success'", ""],
       ["native failure masks later process tests", "if: ${{ !cancelled() }}\n        shell: bash\n        run: cargo test -p crossagents-mock-agent --test work_start --locked", "shell: bash\n        run: cargo test -p crossagents-mock-agent --test work_start --locked"],
       ["native tests merged into one failing shell", "        run: |\n          cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::\n      - name: Native session identity migration tests\n        if: ${{ !cancelled() }}\n        shell: bash\n        run: cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion", "        run: |\n          cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::\n          cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion"],
       ["native platform fail-fast restored", "fail-fast: false", "fail-fast: true"],
@@ -135,6 +139,11 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(before, after));
       assert.equal(checkCiWorkflows(okRoot).ok, false, label);
     }
+    const guiRustStep = "      - name: Setup Rust toolchain for GUI tests\n        id: gui-rust-toolchain\n        if: ${{ !cancelled() }}\n        run: |\n          rustup install\n          cargo --version\n";
+    const guiUnitStep = "      - name: GUI unit and remote tests\n        if: ${{ !cancelled() && steps.npm.outcome == 'success' && steps.gui-rust-toolchain.outcome == 'success' }}\n        run: npm --prefix apps/gui test\n";
+    assert.ok(validCi.includes(guiRustStep + guiUnitStep));
+    writeFileSync(join(okRoot, ".github/workflows/ci.yml"), validCi.replace(guiRustStep + guiUnitStep, guiUnitStep + guiRustStep));
+    assert.ok(checkCiWorkflows(okRoot).failures.some(failure => failure.includes("GUI Rust toolchain")));
 
     const nativeEvidenceCommands = [
       "cargo test -p crossagents-mock-agent --test approval_lifecycle --locked",
@@ -167,11 +176,27 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
         assert.ok(checkCiWorkflows(okRoot).failures.some(failure => failure.includes(cmd)), `undetected native evidence mutation: ${replacement}`);
       }
     }
-    for (const [first, second] of [nativeEvidenceCommands.slice(0, 2), nativeEvidenceCommands.slice(6, 8), nativeEvidenceCommands.slice(8, 10), nativeEvidenceCommands.slice(-2)]) {
-      const combined = validCi.replace(runLine(second), "run: echo skipped")
-        .replace(runLine(first), `run: |\n          ${first}\n          ${second}`);
-      writeFileSync(join(okRoot, ".github/workflows/ci.yml"), combined);
-      assert.ok(checkCiWorkflows(okRoot).failures.some(failure => failure.includes(second)));
+    const nativeSteps = validCi.split("\n  tauri-desktop-native:\n")[1].split("\n  gui:\n")[0].split(/(?=^      - )/m);
+    const evidenceStep = cmd => {
+      const step = nativeSteps.find(candidate => candidate.includes(`\n        ${runLine(cmd)}\n`));
+      assert.ok(step, `missing native step for merge mutation: ${cmd}`);
+      return step;
+    };
+    for (const pair of [nativeEvidenceCommands.slice(0, 2), nativeEvidenceCommands.slice(6, 8), nativeEvidenceCommands.slice(8, 10), nativeEvidenceCommands.slice(-2)]) {
+      for (const [first, second] of [pair, [...pair].reverse()]) {
+        const firstStep = evidenceStep(first);
+        const secondStep = evidenceStep(second);
+        const combinedStep = firstStep.replace(runLine(first), `run: |\n          ${first}\n          ${second}`);
+        for (const removedStep of [secondStep.replace(runLine(second), "run: echo skipped"), ""]) {
+          const combined = validCi.replace(firstStep, combinedStep).replace(secondStep, removedStep);
+          assert.notEqual(combined, validCi, `merge mutation must change ${first} and ${second}`);
+          writeFileSync(join(okRoot, ".github/workflows/ci.yml"), combined);
+          const res = checkCiWorkflows(okRoot);
+          for (const cmd of [first, second]) {
+            assert.ok(res.failures.some(failure => failure.includes(cmd)), `undetected merged native command: ${cmd}\n${res.failures.join("\n")}`);
+          }
+        }
+      }
     }
   } finally {
     rmSync(okRoot, { recursive: true, force: true });

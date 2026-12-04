@@ -386,8 +386,14 @@ jobs:
       - name: GUI typecheck
         if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
         run: npm --prefix apps/gui run typecheck
+      - name: Setup Rust toolchain for GUI tests
+        id: gui-rust-toolchain
+        if: ${{ !cancelled() }}
+        run: |
+          rustup install
+          cargo --version
       - name: GUI unit and remote tests
-        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' && steps.gui-rust-toolchain.outcome == 'success' }}
         run: npm --prefix apps/gui test
       - name: Host and Android manifest tests
         if: ${{ !cancelled() }}
