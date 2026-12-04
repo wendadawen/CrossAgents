@@ -225,6 +225,13 @@ impl Orchestrator {
         self.check_routes(&run, &check)
             .await
             .map_err(|p| CoreError::Conflict(format!("#{} was not changed: {p}", task.key)))?;
+        if task.report.merged_sha.is_some() {
+            return Err(CoreError::Conflict(format!(
+                "#{} is already integrated; finish its acceptance",
+                task.key
+            )));
+        }
+        let previous_spec = task.spec.clone();
         if let Some(title) = a.title {
             task.title = title;
         }
@@ -237,7 +244,47 @@ impl Orchestrator {
         let keys: std::collections::HashSet<String> =
             check.iter().map(|entry| entry.key.clone()).collect();
         self.bind_route_fields(&run, &keys, &mut task.spec).await?;
-        self.store_task(&mut task).await?;
+        if task.spec != previous_spec {
+            let in_flight = task.report.verification.clone();
+            task.invalidate_acceptance();
+            if matches!(
+                task.status,
+                TaskStatus::Verifying | TaskStatus::Reviewing | TaskStatus::Passed
+            ) {
+                task.report.failure =
+                    Some("task specification changed; verify the new contract".into());
+                if task.status == TaskStatus::Reviewing {
+                    let (_, problems) = self
+                        .let_go_task(run.id, task.id, Some(ClaimRole::Reviewer))
+                        .await;
+                    if !problems.is_empty() {
+                        return Err(CoreError::Conflict(format!(
+                            "cannot close the obsolete review: {}",
+                            problems.join(", ")
+                        )));
+                    }
+                    task.reviewer = None;
+                    self.transition(&mut task, TaskStatus::Passed).await?;
+                } else {
+                    // Keep the running round's token until its shell process settles. No
+                    // acceptance or new verification can race a still-running check.
+                    if task.status == TaskStatus::Verifying {
+                        task.report.verification = in_flight;
+                    }
+                    self.store_task(&mut task).await?;
+                }
+                self.settle_accept_notice(
+                    caller.id,
+                    &task,
+                    &format!("#{} changed; its previous acceptance is stale.", task.key),
+                )
+                .await;
+            } else {
+                self.store_task(&mut task).await?;
+            }
+        } else {
+            self.store_task(&mut task).await?;
+        }
         if let Some(worker) = task.assignee {
             let machine = crate::machine::current_async().await;
             self.relay(
@@ -325,6 +372,11 @@ impl Orchestrator {
         let _guard = self.lock(run.id).await;
         let mut run = self.store.get_run(run.id).await?;
         let mut task = self.store.get_task(task.id).await?;
+        if task.report.merged_sha.is_some() && !task.status.is_terminal() {
+            return Err(CoreError::Conflict(
+                "the task is already integrated; finish its acceptance".into(),
+            ));
+        }
         if task.status.is_terminal() {
             return Err(CoreError::Conflict(format!("#{} has ended", task.key)));
         }
@@ -484,6 +536,11 @@ impl Orchestrator {
         let _guard = self.lock(run.id).await;
         let mut run = self.store.get_run(run.id).await?;
         let mut task = self.store.get_task(task.id).await?;
+        if task.report.merged_sha.is_some() && !task.status.is_terminal() {
+            return Err(CoreError::Conflict(
+                "the task is already integrated; finish its acceptance".into(),
+            ));
+        }
         if task.status == TaskStatus::Cancelled {
             return Ok(json!({ "task": task_json(&task), "repeated": true }));
         }

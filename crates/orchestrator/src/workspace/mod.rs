@@ -61,6 +61,15 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
     /// Merges `branch` into the branch checked out at `into`. On conflict the merge is
     /// aborted and the error describes it: the conflicting files and their conflict hunks.
     async fn merge(&self, into: &Path, branch: &str, message: &str) -> Result<(), CoreError>;
+    /// Whether the exact commit is reachable from the named integration branch.
+    async fn contains_commit(
+        &self,
+        _repo: &Path,
+        _branch: &str,
+        _sha: &str,
+    ) -> Result<bool, CoreError> {
+        Ok(false)
+    }
     /// Brings `branch` into `base` in `repo` (merge or squash), or opens a pull request.
     /// Merging in a checkout of `base` leaves what is not committed there as it is, and
     /// refuses when it is staged or in a file the branch changes too. Returns the commit or the

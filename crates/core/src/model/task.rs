@@ -198,6 +198,17 @@ pub struct PassedChecks {
     pub checks: Vec<CheckResult>,
 }
 
+/// The commit and contract to which the latest acceptance results belong.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct VerificationReceipt {
+    pub sha: String,
+    pub spec: TaskSpec,
+    pub commands: Vec<String>,
+    pub reviewer: Option<AgentId>,
+    pub reviewer_fresh: bool,
+}
+
 /// What is known about a task's outcome so far.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -284,6 +295,15 @@ pub struct TaskReport {
     /// The worker's answers to the findings of the last review, as its last report gave them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<FindingAnswer>,
+    // Contract and effective commands used for these checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<VerificationReceipt>,
+    // Task commit confirmed reachable from the integration branch before cleanup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_sha: Option<String>,
+    // Integration branch on which the merged commit was confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_base: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -436,6 +456,45 @@ pub struct Task {
 }
 
 impl Task {
+    pub fn record_verification_receipt(
+        &mut self,
+        sha: String,
+        commands: Vec<String>,
+        reviewer: Option<AgentId>,
+    ) {
+        self.report.receipt = Some(VerificationReceipt {
+            sha,
+            spec: self.spec.clone(),
+            commands,
+            reviewer,
+            reviewer_fresh: self.reviewer_fresh,
+        });
+    }
+
+    pub fn receipt_matches(&self, sha: &str, reviewer: Option<AgentId>) -> bool {
+        !sha.is_empty()
+            && self.report.receipt.as_ref().is_some_and(|receipt| {
+                receipt.sha == sha
+                    && receipt.spec == self.spec
+                    && receipt.reviewer == reviewer
+                    && receipt.reviewer_fresh == self.reviewer_fresh
+            })
+    }
+
+    pub fn invalidate_acceptance(&mut self) {
+        self.report.verification = None;
+        self.report.verified_sha = None;
+        self.report.receipt = None;
+        self.report.passed_on = None;
+        self.report.checks.clear();
+        self.report.diff_stat = None;
+        self.report.unchecked = false;
+        self.report.interrupted = false;
+        self.report.verdict = None;
+        self.report.reviewed_sha = None;
+        self.report.review = None;
+    }
+
     /// The agent that decides on the task: its issuer, else the run's planner.
     pub fn issuer_or(&self, planner: AgentId) -> AgentId {
         self.issuer.unwrap_or(planner)

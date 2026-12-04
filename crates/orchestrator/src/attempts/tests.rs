@@ -771,6 +771,7 @@ async fn a_reviewer_without_a_verdict_is_reminded_once() {
     let reviewer = f.lead.id;
     task.reviewer = Some(reviewer);
     task.report.review_attempt = 1;
+    task.report.reviewed_sha = Some("abc".into());
     let issuer = f.run.planner;
     // The first empty turn: reminded, the lead does not hear of it.
     assert!(
@@ -784,7 +785,10 @@ async fn a_reviewer_without_a_verdict_is_reminded_once() {
         let last = sent.last().unwrap();
         assert_eq!(last.0, reviewer);
         assert!(
-            last.1.contains("review_submit") && last.1.contains("cannot wake a turn"),
+            last.1.contains("review_submit")
+                && last.1.contains("cannot wake a turn")
+                && last.1.contains("reviewed_sha: abc")
+                && last.1.contains("review_attempt: 1"),
             "{}",
             last.1
         );

@@ -307,8 +307,8 @@ impl Orchestrator {
                     findings: Vec<crate::review::FindingInput>,
                     #[serde(default)]
                     verdict: Option<crossagents_core::model::ReviewVerdict>,
-                    #[serde(default)]
-                    reviewed_sha: Option<String>,
+                    reviewed_sha: String,
+                    review_attempt: u32,
                 }
                 let id = self.task_id_ref(caller, &input).await?;
                 let a: A = args(input)?;
@@ -323,7 +323,8 @@ impl Orchestrator {
                         notes: a.notes,
                         findings: a.findings.into_iter().map(|f| f.into_finding()).collect(),
                         verdict: a.verdict,
-                        reviewed_sha: a.reviewed_sha,
+                        reviewed_sha: Some(a.reviewed_sha),
+                        review_attempt: a.review_attempt,
                     },
                 )
                 .await?;
@@ -572,6 +573,19 @@ mod tests {
             let schema = (tool.schema)();
             assert_eq!(schema["type"], "object", "{}", tool.name);
         }
+    }
+
+    #[test]
+    fn review_submit_requires_commit_and_round_identity() {
+        let tool = all_tools()
+            .find(|tool| tool.name == "review_submit")
+            .unwrap();
+        let schema = (tool.schema)();
+        let required = schema["required"].as_array().unwrap();
+        assert!(required.contains(&json!("reviewed_sha")));
+        assert!(required.contains(&json!("review_attempt")));
+        assert_eq!(schema["properties"]["review_attempt"]["type"], "integer");
+        assert_eq!(schema["properties"]["review_attempt"]["minimum"], 1);
     }
 
     #[test]

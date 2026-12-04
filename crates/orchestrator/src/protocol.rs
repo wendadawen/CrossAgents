@@ -152,7 +152,7 @@ blocking unless you say otherwise. Give a merge verdict: merge, merge_after_fixe
 do_not_merge. P0 blocks the merge and must be fixed; P1 should be fixed before the merge; P2 can \
 follow it; P3 is a suggestion. approve and verdict must agree: approve=true with do_not_merge, \
 approve=false with merge, or a P0 with merge is refused, so fix the call instead of sending a \
-contradiction. Your brief names the commit you review: pass it as `reviewed_sha`, which is required (a verdict without it is refused). In a later \
+contradiction. Your review brief names the commit and round: pass both `reviewed_sha` and `review_attempt` exactly as given. Both are required even when later rounds review the same commit. In a later \
 round, a finding that still stands keeps its id from the last review; the worker answers each \
 finding by its id, and the brief shows you its answers.";
 

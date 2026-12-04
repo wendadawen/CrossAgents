@@ -167,7 +167,7 @@ impl WorkspaceProvider for FakeWorkspaces {
         true
     }
     async fn current_branch(&self, _: &Path) -> Result<String, CoreError> {
-        Ok("main".into())
+        Ok("crossagents/run".into())
     }
     async fn create(&self, _: &Path, _: &str, _: &str, _: &Path) -> Result<(), CoreError> {
         Ok(())
@@ -177,7 +177,10 @@ impl WorkspaceProvider for FakeWorkspaces {
             return Err(CoreError::Storage("index.lock is held".into()));
         }
         // Something to commit when the checkout has it; the head is what the test sets.
-        Ok(!self.dirty.lock().await.is_empty())
+        let mut dirty = self.dirty.lock().await;
+        let changed = !dirty.is_empty();
+        dirty.clear();
+        Ok(changed)
     }
     async fn diff_stat(&self, _: &Path, _: &str) -> Result<String, CoreError> {
         Ok(" a.txt | 1 +\n".into())
@@ -191,6 +194,9 @@ impl WorkspaceProvider for FakeWorkspaces {
     async fn merge(&self, _: &Path, branch: &str, _: &str) -> Result<(), CoreError> {
         self.merged.lock().await.push(branch.to_owned());
         Ok(())
+    }
+    async fn contains_commit(&self, _: &Path, _: &str, sha: &str) -> Result<bool, CoreError> {
+        Ok(self.merged.lock().await.iter().any(|merged| merged == sha))
     }
     async fn land(
         &self,
@@ -222,7 +228,12 @@ impl WorkspaceProvider for FakeWorkspaces {
         Ok(self.changed.lock().await.clone())
     }
     async fn head(&self, _: &Path) -> Result<String, CoreError> {
-        Ok(self.head.lock().await.clone().unwrap_or_default())
+        Ok(self
+            .head
+            .lock()
+            .await
+            .clone()
+            .unwrap_or_else(|| "fake-head".into()))
     }
 }
 

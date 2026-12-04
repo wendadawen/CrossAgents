@@ -297,7 +297,7 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
     );
     let verdict = call(
         "review_submit",
-        json!({ "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}", "approve": true, "notes": "lgtm" }),
+        json!({ "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}", "review_attempt": "{review_attempt}", "approve": true, "notes": "lgtm" }),
     )
     .replacen("[call ", "[call#mock-opus ", 1);
     let worker = format!(
@@ -340,6 +340,125 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
         Some("lgtm")
     );
 }
+#[tokio::test]
+async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
+    let repo = git_repo();
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let critic = t
+        .add_team_agent_in("critic", Some("opus"), repo.path())
+        .await;
+    let mut w = t.watch().await;
+    let first_verdict = call(
+        "review_submit",
+        json!({
+            "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
+            "review_attempt": "{review_attempt}", "approve": true, "notes": "first approval"
+        }),
+    )
+    .replacen("[call ", "[call#mock-opus ", 1);
+    let worker_goal = format!(
+        "[write#mock-haiku g.txt=v1] {} {first_verdict}",
+        call(
+            "task_complete",
+            json!({ "task_id": "{task_id}", "summary": "done" })
+        )
+        .replacen("[call ", "[call#mock-haiku ", 1)
+    );
+    let mut planned = task("g", worker_goal, &[]);
+    planned["spec"]["acceptance"] = json!([has("g.txt", "v1")]);
+    let id = start_run(
+        &t,
+        boss,
+        coder,
+        request(json!([planned])),
+        json!({ "auto_approve": true, "team": [coder, critic.id] }),
+    )
+    .await;
+    let request_review = call(
+        "review_request",
+        json!({ "task": "g", "reviewer": critic.id, "fresh": false }),
+    );
+    common::lead_accepts_when_waiting(&t, &mut w, boss, "g", &request_review).await;
+    w.until("first review opened", task_is("g", TaskStatus::Reviewing))
+        .await;
+    w.until("first verdict reported", task_is("g", TaskStatus::Passed))
+        .await;
+    let first = detail(&t, &id).await["tasks"][0].clone();
+    assert_eq!(first["report"]["review_attempt"], 1);
+    assert_eq!(first["report"]["review"], "first approval");
+    w.find("first reviewer turn ended", |e| {
+        matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == critic.id)
+    }).await;
+
+    // Change the contract without changing the code. On round 2 the same reviewer
+    // sends a verdict missing its round, then the previous round's verdict on the same
+    // SHA, then its valid verdict. Only the final call may take effect.
+    let missing = call(
+        "review_submit",
+        json!({
+            "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
+            "approve": true, "notes": "missing attempt"
+        }),
+    )
+    .replacen("[call ", "[call#mock-opus ", 1);
+    let stale = call(
+        "review_submit",
+        json!({
+            "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
+            "review_attempt": 1, "approve": true, "notes": "stale approval"
+        }),
+    )
+    .replacen("[call ", "[call#mock-opus ", 1);
+    let current = call(
+        "review_submit",
+        json!({
+            "task_id": "{task_id}", "reviewed_sha": "{reviewed_sha}",
+            "review_attempt": "{review_attempt}", "approve": true, "notes": "current approval"
+        }),
+    )
+    .replacen("[call ", "[call#mock-opus ", 1);
+    let mut spec = first["spec"].clone();
+    spec["goal"] = json!(format!("{missing} {stale} {current}"));
+    spec["acceptance"] = json!([has("g.txt", "v1"), has("g.txt", "v")]);
+    let lead = t.agent(boss).await;
+    let o = &t.hub.orchestrator;
+    o.call_tool(&lead, "task_update", json!({ "task": "g", "spec": spec }))
+        .await
+        .unwrap();
+    o.call_tool(&lead, "task_verify", json!({ "task": "g" }))
+        .await
+        .unwrap();
+    w.until(
+        "second verification finished",
+        task_is("g", TaskStatus::Passed),
+    )
+    .await;
+    o.call_tool(
+        &lead,
+        "review_request",
+        json!({ "task": "g", "reviewer": critic.id, "fresh": false }),
+    )
+    .await
+    .unwrap();
+    w.until("second review opened", task_is("g", TaskStatus::Reviewing))
+        .await;
+    w.until("current verdict reported", task_is("g", TaskStatus::Passed))
+        .await;
+    let second = detail(&t, &id).await["tasks"][0].clone();
+    assert_eq!(second["report"]["review_attempt"], 2);
+    assert_eq!(
+        second["report"]["reviewed_sha"],
+        first["report"]["reviewed_sha"]
+    );
+    assert_eq!(second["report"]["review"], "current approval");
+    assert_eq!(second["report"]["checks"].as_array().unwrap().len(), 2);
+    let accept = o
+        .call_tool(&lead, "task_accept", json!({ "task": "g" }))
+        .await
+        .unwrap();
+    assert_eq!(accept["as"], "verified", "{accept}");
+}
+
 #[tokio::test]
 async fn reject_then_cancel() {
     let repo = git_repo();

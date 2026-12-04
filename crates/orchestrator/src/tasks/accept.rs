@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use crate::brief;
 use crate::engine::Orchestrator;
 use crate::tools::args;
-use crate::verify::all_passed;
 
 use super::task_json;
 
@@ -57,6 +56,11 @@ impl Orchestrator {
             .unwrap_or(a.reviewer.is_some() || task.reviewer_fresh);
         let _guard = self.lock(run.id).await;
         let mut task = self.store.get_task(task.id).await?;
+        if task.report.merged_sha.is_some() {
+            return Err(CoreError::Conflict(
+                "the task is already integrated; finish its acceptance".into(),
+            ));
+        }
         if task.status == TaskStatus::Reviewing {
             return Ok(json!({ "task": task_json(&task), "repeated": true }));
         }
@@ -100,10 +104,23 @@ impl Orchestrator {
             focus,
             from,
         } = req;
+        let attempt = task
+            .report
+            .review_attempt
+            .checked_add(1)
+            .ok_or_else(|| CoreError::Conflict("review attempt counter exhausted".into()))?;
         let cwd = Self::worktree(task)?;
-        self.ws_for(run)
-            .commit_all(&cwd, &format!("{}: {}", task.key, task.title))
-            .await?;
+        let ws = self.ws_for(run);
+        let sha = ws.head(&cwd).await?;
+        if run.versioned()
+            && (!task.receipt_matches(&sha, task.reviewer_template.or(run.config.reviewer))
+                || task.report.verified_sha.as_deref() != Some(sha.as_str())
+                || !ws.uncommitted(&cwd).await?.is_empty())
+        {
+            return Err(CoreError::Conflict(
+                "the verification is stale; verify the task before opening a review".into(),
+            ));
+        }
         // The reviewer is a teammate too: it moves into the worktree for a segment of its
         // own (a new CLI session by default, or its own conversation), and goes home when
         // the task ends. Nobody is cloned for it.
@@ -135,7 +152,7 @@ impl Orchestrator {
         })
         .await;
         task.report.reviewed_sha = task.report.verified_sha.clone();
-        task.report.review_attempt += 1;
+        task.report.review_attempt = attempt;
         task.report.review = None;
         task.report.verdict = None;
         self.transition(task, TaskStatus::Reviewing).await?;
@@ -148,7 +165,7 @@ impl Orchestrator {
     }
 
     /// The brief of a review round of `task`: the commit it reads (`reviewed_sha`),
-    /// the round (`attempt`), the last round's findings with the worker's answers,
+    /// the round (`review_attempt`), the last round's findings with the worker's answers,
     /// and the task with its facts. Sent when the round opens, and again after a hub restart.
     pub(crate) async fn review_message(
         &self,
@@ -162,7 +179,7 @@ impl Orchestrator {
         let before = crate::review::previous_round(&task.report);
         let sha = task.report.reviewed_sha.clone().unwrap_or_default();
         format!(
-            "{focus}Review branch {} against {} (your working directory has it checked out).\nreviewed_sha: {sha}\nattempt: {}\n\n{}{}\n\n{}",
+            "Review branch {} against {} (your working directory has it checked out).\nreviewed_sha: {sha}\nreview_attempt: {}\n\n{focus}{}{}\n\n{}",
             task.branch.as_deref().unwrap_or("?"),
             run.branch,
             task.report.review_attempt,
@@ -224,91 +241,42 @@ impl Orchestrator {
                 task.key, task.status
             )));
         }
-        let dir = Self::worktree(&task)?;
         let (base, into) = self.base_of(&run, &task).await?;
-        // What keeps this from being a plain accept: why, in the issuer's words.
-        let mut unchecked: Vec<String> = Vec::new();
-        if task.report.interrupted {
-            unchecked.push("the hub restarted before its checks finished".into());
-        }
-        if task.spec.acceptance.is_empty() {
-            unchecked.push("it has no checks (spec.acceptance is empty)".into());
-        } else if task.report.checks.is_empty() {
-            unchecked.push("its checks never ran".into());
-        } else if !all_passed(&task.report.checks) {
-            unchecked.push("its checks did not pass".into());
-        }
-        if task.status == TaskStatus::Stalled {
-            unchecked.push("it is stalled: its worker never reported".into());
-        }
-        // A task that was reviewed is accepted plainly only on the verdict its review gave the very
-        // commit it verified. A verdict on another commit, or one that is not a merge, takes force
-        // and a reason. A task never reviewed is accepted as it always was.
-        if task.report.review_attempt > 0 {
-            let approved = task.report.verdict
-                == Some(crossagents_core::model::ReviewVerdict::Merge)
-                && task.report.reviewed_sha.is_some()
-                && task.report.reviewed_sha == task.report.verified_sha;
-            if !approved {
-                unchecked.push("its review did not approve this commit".into());
+        let ws = self.ws_for(&run);
+        let mut unchecked = Vec::new();
+        let mut merged_sha = task.report.merged_sha.clone();
+        if let Some(sha) = &merged_sha {
+            // Recovery after persisting the merge but before finalizing the task.
+            if task.report.merge_base.as_deref() != Some(base.as_str())
+                || !ws.contains_commit(&run.repo, &base, sha).await?
+            {
+                return Err(CoreError::Conflict(
+                    "the recorded merge is absent from the integration branch".into(),
+                ));
             }
-        }
-        let verified = task
-            .report
-            .verified_sha
-            .clone()
-            .filter(|_| !task.report.interrupted);
-        match (&verified, dir.exists()) {
-            (None, _) => {
-                if task.status == TaskStatus::Passed {
-                    unchecked.push("nothing verified its report".into());
-                }
+            if let Some(reason) = &task.report.forced {
+                unchecked.push(format!("accepted with force: {reason}"));
             }
-            (Some(_), true) => {
-                let head = self.ws_for(&run).head(&dir).await.ok();
-                if let Some(verified) = &verified
-                    && head.as_deref().map(str::trim) != Some(verified.trim())
-                {
-                    unchecked.push("it changed after its checks".into());
-                }
-                let dirty = self
-                    .ws_for(&run)
-                    .uncommitted(&dir)
-                    .await
-                    .unwrap_or_default();
-                if !dirty.is_empty() {
-                    unchecked.push(format!(
-                        "it has uncommitted changes since its checks: {}",
-                        dirty.join(", ")
-                    ));
-                }
+        } else {
+            let dir = task.worktree.as_deref().filter(|path| path.exists());
+            let verified = task
+                .report
+                .verified_sha
+                .clone()
+                .filter(|sha| !sha.is_empty());
+            unchecked = self.unverified_reasons(&run, &task, &base, dir).await?;
+
+            let reason = a
+                .reason
+                .map(|r| r.trim().to_owned())
+                .filter(|r| !r.is_empty());
+            if !unchecked.is_empty() && (!a.force || reason.is_none()) {
+                return Err(CoreError::Conflict(format!(
+                    "#{} is not verified: {}. Accept it anyway with force: true and a reason, or send it back (task_rework), or have it verified again (task_verify).",
+                    task.key,
+                    unchecked.join("; ")
+                )));
             }
-            (Some(_), false) => {}
-        }
-        let reason = a
-            .reason
-            .map(|r| r.trim().to_owned())
-            .filter(|r| !r.is_empty());
-        if !unchecked.is_empty() && (!a.force || reason.is_none()) {
-            return Err(CoreError::Conflict(format!(
-                "#{} is not verified: {}. Accept it anyway with force: true and a reason, or send it back (task_rework), or have it verified again (task_verify).",
-                task.key,
-                unchecked.join("; ")
-            )));
-        }
-        // What this accept stands on: the verified commit, else what the worker left now.
-        let merge_target = match (&verified, unchecked.is_empty()) {
-            (Some(sha), true) => Some(sha.clone()),
-            _ => None,
-        };
-        // What was actually merged, for the answer: the verified commit, or (forced) the
-        // commit that holds what is in the worktree now. Never the verified one for a forced
-        // merge: that would name a commit the run branch does not have.
-        let mut merged_sha = merge_target.clone();
-        // No worktree left: an earlier accept merged it and cleaned up, then failed before
-        // recording that; this one only records it.
-        if dir.exists() {
-            // The issuer's, written to the project's rules; the hub cannot read those.
             let message = a
                 .message
                 .as_deref()
@@ -316,36 +284,71 @@ impl Orchestrator {
                 .filter(|m| !m.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{}: {}", task.key, task.title));
-            let target = match merge_target {
-                Some(sha) => sha,
-                None => {
-                    // Forced: what is there now, never checked as it is.
-                    self.ws_for(&run).commit_all(&dir, &message).await?;
-                    merged_sha = self.ws_for(&run).head(&dir).await.ok();
-                    task.branch.clone().unwrap_or_default()
+
+            if let Some(dir) = dir {
+                let target = if unchecked.is_empty() {
+                    verified.clone().ok_or_else(|| {
+                        CoreError::Conflict("the verification has no commit".into())
+                    })?
+                } else {
+                    ws.commit_all(dir, &message).await?;
+                    ws.head(dir).await?
+                };
+                if run.versioned() {
+                    if target.is_empty() {
+                        return Err(CoreError::Conflict(
+                            "the task has no Git commit to integrate".into(),
+                        ));
+                    }
+                    // Merge into the expected checkout, never whatever branch happens to be there.
+                    if ws.current_branch(&into).await? != base {
+                        return Err(CoreError::Conflict(
+                            "the integration checkout is on another branch".into(),
+                        ));
+                    }
+                    if base == run.branch {
+                        self.commit_lead(&run, &format!("crossagents: {}", run.title))
+                            .await?;
+                    }
+                    if let Err(err) = ws.merge(&into, &target, &message).await {
+                        return Ok(json!({
+                            "merged": false,
+                            "conflict": err.to_string(),
+                            "next": "Resolve it: task_rework (the worker can branch_sync and fix it) or task_drop.",
+                        }));
+                    }
+                    if !ws.contains_commit(&run.repo, &base, &target).await? {
+                        return Err(CoreError::Conflict(
+                            "the integration branch does not contain the task commit".into(),
+                        ));
+                    }
+                    merged_sha = Some(target);
                 }
-            };
-            if base == run.branch {
-                // The lead's own edits in the run's checkout would block the merge.
-                self.commit_lead(&run, &format!("crossagents: {}", run.title))
-                    .await?;
+            } else {
+                // A missing checkout alone proves nothing. Only a checked, approved target
+                // actually present on the expected branch can recover a lost acceptance.
+                let Some(target) = verified.filter(|_| unchecked.is_empty()) else {
+                    return Err(CoreError::Conflict(
+                        "the task checkout is missing and its integration cannot be proven".into(),
+                    ));
+                };
+                if !run.versioned() || !ws.contains_commit(&run.repo, &base, &target).await? {
+                    return Err(CoreError::Conflict("the task checkout is missing and its commit is absent from the integration branch".into()));
+                }
+                merged_sha = Some(target);
             }
-            if let Err(err) = self.ws_for(&run).merge(&into, &target, &message).await {
-                return Ok(json!({
-                    "merged": false,
-                    "conflict": err.to_string(),
-                    "next": "Resolve it: task_rework (the worker can branch_sync and fix it) or task_drop.",
-                }));
+            if !unchecked.is_empty() {
+                task.report.forced = reason;
+                task.progress = Some(format!(
+                    "merged without a verification, at {}'s word: {}",
+                    caller.name,
+                    task.report.forced.as_deref().unwrap_or_default()
+                ));
             }
-        }
-        if let Some(reason) = &reason
-            && !unchecked.is_empty()
-        {
-            task.report.forced = Some(reason.clone());
-            task.progress = Some(format!(
-                "merged without a verification, at {}'s word: {reason}",
-                caller.name
-            ));
+            task.report.merged_sha = merged_sha.clone();
+            task.report.merge_base = merged_sha.as_ref().map(|_| base.clone());
+            // The Git fact must be durable before releasing agents or removing their checkout.
+            self.store_task(&mut task).await?;
         }
         crossagents_core::Handoff::end(
             &mut task.handoffs,
@@ -439,6 +442,11 @@ impl Orchestrator {
         let a: A = args(input)?;
         let _guard = self.lock(run.id).await;
         let mut task = self.store.get_task(task.id).await?;
+        if task.report.merged_sha.is_some() {
+            return Err(CoreError::Conflict(
+                "the task is already integrated; finish its acceptance".into(),
+            ));
+        }
         if task.status == TaskStatus::Running {
             return Ok(json!({ "task": task_json(&task), "repeated": true }));
         }
@@ -529,6 +537,11 @@ impl Orchestrator {
         let _guard = self.lock(run.id).await;
         let mut run = self.store.get_run(run.id).await?;
         let mut task = self.store.get_task(task.id).await?;
+        if task.report.merged_sha.is_some() && !task.status.is_terminal() {
+            return Err(CoreError::Conflict(
+                "the task is already integrated; finish its acceptance".into(),
+            ));
+        }
         if task.status.is_terminal() {
             return Ok(json!({ "task": task_json(&task), "repeated": true }));
         }
@@ -561,6 +574,9 @@ impl Orchestrator {
         task.progress = None;
         task.report = TaskReport {
             failure: a.reason.clone(),
+            // Requeue keeps the task ID, so a previously issued review attempt must never
+            // become valid again even if a new checkout happens to have the same SHA.
+            review_attempt: task.report.review_attempt,
             ..TaskReport::default()
         };
         let to = if a.requeue {

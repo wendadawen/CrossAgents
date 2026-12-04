@@ -138,6 +138,9 @@ async fn only_failed_reruns_the_failed_checks_and_keeps_the_passing_ones() {
             output: "boom".into(),
         },
     ];
+    let sha = "fake-head".to_owned();
+    task.report.verified_sha = Some(sha.clone());
+    task.record_verification_receipt(sha, task.spec.acceptance.clone(), None);
     f.store.update_task(&task).await.unwrap();
 
     let asked = f
@@ -393,7 +396,10 @@ async fn a_forced_accept_reports_the_commit_it_merged() {
         accepted["merged_sha"], "bbbbbbb",
         "the commit the merge brought in, not the verified one: {accepted}"
     );
-    assert_eq!(f.ws.merged().await, vec!["crossagents/run-a".to_owned()]);
+    assert_eq!(f.ws.merged().await, vec!["bbbbbbb".to_owned()]);
+    let task = f.task().await;
+    assert_eq!(task.report.merged_sha.as_deref(), Some("bbbbbbb"));
+    assert!(task.report.forced.is_some());
 }
 
 // ---------------------------------------------------------------------------------------

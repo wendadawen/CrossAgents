@@ -233,3 +233,357 @@ async fn the_landing_commit_is_the_repository_owners() {
     let message = git(repo.path(), &["log", "-1", "--pretty=%B"]);
     assert!(!message.contains("Co-authored-by:"), "{message}");
 }
+
+/// A real Hub dispatches a worker and runs its acceptance command through the shell.
+async fn verified_task(
+    t: &TestHub,
+    w: &mut common::Watcher,
+    boss: crossagents_core::AgentId,
+    coder: crossagents_core::AgentId,
+) -> (crossagents_core::Run, crossagents_core::Task) {
+    let goal = format!(
+        "[write a.txt=from the run] {}",
+        call(
+            "task_complete",
+            json!({ "task_id": "{task_id}", "summary": "done" })
+        )
+    );
+    let plan = json!([{
+        "key": "a", "title": "task a", "spec": {
+            "goal": goal, "acceptance": ["git grep -q from -- a.txt"]
+        }
+    }]);
+    let resp = t
+        .post(
+            "/v1/works",
+            json!({
+                "request": format!("Build it. {}", call("plan_submit", json!({ "tasks": plan }))),
+                "planner": boss, "worker": coder, "policy": { "plan_approval": "auto" }
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    let run: crossagents_core::Run = resp.json().await.unwrap();
+    w.until("report ready", task_is("a", TaskStatus::Passed))
+        .await;
+    w.find("worker's reporting turn ended", |e| {
+        matches!(e.kind, crossagents_api_types::EventKind::AgentTurnCompleted { id, .. } if id == coder)
+    }).await;
+    let task = t
+        .hub
+        .bus
+        .store()
+        .list_tasks(run.id)
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(task.report.checks.iter().all(|check| check.passed));
+    assert!(task.report.receipt.is_some(), "{task:?}");
+    (run, task)
+}
+
+#[tokio::test]
+async fn changing_the_contract_invalidates_the_report_even_on_the_same_commit() {
+    let repo = git_repo();
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut w = t.watch().await;
+    let (_, initial) = verified_task(&t, &mut w, boss, coder).await;
+    let lead = t.agent(boss).await;
+    let worker = t.agent(coder).await;
+    let mut spec = initial.spec.clone();
+    spec.goal = "retain the file with the specified content".into();
+    spec.acceptance.push("git grep -q absent -- a.txt".into());
+    spec.max_returns = Some(0);
+    let o = &t.hub.orchestrator;
+    o.call_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
+        .await
+        .unwrap();
+    let changed = t.hub.bus.store().get_task(initial.id).await.unwrap();
+    assert!(changed.report.receipt.is_none());
+    assert!(changed.report.checks.is_empty());
+    assert!(changed.report.verified_sha.is_none());
+    assert!(
+        o.call_tool(&lead, "task_accept", json!({ "task": "a" }))
+            .await
+            .is_err()
+    );
+    o.call_tool(&lead, "task_verify", json!({ "task": "a" }))
+        .await
+        .unwrap();
+    w.until(
+        "the new failing command ran",
+        task_is("a", TaskStatus::Passed),
+    )
+    .await;
+    let failed = t.hub.bus.store().get_task(initial.id).await.unwrap();
+    assert_eq!(failed.report.verified_sha, initial.report.verified_sha);
+    assert!(failed.report.checks.iter().any(|check| !check.passed));
+    assert!(
+        o.call_tool(&lead, "task_accept", json!({ "task": "a" }))
+            .await
+            .is_err()
+    );
+
+    spec.acceptance[1] = "git grep -q run -- a.txt".into();
+    spec.scope.allow.push("a.txt".into());
+    spec.result_schema = Some(json!({ "type": "number" }));
+    o.call_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
+        .await
+        .unwrap();
+    let err = o
+        .call_tool(&lead, "task_verify", json!({ "task": "a" }))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("result_schema"), "{err}");
+
+    o.call_tool(
+        &worker,
+        "task_complete",
+        json!({
+            "task_id": initial.id, "summary": "done", "result": 1
+        }),
+    )
+    .await
+    .unwrap();
+    w.until("new report ready", task_is("a", TaskStatus::Passed))
+        .await;
+    let renewed = t.hub.bus.store().get_task(initial.id).await.unwrap();
+    assert_eq!(renewed.report.verified_sha, initial.report.verified_sha);
+    assert_eq!(renewed.report.checks.len(), 2);
+    assert!(renewed.report.checks.iter().all(|check| check.passed));
+    assert_eq!(renewed.report.receipt.as_ref().unwrap().spec, spec);
+    let accepted = o
+        .call_tool(&lead, "task_accept", json!({ "task": "a" }))
+        .await
+        .unwrap();
+    assert_eq!(accepted["as"], "verified", "{accepted}");
+    let merged = t.hub.bus.store().get_task(initial.id).await.unwrap();
+    assert_eq!(merged.report.merged_sha, initial.report.verified_sha);
+}
+
+fn git_ok(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+async fn restart_hub(t: TestHub) -> TestHub {
+    let TestHub {
+        hub,
+        client,
+        paths,
+        home,
+        permit,
+        ..
+    } = t;
+    hub.shutdown();
+    hub.wait().await.unwrap();
+    let mut config = crossagents_hub::HubConfig::new(paths.clone(), 0);
+    config.plugins = common::mock_plugins();
+    config.mcp_command = Some(vec![
+        common::crossagents_bin().display().to_string(),
+        "mcp".into(),
+    ]);
+    let hub = crossagents_hub::start(config).await.unwrap();
+    let base = format!("http://{}", hub.addr);
+    TestHub {
+        hub,
+        client,
+        base,
+        paths,
+        home,
+        permit,
+    }
+}
+
+#[tokio::test]
+async fn a_missing_checkout_requires_actual_integration_even_with_force() {
+    let repo = git_repo();
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut w = t.watch().await;
+    let (run, task) = verified_task(&t, &mut w, boss, coder).await;
+    let lead = t.agent(boss).await;
+    t.hub.orchestrator.call_tool(&lead, "task_create", json!({
+        "tasks": [{ "key": "b", "title": "dependent", "depends_on": ["a"], "spec": { "goal": "wait for a" } }]
+    })).await.unwrap();
+    let sha = task.report.verified_sha.as_deref().unwrap();
+    let tree = task.worktree.as_deref().unwrap();
+    git_ok(
+        repo.path(),
+        &["worktree", "remove", "--force", tree.to_str().unwrap()],
+    );
+    assert!(!tree.exists());
+    let o = &t.hub.orchestrator;
+    for args in [
+        json!({ "task": "a" }),
+        json!({ "task": "a", "force": true, "reason": "missing checkout" }),
+    ] {
+        let err = o.call_tool(&lead, "task_accept", args).await.unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("absent from the integration branch"),
+            "{err}"
+        );
+        assert_eq!(
+            t.hub.bus.store().get_task(task.id).await.unwrap().status,
+            TaskStatus::Passed
+        );
+    }
+
+    let tasks = t.hub.bus.store().list_tasks(run.id).await.unwrap();
+    assert_eq!(
+        tasks.iter().find(|task| task.key == "b").unwrap().status,
+        TaskStatus::Pending
+    );
+
+    // Exact interrupted-acceptance state: Git integrated the verified commit, but the
+    // task's persisted status and merge receipt never reached storage.
+    git_ok(&lead.cwd, &["merge", "--no-ff", "--no-edit", sha]);
+    assert_eq!(git(repo.path(), &["merge-base", &run.branch, sha]), sha);
+    drop(w);
+    let t = restart_hub(t).await;
+    let lead = t.agent(boss).await;
+    let accepted = t
+        .hub
+        .orchestrator
+        .call_tool(&lead, "task_accept", json!({ "task": "a" }))
+        .await
+        .unwrap();
+    assert_eq!(accepted["as"], "verified", "{accepted}");
+    let merged = t.hub.bus.store().get_task(task.id).await.unwrap();
+    assert_eq!(merged.status, TaskStatus::Merged);
+    assert_eq!(merged.report.merged_sha.as_deref(), Some(sha));
+    assert_eq!(
+        merged.report.merge_base.as_deref(),
+        Some(run.branch.as_str())
+    );
+}
+
+#[tokio::test]
+async fn retry_after_persisting_a_forced_merge_keeps_its_actual_commit_and_reason() {
+    let repo = git_repo();
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut w = t.watch().await;
+    let (run, mut task) = verified_task(&t, &mut w, boss, coder).await;
+    let lead = t.agent(boss).await;
+    let tree = task.worktree.as_deref().unwrap();
+    std::fs::write(tree.join("late.txt"), "unverified change").unwrap();
+    git_ok(tree, &["add", "-A"]);
+    git_ok(tree, &["commit", "-m", "unverified"]);
+    let target = git(tree, &["rev-parse", "HEAD"]);
+    assert_ne!(task.report.verified_sha.as_deref(), Some(target.as_str()));
+    git_ok(&lead.cwd, &["merge", "--no-ff", "--no-edit", &target]);
+    // Persist what the real Git merge established, as at the crash boundary before cleanup.
+    task.report.merged_sha = Some(target.clone());
+    task.report.merge_base = Some(run.branch);
+    task.report.forced = Some("issuer accepted the late change".into());
+    t.hub.bus.store().update_task(&task).await.unwrap();
+    git_ok(
+        repo.path(),
+        &["worktree", "remove", "--force", tree.to_str().unwrap()],
+    );
+    drop(w);
+    let t = restart_hub(t).await;
+    let lead = t.agent(boss).await;
+    let accepted = t
+        .hub
+        .orchestrator
+        .call_tool(&lead, "task_accept", json!({ "task": "a" }))
+        .await
+        .unwrap();
+    assert_eq!(accepted["as"], "forced", "{accepted}");
+    assert_eq!(accepted["merged_sha"], target);
+    let merged = t.hub.bus.store().get_task(task.id).await.unwrap();
+    assert_eq!(
+        merged.report.forced.as_deref(),
+        Some("issuer accepted the late change")
+    );
+    assert_eq!(merged.status, TaskStatus::Merged);
+}
+
+#[tokio::test]
+async fn an_inflight_shell_result_cannot_revalidate_an_edited_contract() {
+    let repo = git_repo();
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut w = t.watch().await;
+    let (_, task) = verified_task(&t, &mut w, boss, coder).await;
+    let lead = t.agent(boss).await;
+    // A portable Git shell alias pins the first verification until the issuer edits the
+    // contract. Its marker is in Git's config, outside the committed worktree.
+    git_ok(
+        repo.path(),
+        &[
+            "config",
+            "alias.gate",
+            "!f() { git config crossagents.gate-started yes; i=0; while ! git config --get crossagents.gate-open >/dev/null; do i=$((i+1)); test $i -lt 300 || return 1; sleep 0.1; done; }; f",
+        ],
+    );
+    let o = &t.hub.orchestrator;
+    let mut spec = task.spec.clone();
+    spec.goal = "retain the file with the specified content".into();
+    spec.acceptance = vec!["git gate".into()];
+    o.call_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
+        .await
+        .unwrap();
+    o.call_tool(&lead, "task_verify", json!({ "task": "a" }))
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + common::wait_limit();
+    while git(
+        repo.path(),
+        &["config", "--get", "crossagents.gate-started"],
+    ) != "yes"
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "shell gate never started"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    spec.acceptance = vec!["git grep -q run -- a.txt".into()];
+    o.call_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
+        .await
+        .unwrap();
+    let refused = o
+        .call_tool(
+            &lead,
+            "task_accept",
+            json!({
+                "task": "a", "force": true, "reason": "old check running"
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("still being verified"));
+    git_ok(repo.path(), &["config", "crossagents.gate-open", "yes"]);
+    w.until(
+        "the obsolete verification settles",
+        task_is("a", TaskStatus::Passed),
+    )
+    .await;
+    let stale = t.hub.bus.store().get_task(task.id).await.unwrap();
+    assert!(stale.report.checks.is_empty());
+    assert!(stale.report.receipt.is_none());
+    assert!(stale.report.verified_sha.is_none());
+    o.call_tool(&lead, "task_verify", json!({ "task": "a" }))
+        .await
+        .unwrap();
+    w.until(
+        "the new verification settles",
+        task_is("a", TaskStatus::Passed),
+    )
+    .await;
+    let current = t.hub.bus.store().get_task(task.id).await.unwrap();
+    assert_eq!(current.report.checks.len(), 1);
+    assert_eq!(current.report.checks[0].command, spec.acceptance[0]);
+    assert!(current.report.checks[0].passed);
+    assert_eq!(current.report.receipt.as_ref().unwrap().spec, spec);
+}

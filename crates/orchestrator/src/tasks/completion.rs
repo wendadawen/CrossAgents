@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 use crate::brief;
 use crate::engine::Orchestrator;
 use crate::tools::args;
-use crate::verify::all_passed;
 
 use super::{Recheck, merge_recheck, task_json};
 
@@ -36,6 +35,11 @@ impl Orchestrator {
         let _guard = self.lock(run.id).await;
         let mut task = self.store.get_task(id).await?;
         Self::require_assignee(&task, caller)?;
+        if task.report.merged_sha.is_some() {
+            return Err(CoreError::Conflict(
+                "the task is already integrated; finish its acceptance".into(),
+            ));
+        }
         // Each answer names one finding of the last review; the hub refuses what it cannot place
         // before anything changes.
         for answer in &answers {
@@ -56,39 +60,35 @@ impl Orchestrator {
                 }));
             }
         }
-        if let Some(schema) = &task.spec.result_schema {
-            let value = result
-                .as_ref()
-                .ok_or_else(|| CoreError::Conflict("result is required by result_schema".into()))?;
-            let validator = jsonschema::validator_for(schema)
-                .map_err(|err| CoreError::Conflict(format!("invalid result_schema: {err}")))?;
-            if let Err(err) = validator.validate(value) {
-                return Err(CoreError::Conflict(format!(
-                    "result at {}: {err}",
-                    err.instance_path
-                )));
-            }
-        }
+        Self::validate_result(&task, result.as_ref())?;
         if task.status == TaskStatus::Verifying {
             return Ok(()); // a retried call: its checks are still running
         }
         if task.status == TaskStatus::Passed {
-            if task.report.result == result && !self.brings_new_work(&run, &task, &summary).await {
+            if task.report.result == result
+                && task.report.answers == answers
+                && !task.report.interrupted
+                && task.report.verified_sha.as_deref().is_some_and(|sha| {
+                    task.receipt_matches(sha, task.reviewer_template.or(run.config.reviewer))
+                })
+                && !self.brings_new_work(&run, &task, &summary).await
+            {
                 tracing::debug!(task = %task.key, "the same report again; the one it has stands");
                 return Ok(());
             }
-            // What the previous report said about the work no longer holds: the checks, the
-            // commit they ran on and the diff they saw are about the work before this.
-            task.report.checks.clear();
-            task.report.diff_stat = None;
-            task.report.verified_sha = None;
-            task.report.unchecked = false;
         } else if !matches!(task.status, TaskStatus::Running | TaskStatus::Stalled) {
             return Err(CoreError::Conflict(format!(
                 "#{} is {:?}; only a task being worked on can be completed",
                 task.key, task.status
             )));
         }
+        task.report.checks.clear();
+        task.report.diff_stat = None;
+        task.report.unchecked = false;
+        task.report.verified_sha = None;
+        task.report.reviewed_sha = None;
+        task.report.verdict = None;
+        task.report.review = None;
         task.report.summary = Some(summary);
         task.report.result = result;
         task.report.answers = answers;
@@ -113,6 +113,22 @@ impl Orchestrator {
         Ok(())
     }
 
+    fn validate_result(task: &Task, result: Option<&Value>) -> Result<(), CoreError> {
+        if let Some(schema) = &task.spec.result_schema {
+            let value = result
+                .ok_or_else(|| CoreError::Conflict("result is required by result_schema".into()))?;
+            let validator = jsonschema::validator_for(schema)
+                .map_err(|err| CoreError::Conflict(format!("invalid result_schema: {err}")))?;
+            if let Err(err) = validator.validate(value) {
+                return Err(CoreError::Conflict(format!(
+                    "result at {}: {err}",
+                    err.instance_path
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether a report on a `Passed` task carries work its checks did not see: a summary
     /// that is new, a worktree with an uncommitted change or a commit after the verified one,
     /// or nothing verified at all (the checks could not run). Only when all of that says no
@@ -126,7 +142,11 @@ impl Orchestrator {
             return false;
         };
         let ws = self.ws_for(run);
-        if !ws.uncommitted(dir).await.unwrap_or_default().is_empty() {
+        if !ws
+            .uncommitted(dir)
+            .await
+            .is_ok_and(|dirty| dirty.is_empty())
+        {
             return true;
         }
         let Some(verified) = task
@@ -177,23 +197,48 @@ impl Orchestrator {
         token: &str,
         recheck: Option<Recheck>,
     ) -> Result<(), CoreError> {
+        let initial = self.store.get_task(id).await?;
+        let _guard = self.lock(initial.run_id).await;
         let task = self.store.get_task(id).await?;
         let run = self.store.get_run(task.run_id).await?;
         if !Self::still_verifying(&task, token) {
             tracing::debug!(task = %task.key, "the report is for a verification that ended; dropping it");
             return Ok(());
         }
+        if let Some(failure) = &task.report.failure {
+            return Err(CoreError::Conflict(failure.clone()));
+        }
         let dir = Self::worktree(&task)?;
         let committed = self
             .ws_for(&run)
             .commit_all(&dir, &format!("{}: {}", task.key, task.title))
             .await?;
-        let sha = self.ws_for(&run).head(&dir).await.ok();
+        let sha = self.ws_for(&run).head(&dir).await?;
+        let reviewer = task.reviewer_template.or(run.config.reviewer);
+        let sha = (!sha.is_empty()).then_some(sha);
+        if run.versioned() && sha.is_none() {
+            return Err(CoreError::Conflict("verification has no Git commit".into()));
+        }
         let (base, _) = self.base_of(&run, &task).await?;
         let diff_stat = self.ws_for(&run).diff_stat(&dir, &base).await.ok();
         let plan = self.task_checks(&run, &task, &dir, &base).await;
         let unchecked = plan.declared.is_empty();
         let started = std::time::Instant::now();
+        let same_receipt = sha.as_ref().is_some_and(|sha| {
+            task.receipt_matches(sha, reviewer)
+                && task
+                    .report
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|r| r.commands == plan.declared)
+        });
+        let distinct_commands = plan
+            .declared
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == plan.declared.len();
+        let recheck = recheck.filter(|_| same_receipt && !committed && distinct_commands);
         let commands = match &recheck {
             Some(recheck) => recheck.commands.clone(),
             None => plan.declared.clone(),
@@ -201,14 +246,18 @@ impl Orchestrator {
         // The same commit passed every one of these already (a report again with nothing
         // changed since): what they would say is what they said.
         let reused = match (&recheck, &sha, &task.report.passed_on) {
-            (None, Some(sha), Some(passed)) if !unchecked && !committed && &passed.sha == sha => {
-                commands
-                    .iter()
-                    .map(|c| passed.checks.iter().find(|r| &r.command == c && r.passed).cloned())
-                    .collect::<Option<Vec<_>>>()
+            (None, Some(sha), Some(passed))
+                if !unchecked
+                    && !committed
+                    && same_receipt
+                    && &passed.sha == sha
+                    && super::checks_match(&passed.checks, &commands) =>
+            {
+                Some(passed.checks.clone())
             }
             _ => None,
         };
+        drop(_guard);
         let rerun = if unchecked {
             Vec::new()
         } else if let Some(reused) = reused {
@@ -230,11 +279,26 @@ impl Orchestrator {
             tracing::debug!(task = %task.key, "the report is for a verification that ended; dropping it");
             return Ok(());
         }
+        if let Some(failure) = &task.report.failure {
+            return Err(CoreError::Conflict(failure.clone()));
+        }
+        if let Some(sha) = &sha {
+            let ws = self.ws_for(&run);
+            if ws.head(&dir).await? != *sha || !ws.uncommitted(&dir).await?.is_empty() {
+                return Err(CoreError::Conflict(
+                    "the worktree changed during verification; verify it again".into(),
+                ));
+            }
+        }
         task.report.diff_stat = diff_stat;
         task.report.checks = checks.clone();
+        task.report.passed_on = None;
+        task.report.receipt = None;
+        if let Some(sha) = sha.clone() {
+            task.record_verification_receipt(sha, plan.declared.clone(), reviewer);
+        }
         if let Some(sha) = sha.clone()
-            && all_passed(&checks)
-            && checks.len() == plan.declared.len()
+            && super::checks_match(&checks, &plan.declared)
         {
             task.report.passed_on = Some(crossagents_core::PassedChecks {
                 sha,
@@ -242,6 +306,12 @@ impl Orchestrator {
             });
         }
         task.report.verified_sha = sha;
+        if !unchecked
+            && checks.iter().all(|c| c.passed)
+            && !super::checks_match(&checks, &plan.declared)
+        {
+            task.report.failure = Some("not all acceptance commands ran".into());
+        }
         task.report.unchecked = unchecked;
         task.report.verification = None;
         self.transition(&mut task, TaskStatus::Passed).await?;
@@ -257,14 +327,27 @@ impl Orchestrator {
                 run_id: run.id,
                 id,
                 key: task.key.clone(),
-                passed: all_passed(&checks),
+                passed: super::checks_match(&checks, &plan.declared),
                 checks,
             })
             .await;
         }
         // The lead is not handed the report: what the verified report sets going decides
         // (review.rs, `after_verified`).
-        self.after_verified(&run, &mut task, worker).await;
+        if task.report.failure.is_some() {
+            self.notice(
+                task.issuer_or(run.planner),
+                &format!("task:{}:decide", task.id),
+                &format!(
+                    "#{} has an incomplete verification; verify it again or decide with force.",
+                    task.key
+                ),
+                crossagents_core::NoticeClass::Decide,
+            )
+            .await;
+        } else {
+            self.after_verified(&run, &mut task, worker).await;
+        }
         Ok(())
     }
 
@@ -293,8 +376,7 @@ impl Orchestrator {
             return;
         }
         let why = err.to_string();
-        task.report.verification = None;
-        task.report.verified_sha = None;
+        task.invalidate_acceptance();
         task.report.unchecked = task.spec.acceptance.is_empty();
         task.report.failure = Some(format!("its verification could not run: {why}"));
         if let Err(err) = self.transition(&mut task, TaskStatus::Passed).await {
@@ -354,7 +436,13 @@ impl Orchestrator {
                 task.key, task.status
             )));
         }
+        if task.report.merged_sha.is_some() {
+            return Err(CoreError::Conflict(
+                "the task is already integrated; finish its acceptance".into(),
+            ));
+        }
         Self::worktree(&task)?;
+        Self::validate_result(&task, task.report.result.as_ref())?;
         let recheck = if a.only_failed {
             let failed: Vec<String> = task
                 .report
@@ -369,8 +457,26 @@ impl Orchestrator {
                     task.key
                 )));
             }
+            let commands = task
+                .report
+                .receipt
+                .as_ref()
+                .map(|r| {
+                    r.commands
+                        .iter()
+                        .filter(|command| {
+                            !task
+                                .report
+                                .checks
+                                .iter()
+                                .any(|check| &check.command == *command && check.passed)
+                        })
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or(failed);
             Some(Recheck {
-                commands: failed,
+                commands,
                 previous: task.report.checks.clone(),
             })
         } else {
@@ -378,6 +484,11 @@ impl Orchestrator {
         };
         task.report.interrupted = false;
         task.report.forced = None;
+        task.report.failure = None;
+        task.report.verified_sha = None;
+        task.report.reviewed_sha = None;
+        task.report.verdict = None;
+        task.report.review = None;
         task.report.checks.clear();
         // Asked to check again: run them, whatever passed on this commit before.
         task.report.passed_on = None;
@@ -389,7 +500,7 @@ impl Orchestrator {
         let id = task.id;
         tokio::spawn(async move { this.report_done(id, worker, token, recheck).await });
         let next = if a.only_failed {
-            "End your turn; the failed checks run again (the ones that passed are kept) and the result arrives as a message."
+            "End your turn; failed checks rerun, with passing results reused only for the same commit and contract. The result arrives as a message."
         } else {
             "End your turn; the checks' result arrives as a message."
         };
@@ -399,7 +510,7 @@ impl Orchestrator {
         }))
     }
 
-    /// The assignee cannot finish: the task stalls and its issuer reads why, 
+    /// The assignee cannot finish: the task stalls and its issuer reads why,
     pub(crate) async fn give_up(
         &self,
         caller: &Agent,
@@ -410,6 +521,11 @@ impl Orchestrator {
         let _guard = self.lock(run.id).await;
         let mut task = self.store.get_task(id).await?;
         Self::require_assignee(&task, caller)?;
+        if task.report.merged_sha.is_some() {
+            return Err(CoreError::Conflict(
+                "the task is already integrated; finish its acceptance".into(),
+            ));
+        }
         if task.status.is_terminal() {
             return Err(CoreError::Conflict(format!("#{} has ended", task.key)));
         }
@@ -437,5 +553,4 @@ impl Orchestrator {
         );
         Ok(())
     }
-
 }

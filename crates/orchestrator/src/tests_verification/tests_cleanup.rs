@@ -193,6 +193,20 @@ async fn a_finished_run_leaves_its_history_behind() {
 }
 
 #[tokio::test]
+async fn requeue_never_reuses_an_issued_review_attempt() {
+    let f = Fixture::new(&[]).await;
+    let mut task = f.task().await;
+    task.status = TaskStatus::Passed;
+    task.report.review_attempt = 2;
+    f.store.update_task(&task).await.unwrap();
+    f.orchestrator
+        .task_drop(&f.lead, serde_json::json!({ "task": "a", "requeue": true }))
+        .await
+        .unwrap();
+    assert_eq!(f.task().await.report.review_attempt, 2);
+}
+
+#[tokio::test]
 async fn a_repeated_review_is_refused_and_changes_nothing() {
     use crate::review::Submission;
     let f = Fixture::new(&[]).await;
@@ -204,6 +218,7 @@ async fn a_repeated_review_is_refused_and_changes_nothing() {
     task.report.verified_sha = Some("abc".into());
     task.report.reviewed_sha = Some("abc".into());
     task.report.review_attempt = 1;
+    task.record_verification_receipt("abc".into(), task.spec.acceptance.clone(), None);
     f.store.update_task(&task).await.unwrap();
 
     // The first verdict lands.
@@ -217,6 +232,7 @@ async fn a_repeated_review_is_refused_and_changes_nothing() {
                 findings: Vec::new(),
                 verdict: None,
                 reviewed_sha: Some("abc".into()),
+                review_attempt: 1,
             },
         )
         .await
@@ -248,6 +264,7 @@ async fn a_repeated_review_is_refused_and_changes_nothing() {
                 findings: vec![finding],
                 verdict: None,
                 reviewed_sha: Some("abc".into()),
+                review_attempt: 1,
             },
         )
         .await

@@ -353,6 +353,17 @@ impl WorkspaceProvider for GitWorkspaces {
         }
     }
 
+    async fn contains_commit(
+        &self,
+        repo: &Path,
+        branch: &str,
+        sha: &str,
+    ) -> Result<bool, CoreError> {
+        let base_ref = format!("refs/heads/{branch}");
+        let ancestor = git(repo, &["merge-base", &base_ref, sha]).await?;
+        Ok(ancestor == sha)
+    }
+
     async fn checkout(&self, repo: &Path, branch: &str, path: &Path) -> Result<(), CoreError> {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent)

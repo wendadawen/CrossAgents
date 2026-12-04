@@ -142,13 +142,11 @@ pub(super) const TOOLS_EXTRA: &[ToolDef] = &[
         schema: || {
             let mut schema = task_id_schema(json!({
                 "approve": { "type": "boolean" },
-                "notes": { "type": "string", "description": "For a rejection: exactly what to fix." }
+                "notes": { "type": "string", "description": "For a rejection: exactly what to fix." },
+                "reviewed_sha": { "type": "string", "description": "The commit named in your review brief." },
+                "review_attempt": { "type": "integer", "minimum": 1, "description": "The review_attempt named in your review brief. Previous rounds are refused even on the same commit." }
             }));
             // Optional, unlike the fields `task_id_schema` lists as required.
-            schema["properties"]["reviewed_sha"] = json!({
-                "type": "string",
-                "description": "Required: the commit your brief names (reviewed_sha). A verdict without it, or on another commit, is refused: the task changed since, or the verdict is not bound to this round."
-            });
             schema["properties"]["findings"] = json!({
                 "type": "array",
                 "description": "Problems found, most severe first when you list them. P0 blocks the merge and must be fixed; P1 should be fixed before it; P2 can follow; P3 is a suggestion. The hub numbers each one (F1, F2…); a finding that still stands from the last round keeps its id.",

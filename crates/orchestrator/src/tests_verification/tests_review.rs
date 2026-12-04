@@ -11,6 +11,7 @@ async fn in_review(f: &Fixture, reviewer: &Agent, round: u32, commit: &str) {
     task.report.verified_sha = Some(commit.into());
     task.report.reviewed_sha = Some(commit.into());
     task.report.review_attempt = round;
+    task.record_verification_receipt(commit.into(), task.spec.acceptance.clone(), None);
     f.store.update_task(&task).await.unwrap();
 }
 
@@ -32,6 +33,7 @@ async fn a_verdict_that_names_no_commit_is_refused_and_changes_nothing() {
                 findings: Vec::new(),
                 verdict: None,
                 reviewed_sha: None,
+                review_attempt: 1,
             },
         )
         .await
@@ -65,6 +67,7 @@ async fn a_late_verdict_for_an_earlier_commit_is_refused_in_the_next_round() {
                 findings: Vec::new(),
                 verdict: None,
                 reviewed_sha: Some("old".into()),
+                review_attempt: 2,
             },
         )
         .await
@@ -73,6 +76,36 @@ async fn a_late_verdict_for_an_earlier_commit_is_refused_in_the_next_round() {
     let after = f.task().await;
     assert_eq!(after.status, TaskStatus::Reviewing);
     assert!(after.report.review.is_none(), "{after:?}");
+}
+
+#[tokio::test]
+async fn a_late_verdict_for_the_same_commit_cannot_land_on_the_next_round() {
+    use crate::review::Submission;
+    let f = Fixture::new(&[]).await;
+    let reviewer = agent("critic", f._home.path());
+    in_review(&f, &reviewer, 2, "same").await;
+    let before = f.task().await;
+    let err = f
+        .orchestrator
+        .review(
+            &reviewer,
+            f.task.id,
+            Submission {
+                approve: true,
+                notes: "stale".into(),
+                findings: Vec::new(),
+                verdict: None,
+                reviewed_sha: Some("same".into()),
+                review_attempt: 1,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("review attempt 1 is stale"),
+        "{err}"
+    );
+    assert_eq!(f.task().await, before);
 }
 
 #[tokio::test]
@@ -88,6 +121,7 @@ async fn a_verdict_on_the_short_form_of_the_round_commit_lands_and_other_commits
         findings: Vec::new(),
         verdict: None,
         reviewed_sha: Some(sha.into()),
+        review_attempt: 1,
     };
 
     // Another commit, one that only shares a few leading characters, and a short prefix that
@@ -136,6 +170,7 @@ async fn a_reviewed_task_is_accepted_plainly_only_on_the_commit_its_review_appro
     task.report.verdict = Some(crossagents_core::model::ReviewVerdict::Merge);
     // The review read another commit than the one the checks verified.
     task.report.reviewed_sha = Some("bbbbbbb".into());
+    task.record_verification_receipt("aaaaaaa".into(), task.spec.acceptance.clone(), None);
     f.store.update_task(&task).await.unwrap();
     *f.ws.head.lock().await = Some("aaaaaaa".into());
 
@@ -271,6 +306,7 @@ async fn ask_for_a_change(f: &Fixture, reviewer: &Agent, commit: &str) -> Result
                 findings: vec![finding.into_finding()],
                 verdict: None,
                 reviewed_sha: Some(commit.into()),
+                review_attempt: 1,
             },
         )
         .await
@@ -482,4 +518,38 @@ async fn the_leads_send_back_opens_a_new_session_too() {
     assert!(opening.contains("new session:"), "{opening}");
     assert!(opening.contains("keep the old name `a`"), "{opening}");
     assert_eq!(opening.matches("rename it to b").count(), 1, "{opening}");
+}
+
+#[tokio::test]
+async fn a_required_review_that_never_opened_cannot_be_accepted_plainly() {
+    let f = Fixture::new(&["cargo test"]).await;
+    let reviewer = agent("critic", f._home.path());
+    let mut task = f.task().await;
+    task.status = TaskStatus::Passed;
+    task.reviewer_template = Some(reviewer.id);
+    task.report.verified_sha = Some("1111111".into());
+    task.report.checks = vec![crossagents_core::CheckResult {
+        command: "cargo test".into(),
+        exit_code: Some(0),
+        passed: true,
+        output: String::new(),
+    }];
+    task.record_verification_receipt(
+        "1111111".into(),
+        task.spec.acceptance.clone(),
+        Some(reviewer.id),
+    );
+    f.store.update_task(&task).await.unwrap();
+    *f.ws.head.lock().await = Some("1111111".into());
+    let err = f
+        .orchestrator
+        .task_accept(&f.lead, json!({ "task": "a" }))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("its review did not approve this commit"),
+        "{err}"
+    );
+    assert!(f.ws.merged().await.is_empty());
 }
