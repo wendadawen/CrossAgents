@@ -39,11 +39,22 @@ impl Orchestrator {
         self.wake_stages(run, &tasks).await?;
         // Each teammate does one task at a time; a directory outside version control is one
         // place, so one task at a time there whoever does it.
-        let roster = plan::Roster {
-            default: run.config.worker,
-            team: run.config.team.clone(),
-            serial: run.leads_in_place() && !run.versioned(),
-        };
+        let roster = self.dispatch_roster(run).await?;
+        // Explicit intent survives removal. No worktree or quota routing is started for it;
+        // the issuer can give it to a current teammate with task_assign.
+        for pending in tasks.iter().filter(|task| {
+            task.status == TaskStatus::Pending
+                && task.worker_template.is_some_and(|id| !roster.admits(id))
+        }) {
+            let mut task = pending.clone();
+            let member = task.worker_template.expect("filtered explicit assignment");
+            let name = self.name_of(member).await.unwrap_or_else(|| member.to_string());
+            let why = format!("{name} is no longer on this run's team; task_assign it to someone else");
+            let progress = format!("{}{why}", crate::segments::NOT_STARTED);
+            if task.progress.as_deref() != Some(progress.as_str()) {
+                refused.push(self.not_started(run, &mut task, CoreError::Busy(why)).await?);
+            }
+        }
         for ready in plan::ready_tasks(&tasks, &roster) {
             let mut task = ready.task.clone();
             let mut tries = 0u32;
@@ -129,7 +140,13 @@ impl Orchestrator {
     }
 
     pub(crate) async fn dispatch(&self, run: &Run, task: &mut Task) -> Result<(), CoreError> {
-        let template = task.worker_template.unwrap_or(run.config.worker);
+        let roster = self.dispatch_roster(run).await?;
+        let template = task.worker_template
+            .or_else(|| roster.candidates().into_iter().next())
+            .ok_or_else(|| CoreError::Busy("no current teammate can take this task".into()))?;
+        if !roster.admits(template) {
+            return Err(CoreError::Busy("the assigned teammate is no longer on this run's team; task_assign it to someone else".into()));
+        }
         self.dispatch_to(run, task, template).await
     }
 

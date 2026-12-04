@@ -183,32 +183,36 @@ impl Orchestrator {
     }
 
     /// The work group's current roster. The round's configuration can lag a work team edit.
-    pub(crate) async fn team_of(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
-        let ids: Vec<AgentId> = if let Some(work_id) = run.work_id {
-            self.store.get_work(work_id).await?.team
-        } else if run.config.team.is_empty() {
-            [Some(run.config.worker), run.config.reviewer]
-                .into_iter()
-                .flatten()
-                .collect()
+    async fn current_roster(&self, run: &Run) -> Result<(Vec<Agent>, Option<Agent>), CoreError> {
+        let (ids, legal_lead): (Vec<AgentId>, bool) = if let Some(work_id) = run.work_id {
+            let work = self.store.get_work(work_id).await?;
+            if work.archived_at.is_some() {
+                return Ok((Vec::new(), None));
+            }
+            (work.team, work.lead == run.planner)
         } else {
-            run.config
-                .team
-                .iter()
-                .copied()
-                .chain(run.config.reviewer)
-                .collect()
+            let ids = if run.config.team.is_empty() {
+                [Some(run.config.worker), run.config.reviewer]
+                    .into_iter().flatten().collect()
+            } else {
+                run.config.team.iter().copied().chain(run.config.reviewer).collect()
+            };
+            (ids, true)
         };
         let mut team: Vec<Agent> = Vec::new();
         for id in ids {
-            // A teammate removed since the run started is simply no longer assignable.
             if team.iter().all(|agent| agent.id != id)
                 && let Some(agent) = self.owned_member(run, id).await?
             {
                 team.push(agent);
             }
         }
-        Ok(team)
+        let lead = if legal_lead {
+            self.owned_member(run, run.planner).await?
+        } else {
+            None
+        };
+        Ok((team, lead))
     }
 
     async fn owned_member(&self, run: &Run, id: AgentId) -> Result<Option<Agent>, CoreError> {
@@ -227,22 +231,53 @@ impl Orchestrator {
 
     /// Teammates a plan may name, plus the lead (a task may be given back to them).
     pub(crate) async fn assignment_scope(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
-        let mut team = self.team_of(run).await?;
-        if !team.iter().any(|agent| agent.id == run.planner)
-            && let Some(lead) = self.owned_member(run, run.planner).await?
+        let (mut team, lead) = self.current_roster(run).await?;
+        if let Some(lead) = lead
+            && !team.iter().any(|agent| agent.id == lead.id)
         {
             team.push(lead);
         }
         Ok(team)
     }
 
+    /// Current worker seats in their roster order. A lead-only Work retains its implicit
+    /// default seat; a stale default outside the roster has no automatic seat.
+    pub(crate) async fn dispatch_roster(&self, run: &Run) -> Result<crate::plan::Roster, CoreError> {
+        let (team, lead) = self.current_roster(run).await?;
+        let mut team: Vec<_> = team.into_iter().map(|agent| agent.id).collect();
+        let lead = lead.map(|agent| agent.id);
+        if team.is_empty() && lead == Some(run.config.worker) {
+            team.push(run.config.worker);
+        }
+        Ok(crate::plan::Roster {
+            default: run.config.worker,
+            team,
+            lead,
+            serial: run.leads_in_place() && !run.versioned(),
+        })
+    }
+
+    /// Quota alternatives have the same current worker seats. The lead is a possible
+    /// alternative only when it is the configured default or the requested teammate.
+    pub(crate) async fn quota_members(&self, run: &Run, template: AgentId) -> Result<Vec<AgentId>, CoreError> {
+        let roster = self.dispatch_roster(run).await?;
+        let mut members = roster.team;
+        if let Some(lead) = roster.lead
+            && (lead == roster.default || lead == template)
+            && !members.contains(&lead)
+        {
+            members.push(lead);
+        }
+        Ok(members)
+    }
+
     /// Who a workflow route (`next` / `on_reject`) may name: the run's worker, reviewer
     /// and team. The lead is included only when they are already one of those.
     pub(crate) async fn handoff_scope(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
-        let mut agents = self.team_of(run).await?;
+        let (mut agents, lead) = self.current_roster(run).await?;
         if (run.config.worker == run.planner || run.config.reviewer == Some(run.planner))
             && agents.iter().all(|agent| agent.id != run.planner)
-            && let Some(lead) = self.owned_member(run, run.planner).await?
+            && let Some(lead) = lead
         {
             agents.push(lead);
         }
@@ -360,10 +395,10 @@ impl Orchestrator {
         worker: Option<AgentId>,
         problems: &mut Vec<String>,
     ) -> Result<(), CoreError> {
-        if let Ok(agent) = self
-            .store
-            .get_agent(worker.unwrap_or(run.config.worker))
-            .await
+        let roster = self.dispatch_roster(run).await?;
+        let candidate = worker.or_else(|| roster.candidates().into_iter().next());
+        if let Some(id) = candidate
+            && let Ok(agent) = self.store.get_agent(id).await
             && let Some(reason) =
                 crate::approval::unusable_for(self.store.as_ref(), &agent, Some(&run.config.policy))
                     .await?

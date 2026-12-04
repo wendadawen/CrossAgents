@@ -56,7 +56,7 @@ impl Orchestrator {
             return;
         };
         for run in runs.into_iter().filter(|r| r.status == RunStatus::Running) {
-            if !(run.config.team.contains(&agent) || run.config.worker == agent) {
+            if !self.dispatch_roster(&run).await.is_ok_and(|roster| roster.admits(agent)) {
                 continue;
             }
             let Ok(tasks) = self.store.list_tasks(run.id).await else {
@@ -101,14 +101,7 @@ impl Orchestrator {
     /// `agent` may be given a task of `run`: it is on the run's team (the Leader itself
     /// too). Tasks are not given to anyone outside the work group's team.
     pub(crate) async fn require_teammate(&self, run: &Run, agent: &Agent) -> Result<(), CoreError> {
-        if self.store.session_domain(agent.id).await? != crossagents_core::SessionDomain::Team
-            || self.store.team_work(agent.id).await? != run.work_id {
-            return Err(CoreError::Conflict(format!("{} is not on this run's team: session belongs to another domain or group", agent.name)));
-        }
-        if agent.id == run.planner {
-            return Ok(());
-        }
-        let team = self.team_of(run).await?;
+        let team = self.assignment_scope(run).await?;
         if team.iter().any(|a| a.id == agent.id) {
             return Ok(());
         }

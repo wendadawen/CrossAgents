@@ -193,8 +193,10 @@ pub trait Store: Send + Sync {
         Err(CoreError::Unsupported("moving agents".into()))
     }
 
-    /// Holds `claim.agent_id` for a run, in one atomic insert:
-    /// `None` when it is now held, else the claim already holding it, which stays.
+    /// Holds `claim.agent_id` for a run. The current Work roster and pending explicit
+    /// assignment are checked in the transaction that inserts a new claim.
+    /// `None` when it is now held, else the claim already holding it, which stays even
+    /// after a roster change.
     async fn claim_agent(&self, claim: &AgentClaim) -> Result<Option<AgentClaim>, CoreError> {
         let _ = claim;
         Err(CoreError::Unsupported("claims".into()))

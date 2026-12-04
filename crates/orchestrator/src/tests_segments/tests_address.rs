@@ -521,3 +521,109 @@ async fn a_multi_recipient_message_with_an_outsider_sends_nothing() {
         .unwrap();
     assert_eq!(next["repeated"], false, "{next}");
 }
+
+#[tokio::test]
+async fn stale_roster_cannot_start_pending_tasks_for_a_removed_member() {
+    let f = Fixture::new().await;
+    f.claim_lead().await;
+    f.create(json!([
+        {"key": "a", "title": "a", "assignee": f.rex.id, "spec": spec("hold", &["a/"])},
+        {"key": "b", "title": "b", "assignee": f.rex.id, "depends_on": ["a"], "spec": spec("explicit", &["b/"])},
+        {"key": "c", "title": "c", "depends_on": ["a"], "spec": spec("automatic", &["c/"])}
+    ])).await;
+    let a = f.task_by_key("a").await;
+    let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    work.team.retain(|id| *id != f.rex.id);
+    f.store.update_work(&work).await.unwrap();
+
+    assert_eq!(f.claim_of(f.rex.id).await.unwrap().task_id, Some(a.id));
+    // The in-flight worker may report after removal.
+    f.orchestrator.complete(&f.rex, a.id, "done".into()).await.unwrap();
+    f.until("a", TaskStatus::Passed).await;
+    f.orchestrator.call_tool(&f.lead, "task_accept", json!({
+        "task": "a", "force": true, "reason": "no checks"
+    })).await.unwrap();
+    let mut stale = f.store.get_run(f.run.id).await.unwrap();
+    assert_eq!(stale.config.worker, f.rex.id);
+    assert!(stale.config.team.contains(&f.rex.id));
+    f.orchestrator.schedule(&mut stale).await.unwrap();
+
+    let b = f.task_by_key("b").await;
+    assert_eq!((b.status, b.assignee, b.worker_template),
+        (TaskStatus::Pending, None, Some(f.rex.id)));
+    assert!(b.progress.as_deref().unwrap().contains("task_assign"), "{b:?}");
+    let c = f.task_by_key("c").await;
+    assert_eq!(c.status, TaskStatus::Running);
+    assert!(work.team.contains(&c.assignee.unwrap()));
+    assert!(f.claim_of(f.rex.id).await.is_none());
+    let notices = f.host.notices.lock().await.clone();
+    assert!(!notices.iter().any(|n| n.starts_with("#b 交给")));
+    let actual = f.store.get_agent(c.assignee.unwrap()).await.unwrap();
+    assert!(notices.iter().any(|n| n.starts_with(&format!("#c 交给 {}", actual.name))));
+}
+
+#[tokio::test]
+async fn a_removed_reviewer_cannot_start_a_new_review() {
+    let f = Fixture::new().await;
+    f.claim_lead().await;
+    f.create(json!([{
+        "key": "a", "title": "a", "assignee": f.rex.id, "reviewer": f.ivy.id,
+        "spec": spec("do a", &["a/"])
+    }])).await;
+    let a = f.task_by_key("a").await;
+    let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    work.team.retain(|id| *id != f.ivy.id);
+    f.store.update_work(&work).await.unwrap();
+    f.orchestrator.complete(&f.rex, a.id, "done".into()).await.unwrap();
+    f.until("a", TaskStatus::Passed).await;
+    assert!(f.claim_of(f.ivy.id).await.is_none());
+
+    let err = f.orchestrator.call_tool(&f.lead, "review_request", json!({"task":"a"}))
+        .await.unwrap_err();
+    assert!(err.to_string().contains("not on this run's team"), "{err}");
+    assert!(f.claim_of(f.ivy.id).await.is_none());
+}
+
+#[tokio::test]
+async fn a_removed_workers_stalled_claim_can_resume_only_its_own_segment() {
+    let f = Fixture::new().await;
+    f.claim_lead().await;
+    f.create(json!([
+        {"key": "a", "title": "a", "assignee": f.rex.id, "spec": spec("hold", &["a/"])},
+        {"key": "b", "title": "b", "assignee": f.rex.id, "depends_on": ["a"], "spec": spec("wait", &["b/"])}
+    ])).await;
+    let mut a = f.task_by_key("a").await;
+    let claim = f.claim_of(f.rex.id).await.unwrap();
+    let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    work.team.retain(|id| *id != f.rex.id);
+    f.store.update_work(&work).await.unwrap();
+    a.status = TaskStatus::Stalled;
+    f.store.update_task(&a).await.unwrap();
+
+    for (key, fresh) in [("a", true), ("b", false)] {
+        let err = f.orchestrator.call_tool(&f.lead, "task_assign", json!({
+            "task": key, "to": f.rex.id, "fresh": fresh
+        })).await.unwrap_err();
+        assert!(err.to_string().contains("not on this run's team"), "{err}");
+        assert_eq!(f.claim_of(f.rex.id).await, Some(claim.clone()));
+    }
+
+    f.orchestrator.call_tool(&f.lead, "task_assign", json!({
+        "task": "a", "to": "Rex", "fresh": false
+    })).await.unwrap();
+    let mut resumed = f.task_by_key("a").await;
+    assert_eq!((resumed.status, resumed.assignee), (TaskStatus::Running, Some(f.rex.id)));
+    assert_eq!(f.claim_of(f.rex.id).await, Some(claim));
+    assert_eq!(resumed.handoffs, a.handoffs);
+    assert_eq!(f.host.segments().await.len(), 1);
+
+    // An assignee field by itself cannot grant a new claim after removal.
+    assert!(f.store.release_agent(f.rex.id, f.run.id).await.unwrap());
+    resumed.status = TaskStatus::Stalled;
+    f.store.update_task(&resumed).await.unwrap();
+    let err = f.orchestrator.call_tool(&f.lead, "task_assign", json!({
+        "task": "a", "to": f.rex.id, "fresh": false
+    })).await.unwrap_err();
+    assert!(err.to_string().contains("not on this run's team"), "{err}");
+    assert!(f.claim_of(f.rex.id).await.is_none());
+}

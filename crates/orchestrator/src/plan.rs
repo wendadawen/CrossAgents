@@ -246,18 +246,17 @@ pub(crate) fn empty_scope_keys(tasks: &[PlannedTask]) -> Vec<&str> {
 pub(crate) struct Roster {
     /// The run's default worker: first choice for a task with no `worker_template`.
     pub(crate) default: AgentId,
-    /// The teammates, in order. Empty: the default worker is the only (implicit) one.
+    /// The current automatic seats, in order.
     pub(crate) team: Vec<AgentId>,
+    /// The current lead may also be explicitly assigned a task.
+    pub(crate) lead: Option<AgentId>,
     /// A directory outside version control is one place: one task at a time, whoever it is.
     pub(crate) serial: bool,
 }
 
 impl Roster {
     /// The members unassigned tasks go to, the default worker first.
-    fn candidates(&self) -> Vec<AgentId> {
-        if self.team.is_empty() {
-            return vec![self.default];
-        }
+    pub(crate) fn candidates(&self) -> Vec<AgentId> {
         let mut out = Vec::new();
         if self.team.contains(&self.default) {
             out.push(self.default);
@@ -268,6 +267,10 @@ impl Roster {
             }
         }
         out
+    }
+
+    pub(crate) fn admits(&self, id: AgentId) -> bool {
+        self.team.contains(&id) || self.lead == Some(id)
     }
 }
 
@@ -320,7 +323,7 @@ pub(crate) fn ready_tasks<'a>(tasks: &'a [Task], roster: &Roster) -> Vec<Ready<'
         // goes to someone else.
         let busy = |id: AgentId| active.iter().any(|(_, who)| *who == Some(id));
         let member = match task.worker_template {
-            Some(id) => (!busy(id)).then_some(id),
+            Some(id) => (roster.admits(id) && !busy(id)).then_some(id),
             None => roster.candidates().into_iter().find(|id| !busy(*id)),
         };
         let Some(member) = member else { continue };
@@ -490,6 +493,7 @@ mod tests {
         Roster {
             default,
             team: team.to_vec(),
+            lead: None,
             serial: false,
         }
     }
@@ -571,17 +575,18 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_team_is_one_implicit_member() {
+    fn a_lead_only_roster_is_one_implicit_member() {
         let lead_copy = AgentId::new();
         let tasks = vec![
             task("a", TaskStatus::Pending, &["a/**"], &[]),
             task("b", TaskStatus::Pending, &["b/**"], &[]),
         ];
-        assert_eq!(keys(ready_tasks(&tasks, &roster(lead_copy, &[]))), ["a"]);
+        assert_eq!(keys(ready_tasks(&tasks, &roster(lead_copy, &[lead_copy]))), ["a"]);
+        assert!(ready_tasks(&tasks, &roster(lead_copy, &[])).is_empty());
     }
 
     #[test]
-    fn outsiders_get_one_task_at_a_time_each() {
+    fn outsiders_do_not_get_tasks_and_the_lead_may_be_explicitly_assigned() {
         let team = team_of(1);
         let outsider = AgentId::new();
         let mut tasks = vec![
@@ -591,7 +596,10 @@ mod tests {
         ];
         tasks[0].worker_template = Some(outsider);
         tasks[1].worker_template = Some(outsider);
-        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["a", "c"]);
+        let roster = roster(team[0], &team);
+        assert_eq!(keys(ready_tasks(&tasks, &roster)), ["c"]);
+        let roster = Roster { lead: Some(outsider), ..roster };
+        assert_eq!(keys(ready_tasks(&tasks, &roster)), ["a", "c"]);
     }
 
     #[test]

@@ -54,8 +54,8 @@ impl Orchestrator {
         Ok(work)
     }
 
-    /// Sets the team of a work group: the latest round's `config.team` (an open round uses it
-    /// at once; an ended one hands it to the next round, which copies its config). `members`
+    /// Sets the authoritative team of a work group. The latest round's `config.team`
+    /// is then refreshed for display and the next round. `members`
     /// are the whole team, in order; at least one, each existing and not archived, and never
     /// the group's lead. The default worker is `worker` when it is a member, else stays as it
     /// was when still a member, else the first member. A removed teammate's running task goes
@@ -128,7 +128,7 @@ impl Orchestrator {
         if needs_background && let Some(this) = self.weak_self.upgrade() {
             let run_id = latest.id;
             tokio::spawn(async move {
-                this.sync_and_schedule_work_team(id, run_id, team, worker)
+                this.sync_and_schedule_work_team(id, run_id, worker)
                     .await;
             });
         }
@@ -149,7 +149,6 @@ impl Orchestrator {
         &self,
         work_id: WorkId,
         run_id: crossagents_core::RunId,
-        fallback_team: Vec<AgentId>,
         worker: Option<AgentId>,
     ) {
         let _guard = self.lock(run_id).await;
@@ -167,11 +166,7 @@ impl Orchestrator {
                 return;
             }
         };
-        let effective_team = if work.team.is_empty() {
-            fallback_team
-        } else {
-            work.team
-        };
+        let effective_team = work.team;
         if run.config.team != effective_team
             || worker.is_some_and(|w| effective_team.contains(&w) && run.config.worker != w)
         {
@@ -264,12 +259,8 @@ impl Orchestrator {
         {
             let _guard = self.lock(latest.id).await;
             let mut run = self.store().get_run(latest.id).await?;
-            if !run.config.team.contains(&agent) {
-                if run.config.team.is_empty() && run.config.worker != run.planner {
-                    run.config.team.push(run.config.worker);
-                }
-                run.config.team.push(agent);
-                run.updated_at = Utc::now();
+            if run.config.team != work.team {
+                Self::apply_team_to_run(&mut run, &work.team, None);
                 self.store().update_run(&run).await?;
             }
         }

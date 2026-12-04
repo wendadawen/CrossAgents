@@ -334,7 +334,39 @@ impl Orchestrator {
         let fresh = a.fresh.unwrap_or(true);
         // A teammate that has the task already goes on where it is unless told to start over.
         let carries_on = a.fresh != Some(true);
-        let scope = self.assignment_scope(&run).await?;
+        let _guard = self.lock(run.id).await;
+        let mut run = self.store.get_run(run.id).await?;
+        let mut task = self.store.get_task(task.id).await?;
+        Self::require_issuer(&run, &task, caller)?;
+        if task.report.merged_sha.is_some() && !task.status.is_terminal() {
+            return Err(CoreError::Conflict(
+                "the task is already integrated; finish its acceptance".into(),
+            ));
+        }
+        if task.status.is_terminal() {
+            return Err(CoreError::Conflict(format!("#{} has ended", task.key)));
+        }
+        let mut scope = self.assignment_scope(&run).await?;
+        // Existing claims survive a roster edit. Only the holder of this exact stalled
+        // task's worker claim may be addressed outside the current assignment scope.
+        let mut resumable = None;
+        if carries_on
+            && run.status == RunStatus::Running
+            && task.status == TaskStatus::Stalled
+            && let Some(id) = task.assignee
+            && self.store.claim_of(id).await?.is_some_and(|claim| {
+                claim.run_id == run.id
+                    && claim.task_id == Some(task.id)
+                    && claim.role == ClaimRole::Worker
+            })
+            && self.store.session_domain(id).await? == crossagents_core::SessionDomain::Team
+            && self.store.team_work(id).await? == run.work_id
+        {
+            resumable = Some(id);
+            if !scope.iter().any(|agent| agent.id == id) {
+                scope.push(self.store.get_agent(id).await?);
+            }
+        }
         let to = match self.resolve_address(&a.to, &scope).await? {
             crate::tools::address::Resolved::One(agent) => agent,
             crate::tools::address::Resolved::OutOfScope(Some(agent)) => {
@@ -357,7 +389,9 @@ impl Orchestrator {
                 )));
             }
         };
-        self.require_teammate(&run, &to).await?;
+        if resumable != Some(to.id) {
+            self.require_teammate(&run, &to).await?;
+        }
         if let Some(reason) =
             crate::approval::unusable_for(self.store.as_ref(), &to, Some(&run.config.policy))
                 .await?
@@ -368,17 +402,6 @@ impl Orchestrator {
         // the checks for taking a task over (re-checked under the lock).
         if !fresh && task.assignee != Some(to.id) {
             self.may_take_self(&run, &to, a.restore).await?;
-        }
-        let _guard = self.lock(run.id).await;
-        let mut run = self.store.get_run(run.id).await?;
-        let mut task = self.store.get_task(task.id).await?;
-        if task.report.merged_sha.is_some() && !task.status.is_terminal() {
-            return Err(CoreError::Conflict(
-                "the task is already integrated; finish its acceptance".into(),
-            ));
-        }
-        if task.status.is_terminal() {
-            return Err(CoreError::Conflict(format!("#{} has ended", task.key)));
         }
         if task.status == TaskStatus::Pending {
             // Its first worker gets the card when it starts, if it can start now.
@@ -402,6 +425,12 @@ impl Orchestrator {
             if task.status != TaskStatus::Stalled {
                 return Err(CoreError::Conflict(format!(
                     "{} already works on #{}",
+                    to.name, task.key
+                )));
+            }
+            if resumable != Some(to.id) {
+                return Err(CoreError::Conflict(format!(
+                    "{} no longer holds #{}; give it a new segment or another teammate",
                     to.name, task.key
                 )));
             }

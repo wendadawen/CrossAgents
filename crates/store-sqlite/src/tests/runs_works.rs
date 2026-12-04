@@ -438,7 +438,13 @@ async fn work_permission_projection_is_shared_by_reads_and_config_writes() {
     snapshot["account"] = json!("O'Reilly");
 
     // A worker removed from the roster keeps using the Work policy until its claim ends.
-    let run_id = RunId::new();
+    let mut run = finished_run();
+    run.work_id = Some(work.id);
+    run.planner = lead.id;
+    run.config.worker = worker.id;
+    run.status = RunStatus::Running;
+    store.insert_run(&run).await.unwrap();
+    let run_id = run.id;
     let claim = AgentClaim::new(worker.id, run_id, Some(TaskId::new()), ClaimRole::Worker, false);
     assert_eq!(store.claim_agent(&claim).await.unwrap(), None);
     work.team.clear();
@@ -514,4 +520,85 @@ async fn work_permission_projection_is_shared_by_reads_and_config_writes() {
     assert_eq!(serde_json::from_str::<serde_json::Value>(&stored).unwrap(), json!({"account": "O'Reilly"}));
     assert_eq!(store.get_agent(worker.id).await.unwrap().config, json!({"account": "O'Reilly"}));
     assert_eq!(store.list_agents().await.unwrap().pop().unwrap().config, json!({"account": "O'Reilly"}));
+}
+
+#[tokio::test]
+async fn work_roster_is_checked_when_a_new_claim_is_inserted() {
+    use crossagents_core::{AgentClaim, ClaimRole};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("claims.db");
+    let store = SqliteStore::open(&path).await.unwrap();
+    let lead = super::agent("Lead");
+    let member = super::agent("Rex");
+    let spare = super::agent("Spare");
+    let other_lead = super::agent("Other lead");
+    let namesake = super::agent("Rex");
+    for a in [&lead, &member, &spare, &other_lead, &namesake] {
+        store.insert_team_agent(a).await.unwrap();
+    }
+    let now = Utc::now();
+    let mut work = Work {
+        id: WorkId::new(),
+        title: "Current members".into(),
+        repo: lead.home.clone(),
+        lead: lead.id,
+        team: vec![member.id, spare.id],
+        team_permission: None,
+        created_at: now,
+        updated_at: now,
+        archived_at: None,
+    };
+    store.insert_work(&work).await.unwrap();
+    store.insert_work(&Work {
+        id: WorkId::new(),
+        lead: other_lead.id,
+        team: vec![namesake.id],
+        ..work.clone()
+    }).await.unwrap();
+    let mut run = finished_run();
+    run.work_id = Some(work.id);
+    run.planner = lead.id;
+    run.config.worker = member.id;
+    run.config.team = vec![member.id, spare.id];
+    run.status = RunStatus::Running;
+    store.insert_run(&run).await.unwrap();
+
+    let active = AgentClaim::new(member.id, run.id, Some(TaskId::new()), ClaimRole::Worker, false);
+    assert_eq!(store.claim_agent(&active).await.unwrap(), None);
+    work.team.retain(|id| *id != member.id);
+    store.update_work(&work).await.unwrap();
+    assert_eq!(store.get_run(run.id).await.unwrap().config.team, run.config.team);
+    store.close().await;
+
+    // Reopening preserves the admitted claim. Once released, stale round config cannot
+    // authorize another task or review.
+    let reopened = SqliteStore::open(&path).await.unwrap();
+    assert_eq!(reopened.claim_of(member.id).await.unwrap(), Some(active));
+    assert!(reopened.release_agent(member.id, run.id).await.unwrap());
+    for role in [ClaimRole::Worker, ClaimRole::Reviewer] {
+        for id in [member.id, namesake.id] {
+            let claim = AgentClaim::new(id, run.id, Some(TaskId::new()), role, false);
+            assert!(matches!(reopened.claim_agent(&claim).await, Err(CoreError::Conflict(_))));
+            assert_eq!(reopened.claim_of(id).await.unwrap(), None);
+        }
+    }
+    let mut pending: Task = serde_json::from_value(serde_json::json!({
+        "id": TaskId::new(), "run_id": run.id, "key": "pending", "title": "Pending",
+        "spec": {"goal": "g"}, "worker_template": member.id,
+        "status": "pending", "attempts": 0, "created_at": now, "updated_at": now,
+    })).unwrap();
+    reopened.insert_task(&pending).await.unwrap();
+    let alternative = AgentClaim::new(spare.id, run.id, Some(pending.id), ClaimRole::Worker, false);
+    // The intended member and the selected quota alternative are checked together.
+    assert!(matches!(reopened.claim_agent(&alternative).await, Err(CoreError::Conflict(_))));
+    pending.worker_template = None;
+    reopened.update_task(&pending).await.unwrap();
+    assert_eq!(reopened.claim_agent(&alternative).await.unwrap(), None);
+    reopened.release_agent(spare.id, run.id).await.unwrap();
+
+    for (id, role) in [(spare.id, ClaimRole::Worker), (lead.id, ClaimRole::Lead)] {
+        let claim = AgentClaim::new(id, run.id, None, role, false);
+        assert_eq!(reopened.claim_agent(&claim).await.unwrap(), None);
+    }
 }

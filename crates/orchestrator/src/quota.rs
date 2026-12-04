@@ -43,9 +43,10 @@ impl Orchestrator {
             restore,
             limited,
         } = seat_spec;
-        let mut team: Vec<AgentId> = run.config.team.clone();
-        if !team.contains(&run.config.worker) {
-            team.push(run.config.worker);
+        let team = self.quota_members(run, template).await?;
+        if limited.is_none() && !team.contains(&template) {
+            let requested = self.store.get_agent(template).await?;
+            self.require_teammate(run, &requested).await?;
         }
         let keeps = session == SegmentSession::Keep;
         // Its own conversation keeps the vendor's prompt cache on its account, so it moves
@@ -162,18 +163,22 @@ impl Orchestrator {
             return Ok(());
         }
         let template = task.worker_template.unwrap_or(run.config.worker);
-        let mut team: Vec<AgentId> = run.config.team.clone();
-        team.push(run.config.worker);
+        let team = self.quota_members(&run, template).await?;
         let decision = self
             .host
             .route(template, &team, Some(agent), route_mode(&task))
             .await;
-        if matches!(decision.route, Route::Same | Route::Exhausted { .. }) {
+        let has_new_seat = match decision.route {
+            Route::Account { .. } => team.contains(&template),
+            Route::Teammate { agent, .. } => team.contains(&agent),
+            Route::Same | Route::Exhausted { .. } => false,
+        };
+        if !has_new_seat {
             self.notice(
                 run.planner,
                 &format!("task:{}:route", task.id),
                 &format!(
-                    "{}: its worker hit its quota ({why}) and no other account or teammate has quota left.",
+                    "{}: its worker hit its quota ({why}) and no other account or teammate on the current team has quota left.",
                     brief::task_ref(&task)
                 ),
                 crossagents_core::NoticeClass::Decide,
