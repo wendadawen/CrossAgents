@@ -1,4 +1,6 @@
-use chrono::Utc;
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
 use crossagents_core::{AgentId, CoreError, EVENT_SCHEMA_VERSION, Event, EventKind, MessageId};
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -23,6 +25,26 @@ fn event_from_row(row: &SqliteRow) -> Result<Event, CoreError> {
 }
 
 impl SqliteStore {
+    pub(super) async fn conversation_activity_impl(&self) -> Result<HashMap<AgentId, DateTime<Utc>>, CoreError> {
+        // One end-of-index lookup per activity kind and agent. The stored clock is UTC RFC3339,
+        // so the maximum timestamp also handles events committed out of timestamp order.
+        let types = serde_json::to_string(EventKind::CONVERSATION_ACTIVITY_TYPES).map_err(storage)?;
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT a.id, (SELECT MAX((SELECT e.ts FROM events e
+                WHERE e.agent_id = a.id AND e.type = kinds.value
+                ORDER BY e.ts DESC LIMIT 1)) FROM json_each(?1) kinds)
+             FROM agents a",
+        )
+        .bind(types)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        rows.into_iter()
+            .filter_map(|(id, ts)| ts.map(|ts| (id, ts)))
+            .map(|(id, ts)| Ok((id.parse().map_err(storage)?, time_from(&ts)?)))
+            .collect()
+    }
+
     pub(super) async fn append_event_impl(&self, kind: EventKind) -> Result<Event, CoreError> {
         let id = Uuid::now_v7();
         let ts = Utc::now();

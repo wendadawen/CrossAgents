@@ -9,11 +9,12 @@
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import { activityWord } from "../../lib/taskWord.ts";
 import type { Agent } from "@bindings/Agent";
+import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
 import type { Run } from "@bindings/Run";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
 import type { Task } from "@bindings/Task";
 import type { Work } from "@bindings/Work";
-import { listTime } from "../../lib/listTime.ts";
+import { compareInstants, listTime } from "../../lib/listTime.ts";
 import { prettyModel } from "../../lib/models.ts";
 import { homeOf, isChat, wsKey, wsName } from "../../lib/projectView.ts";
 import { contentRows, searchTerms, type ContentRow } from "../../lib/sidebarTree.ts";
@@ -35,8 +36,8 @@ export type ConversationRow = {
   title: string;
   /** 已格式化好的时间（今天几点、昨天、周几、月-日）。 */
   timeText: string;
-  /** 完整的 ISO 时间，给悬停用。 */
-  updatedAt: string;
+  /** 最近真实活动的完整 ISO 时间，空对话为创建时刻。 */
+  activityAt: string;
   dot: ConversationDot;
   /** 点的状态词（悬停和读屏用）；没有点时为空。 */
   dotWord: string;
@@ -82,7 +83,7 @@ export type ConversationListView = {
 type SavedOrder = { rows: readonly string[]; groups: readonly string[] };
 
 export type ConversationListInput = {
-  agents: readonly (Agent & { session_domain: "solo" | "team"; team_work_id: string | null })[];
+  agents: readonly (Agent & Pick<ListAgentsResponse["agents"][number], "session_domain" | "team_work_id" | "last_activity_at">)[];
   works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at" | "archived_at">[];
   /** 全部的轮和任务：用来认出执行者，和团队对话的在做 / 失败。 */
   runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[]; activity?: ExecutionActivity }[];
@@ -129,6 +130,13 @@ export function toConversationListView(input: ConversationListInput): Conversati
   const byId = new Map(agents.map((a) => [a.id, a]));
   const nowDate = new Date(now);
 
+  const teamActivity = new Map<string, string>();
+  for (const a of agents) {
+    if (a.session_domain !== "team" || !a.team_work_id || !a.last_activity_at) continue;
+    const previous = teamActivity.get(a.team_work_id);
+    if (!previous || compareInstants(a.last_activity_at, previous) > 0) teamActivity.set(a.team_work_id, a.last_activity_at);
+  }
+
   const workLeads = new Set<string>(works.map((w) => w.lead));
   const leadIds = new Set<string>(workLeads);
   for (const { run } of runs) if (run.planner) leadIds.add(run.planner);
@@ -162,15 +170,15 @@ export function toConversationListView(input: ConversationListInput): Conversati
     const activity = own.find(({run}) => run.status === "running" || run.status === "planning" || run.status === "paused" || run.status === "awaiting_approval")?.activity;
     const failed = !!latest && latest.status === "failed" && latest.landed == null;
     const project = w.repo ? wsName(w.repo) : "";
-    const updatedAt = w.updated_at || w.created_at;
+    const activityAt = teamActivity.get(w.id) ?? w.created_at;
     const row: ConversationRow = {
       key: `team:${w.id}`,
       kind: "team",
       agentId: lead?.id ?? null,
       workId: w.id,
       title: w.title?.trim() || (w.repo ? wsName(w.repo) : "") || "对话",
-      timeText: listTime(updatedAt, nowDate),
-      updatedAt,
+      timeText: listTime(activityAt, nowDate),
+      activityAt,
       dot: "none",
       dotWord: "",
       pinned: pinned.has(pinOfWork(w.id)),
@@ -205,7 +213,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
     const inProject = !isChat(a);
     const project = inProject ? wsName(homeOf(a)) : "";
     const route = path("s", a.id);
-    const updatedAt = a.updated_at || a.created_at;
+    const activityAt = a.last_activity_at ?? a.created_at;
     const modelLabel = a.model ? prettyModel(a.model) : "";
     const row: ConversationRow = {
       key: `agent:${a.id}`,
@@ -213,8 +221,8 @@ export function toConversationListView(input: ConversationListInput): Conversati
       agentId: a.id,
       workId: null,
       title: conversationName(a, members),
-      timeText: listTime(updatedAt, nowDate),
-      updatedAt,
+      timeText: listTime(activityAt, nowDate),
+      activityAt,
       dot: "none",
       dotWord: "",
       pinned: pinned.has(pinOfAgent(a.id)),
@@ -243,7 +251,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
 
   const terms = searchTerms(query);
   const q = query.trim();
-  const newest = (a: ConversationRow, b: ConversationRow) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
+  const newest = (a: ConversationRow, b: ConversationRow) => compareInstants(b.activityAt, a.activityAt);
   const kept = rows.filter(({ row, text }) => matches(row, text.toLowerCase(), terms)).map(({ row }) => row).sort(newest);
   const live = applyOrder(kept.filter((r) => !r.archived), (r) => r.key, order.rows);
   const archivedRows = kept.filter((r) => r.archived);
@@ -309,13 +317,11 @@ export function selectGroupRows(
     index,
     active: opts.currentRoute ? row.route === opts.currentRoute : false,
     attention: row.dot !== "none",
-    ts: Date.parse(row.updatedAt) || 0,
   }));
   ranked.sort((a, b) => {
     if (a.active !== b.active) return a.active ? -1 : 1;
     if (a.attention !== b.attention) return a.attention ? -1 : 1;
-    if (b.ts !== a.ts) return b.ts - a.ts;
-    return a.index - b.index;
+    return compareInstants(b.row.activityAt, a.row.activityAt) || a.index - b.index;
   });
   const picked = new Set(ranked.slice(0, limit).map((item) => item.row.key));
   return {

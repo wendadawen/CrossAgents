@@ -191,6 +191,53 @@ async fn data_survives_reopen() {
 }
 
 #[tokio::test]
+async fn conversation_activity_is_the_latest_persisted_event_across_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let alice = agent("activity-alice");
+    let member = agent("activity-member");
+    let empty = agent("activity-empty");
+    let (alice_at, member_at);
+    {
+        let store = SqliteStore::open(&path).await.unwrap();
+        store.insert_agent(&alice).await.unwrap();
+        store.insert_team_agent(&member).await.unwrap();
+        store.insert_agent(&empty).await.unwrap();
+        let output = |id| EventKind::AgentOutput { id, stream: OutputStream::Text, text: "working".into() };
+        alice_at = store.append_event(output(alice.id)).await.unwrap().ts;
+        let late = store.append_event(output(alice.id)).await.unwrap();
+        // A later sequence may carry an earlier clock reading; it cannot move activity back.
+        sqlx::query("UPDATE events SET ts = ? WHERE seq = ?")
+            .bind((alice_at - chrono::Duration::seconds(1)).to_rfc3339())
+            .bind(late.seq as i64)
+            .execute(&store.pool).await.unwrap();
+        member_at = store.append_event(EventKind::AgentToolOutput {
+            id: member.id, tool_call_id: "tool".into(), text: "working".into(),
+        }).await.unwrap().ts;
+        for subject in [&alice, &member, &empty] {
+            store.update_agent_topic(subject.id, Some("renamed")).await.unwrap();
+            store.append_event(EventKind::AgentUpdated {
+                agent: store.get_agent(subject.id).await.unwrap(),
+            }).await.unwrap();
+            store.append_event(EventKind::AgentStatusChanged {
+                id: subject.id, from: AgentStatus::Stopped, to: AgentStatus::Idle,
+            }).await.unwrap();
+        }
+        let latest = store.conversation_activity().await.unwrap();
+        assert_eq!(latest.get(&alice.id), Some(&alice_at));
+        assert_eq!(latest.get(&member.id), Some(&member_at));
+        assert!(!latest.contains_key(&empty.id));
+        store.close().await;
+    }
+    let store = SqliteStore::open(&path).await.unwrap();
+    let latest = store.conversation_activity().await.unwrap();
+    assert_eq!(latest.len(), 2);
+    assert_eq!(latest.get(&alice.id), Some(&alice_at));
+    assert_eq!(latest.get(&member.id), Some(&member_at));
+    store.close().await;
+}
+
+#[tokio::test]
 async fn session_search_indexes_english_cjk_streaming_chunks_and_filters() {
     let store = SqliteStore::open_in_memory().await.unwrap();
     let now = Utc::now();

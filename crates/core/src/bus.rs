@@ -118,6 +118,9 @@ mod tests {
         async fn list_agents(&self) -> Result<Vec<Agent>, CoreError> {
             unreachable!("unused in bus test")
         }
+        async fn conversation_activity(&self) -> Result<std::collections::HashMap<AgentId, chrono::DateTime<Utc>>, CoreError> {
+            unreachable!("unused in bus test")
+        }
         async fn delete_agent(&self, _: AgentId) -> Result<(), CoreError> {
             unreachable!("unused in bus test")
         }

@@ -52,6 +52,101 @@ export async function createWorkContext(hub) {
   return { hub, lead, member, work: first.work_id, first, second, tasks, question };
 }
 
+/** The actual GUI sidebar consumes persisted activity and live SSE even with roster HTTP held. */
+export async function verifyConversationActivity(page, fixture, solo, proxy, consoleErrors) {
+  const { hub, member, work } = fixture;
+  const call = async (method, path, body) => {
+    const response = await hubRequest(hub.port, method, path, { token: hub.token, body });
+    assert.ok(response.status >= 200 && response.status < 300, `${method} ${path}: ${response.status} ${response.text}`);
+    return response.json();
+  };
+  const teamRow = `document.querySelector('[data-row-key="team:${work}"]')`;
+  const soloRow = `document.querySelector('[data-row-key="agent:${solo.id}"]')`;
+  const timeOf = row => `${row}?.querySelector('time')?.dateTime`;
+  const ready = (expr, label) => waitUntil(page, expr, label, 10_000, consoleErrors);
+  await page.evaluate(`location.hash = ${JSON.stringify(`#/s/${solo.id}`)}`);
+  await ready(`${timeOf(teamRow)} && ${timeOf(soloRow)}`, "Solo and team activity times are visible");
+
+  // The empty/member and team timestamps are obtained from the authoritative persisted list.
+  const beforeRoster = await call("GET", "/v1/agents");
+  const soloAt = beforeRoster.agents.find(a => a.id === solo.id).last_activity_at;
+  assert.ok(soloAt, "The seeded solo transcript must have persisted activity");
+  await ready(`Date.parse(${timeOf(soloRow)}) === ${Date.parse(soloAt)}`, "Solo time matches saved transcript activity");
+  const teamBefore = await page.evaluate(`Date.parse(${timeOf(teamRow)})`);
+  const workPath = `/v1/works/${work}/title`;
+  const detail = await call("GET", `/v1/works/${work}`);
+  const title = detail.work.title;
+  const renamed = `Activity metadata ${randomUUID().slice(0, 5)}`;
+  await call("POST", workPath, { title: renamed });
+  await ready(`${teamRow}?.innerText.includes(${JSON.stringify(renamed)})`, "Team rename delivered by real SSE");
+  assert.equal(await page.evaluate(`Date.parse(${timeOf(teamRow)})`), teamBefore, "Team metadata cannot advance activity");
+  await call("POST", workPath, { title });
+  await ready(`${teamRow}?.innerText.includes(${JSON.stringify(title)})`, "Team name restored");
+
+  // Hold real roster responses in the browser. No reply is replaced or fabricated, so a
+  // timestamp advancing during this gate must come from the existing live Hub SSE stream.
+  const holdRoster = () => page.evaluate(`(() => {
+    const original = window.fetch;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const state = window.__activityRoster = { original, release, calls: 0 };
+    window.fetch = async (...args) => {
+      const roster = new URL(String(args[0]), location.href).pathname === '/v1/agents' && (args[1]?.method || 'GET') === 'GET';
+      if (roster) state.calls++;
+      const response = await original.apply(window, args);
+      if (roster) await gate;
+      return response;
+    };
+  })()`);
+  const releaseRoster = () => page.evaluate(`(() => { window.fetch = window.__activityRoster.original; window.__activityRoster.release(); delete window.__activityRoster; })()`);
+  await holdRoster();
+  try {
+    const sent = await call("POST", `/v1/agents/${member.id}/messages`, { text: "Real Hub activity regression" });
+    const db = new DatabaseSync(join(hub.home, "state.db"), { readOnly: true });
+    let inputAt;
+    try {
+      inputAt = db.prepare("SELECT ts FROM events WHERE agent_id = ? AND message_id = ? AND type = 'agent.input'").get(member.id, sent.message_id)?.ts;
+    } finally { db.close(); }
+    assert.ok(inputAt && Date.parse(inputAt) > teamBefore, "Member input must have a new persisted event timestamp");
+    await ready(`Date.parse(${timeOf(teamRow)}) >= ${Date.parse(inputAt)}`, "Member activity advances its team via real SSE while roster HTTP waits");
+    assert.equal(await page.evaluate(`Date.parse(${timeOf(soloRow)})`), Date.parse(soloAt), "Member activity must not leak into the solo list row");
+  } finally {
+    await releaseRoster();
+  }
+  const roster = await call("GET", "/v1/agents");
+  const active = roster.agents.filter(a => a.session_domain === "team" && a.team_work_id === work && a.last_activity_at);
+  const expected = Math.max(...active.map(a => Date.parse(a.last_activity_at)));
+  await ready(`Date.parse(${timeOf(teamRow)}) >= ${expected}`, "Roster revalidation preserves latest team activity");
+
+  // Simulate an interrupted connection while the member is streaming. Seed events at the
+  // real SQLite boundary, as the transcript fixtures do. Hub's real reconnect SSE must
+  // replay them, including an older clock in a newer event sequence.
+  const latest = Math.max(Date.now(), expected) + 60_000;
+  await holdRoster();
+  try {
+    proxy.disconnectEventStreams();
+    const db = new DatabaseSync(join(hub.home, "state.db"));
+    try {
+      db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+      const insert = db.prepare("INSERT INTO events (id, ts, schema, type, data, agent_id) VALUES (?, ?, 1, 'agent.output', ?, ?)");
+      for (let i = 0; i < 20; i++) {
+        const ts = new Date(latest - (i === 19 ? 10 : 18 - i)).toISOString().replace("Z", "+00:00");
+        insert.run(randomUUID(), ts, JSON.stringify({ id: member.id, stream: "text", text: "delta" }), member.id);
+      }
+      db.exec("COMMIT");
+    } finally { db.close(); }
+    await ready(`Date.parse(${timeOf(teamRow)}) === ${latest}`, "Reconnected SSE replays streaming activity monotonically while roster HTTP waits");
+    assert.equal(await page.evaluate(`Date.parse(${timeOf(soloRow)})`), Date.parse(soloAt), "Replayed member activity cannot change the solo clock");
+    assert.ok(await page.evaluate("window.__activityRoster.calls <= 2"), "Streaming replay must not produce a roster request storm");
+  } finally {
+    await releaseRoster();
+  }
+  const reloaded = await call("GET", "/v1/agents");
+  assert.equal(Date.parse(reloaded.agents.find(a => a.id === member.id).last_activity_at), latest);
+  await ready(`Date.parse(${timeOf(teamRow)}) === ${latest}`, "Persisted and replayed clocks agree");
+  console.log("[PASS] Real-Hub conversation activity — persisted solo clock, metadata isolation, live/replayed member SSE and roster revalidation");
+}
+
 export async function verifyWorkContext(page, fixture, solo, narrow, consoleErrors = []) {
   const { lead, member, work, first, second, tasks, question } = fixture;
   const open = async (hash) => {

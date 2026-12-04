@@ -81,7 +81,7 @@ pub(super) async fn list_agents(
         }
     }
     let store = state.store().as_ref();
-    let (unusable_res, relations_res) = tokio::join!(
+    let (unusable_res, relations_res, activity_res) = tokio::join!(
         futures::future::try_join_all(unique.into_iter().map(|(key, agent)| {
             let policy_ref = policy.as_ref();
             async move {
@@ -92,9 +92,12 @@ pub(super) async fn list_agents(
             }
         })),
         crossagents_orchestrator::relations::Relations::of(store),
+        store.conversation_activity(),
     );
     let unusable_map: HashMap<UnusableKey, Option<String>> = unusable_res?.into_iter().collect();
     let relations = relations_res?;
+    let activity = activity_res?;
+    let last_activity_at = agents.iter().map(|agent| activity.get(&agent.id).copied()).collect();
     let mut domains = Vec::with_capacity(agents.len());
     let mut team_work_ids = Vec::with_capacity(agents.len());
     let mut unusable = Vec::with_capacity(agents.len());
@@ -125,6 +128,7 @@ pub(super) async fn list_agents(
         agents,
         domains,
         team_work_ids,
+        last_activity_at,
         unusable,
         unguarded,
         cursor_mcp,
