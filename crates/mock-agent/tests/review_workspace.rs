@@ -121,17 +121,15 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     // An explicit second review of the same verified SHA gets a fresh checkout. A late
     // verdict from the first round cannot affect this round even while its reviewer is active.
     let lead = t.agent(boss).await;
-    t.hub
-        .orchestrator
-        .call_tool(
-            &lead,
-            "review_request",
-            json!({
-                "task": "a", "reviewer": reviewer
-            }),
-        )
-        .await
-        .unwrap();
+    t.execute_tool(
+        &lead,
+        "review_request",
+        json!({
+            "task": "a", "reviewer": reviewer
+        }),
+    )
+    .await
+    .unwrap();
     let (second, second_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only").await;
     assert_ne!(second_dir, resumed_dir);
     assert_eq!(second.report.review_attempt, 2);
@@ -160,17 +158,15 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     assert_eq!(git(&worker, &["rev-parse", "HEAD"]), verified);
     assert_eq!(task(&t, run).await.status, TaskStatus::Passed);
     let lead = t.agent(boss).await;
-    t.hub
-        .orchestrator
-        .call_tool(
-            &lead,
-            "review_request",
-            json!({
-                "task": "a", "reviewer": reviewer
-            }),
-        )
-        .await
-        .unwrap();
+    t.execute_tool(
+        &lead,
+        "review_request",
+        json!({
+            "task": "a", "reviewer": reviewer
+        }),
+    )
+    .await
+    .unwrap();
     let (third, third_dir) = review_ready(&t, run, reviewer, "worker.txt", "review only").await;
     assert_eq!(third.report.review_attempt, 3);
     assert_ne!(third_dir, second_dir);
@@ -186,9 +182,7 @@ async fn review_edits_and_commits_stay_private_through_restart_and_acceptance() 
     let mut w = t.watch().await;
     let lead = t.agent(boss).await;
     let result = t
-        .hub
-        .orchestrator
-        .call_tool(&lead, "task_accept", json!({"task": "a"}))
+        .execute_tool(&lead, "task_accept", json!({"task": "a"}))
         .await
         .unwrap();
     assert_eq!(result["as"], "verified");

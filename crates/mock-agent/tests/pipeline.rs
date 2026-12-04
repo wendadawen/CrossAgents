@@ -344,11 +344,10 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     spec["goal"] = json!(format!("{missing} {stale} {current}"));
     spec["acceptance"] = json!([has("g.txt", "v1"), has("g.txt", "v")]);
     let lead = t.agent(boss).await;
-    let o = &t.hub.orchestrator;
-    o.call_tool(&lead, "task_update", json!({ "task": "g", "spec": spec }))
+    t.execute_tool(&lead, "task_update", json!({ "task": "g", "spec": spec }))
         .await
         .unwrap();
-    o.call_tool(&lead, "task_verify", json!({ "task": "g" }))
+    t.execute_tool(&lead, "task_verify", json!({ "task": "g" }))
         .await
         .unwrap();
     w.until(
@@ -356,7 +355,7 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
         task_is("g", TaskStatus::Passed),
     )
     .await;
-    o.call_tool(
+    t.execute_tool(
         &lead,
         "review_request",
         json!({ "task": "g", "reviewer": critic.id, "fresh": false }),
@@ -375,8 +374,8 @@ async fn a_stale_review_on_the_same_commit_cannot_approve_the_new_contract() {
     );
     assert_eq!(second["report"]["review"], "current approval");
     assert_eq!(second["report"]["checks"].as_array().unwrap().len(), 2);
-    let accept = o
-        .call_tool(&lead, "task_accept", json!({ "task": "g" }))
+    let accept = t
+        .execute_tool(&lead, "task_accept", json!({ "task": "g" }))
         .await
         .unwrap();
     assert_eq!(accept["as"], "verified", "{accept}");

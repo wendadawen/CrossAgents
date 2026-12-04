@@ -1,5 +1,5 @@
 use crossagents_core::{
-    AgentClaim, ClaimRole, EventKind, Run, RunId, RunStatus, SegmentSession, TaskId, TaskStatus,
+    AgentClaim, ClaimRole, EventKind, Run, RunId, RunStatus, SegmentSession, TaskStatus,
 };
 use serde_json::json;
 
@@ -475,51 +475,100 @@ async fn a_reviewer_without_a_verdict_is_reminded_once() {
 
 #[tokio::test]
 async fn a_review_waits_for_a_reviewer_that_is_busy_and_opens_when_it_is_free() {
-    let f = Fixture::new().await;
-    // Ivy is busy with a task of another run.
-    let other = Run {
-        id: RunId::new(),
-        status: RunStatus::Completed,
-        ..f.run.clone()
-    };
-    f.store.insert_run(&other).await.unwrap();
-    f.store
-        .claim_agent(&AgentClaim::new(
-            f.ivy.id,
-            other.id,
-            Some(TaskId::new()),
-            ClaimRole::Reviewer,
-            false,
-        ))
+    let f = Fixture::with_git().await;
+    f.create(json!([
+        {
+            "key": "b", "title": "task b", "assignee": f.max.id, "reviewer": f.ivy.id,
+            "spec": spec("do b", &["b/"]),
+        },
+        {
+            "key": "a", "title": "task a", "assignee": f.rex.id, "reviewer": f.ivy.id,
+            "spec": spec("do a", &["a/"]),
+        }
+    ]))
+    .await;
+
+    // Ivy is already reviewing another task, in its own checkout with a live claim.
+    let other = f.task_by_key("b").await;
+    f.orchestrator
+        .complete(&f.max, other.id, "done".into())
         .await
         .unwrap();
-    f.create(json!([json!({
-        "key": "a", "title": "task a", "assignee": f.rex.id, "reviewer": f.ivy.id,
-        "spec": spec("do a", &["a/"]),
-    })]))
-    .await;
+    let other = f.until("b", TaskStatus::Reviewing).await;
+    let held = f.claim_of(f.ivy.id).await.expect("Ivy holds the first review");
+    assert_eq!(
+        (held.task_id, held.role),
+        (Some(other.id), ClaimRole::Reviewer)
+    );
+    let other_checkout = other.report.review_workspace.as_ref().unwrap();
+    assert!(other_checkout.is_dir());
+
     let task = f.task_by_key("a").await;
     f.orchestrator
         .complete(&f.rex, task.id, "done".into())
         .await
         .unwrap();
 
-    let waiting = f.until("a", TaskStatus::Passed).await;
+    f.until("a", TaskStatus::Passed).await;
+    // Verification publishes Passed before it attempts to open the review, while
+    // still holding the run lock. Read the task again after that attempt finishes.
+    let waiting = {
+        let _guard = f.orchestrator.lock(f.run.id).await;
+        f.task_by_key("a").await
+    };
+    assert_eq!(waiting.status, TaskStatus::Passed);
     assert!(
         waiting
             .progress
             .as_deref()
-            .is_some_and(|p| p.starts_with("review waits: ")),
+            .is_some_and(|p| {
+                p.starts_with("review waits: ") && p.contains("Ivy is busy") && p.contains("#b")
+            }),
         "{waiting:?}"
     );
+    assert_eq!(f.claim_of(f.ivy.id).await, Some(held));
+    assert!(waiting.reviewer.is_none());
+    assert!(waiting.report.review_workspace.is_none());
+    assert_eq!(waiting.report.review_attempt, 0);
+    assert!(other_checkout.is_dir());
+    assert_eq!(
+        f.store.get_agent(f.ivy.id).await.unwrap().cwd,
+        *other_checkout
+    );
+    f.orchestrator.drain_relays().await;
 
-    // Ivy is free: the run moves on and the review opens.
-    f.store.release_agent(f.ivy.id, other.id).await.unwrap();
-    let mut run = f.store.get_run(f.run.id).await.unwrap();
-    f.orchestrator.schedule(&mut run).await.unwrap();
+    // Ivy submits the first verdict through its actual review claim and becomes free.
+    f.orchestrator
+        .admit_tool(&f.ivy, "review_submit")
+        .await
+        .unwrap()
+        .execute(json!({
+            "task_id": other.id, "approve": true, "notes": "approved b",
+            "reviewed_sha": other.report.reviewed_sha, "review_attempt": other.report.review_attempt,
+        }))
+        .await
+        .0
+        .unwrap();
+    assert!(f.claim_of(f.ivy.id).await.is_none());
+    {
+        let _guard = f.orchestrator.lock(f.run.id).await;
+        let mut run = f.store.get_run(f.run.id).await.unwrap();
+        f.orchestrator.schedule(&mut run).await.unwrap();
+    }
     let opened = f.until("a", TaskStatus::Reviewing).await;
     assert_eq!(opened.reviewer, Some(f.ivy.id));
     assert!(opened.progress.is_none(), "{opened:?}");
+    let claim = f.claim_of(f.ivy.id).await.expect("Ivy holds the waiting review now");
+    assert_eq!(
+        (claim.task_id, claim.role),
+        (Some(task.id), ClaimRole::Reviewer)
+    );
+    let checkout = opened.report.review_workspace.as_ref().unwrap();
+    assert!(checkout.is_dir());
+    assert_ne!(Some(checkout), opened.worktree.as_ref());
+    assert_ne!(checkout, other_checkout);
+    assert_eq!(opened.report.review_attempt, 1);
+    assert_eq!(opened.report.reviewed_sha, opened.report.verified_sha);
 }
 
 // ---------------------------------------------------------------------------------------
