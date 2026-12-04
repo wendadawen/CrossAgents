@@ -98,14 +98,13 @@ async function blurFocused(page, selector) {
   assert.equal(await focused(page, selector), false, "Focus moved out of the editor");
 }
 
-async function finish(page, selector, key, composing = false) {
+async function pressEditorKey(page, selector, key, composing = false) {
   assert.equal(await focused(page, selector), true, `${key} must target the focused editor`);
   if (composing) {
     await page.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: ${JSON.stringify(key)}, bubbles: true, cancelable: true, isComposing: true}))`);
     return;
   }
   await keyPress(page, key);
-  if (await focused(page, selector)) await blurFocused(page, selector);
 }
 
 /** Exercise the production React controls, real computed layout and real Hub mutations. */
@@ -159,12 +158,11 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     })()`);
     const el = `document.querySelector(${JSON.stringify(input)})`;
     try {
-      assert.equal(await focused(page, input), true, "Enter targets the draft before rejection");
-      await keyPress(page, "Enter");
-      await blurFocused(page, input);
+      await pressEditorKey(page, input, "Enter");
       await ready(`window.__titleEditorCalls.rejection.status >= 400`, "real Hub rejected save");
       assert.equal(await page.evaluate(`${el}?.getAttribute('aria-busy')`), "true", "Editor remains pending until the API completes");
       assert.equal(await page.evaluate(`${el}?.readOnly`), true);
+      await blurFocused(page, input);
       assert.equal(await writesTo(path), before + 1, "Enter plus blur sends one pending mutation");
     } finally {
       await page.evaluate("window.__titleEditorCalls.rejection.release()");
@@ -177,7 +175,7 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await blurFocused(page, input);
     assert.equal(await writesTo(path), before + 1, "A failed draft is not resubmitted by blur");
     await focusInput(page, input);
-    await finish(page, input, "Enter");
+    await pressEditorKey(page, input, "Enter");
     await ready(`!${el}`, "successful retry closes the editor");
     assert.equal(await writesTo(path), before + 2, "Explicit retry saves the same draft once");
   };
@@ -189,6 +187,14 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
       assert.equal(response.status, 200, response.text);
       return response.json().work.title;
     };
+    const agentRecord = async (id) => {
+      const { hub } = fixture;
+      const response = await hubRequest(hub.port, "GET", "/v1/agents", { token: hub.token });
+      assert.equal(response.status, 200, response.text);
+      const agent = response.json().agents.find(agent => agent.id === id);
+      assert.ok(agent, `Agent ${id} exists in the Hub`);
+      return agent;
+    };
     const original = await workTitle();
     await open(`#/work/${fixture.work}/${fixture.second.id}`, titleButton, original);
     if (narrow) await ready(`!!document.querySelector(${JSON.stringify(progressButton)})`, "inline round progress present");
@@ -197,7 +203,7 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await startEdit(titleButton, titleInput);
     await draft(page, titleInput, `  ${long}  `);
     assertHeaderLayout(before, await headerLayout(page, titleInput), `${mode} team title editing`);
-    await finish(page, titleInput, "Enter", true);
+    await pressEditorKey(page, titleInput, "Enter", true);
     assert.equal(await writesTo(workPath), 0, "IME confirmation must not rename");
     assert.equal(await page.evaluate(`!!document.querySelector(${JSON.stringify(titleInput)})`), true);
     await rejectSave(workPath, { title: "" }, titleInput, `  ${long}  `, /团队名称不能为空/);
@@ -210,12 +216,12 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await startEdit(titleButton, titleInput);
     assertHeaderLayout(longBefore, await headerLayout(page, titleInput), `${mode} reopening long team title`);
     await draft(page, titleInput, "cancel this title");
-    await finish(page, titleInput, "Escape");
+    await pressEditorKey(page, titleInput, "Escape");
     await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === ${JSON.stringify(long)}`, "Escape restores title");
     assert.equal(await writesTo(workPath), 2);
     await startEdit(titleButton, titleInput);
     await draft(page, titleInput, "   ");
-    await finish(page, titleInput, "Enter");
+    await pressEditorKey(page, titleInput, "Enter");
     await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === ${JSON.stringify(long)}`, "blank title keeps old value");
     assert.equal(await writesTo(workPath), 2);
     await startEdit(titleButton, titleInput);
@@ -229,9 +235,11 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await draft(page, titleInput, original);
     await press(page, moreButton, narrow);
     await ready(`document.querySelector(${JSON.stringify(moreButton)})?.getAttribute('aria-expanded') === 'true'`, "more actions opens while renaming");
-    if (await focused(page, titleInput)) await blurFocused(page, titleInput);
     await click(page, moreButton);
     await ready(`document.querySelector(${JSON.stringify(moreButton)})?.getAttribute('aria-expanded') === 'false'`, "more actions closed");
+    // Touch may leave the editor focused after opening the menu. Explicitly move
+    // focus to the menu button after closing it to finish the unchanged edit.
+    await page.evaluate(`document.querySelector(${JSON.stringify(moreButton)}).focus()`);
     await ready(`!document.querySelector(${JSON.stringify(titleInput)})`, "unchanged title edit closed");
     assert.equal(await writesTo(workPath), 3);
 
@@ -245,7 +253,8 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).maxLength`), 32);
     assertHeaderLayout(nameBefore, await headerLayout(page, titleInput), `${mode} agent name editing`);
     await draft(page, titleInput, "1invalid");
-    await finish(page, titleInput, "Enter");
+    await pressEditorKey(page, titleInput, "Enter");
+    await blurFocused(page, titleInput);
     await ready(`document.querySelector(${JSON.stringify(titleInput)})?.getAttribute('aria-invalid') === 'true'`, "real invalid-name error shown");
     const error = await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).getAttribute('aria-description')`);
     assert.match(error, /1invalid/);
@@ -256,13 +265,15 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     assert.equal(await writesTo(namePath), 1, "a rejected draft is not resubmitted by a trailing blur");
     const newName = `Context Member ${narrow ? "Narrow" : "Wide"}`;
     await draft(page, titleInput, newName);
-    await finish(page, titleInput, "Enter");
+    await pressEditorKey(page, titleInput, "Enter");
     await ready(`document.querySelector(${JSON.stringify(nameButton)})?.textContent === ${JSON.stringify(newName)}`, "agent retry persisted");
+    assert.equal((await agentRecord(fixture.member.id)).name, newName);
     assert.equal(await writesTo(namePath), 2);
     await startEdit(nameButton, titleInput);
     await draft(page, titleInput, fixture.member.name);
-    await finish(page, titleInput, "Enter");
+    await pressEditorKey(page, titleInput, "Enter");
     await ready(`document.querySelector(${JSON.stringify(nameButton)})?.textContent === ${JSON.stringify(fixture.member.name)}`, "original member name restored");
+    assert.equal((await agentRecord(fixture.member.id)).name, fixture.member.name);
     assert.equal(await writesTo(namePath), 3);
 
     // List rename uses the topic endpoint for ordinary conversations.
@@ -292,11 +303,13 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     })()`), true, "Long list title editor remains inside its row");
     await rejectSave(topicPath, { topic: 123 }, listInput, longTopic, /topic.*invalid type/i);
     await ready(`document.querySelector(${JSON.stringify(row)})?.innerText.includes(${JSON.stringify(newTopic)})`, "list rename persisted");
+    assert.equal((await agentRecord(solo.id)).topic, newTopic);
     assert.equal(await writesTo(topicPath), 2);
     await renameRow();
     await draft(page, listInput, solo.topic);
-    await finish(page, listInput, "Enter");
+    await pressEditorKey(page, listInput, "Enter");
     await ready(`document.querySelector(${JSON.stringify(row)})?.innerText.includes(${JSON.stringify(solo.topic)})`, "original solo topic restored");
+    assert.equal((await agentRecord(solo.id)).topic, solo.topic);
     assert.equal(await writesTo(topicPath), 3);
 
     const teamRow = `[data-row-key="team:${fixture.work}"]`;
@@ -307,10 +320,12 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await draft(page, teamInput, teamTitle);
     await rejectSave(workPath, { title: "" }, teamInput, teamTitle, /团队名称不能为空/);
     await ready(`document.querySelector(${JSON.stringify(teamRow)})?.innerText.includes(${JSON.stringify(teamTitle)})`, "list team rename persisted");
+    assert.equal(await workTitle(), teamTitle);
     await renameRow(teamRow);
     await draft(page, teamInput, original);
-    await finish(page, teamInput, "Enter");
+    await pressEditorKey(page, teamInput, "Enter");
     await ready(`document.querySelector(${JSON.stringify(teamRow)})?.innerText.includes(${JSON.stringify(original)})`, "original team list title restored");
+    assert.equal(await workTitle(), original);
     assert.equal(await writesTo(workPath), 6);
   } finally {
     await page.evaluate(`window.fetch = window.__titleEditorCalls.fetch; delete window.__titleEditorCalls;`);
