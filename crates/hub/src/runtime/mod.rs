@@ -522,14 +522,13 @@ async fn publish(bus: &EventBus, kind: EventKind) {
 /// Publishes what the session's inbox says now, for a session this forwarder owns: what
 /// clients show as "busy"/"next".
 async fn announce_inbox(bus: &EventBus, id: AgentId, live: &LiveMap, generation: u64) {
+    let live = live.lock().await;
     let delivery = live
-        .lock()
-        .await
         .get(&id)
         .filter(|live| live.generation == generation)
         .map(|live| live.inbox.delivery());
-    if let Some(delivery) = delivery {
-        publish(bus, EventKind::AgentDeliveryChanged { id, delivery }).await;
+    if let Some((delivery, pending)) = delivery {
+        publish(bus, EventKind::AgentDeliveryChanged { id, delivery, pending: Some(pending) }).await;
     }
 }
 

@@ -111,7 +111,7 @@ pub fn summary(kind: &EventKind) -> String {
         EventKind::AgentStatusChanged { id, from, to } => {
             format!("{} {} -> {}", short(id), enum_name(from), enum_name(to))
         }
-        EventKind::AgentDeliveryChanged { id, delivery } => format!(
+        EventKind::AgentDeliveryChanged { id, delivery, .. } => format!(
             "{} {} ({} waiting)",
             short(id),
             enum_name(&delivery.state),

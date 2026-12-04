@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::*;
 
 mod tool_details;
+mod queue_trace;
 
 fn ev(seq: u64, kind: EventKind) -> Event {
     Event {
@@ -132,10 +133,10 @@ fn groups_output_and_tools_by_turn() {
 
     assert_eq!(fold.last_seq, 17);
     let turns: Vec<&TranscriptTurn> = fold.turns().collect();
-    assert_eq!(turns.len(), 3);
+    assert_eq!(turns.len(), 1);
     let first = turns[0];
     assert_eq!(first.stop_reason, Some(StopReason::EndTurn));
-    assert_eq!(first.from, Some(MessageSource::Human));
+    assert_eq!(fold.messages[&m1].from, Some(MessageSource::Human));
     assert_eq!(
         first.items,
         vec![
@@ -174,14 +175,14 @@ fn groups_output_and_tools_by_turn() {
     assert_eq!((stat.added, stat.removed), (1, 1));
     assert_eq!(stat.source, crossagents_core::DiffSource::Driver);
     assert!(fold.diffs[&m1].contains("+y"));
-    let second = turns[1];
+    let second = &fold.messages[&m2];
     assert_eq!(second.input, "next");
-    assert!(second.started_at.is_none() && second.items.is_empty());
+    assert!(fold.turns().all(|turn| turn.message_id != m2));
     // Taken back before it started: the row stays, marked, as the live events show it.
-    let third = turns[2];
+    let third = &fold.messages[&m3];
     assert_eq!(third.input, "never mind");
     assert_eq!(third.withdrawn, Some(true));
-    assert!(third.started_at.is_none());
+    assert!(fold.turns().all(|turn| turn.message_id != m3));
     assert_eq!(fold.usage.as_ref().map(|u| u.used), Some(10));
 }
 
@@ -210,9 +211,8 @@ fn a_reload_keeps_the_queued_reason_and_the_withdrawal() {
     fold.push(&ev(1, input(m1, "first", None)));
     fold.push(&ev(2, EventKind::AgentTurnStarted { id, message_id: m1 }));
     fold.push(&ev(3, input(m2, "second", Some(QueuedReason::TurnRunning))));
-    let turns: Vec<&TranscriptTurn> = fold.turns().collect();
     assert_eq!(
-        turns[1].queued_reason,
+        fold.messages[&m2].queued_reason,
         Some(QueuedReason::TurnRunning),
         "the reason the live event carried is missing from the snapshot"
     );
@@ -221,10 +221,9 @@ fn a_reload_keeps_the_queued_reason_and_the_withdrawal() {
         4,
         EventKind::AgentInputWithdrawn { id, message_id: m2 },
     ));
-    let turns: Vec<&TranscriptTurn> = fold.turns().collect();
-    assert_eq!(turns.len(), 2, "the withdrawn row must stay");
-    assert_eq!(turns[1].withdrawn, Some(true));
-    assert!(turns[1].started_at.is_none());
+    assert_eq!(fold.messages.len(), 2, "the withdrawn receipt must stay");
+    assert_eq!(fold.messages[&m2].withdrawn, Some(true));
+    assert!(fold.turns().all(|turn| turn.message_id != m2));
 
     // A turn that already started cannot be withdrawn; it stays a started turn.
     fold.push(&ev(
@@ -232,8 +231,8 @@ fn a_reload_keeps_the_queued_reason_and_the_withdrawal() {
         EventKind::AgentInputWithdrawn { id, message_id: m1 },
     ));
     let turns: Vec<&TranscriptTurn> = fold.turns().collect();
-    assert_eq!(turns[0].withdrawn, None);
-    assert!(turns[0].started_at.is_some());
+    assert_eq!(fold.messages[&m1].withdrawn, None);
+    assert_eq!(turns[0].message_id, m1);
 }
 
 #[test]
@@ -263,6 +262,7 @@ fn a_steered_message_is_read_in_the_turn_it_joined() {
         EventKind::AgentSteered {
             id,
             message_id: s1,
+            parent_message_id: Some(m1),
             text: "read me".into(),
             from: None,
             attachments: Vec::new(),
@@ -270,6 +270,7 @@ fn a_steered_message_is_read_in_the_turn_it_joined() {
         EventKind::AgentSteered {
             id,
             message_id: s2,
+            parent_message_id: Some(m1),
             text: "still waiting".into(),
             from: None,
             attachments: Vec::new(),
@@ -286,45 +287,32 @@ fn a_steered_message_is_read_in_the_turn_it_joined() {
         EventKind::AgentSteered {
             id,
             message_id: s3,
+            parent_message_id: Some(m1),
             text: "read before it landed".into(),
             from: None,
             attachments: Vec::new(),
         },
     ];
+    let events: Vec<_> = kinds.into_iter().enumerate().map(|(i, kind)| ev(i as u64 + 1, kind)).collect();
     let mut fold = Fold::default();
-    for (i, kind) in kinds.into_iter().enumerate() {
-        fold.push(&ev(i as u64 + 1, kind));
+    for event in &events {
+        fold.push(event);
     }
     let turns: Vec<&TranscriptTurn> = fold.turns().collect();
     assert_eq!(turns.len(), 1);
     let items = &turns[0].items;
-    assert_eq!(
-        items.as_slice(),
-        [
-            TranscriptItem::Steer {
-                message_id: s1,
-                text: "read me".into(),
-                attachments: Vec::new(),
-                read: true,
-            },
-            TranscriptItem::Steer {
-                message_id: s2,
-                text: "still waiting".into(),
-                attachments: Vec::new(),
-                read: false,
-            },
-            TranscriptItem::Output {
-                stream: OutputStream::Text,
-                text: "working".into(),
-            },
-            TranscriptItem::Steer {
-                message_id: s3,
-                text: "read before it landed".into(),
-                attachments: Vec::new(),
-                read: true,
-            },
-        ]
-    );
+    assert_eq!(items.len(), 4);
+    for (index, message, accepted, read) in [
+        (0, s1, 2, Some(5)),
+        (1, s2, 3, None),
+        (3, s3, 7, Some(6)),
+    ] {
+        assert!(matches!(&items[index], TranscriptItem::Steer {
+            message_id, parent_message_id: Some(parent), accepted_at, read_at, seq, ..
+        } if *message_id == message && *parent == m1 && *seq == events[accepted].seq
+            && *accepted_at == events[accepted].ts && *read_at == read.map(|i: usize| events[i].ts)));
+    }
+
 }
 
 #[test]
@@ -535,7 +523,7 @@ fn last_output_at_advances_across_output_and_tools_and_survives_refold() {
     // Incremental fold step-by-step
     let mut inc = Fold::default();
     inc.push(&events[0]);
-    assert_eq!(inc.turns().next().unwrap().last_output_at, None);
+    assert!(inc.turns().next().is_none());
     inc.push(&events[1]);
     assert_eq!(inc.turns().next().unwrap().last_output_at, Some(t(1)));
     inc.push(&events[2]);
@@ -588,9 +576,9 @@ fn duplicate_agent_input_is_deduplicated_by_message_id() {
     fold.push(&input_ev(1));
     fold.push(&input_ev(2));
     assert_eq!(
-        fold.turns().count(),
+        fold.messages.len(),
         1,
-        "duplicate AgentInput with identical message_id must not create two turns"
+        "duplicate AgentInput with identical message_id must not create two receipts"
     );
 }
 
@@ -663,7 +651,7 @@ fn pre_turn_and_idle_warnings_become_first_class_timeline_notices() {
         },
     ));
 
-    assert_eq!(fold.entries.len(), 6);
+    assert_eq!(fold.entries.len(), 7);
     assert!(matches!(
         &fold.entries[0],
         TimelineEntry::Notice {
@@ -681,14 +669,14 @@ fn pre_turn_and_idle_warnings_become_first_class_timeline_notices() {
             ..
         }
     ));
-    let turn = fold.entries[2].as_turn().expect("Turn 1 at index 2");
+    let turn = fold.entries[3].as_turn().expect("Turn 1 at index 3");
     assert_eq!(turn.items.len(), 1);
     assert!(matches!(
         &turn.items[0],
         TranscriptItem::Warning { message } if message == "in-turn retry"
     ));
     assert!(matches!(
-        &fold.entries[3],
+        &fold.entries[4],
         TimelineEntry::Notice {
             seq: 7,
             level: TimelineNoticeLevel::Warning,
@@ -697,7 +685,7 @@ fn pre_turn_and_idle_warnings_become_first_class_timeline_notices() {
         } if message.contains("cannot resume")
     ));
     assert!(matches!(
-        &fold.entries[4],
+        &fold.entries[5],
         TimelineEntry::Notice {
             seq: 8,
             level: TimelineNoticeLevel::Info,
@@ -705,7 +693,7 @@ fn pre_turn_and_idle_warnings_become_first_class_timeline_notices() {
         }
     ));
     assert!(matches!(
-        &fold.entries[5],
+        &fold.entries[6],
         TimelineEntry::Notice {
             seq: 9,
             level: TimelineNoticeLevel::Info,

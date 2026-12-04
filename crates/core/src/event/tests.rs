@@ -250,6 +250,7 @@ fn all_event_kinds() -> Vec<EventKind> {
         EventKind::AgentDeliveryChanged {
             id,
             delivery: DeliveryStatus::default(),
+            pending: Some(Vec::new()),
         },
         EventKind::AgentInput {
             id,
@@ -724,4 +725,31 @@ fn a_historical_steer_has_no_invented_parent() {
             ..
         }
     ));
+}
+
+
+#[test]
+fn delivery_events_preserve_real_order_and_historical_unknown_order() {
+    let id = AgentId::new();
+    let first = MessageId::new();
+    let second = MessageId::new();
+    let old = serde_json::json!({
+        "type": "agent.delivery_changed",
+        "data": { "id": id, "delivery": { "state": "turn", "queued": 2 } }
+    });
+    let historical: EventKind = serde_json::from_value(old.clone()).unwrap();
+    assert!(matches!(&historical, EventKind::AgentDeliveryChanged { pending: None, .. }));
+    assert_eq!(serde_json::to_value(historical).unwrap(), old);
+    for pending in [vec![second, first], Vec::new()] {
+        let event = EventKind::AgentDeliveryChanged {
+            id,
+            delivery: DeliveryStatus { state: DeliveryState::Turn, queued: pending.len() },
+            pending: Some(pending.clone()),
+        };
+        let wire = serde_json::to_value(event).unwrap();
+        assert_eq!(wire["data"]["pending"], serde_json::json!(&pending));
+        assert!(matches!(serde_json::from_value::<EventKind>(wire).unwrap(),
+            EventKind::AgentDeliveryChanged { pending: Some(ids), delivery, .. }
+            if ids == pending && delivery.queued == pending.len() && delivery.state == DeliveryState::Turn));
+    }
 }

@@ -4,7 +4,10 @@ import type { AgentId } from "./AgentId";
 import type { Capabilities } from "./Capabilities";
 import type { DeliveryStatus } from "./DeliveryStatus";
 import type { DriverKind } from "./DriverKind";
+import type { MessageId } from "./MessageId";
+import type { MessageReceipt } from "./MessageReceipt";
 import type { TimelineEntry } from "./TimelineEntry";
+import type { TranscriptTurn } from "./TranscriptTurn";
 import type { TranscriptUsage } from "./TranscriptUsage";
 import type { WorkId } from "./WorkId";
 
@@ -34,6 +37,22 @@ delivery: DeliveryStatus,
  * errors/exits), and model switches uniformly so nothing is dropped outside a turn.
  */
 entries: Array<TimelineEntry>, 
+/**
+ * Canonical input content for the page, the active execution and the pending queue.
+ */
+messages: Array<MessageReceipt>, 
+/**
+ * The inbox's actual waiting order, independently of the page.
+ */
+pending: Array<MessageId>, 
+/**
+ * The running execution when its anchor is outside the requested page.
+ */
+active_turn: TranscriptTurn | null, 
+/**
+ * Read reports already persisted for steers whose acceptance has not arrived yet.
+ */
+early_steer_reads: Array<[MessageId, string]>, 
 /**
  * Latest context usage the agent reported.
  */

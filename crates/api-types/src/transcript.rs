@@ -28,6 +28,14 @@ pub struct Transcript {
     /// Carries turns, system/driver notices (including pre-turn startup warnings and
     /// errors/exits), and model switches uniformly so nothing is dropped outside a turn.
     pub entries: Vec<TimelineEntry>,
+    /// Canonical input content for the page, the active execution and the pending queue.
+    pub messages: Vec<MessageReceipt>,
+    /// The inbox's actual waiting order, independently of the page.
+    pub pending: Vec<MessageId>,
+    /// The running execution when its anchor is outside the requested page.
+    pub active_turn: Option<TranscriptTurn>,
+    /// Read reports already persisted for steers whose acceptance has not arrived yet.
+    pub early_steer_reads: Vec<(MessageId, DateTime<Utc>)>,
     /// Latest context usage the agent reported.
     pub usage: Option<TranscriptUsage>,
     /// What the conversation has spent: this agent and every teammate on its team, as far
@@ -90,7 +98,36 @@ pub enum TimelineNoticeLevel {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export)]
 pub enum TimelineEntry {
+    Receipt {
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        message_id: MessageId,
+    },
     Turn(Box<TranscriptTurn>),
+    InputRefused {
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        message_id: MessageId,
+        text: String,
+        from: Option<MessageSource>,
+        reason: QueuedReason,
+    },
+    /// A successful steer whose parent cannot be located in the recorded history.
+    UnattachedSteer {
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        message_id: MessageId,
+        parent_message_id: Option<MessageId>,
+        from: Option<MessageSource>,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<crossagents_core::Attachment>>", optional)]
+        attachments: Vec<crossagents_core::Attachment>,
+        read_at: Option<DateTime<Utc>>,
+    },
     Notice {
         id: String,
         #[ts(type = "number")]
@@ -183,7 +220,10 @@ impl TimelineEntry {
     pub fn seq(&self) -> u64 {
         match self {
             Self::Turn(turn) => turn.seq,
-            Self::Notice { seq, .. }
+            Self::Receipt { seq, .. }
+            | Self::InputRefused { seq, .. }
+            | Self::UnattachedSteer { seq, .. }
+            | Self::Notice { seq, .. }
             | Self::ModelSwitch { seq, .. }
             | Self::Handoff { seq, .. }
             | Self::SegmentStarted { seq, .. }
@@ -195,8 +235,11 @@ impl TimelineEntry {
 
     pub fn at(&self) -> DateTime<Utc> {
         match self {
-            Self::Turn(turn) => turn.sent_at,
-            Self::Notice { at, .. }
+            Self::Turn(turn) => turn.started_at,
+            Self::Receipt { at, .. }
+            | Self::InputRefused { at, .. }
+            | Self::UnattachedSteer { at, .. }
+            | Self::Notice { at, .. }
             | Self::ModelSwitch { at, .. }
             | Self::Handoff { at, .. }
             | Self::SegmentStarted { at, .. }
@@ -230,14 +273,17 @@ pub struct AgentExit {
     pub code: Option<i32>,
 }
 
-/// One message to the session and everything the agent did in answer to it.
+/// A single accepted input, independent of its execution.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct TranscriptTurn {
-    /// Sequence number of the `agent.input` event that created this turn.
-    #[serde(default)]
+pub struct MessageReceipt {
+    /// Sequence number of the `agent.input` event that accepted this message.
     #[ts(type = "number")]
-    pub seq: u64,
+    pub accepted_seq: u64,
+    pub accepted_at: DateTime<Utc>,
+    /// Reference to the execution anchor once this message starts.
+    #[ts(type = "number | null")]
+    pub execution_seq: Option<u64>,
     pub message_id: MessageId,
     pub input: String,
     /// Who sent the message; `None` for a person.
@@ -253,24 +299,6 @@ pub struct TranscriptTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reply_excerpt: Option<String>,
-    pub sent_at: DateTime<Utc>,
-    pub started_at: Option<DateTime<Utc>>,
-    pub completed_at: Option<DateTime<Utc>>,
-    /// When the turn last produced output or tool activity (`agent.turn_started` initially,
-    /// advanced on `agent.output` and `agent.tool_*`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub last_output_at: Option<DateTime<Utc>>,
-    /// Set once the turn has ended.
-    pub stop_reason: Option<StopReason>,
-    /// In arrival order. Consecutive output of the same stream is merged into one item.
-    pub items: Vec<TranscriptItem>,
-    /// What the turn changed, file by file; the diff itself is at
-    /// `GET /v1/agents/{key}/turns/{message_id}/diff`. Absent for turns that changed nothing
-    /// (or whose changes no one could see).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub diff: Option<TurnDiffStat>,
     /// Files sent with the message; their contents at
     /// `GET /v1/agents/{key}/attachments/{id}`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -292,6 +320,32 @@ pub struct TranscriptTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub withdrawn: Option<bool>,
+}
+
+/// An execution anchored at the persisted turn start.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TranscriptTurn {
+    #[ts(type = "number")]
+    pub seq: u64,
+    pub message_id: MessageId,
+    pub started_at: DateTime<Utc>,
+    pub completed_at: Option<DateTime<Utc>>,
+    /// When the turn last produced output or tool activity (`agent.turn_started` initially,
+    /// advanced on `agent.output` and `agent.tool_*`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_output_at: Option<DateTime<Utc>>,
+    /// Set once the turn has ended.
+    pub stop_reason: Option<StopReason>,
+    /// In arrival order. Consecutive output of the same stream is merged into one item.
+    pub items: Vec<TranscriptItem>,
+    /// What the turn changed, file by file; the diff itself is at
+    /// `GET /v1/agents/{key}/turns/{message_id}/diff`. Absent for turns that changed nothing
+    /// (or whose changes no one could see).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diff: Option<TurnDiffStat>,
 }
 
 /// Files a turn changed, with added and removed lines.
@@ -441,14 +495,19 @@ pub enum TranscriptItem {
         title: String,
         decision: crossagents_core::PermissionDecision,
     },
-    /// A message put into this turn while it ran. `read` once the model has seen it.
+    /// A successful steer, acknowledging the original parent execution.
     Steer {
         message_id: crossagents_core::MessageId,
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(as = "Option<Vec<crossagents_core::Attachment>>", optional)]
         attachments: Vec<crossagents_core::Attachment>,
-        read: bool,
+        parent_message_id: Option<MessageId>,
+        from: Option<MessageSource>,
+        #[ts(type = "number")]
+        seq: u64,
+        accepted_at: DateTime<Utc>,
+        read_at: Option<DateTime<Utc>>,
     },
     /// Worth showing, but nothing failed.
     Warning {

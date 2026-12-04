@@ -157,8 +157,20 @@ impl Runtime {
     /// them into. An agent with no session is idle, or still `starting` while its first
     /// session opens.
     pub(crate) async fn delivery_state(&self, agent: &Agent) -> DeliveryStatus {
+        self.delivery_snapshot(agent).await.0
+    }
+
+    pub(crate) async fn delivery_snapshot(&self, agent: &Agent) -> (DeliveryStatus, Vec<MessageId>) {
+        let live_map = self.inner.live.lock().await;
+        self.delivery_under_lock(agent, &live_map).await
+    }
+
+    async fn delivery_under_lock(
+        &self,
+        agent: &Agent,
+        live_map: &std::collections::HashMap<AgentId, Arc<super::Live>>,
+    ) -> (DeliveryStatus, Vec<MessageId>) {
         let inbox = {
-            let live_map = self.inner.live.lock().await;
             match live_map
                 .get(&agent.id)
                 .filter(|live| !live.inbox.is_closed())
@@ -170,14 +182,14 @@ impl Runtime {
         };
         match inbox {
             Some(inbox) => inbox.delivery(),
-            None => DeliveryStatus {
+            None => (DeliveryStatus {
                 state: if agent.status == AgentStatus::Starting {
                     DeliveryState::Starting
                 } else {
                     DeliveryState::Idle
                 },
                 queued: 0,
-            },
+            }, Vec::new()),
         }
     }
 
@@ -188,10 +200,11 @@ impl Runtime {
         let Ok(agent) = self.store().get_agent(id).await else {
             return;
         };
-        let delivery = self.delivery_state(&agent).await;
+        let live_map = self.inner.live.lock().await;
+        let (delivery, pending) = self.delivery_under_lock(&agent, &live_map).await;
         publish(
             &self.inner.bus,
-            EventKind::AgentDeliveryChanged { id, delivery },
+            EventKind::AgentDeliveryChanged { id, delivery, pending: Some(pending) },
         )
         .await;
     }

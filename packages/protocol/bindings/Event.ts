@@ -44,7 +44,11 @@ export type Event = {
 /**
  * Assigned by the store; strictly increasing. Used as the SSE event id.
  */
-seq: number, id: string, ts: string, schema: number, } & ({ "type": "device.created", "data": { device: Device, } } | { "type": "device.revoked", "data": { device: Device, } } | { "type": "device.updated", "data": { device: Device, } } | { "type": "hub.changed", "data": { id: string, } } | { "type": "hub.started", "data": { version: string, } } | { "type": "hub.stopping" } | { "type": "agent.created", "data": { agent: Agent, } } | { "type": "agent.updated", "data": { agent: Agent, } } | { "type": "agent.removed", "data": { id: AgentId, name: string, } } | { "type": "agent.status_changed", "data": { id: AgentId, from: AgentStatus, to: AgentStatus, } } | { "type": "agent.delivery_changed", "data": { id: AgentId, delivery: DeliveryStatus, } } | { "type": "agent.input", "data": { id: AgentId, message_id: MessageId, text: string, queued: boolean, 
+seq: number, id: string, ts: string, schema: number, } & ({ "type": "device.created", "data": { device: Device, } } | { "type": "device.revoked", "data": { device: Device, } } | { "type": "device.updated", "data": { device: Device, } } | { "type": "hub.changed", "data": { id: string, } } | { "type": "hub.started", "data": { version: string, } } | { "type": "hub.stopping" } | { "type": "agent.created", "data": { agent: Agent, } } | { "type": "agent.updated", "data": { agent: Agent, } } | { "type": "agent.removed", "data": { id: AgentId, name: string, } } | { "type": "agent.status_changed", "data": { id: AgentId, from: AgentStatus, to: AgentStatus, } } | { "type": "agent.delivery_changed", "data": { id: AgentId, delivery: DeliveryStatus, 
+/**
+ * Actual inbox order. Absent in events written before queue snapshots.
+ */
+pending?: Array<MessageId>, } } | { "type": "agent.input", "data": { id: AgentId, message_id: MessageId, text: string, queued: boolean, 
 /**
  * Who sent it; absent for a person.
  */
@@ -73,7 +77,15 @@ notices?: Array<string>,
 /**
  * Why it waits, when `queued`; absent when it starts a turn at once.
  */
-queued_reason?: QueuedReason, } } | { "type": "agent.input_refused", "data": { id: AgentId, message_id: MessageId, text: string, reason: QueuedReason, } } | { "type": "agent.input_updated", "data": { id: AgentId, message_id: MessageId, text: string, } } | { "type": "agent.model_changed", "data": { id: AgentId, model: string | null, effort: string | null, from_model: string | null, from_effort: string | null, } } | { "type": "agent.input_withdrawn", "data": { id: AgentId, message_id: MessageId, } } | { "type": "agent.steered", "data": { id: AgentId, message_id: MessageId, text: string, 
+queued_reason?: QueuedReason, } } | { "type": "agent.input_refused", "data": { id: AgentId, message_id: MessageId, text: string, reason: QueuedReason, 
+/**
+ * Who attempted the delivery. Absent in historical events.
+ */
+from?: MessageSource, } } | { "type": "agent.input_updated", "data": { id: AgentId, message_id: MessageId, text: string, } } | { "type": "agent.model_changed", "data": { id: AgentId, model: string | null, effort: string | null, from_model: string | null, from_effort: string | null, } } | { "type": "agent.input_withdrawn", "data": { id: AgentId, message_id: MessageId, } } | { "type": "agent.steered", "data": { id: AgentId, message_id: MessageId, 
+/**
+ * The input whose running turn accepted the steer. Absent in historical events.
+ */
+parent_message_id?: MessageId, text: string, 
 /**
  * Who sent it; absent for a person.
  */
