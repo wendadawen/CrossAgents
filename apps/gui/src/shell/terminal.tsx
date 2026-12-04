@@ -11,10 +11,10 @@ import "@xterm/xterm/css/xterm.css";
 import type { TerminalFrame } from "@bindings/TerminalFrame";
 import type { TerminalInfo } from "@bindings/TerminalInfo";
 import { errorText } from "../lib/apiClient";
-import { api } from "../api";
 import { Icon } from "../ui";
 import { useAgents } from "../state/agents";
 import { closeTerminal as closeTerminalApi, createTerminal, resizeTerminal, takeoverTerminal, terminalInput, terminalRelay, useRunRepo, useTerminalList } from "../state/terminals";
+import { getRunWorkspaceRoot } from "../state/workspace";
 import { getActiveHostScopeId, registerHostScoped } from "../lib/hostScope";
 import { fromBase64, takeBatch, termLabels } from "../lib/terminals";
 import { closeBottom, useLayout } from "../state/panes";
@@ -272,7 +272,7 @@ export async function newTerminal(dock: DockTarget = "bottom") {
   const target = scope;
   const host = getActiveHostScopeId();
   try {
-    const cwd = target.kind === "agent" ? target.cwd : (await api.filesTree({ kind: "run", run: target.run })).root;
+    const cwd = target.kind === "agent" ? target.cwd : await getRunWorkspaceRoot(target.run);
     if (host !== getActiveHostScopeId()) return;
     const info = await createTerminal({ cwd, project: target.project, cols: 100, rows: 30 });
     if (host !== getActiveHostScopeId()) return;

@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ToolLifecycle } from "@bindings/ToolLifecycle";
 import type { ToolCall } from "./toolcall.ts";
-import { loadToolCallDetail } from "./toolDetail.ts";
+import { loadToolCallDetail } from "../state/toolDetail.ts";
 import { hubEventBus } from "../hubEvents.ts";
+
+test("the tool detail cache owner is the only production caller of the lazy endpoint", () => {
+  const src = new URL("../", import.meta.url);
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).map(path => path.replaceAll("\\", "/"));
+  const directReads = files.filter(path => /\.tsx?$/.test(path) && !path.endsWith(".test.ts"))
+    .filter(path => /\bapi\.toolCallDetail\s*\(/.test(readFileSync(new URL(path, src), "utf8")));
+  assert.deepEqual(directReads, ["state/toolDetail.ts"]);
+});
 
 const agent_id = "detail-agent";
 const message_id = "shared-message";

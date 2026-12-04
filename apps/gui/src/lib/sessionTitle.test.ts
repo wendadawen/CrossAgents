@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { agentSessionTitle, sessionTitleChange, sessionTitleText, saveSessionTitle, workSessionTitle, type SessionTitle } from "./sessionTitle.ts";
+import { agentSessionTitle, sessionTitleChange, sessionTitleText, workSessionTitle, type SessionTitle } from "./sessionTitle.ts";
+import { saveSessionTitle } from "../state/sessionTitle.ts";
 
 const solo: SessionTitle = { kind: "soloTopic", agentId: "solo", value: "旧主题" };
 const member: SessionTitle = { kind: "memberName", agentId: "member", value: "Luna" };
@@ -32,19 +33,30 @@ test("only a solo topic supports clearing; an unchanged or equivalent draft is a
 
 test("the sole mutation adapter routes title changes to the matching domain and preserves failures", async () => {
   const calls: unknown[][] = [];
-  const api = {
-    setTopic: async (id: string, value: string | null) => calls.push(["topic", id, value]),
-    renameAgent: async (id: string, value: string) => calls.push(["name", id, value]),
-    renameWork: async (id: string, value: string) => calls.push(["work", id, value]),
+  const originalFetch = globalThis.fetch;
+  let reject = false;
+  globalThis.fetch = async (input, init) => {
+    calls.push([String(input), init?.method, JSON.parse(String(init?.body))]);
+    return reject ? new Response("rejected", { status: 400 }) : new Response("{}");
   };
-  await saveSessionTitle(api, solo, "新主题");
-  await saveSessionTitle(api, solo, " ");
-  await saveSessionTitle(api, member, "Mira");
-  await saveSessionTitle(api, work, "新团队");
-  await saveSessionTitle(api, work, " ");
-  await saveSessionTitle(api, member, "Luna");
-  assert.deepEqual(calls, [["topic", "solo", "新主题"], ["topic", "solo", null], ["name", "member", "Mira"], ["work", "work", "新团队"]]);
-  await assert.rejects(saveSessionTitle({ ...api, setTopic: async () => { throw new Error("rejected"); } }, solo, "新主题"), /rejected/);
+  try {
+    await saveSessionTitle(solo, "新主题");
+    await saveSessionTitle(solo, " ");
+    await saveSessionTitle(member, "Mira");
+    await saveSessionTitle(work, "新团队");
+    await saveSessionTitle(work, " ");
+    await saveSessionTitle(member, "Luna");
+    assert.deepEqual(calls, [
+      ["/v1/agents/solo/topic", "POST", { topic: "新主题" }],
+      ["/v1/agents/solo/topic", "POST", { topic: null }],
+      ["/v1/agents/member/name", "POST", { name: "Mira" }],
+      ["/v1/works/work/title", "POST", { title: "新团队" }],
+    ]);
+    reject = true;
+    await assert.rejects(saveSessionTitle(solo, "新主题"), /rejected/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("the title mutation adapter is the only production caller of the title endpoints", () => {
@@ -52,5 +64,5 @@ test("the title mutation adapter is the only production caller of the title endp
   const files = readdirSync(src, { recursive: true, encoding: "utf8" }).map(path => path.replaceAll("\\", "/"));
   const directWrites = files.filter(path => /\.tsx?$/.test(path) && !path.endsWith(".test.ts"))
     .filter(path => /\bapi\.(?:renameAgent|renameWork|setTopic)\s*\(/.test(readFileSync(new URL(path, src), "utf8")));
-  assert.deepEqual(directWrites, ["lib/sessionTitle.ts"]);
+  assert.deepEqual(directWrites, ["state/sessionTitle.ts"]);
 });

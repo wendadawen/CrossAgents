@@ -59,7 +59,7 @@ const { noteTurn, pulseKnown } = await import("../state/activity.ts");
 const { foldRunTreeEvent, runIdFromEvent } = await import("../state/runTree.ts");
 const { noteKnownSeq } = await import("../hubEvents.ts");
 const { api } = await import("../api.ts");
-const { loadToolCallDetail } = await import("./toolDetail.ts");
+const { loadToolCallDetail } = await import("../state/toolDetail.ts");
 
 type Turn = ReturnType<typeof turnsOf>[number];
 type TurnFixture = Omit<Turn, "started_at"> & { started_at: string | null };
