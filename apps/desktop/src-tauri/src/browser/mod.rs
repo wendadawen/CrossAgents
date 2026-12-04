@@ -273,7 +273,6 @@ fn tab_host_still_active(app: &AppHandle, id: Uuid, expected_host: &str) -> bool
 pub async fn browser_create(
     app: AppHandle,
     window: Window,
-    remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
     id: Uuid,
     host_id: String,
@@ -285,6 +284,7 @@ pub async fn browser_create(
     if window.label() != "main" {
         return Err("浏览器只能从 CrossAgents 主窗口打开".into());
     }
+    let remote = app.state::<Remote>();
     ensure_active_host(&remote, &host_id)?;
     if app.get_webview(&label(id)).is_some() {
         return Err("浏览器标签已存在".into());
@@ -310,11 +310,11 @@ pub async fn browser_create(
         ensure_active_host(&remote, &host_id)?;
         registry.bind_tab(id, Some(&host_id)).map_err(str::to_owned)?;
     }
-    if let Some(workspace) = workspace {
-        if let Err(err) = previews.bind(&view_label, &url, &workspace) {
-            crate::lock_unpoisoned(&state.registry).remove_tab(id);
-            return Err(err);
-        }
+    if let Some(workspace) = workspace
+        && let Err(err) = previews.bind(&view_label, &url, &workspace)
+    {
+        crate::lock_unpoisoned(&state.registry).remove_tab(id);
+        return Err(err);
     }
     let initial = url.clone();
     let app_nav = app.clone();
