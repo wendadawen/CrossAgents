@@ -1,4 +1,7 @@
 use super::*;
+use crate::exec::{
+    Completion, ExecutionId, ExecutionOutcome, ExecutionReceipt, RootExit, TreeDisposition,
+};
 use crate::{AgentId, DriverKind, MessageId, PermissionDecision};
 
 fn call_key() -> ToolCallKey {
@@ -249,6 +252,25 @@ fn terminal_evidence_survives_serialization() {
         serde_json::from_value::<ToolCallLifecycle>(json).unwrap(),
         record
     );
+}
+
+#[test]
+fn executor_receipt_and_lifecycle_share_execution_identity() {
+    let receipt = ExecutionReceipt::new(ExecutionOutcome::Started {
+        pid: Some(1),
+        root: RootExit::Exited { code: 0 },
+        tree: TreeDisposition::Empty,
+        completion: Completion::Finished,
+    });
+    let mut record = ExecutionLifecycle::new(receipt.id, ToolLifecycle::Running);
+    let terminal = ToolLifecycle::Terminal {
+        outcome: ToolOutcome::Succeeded {
+            evidence: SuccessEvidence::ExecutorExitZero,
+        },
+    };
+    assert_eq!(record.observe(&receipt.id, terminal), MergeResult::Applied);
+    assert_eq!(record.key(), &receipt.id);
+    assert_eq!(record.lifecycle(), &terminal);
 }
 
 #[test]
