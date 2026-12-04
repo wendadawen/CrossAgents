@@ -1,95 +1,139 @@
 .card {
   position: relative;
+  container-name: composer;
+  container-type: inline-size;
   width: 100%;
-  max-width: 780px;
+  max-width: 560px;
   margin: 0 auto;
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: var(--glass-bg-strong);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--shadow-composer), var(--glass-specular);
-  padding: var(--space-3) var(--space-3) var(--space-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+  padding: var(--space-1);
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: end;
+  column-gap: var(--space-1);
+  transition: border-color var(--duration-fast) var(--ease-standard);
 }
 
-.card:focus-within {
-  border-color: var(--color-line-strong);
-  box-shadow: var(--shadow-composer), 0 0 0 3px var(--color-accent-soft);
-}
+.card:focus-within { border-color: var(--color-line-strong); }
 
 .input {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: center;
   border: none;
-  padding: var(--space-0-5);
+  padding: var(--space-0-5) 0;
   resize: none;
   background: transparent;
   width: 100%;
   min-width: 0;
-  min-height: 24px;
+  min-height: 0;
   max-height: 240px;
-  line-height: 1.5;
+  font-size: var(--text-lg);
+  line-height: 1.4;
+  overflow-y: auto;
 }
 
 .input:focus { outline: none; }
 .input::placeholder { color: var(--color-text-tertiary); }
 
-.extras { min-width: 0; }
-
-.bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: var(--space-1-5);
+.extras {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+  padding: var(--space-1);
 }
 
 .leading, .trailing {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 0;
   min-width: 0;
 }
 
-.leading {
-  flex: 1 1 auto;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.leading > button {
-  flex: none;
-  width: var(--hit);
-  height: var(--hit);
-  padding: 0;
-  border-radius: var(--radius-full);
-}
-.trailing { flex: none; margin-left: auto; }
+.leading { grid-column: 1; grid-row: 2; }
+.trailing { grid-column: 3; grid-row: 2; }
 
+.leading > :global(.chip-model) {
+  min-width: 0;
+  max-width: min(180px, 32cqi);
+}
+
+.leading > :global(.chip-model) > button {
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  height: var(--hit);
+  padding: 0 var(--space-2);
+  border-color: transparent;
+}
+
+.leading > :global(.chip-model) > button > svg {
+  flex-shrink: 0;
+}
+
+.leading > :global(.chip-model) :global(.chip-label) {
+  min-width: 0;
+}
+
+.leading > :global(.chip) {
+  max-width: min(180px, 32cqi);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.leading > :global(.ghost.icon),
+.trailing > :global(.ghost.icon),
+.trailing > :global(.info-tip),
 .send {
   flex: none;
-  border-radius: var(--radius-full);
   width: var(--hit);
   height: var(--hit);
   padding: 0;
+  margin: 0;
+  border-radius: var(--radius-full);
+}
+
+.send {
   display: grid;
   place-items: center;
 }
 
-@container app (max-width: 719px) {
-  .card {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "leading input trailing";
-    align-items: end;
-    gap: var(--space-1);
-    padding: var(--space-1);
+/* Keep the hit target while reducing the visual weight of the filled action. */
+.send:global(.primary), .send:global(.primary):hover:not(:disabled) {
+  border: var(--space-1) solid transparent;
+  background-clip: padding-box;
+}
+
+/* The actual input surface can be narrow in a wide app, e.g. alongside a split pane. */
+@container composer (max-width: 440px) {
+  .leading > :global(.chip-model),
+  .leading > :global(.chip-model) > button {
+    width: var(--hit);
+    max-width: var(--hit);
+    min-width: var(--hit);
   }
 
-  .withExtras { grid-template-areas: "extras extras extras" "leading input trailing"; }
-  .extras { grid-area: extras; }
-  .bar { display: contents; }
-  .input { grid-area: input; align-self: center; font-size: var(--text-lg); }
-  .leading { grid-area: leading; overflow: visible; }
-  .trailing { grid-area: trailing; }
+  .leading > :global(.chip-model) > button {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .leading > :global(.chip-model) :global(.chip-label),
+  .leading > :global(.chip-model) > button > svg:last-child {
+    display: none;
+  }
+
+  .leading > :global(.chip:not(.danger)) {
+    max-width: var(--hit);
+    justify-content: center;
+    background: transparent;
+  }
+
+  .leading > :global(.chip) :global(.vendor-label),
+  .leading > :global(.chip) :global(.vendor .model),
+  .leading > :global(.chip) :global(.vendor .sep) {
+    display: none;
+  }
 }

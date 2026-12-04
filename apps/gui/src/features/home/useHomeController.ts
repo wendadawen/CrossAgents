@@ -43,7 +43,6 @@ export function useHomeController(opts: {
   const { mode, setMode, chatPick, setChatPick, picked, chooseLead, effortPick, setEffort, speedPick, setSpeed, preset, setPreset, teamPick, setTeam, modelOpenSignal, openModelMenu } = prefs;
 
   const here = everyone.filter((a) => !cwd || sameWorkspacePath(a.cwd, cwd));
-  const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const { request, setRequest, draftNote, files, clearDraft, uploads, deliverInitialChat } = useHomeDraft(setError);
@@ -186,8 +185,6 @@ export function useHomeController(opts: {
     showWorktreeToggle: mode === "chat" && !!cwd,
     chatWorktree,
     setChatWorktree,
-    options,
-    setOptions,
     ready,
     submit,
     team,

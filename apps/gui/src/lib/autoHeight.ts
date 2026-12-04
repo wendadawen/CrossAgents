@@ -12,6 +12,7 @@ function measure(el: HTMLTextAreaElement): number {
   probe.value = el.value;
   probe.placeholder = "";
   probe.removeAttribute("id");
+  probe.removeAttribute("autofocus");
   probe.setAttribute("aria-hidden", "true");
   probe.tabIndex = -1;
   Object.assign(probe.style, {
@@ -53,7 +54,11 @@ export function useAutoHeight(ref: RefObject<HTMLTextAreaElement | null>, max: n
       });
     });
     observer.observe(el);
+    // A text-size preference can change wrapping without changing the textarea width.
+    const typography = new MutationObserver(() => resize(el));
+    typography.observe(document.documentElement, { attributes: true, attributeFilter: ["data-font-size"] });
     return () => {
+      typography.disconnect();
       observer.disconnect();
       if (frame) cancelAnimationFrame(frame);
     };
