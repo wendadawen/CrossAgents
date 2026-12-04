@@ -84,7 +84,7 @@ async fn real_host_does_not_ack_a_failed_sqlite_receipt() {
         Arc::new(CloseOnCommit(store)),
     );
     let mut agent = launch(LaunchSpec {
-        program: mock_agent(),
+        program: mock_agent().into(),
         args: vec!["app-server".into()],
         cwd: home.path().into(),
         env: vec![(
