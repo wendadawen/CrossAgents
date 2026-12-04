@@ -14,6 +14,7 @@ import { groupTimelineNotices } from "./TimelineNoticeModel";
 import { ConversationEmpty, type RoundMark } from "./ConversationNotes";
 import { TurnMap, type MapEntry } from "./TurnMap";
 import { HISTORY_PAGE, byTime, sessionScroll } from "./model";
+import { ScrollAnchor, type ScrollGeometry } from "./scrollAnchor";
 import { CwdContext } from "./sessionContext";
 import msgStyles from "./SessionMessage.module.css";
 import sl from "./StreamLayout.module.css";
@@ -86,10 +87,12 @@ export function ConversationStream({
   const ref = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const initialSaved = !focusMessageId && !focusSegment ? sessionScroll.load(agent.id) : undefined;
-  const stick = useRef(initialSaved ? initialSaved.stick : true);
+  const anchor = useRef(new ScrollAnchor(initialSaved?.stick ?? true));
   const pendingRestore = useRef<SavedScroll | null>(initialSaved && !initialSaved.stick ? initialSaved : null);
+  const restoreFetching = useRef(false);
+  const [restoreFetched, setRestoreFetched] = useState(false);
   const activeAgentRef = useRef(agent.id);
-  const scrollRaf = useRef<number | null>(null);
+  const navigating = useRef(false);
   const saveScrollRaf = useRef<number | null>(null);
   const entries = useMemo(
     () => rawEntries.filter((entry) => entry.kind !== "turn" || inConversation(entry)),
@@ -98,7 +101,11 @@ export function ConversationStream({
   const [firstId, setFirstId] = useState<string>();
   const pendingScroll = useRef<{ id: string; offset?: number }>(null);
   const remembered = firstId ? entries.findIndex((entry) => entryKey(entry) === firstId) : -1;
-  const first = remembered >= 0 ? remembered : Math.max(0, entries.length - HISTORY_PAGE);
+  const defaultFirst = Math.max(0, entries.length - HISTORY_PAGE);
+  const restoredAnchorId = pendingRestore.current?.anchorId;
+  const restoreIndex = restoredAnchorId ? entries.findIndex((entry) => entryKey(entry) === restoredAnchorId) : -1;
+  const first = remembered >= 0 ? remembered : restoreIndex >= 0
+    ? Math.min(defaultFirst, Math.max(0, restoreIndex - 10)) : defaultFirst;
   const visible = first ? entries.slice(first) : entries;
   const outerScope = useFileScope();
   const fileScope = useMemo(() => outerScope ?? { kind: "agent" as const, agent: agent.id }, [outerScope, agent.id]);
@@ -111,6 +118,33 @@ export function ConversationStream({
     [entries, handoffs, works, rounds, segments],
   );
 
+  function geometry(el: HTMLDivElement): ScrollGeometry {
+    return { top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight, width: el.clientWidth };
+  }
+
+  function updateFollowStyle(el: HTMLDivElement) {
+    el.toggleAttribute("data-following", anchor.current.following);
+  }
+
+  function retainPage() {
+    if (!firstId && entries[first]) setFirstId(entryKey(entries[first]));
+  }
+
+  function browse() {
+    anchor.current.browse();
+    retainPage();
+    if (ref.current) updateFollowStyle(ref.current);
+  }
+
+  function syncLayout(el: HTMLDivElement, before = geometry(el)) {
+    if (pendingScroll.current || pendingRestore.current) return;
+    const top = anchor.current.layout(before);
+    if (top === undefined) return;
+    updateFollowStyle(el);
+    if (top !== null && Math.abs(before.top - top) >= 1) el.scrollTop = top;
+    anchor.current.record({ ...before, top: el.scrollTop });
+  }
+
   const [fetching, setFetching] = useState<"idle" | "loading" | "failed">("idle");
   const fetchingRef = useRef(false);
 
@@ -122,10 +156,10 @@ export function ConversationStream({
       return;
     }
     const id = entryKey(entries[first]);
-    const anchor = findEntry(el, id);
-    if (!anchor) return;
-    stick.current = false;
-    pendingScroll.current = { id, offset: anchor.getBoundingClientRect().top - el.getBoundingClientRect().top };
+    const target = findEntry(el, id);
+    if (!target) return;
+    browse();
+    pendingScroll.current = { id, offset: target.getBoundingClientRect().top - el.getBoundingClientRect().top };
     setFirstId(entryKey(entries[Math.max(0, first - HISTORY_PAGE)]));
   }
 
@@ -136,7 +170,7 @@ export function ConversationStream({
     const id = entryKey(firstVisible);
     fetchingRef.current = true;
     setFetching("loading");
-    stick.current = false;
+    browse();
     fetchEarlier().then(
       (older) => {
         if (activeAgentRef.current !== reqAgentId) return;
@@ -144,9 +178,10 @@ export function ConversationStream({
         setFetching("idle");
         const shown = older.find((e) => e.kind !== "turn" || inConversation(e));
         const el = ref.current;
-        const anchor = el && findEntry(el, id);
-        if (!shown || !el || !anchor) return;
-        pendingScroll.current = { id, offset: anchor.getBoundingClientRect().top - el.getBoundingClientRect().top };
+        const target = el && findEntry(el, id);
+        if (!shown || !el || !target) return;
+        if (anchor.current.following) return;
+        pendingScroll.current = { id, offset: target.getBoundingClientRect().top - el.getBoundingClientRect().top };
         setFirstId(entryKey(shown));
       },
       () => {
@@ -157,13 +192,17 @@ export function ConversationStream({
     );
   }
 
-  function jumpTo(id: string) {
+  function jumpTo(id: string, behavior: "auto" | "smooth" = "smooth") {
     const el = ref.current;
     if (!el) return;
-    stick.current = false;
+    pendingRestore.current = null;
+    navigating.current = false;
+    browse();
     const target = findEntry(el, id);
     if (target) {
-      target.scrollIntoView({ block: "start", behavior: "smooth" });
+      navigating.current = behavior === "smooth";
+      target.scrollIntoView({ block: "start", behavior });
+      anchor.current.record(geometry(el));
       target.classList.remove(sl.turnFlash);
       void target.offsetWidth;
       target.classList.add(sl.turnFlash);
@@ -187,7 +226,7 @@ export function ConversationStream({
       return;
     }
     jumpedRef.current = focusMessageId;
-    jumpTo(focusMessageId);
+    jumpTo(focusMessageId, "auto");
   }, [focusMessageId, entries]);
 
   const segmentDone = useRef<string | undefined>(undefined);
@@ -197,8 +236,11 @@ export function ConversationStream({
     const el = ref.current?.querySelector<HTMLElement>(`[data-segment="${CSS.escape(mark.id)}"]`);
     if (el) {
       segmentDone.current = focusSegment;
-      stick.current = false;
+      pendingRestore.current = null;
+      navigating.current = false;
+      browse();
       el.scrollIntoView({ block: "start" });
+      if (ref.current) anchor.current.record(geometry(ref.current));
       el.classList.remove(sl.turnFlash);
       void el.offsetWidth;
       el.classList.add(sl.turnFlash);
@@ -224,10 +266,13 @@ export function ConversationStream({
         saveScrollRaf.current = null;
       }
       if (el && !pendingRestore.current && el.scrollHeight > el.clientHeight) {
-        sessionScroll.save(activeAgentRef.current, captureScroll(el, stick.current));
+        sessionScroll.save(activeAgentRef.current, captureScroll(el, anchor.current.following));
       }
       activeAgentRef.current = agent.id;
       pendingScroll.current = null;
+      navigating.current = false;
+      restoreFetching.current = false;
+      setRestoreFetched(false);
       fetchingRef.current = false;
       setFetching("idle");
       setFirstId(undefined);
@@ -235,7 +280,7 @@ export function ConversationStream({
       askedAllFor.current = undefined;
       segmentDone.current = undefined;
       const saved = !focusMessageId && !focusSegment ? sessionScroll.load(agent.id) : undefined;
-      stick.current = saved ? saved.stick : true;
+      anchor.current = new ScrollAnchor(saved?.stick ?? true);
       pendingRestore.current = saved && !saved.stick ? saved : null;
     }
     return () => {
@@ -245,43 +290,24 @@ export function ConversationStream({
       }
       const node = ref.current;
       if (node && !pendingRestore.current && node.scrollHeight > node.clientHeight) {
-        sessionScroll.save(agent.id, captureScroll(node, stick.current));
+        sessionScroll.save(agent.id, captureScroll(node, anchor.current.following));
       }
     };
   }, [agent.id, focusMessageId, focusSegment]);
 
-  // Keep pinned to the bottom via ResizeObserver + single rAF so streaming text and live
-  // status updates follow smoothly without synchronous layout-reflow thrashing.
-  useEffect(() => {
+  // ResizeObserver runs after layout and before paint. Observe the actual scrollport as well
+  // as the transcript: keyboard, composer, attachments, wrapping and output all use this owner.
+  useLayoutEffect(() => {
+    const el = ref.current;
     const inner = innerRef.current;
-    if (!inner) return;
-    const scheduleBottom = () => {
-      if (!stick.current || pendingScroll.current || pendingRestore.current || scrollRaf.current !== null) return;
-      scrollRaf.current = requestAnimationFrame(() => {
-        scrollRaf.current = null;
-        const el = ref.current;
-        if (
-          el &&
-          stick.current &&
-          !pendingScroll.current &&
-          !pendingRestore.current &&
-          el.scrollHeight - el.scrollTop - el.clientHeight >= 1
-        ) {
-          el.scrollTop = el.scrollHeight;
-        }
-      });
-    };
-    scheduleBottom();
+    if (!el || !inner) return;
+    updateFollowStyle(el);
+    syncLayout(el);
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(scheduleBottom);
+    const observer = new ResizeObserver(() => syncLayout(el));
+    observer.observe(el);
     observer.observe(inner);
-    return () => {
-      observer.disconnect();
-      if (scrollRaf.current !== null) {
-        cancelAnimationFrame(scrollRaf.current);
-        scrollRaf.current = null;
-      }
-    };
+    return () => observer.disconnect();
   }, [agent.id]);
 
   useLayoutEffect(() => {
@@ -291,8 +317,13 @@ export function ConversationStream({
     if (pending) {
       pendingScroll.current = null;
       pendingRestore.current = null;
+      navigating.current = false;
       const target = findEntry(el, pending.id);
-      if (!target) return;
+      if (!target) {
+        anchor.current.record(geometry(el));
+        return;
+      }
+      browse();
       if (pending.offset === undefined) {
         target.scrollIntoView({ block: "start" });
         target.classList.remove(sl.turnFlash);
@@ -301,46 +332,75 @@ export function ConversationStream({
       } else {
         el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - pending.offset;
       }
+      anchor.current.record(geometry(el));
       return;
     }
     const restore = pendingRestore.current;
     if (restore && visible.length > 0) {
-      const anchor = restore.anchorId ? findEntry(el, restore.anchorId) : null;
+      const target = restore.anchorId ? findEntry(el, restore.anchorId) : null;
+      if (!target && restore.anchorId && hasMore && fetchEarlier && !restoreFetched) {
+        // A saved anchor may belong to a page that was fetched before switching sessions.
+        if (!restoreFetching.current) {
+          restoreFetching.current = true;
+          const requestedAgent = agent.id;
+          const done = () => {
+            if (activeAgentRef.current === requestedAgent && ref.current) setRestoreFetched(true);
+          };
+          void fetchEarlier(true).then(done, done);
+        }
+        return;
+      }
       const nextTop = sessionScroll.resolveTop(
         restore,
-        anchor
+        target
           ? {
-              currentTop: anchor.getBoundingClientRect().top,
+              currentTop: target.getBoundingClientRect().top,
               containerTop: el.getBoundingClientRect().top,
               currentScrollTop: el.scrollTop,
             }
           : undefined,
       );
+      browse();
       el.scrollTop = nextTop;
-      stick.current = false;
+      anchor.current.record(geometry(el));
       pendingRestore.current = null;
     }
-  }, [visible, first, focusMessageId, focusSegment]);
+  }, [visible, first, restoreFetched, focusMessageId, focusSegment]);
 
   // Never pile pre-page annotations above `visible[0]` when server pagination (`hasMore`) is active.
   const floorAt = (first > 0 || hasMore) && visible[0] ? entryAt(visible[0]) : undefined;
   const shownNotes = floorAt ? notes.filter((note) => note.at >= floorAt) : notes;
 
+  // An interrupted map animation becomes an ordinary user scroll. The thumb is a sibling
+  // of the scrollport, so capture the navigation-cancelling gesture at their shared wrapper.
+  const cancelNavigation = () => { navigating.current = false; };
   return (
-    <div className={sl.convoWrap} data-convo-wrap="">
+    <div className={sl.convoWrap} data-convo-wrap="" onPointerDownCapture={cancelNavigation}
+      onWheelCapture={cancelNavigation} onKeyDownCapture={cancelNavigation}>
       <div
         className={`convo ${sl.convo}`}
         role="log"
         aria-busy={fetching === "loading"}
         ref={ref}
+        onScrollEnd={cancelNavigation}
         onScroll={(e) => {
-          if (pendingRestore.current) return;
+          if (pendingScroll.current || pendingRestore.current) return;
           const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-          if (!stick.current && el.scrollTop < 24) loadEarlier();
+          const next = geometry(el);
+          const wasFollowing = anchor.current.following;
+          if (navigating.current) {
+            anchor.current.record(next);
+          } else if (anchor.current.scroll(next)) {
+            updateFollowStyle(el);
+            if (!anchor.current.following && el.scrollTop < 24) loadEarlier();
+            if (!wasFollowing && anchor.current.following) setFirstId(undefined);
+          } else {
+            syncLayout(el, next);
+          }
+          if (!anchor.current.following) retainPage();
           const targetAgentId = agent.id;
           if (typeof requestAnimationFrame !== "function") {
-            sessionScroll.save(targetAgentId, captureScroll(el, stick.current));
+            sessionScroll.save(targetAgentId, captureScroll(el, anchor.current.following));
             return;
           }
           if (saveScrollRaf.current !== null) return;
@@ -348,7 +408,7 @@ export function ConversationStream({
             saveScrollRaf.current = null;
             const node = ref.current;
             if (!node || pendingRestore.current || activeAgentRef.current !== targetAgentId) return;
-            sessionScroll.save(targetAgentId, captureScroll(node, stick.current));
+            sessionScroll.save(targetAgentId, captureScroll(node, anchor.current.following));
           });
         }}
       >

@@ -406,7 +406,9 @@ test("session prose supports KaTeX math blocks/inline and smooth streaming witho
 
   assert.equal(proseTsx.includes("MathFormula"), true);
   assert.equal(proseTsx.includes("splitStableMarkdown"), true);
-  assert.equal(streamTsx.includes("ResizeObserver"), true);
+  assert.match(streamTsx, /observer\.observe\(el\)/);
+  assert.match(streamTsx, /observer\.observe\(inner\)/);
+  assert.doesNotMatch(readGui("lib/autoHeight.ts"), /\.convo|scrollTop|keepScroll/);
   assert.equal(liveStatusTsx.includes("useLayoutEffect"), false);
 
   const flushMatch = /const FLUSH_INTERVAL:\s*Duration\s*=\s*Duration::from_millis\((\d+)\)/.exec(hubStreamRs);
