@@ -7,6 +7,7 @@ import { agentStateWord } from "../../lib/conversationMeta";
 import type { RosterEntry } from "@bindings/RosterEntry";
 import { agentSessionTitle, sessionTitleText, type SessionTitle } from "../../lib/sessionTitle";
 import { WorkTitleEditor } from "../../lib/WorkTitleEditor";
+import { DetailDisclosure } from "../../ui/DetailDisclosure";
 import { Dot } from "../../ui/Dot";
 import type { HeaderExtras } from "./viewItems";
 import styles from "./Session.module.css";
@@ -40,6 +41,9 @@ export function SessionHeaderTitle({
   const sub: ReactNode = narrow ? extras?.sub : undefined;
   const group = !!extras?.title;
   const showSecondaryName = group && member;
+  const taskTip = task && task.word.detail !== task.word.word ? task.word.detail : undefined;
+  const taskDetail = taskTip && (taskTip.startsWith("等 ") || taskTip.startsWith("第 ") || task?.word.tone === "back") ? taskTip : undefined;
+  const stateDetail = state && "detail" in state && state.detail && state.detail !== state.word ? state.detail : undefined;
 
   return (
     <>
@@ -68,28 +72,28 @@ export function SessionHeaderTitle({
       </span>
       {task ? (
         task.href ? (
-          <a
-            className={`v3-st ${stClass(task.word.tone)}`}
-            role="status"
-            href={task.href}
-            title={task.word.detail}
-            aria-label={`${task.word.word} #${task.key}`}
-          >
-            {task.word.tone === "act" ? <Dot status="doing" label={task.word.word} /> : task.word.word} #{task.key}
-          </a>
+          <>
+            <a className={`v3-st ${stClass(task.word.tone)}`} role="status" href={task.href} title={taskDetail ? undefined : taskTip}
+              aria-label={`${task.word.word} #${task.key}`}>
+              {task.word.tone === "act" ? <Dot status="doing" label={task.word.word} /> : task.word.word} #{task.key}
+            </a>
+            {taskDetail && <DetailDisclosure mode="sheet" triggerClassName="ghost small" summary="详情"
+              label={`#${task.key} 状态详情`} detail={taskDetail} />}
+          </>
+        ) : taskDetail ? (
+          <DetailDisclosure mode="sheet" triggerClassName={`v3-st ${stClass(task.word.tone)}`}
+            summary={`${task.word.word} #${task.key}`} detail={taskDetail} label={`#${task.key} 状态详情`} />
         ) : (
-          <span
-            className={`v3-st ${stClass(task.word.tone)}`}
-            role="status"
-            title={task.word.detail}
-            aria-label={`${task.word.word} #${task.key}`}
-          >
+          <span className={`v3-st ${stClass(task.word.tone)}`} role="status" title={taskTip} aria-label={`${task.word.word} #${task.key}`}>
             {task.word.tone === "act" ? <Dot status="doing" label={task.word.word} /> : task.word.word} #{task.key}
           </span>
         )
-      ) : (
-        state && (
-          <span className={`v3-st ${state.tone}`} role="status" title={"detail" in state ? state.detail : undefined} aria-label={state.word}>
+      ) : state && (
+        stateDetail && (state.tone === "back" || state.tone === "you") ? (
+          <DetailDisclosure mode="sheet" triggerClassName={`v3-st ${state.tone}`}
+            summary={state.word} label={state.word} detail={stateDetail} />
+        ) : (
+          <span className={`v3-st ${state.tone}`} role="status" title={stateDetail} aria-label={state.word}>
             {state.tone === "act" ? <Dot status="doing" label={state.word} /> : state.word}
           </span>
         )

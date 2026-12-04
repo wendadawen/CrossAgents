@@ -2,20 +2,9 @@ import type { ReactNode } from "react";
 import type { AgentExit } from "@bindings/AgentExit";
 import { errorPresentation } from "../../lib/errors";
 import { clock, full as time } from "../../lib/time";
-import { CopyButton } from "../../ui/CopyControls";
+import { DetailDisclosure, DetailText } from "../../ui/DetailDisclosure";
 import type { NoticeEntry } from "./TimelineNoticeModel";
 import styles from "./TimelineNotice.module.css";
-
-/** Diagnostic disclosure is reachable with a tap and preserves the original text for copying. */
-function Diagnostic({ message, at }: { message: string; at?: string }) {
-  return (
-    <div className={styles.diagnostic}>
-      {at && <time dateTime={at}>{time(at)}</time>}
-      <pre data-error-detail className={styles.detail}>{message}</pre>
-      <CopyButton text={message} title="复制错误详情" className={styles.control} />
-    </div>
-  );
-}
 
 /** Shared compact error presentation for timeline, delivery and dock actions. */
 export function SessionError({
@@ -46,12 +35,11 @@ export function SessionError({
           {children}
         </div>
         {(presentation.detail !== undefined || repeated) && (
-          <details className={styles.disclosure}>
-            <summary>查看详情</summary>
+          <DetailDisclosure summary="查看详情" className={styles.disclosure}>
             {repeated
-              ? attempts.map(attempt => <Diagnostic key={attempt.id} at={attempt.at} message={attempt.message} />)
-              : presentation.detail !== undefined && <Diagnostic message={presentation.detail} />}
-          </details>
+              ? attempts.map(attempt => <DetailText key={attempt.id} heading={<time dateTime={attempt.at}>{time(attempt.at)}</time>} text={attempt.message} error />)
+              : presentation.detail !== undefined && <DetailText text={presentation.detail} error />}
+          </DetailDisclosure>
         )}
       </div>
     </div>

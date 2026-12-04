@@ -117,3 +117,17 @@ test("conversation more menu has no duplicate pin or shortcut badges", () => {
   assert.doesNotMatch(header, /PanelRight|key === "rail"/);
   assert.equal((header.match(/className=\{`v3-ib view-toggle/g) ?? []).length, 1);
 });
+
+test("short tips share one delegated lifecycle, portal and visual viewport placement", () => {
+  const tip = read("ui/Tooltip.tsx");
+  assert.match(tip, /role="tooltip"/);
+  assert.match(tip, /visualViewport/);
+  assert.match(tip, /pointerType === "touch"/);
+  assert.match(tip, /focusin/);
+  assert.match(tip, /styles\.tip/);
+  for (const file of ["ui/InfoTip.tsx", "shell/TitleTip.tsx"]) {
+    assert.doesNotMatch(read(file), /createPortal|computePopoverPosition|addEventListener/);
+  }
+  assert.match(read("app/AppHosts.tsx"), /<TitleTipLayer \/>/);
+  assert.doesNotMatch(read("app/AppHosts.tsx"), /desktop && <TitleTipLayer/);
+});
