@@ -8,18 +8,21 @@ test("About uses shared aligned setting rows for version values and compact upda
   const about = read("views/settings/AboutPage.tsx");
   const row = read("ui/SettingRow.tsx");
   const css = read("ui/SettingRow.module.css");
-  assert.match(about, /<SettingRow label="界面">\s*<span className="mono">/);
-  assert.match(about, /<SettingRow label="Hub">/);
+  assert.match(about, /label="界面"\s+value=\{\{ kind: "mono", text: buildTag\(page\)/);
+  assert.match(about, /label="Hub"\s+value=/);
   assert.match(about, /status === "connected" && hub/);
   assert.match(about, /status === "connecting" \? "连接中…" : "未连接"/);
-  assert.doesNotMatch(about, /hub\.home|label="界面" hint=|className="setting-hint">\{installError/);
-  assert.match(about, /<SettingRow\s+label=\{failure/);
+  assert.doesNotMatch(about, /hub\.home|setting-line|monoHint/);
+  assert.match(about, /label="更新"\s+value=/);
   assert.match(about, /<span role="status">\{text\}<\/span>/);
-  assert.match(row, /className=\{styles\.rowBody\}/);
-  assert.match(row, /className=\{styles\.rowControl\}/);
-  assert.match(css, /\.row\s*\{[^}]*align-items:\s*center;[^}]*justify-content:\s*space-between;[^}]*min-width:\s*0;/s);
-  assert.match(css, /\.rowBody\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*1 1 auto;/s);
-  assert.match(css, /\.rowControl\s*\{[^}]*align-items:\s*center;[^}]*flex-shrink:\s*0;/s);
+  assert.match(row, /descriptionTip\?: string/);
+  assert.match(row, /value\?: SettingValue/);
+  assert.match(row, /control\?: ReactNode/);
+  assert.doesNotMatch(row, /children\??:|monoHint|setting-line/);
+  assert.match(css, /\.row\s*\{[^}]*flex-wrap:\s*wrap;/s);
+  assert.match(css, /\.rowControl\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  assert.match(css, /\.rowValue\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
+  assert.doesNotMatch(css, /text-overflow:\s*ellipsis|white-space:\s*nowrap/);
 });
 
 test("self-check rows expose only a compact status by default and can expand diagnostics", () => {

@@ -40,17 +40,6 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   );
 }
 
-/** Setting row label whose concise explanation opens on hover, focus, or tap without taking extra row height. */
-export function SettingLabel({ label, hint, children }: { label: string; hint?: string; children?: ReactNode }) {
-  return (
-    <div className="setting-label">
-      <span>{label}</span>
-      {hint && <InfoTip text={hint} />}
-      {children}
-    </div>
-  );
-}
-
 export function List({ items, empty = "—" }: { items: string[]; empty?: string }) {
   if (!items.length) return <span className="muted">{empty}</span>;
   return (

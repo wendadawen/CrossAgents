@@ -3,7 +3,8 @@
 // weak to do that greys only the buttons and says which level is missing.
 
 import { useState, type FormEvent } from "react";
-import { ErrorBox, InfoTip, SettingLabel } from "../ui";
+import { ErrorBox, InfoTip } from "../ui";
+import { SettingRow } from "../ui/SettingRow";
 import settingsStyles from "./Settings.module.css";
 import { isThisWindow } from "../lib/devices";
 import { OsIcon } from "../ui/OsIcon";
@@ -23,39 +24,37 @@ export function DevicesPage() {
   return (
     <>
       <div className={`setting-card ${settingsStyles.hubCard}`}>
-        <div className="setting-line device-row" data-role="hub">
-          <div className="device-name">
-            {editingHub ? (
-              <InlineNameForm
-                initial={hub?.machine?.hostname ?? ""}
-                placeholder="Hub 名称"
-                allowEmpty
-                onSave={saveHubName}
-                onCancel={() => setEditingHub(false)}
-              />
-            ) : (
-              <div className="setting-label">
-                <OsIcon os={hub?.machine?.os} size={16} />
-                {hub?.machine?.hostname || "未命名 Hub"}
-                <span className="chip small ok">当前 Hub</span>
-              </div>
-            )}
-            {!hub?.machine && <div className="setting-hint">{hub ? "未上报所在机器" : "读取中…"}</div>}
-          </div>
-          {!editingHub && (
-            <div className={`row ${settingsStyles.deviceActions}`}>
-              <button
-                type="button"
-                className="ghost small"
-                disabled={!!refused}
-                title={refused ?? "修改 Hub 名称（留空恢复系统机器名）"}
-                onClick={() => setEditingHub(true)}
-              >
-                改名
-              </button>
-            </div>
+        <SettingRow
+          className="device-row"
+          data-role="hub"
+          label={editingHub ? "Hub 名称" : (
+            <>
+              <OsIcon os={hub?.machine?.os} size={16} />
+              <span>{hub?.machine?.hostname || "未命名 Hub"}</span>
+              <span className="chip small ok">当前 Hub</span>
+            </>
           )}
-        </div>
+          value={!hub?.machine ? { kind: "text", text: hub ? "未上报所在机器" : "读取中…" } : undefined}
+          control={editingHub ? (
+            <InlineNameForm
+              initial={hub?.machine?.hostname ?? ""}
+              placeholder="Hub 名称"
+              allowEmpty
+              onSave={saveHubName}
+              onCancel={() => setEditingHub(false)}
+            />
+          ) : (
+            <button
+              type="button"
+              className="ghost small"
+              disabled={!!refused}
+              title={refused ?? "修改 Hub 名称（留空恢复系统机器名）"}
+              onClick={() => setEditingHub(true)}
+            >
+              改名
+            </button>
+          )}
+        />
       </div>
       <ErrorBox error={devices.error ?? error} />
       {refused && (
@@ -70,12 +69,10 @@ export function DevicesPage() {
         </div>
         {devices.data === undefined ? null : !list.length ? (
           <div className="setting-card">
-            <div className="setting-line">
-              <SettingLabel
-                label="暂无已授权客户端"
-                hint="通过下方「共享 Hub」邀请客户端连接当前 Hub。"
-              />
-            </div>
+            <SettingRow
+              label="暂无已授权客户端"
+              descriptionTip="通过下方「共享 Hub」邀请客户端连接当前 Hub。"
+            />
           </div>
         ) : (
           <div className="setting-card">

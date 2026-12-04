@@ -1,6 +1,6 @@
 /* 设置的框架：左边分组列表，右边一页卡片；容器窄于 720 时列表和每一节各占一页。
    分组只靠组名和留白，不画分隔线；行与行之间的细线只在卡片里，从文字起点开始。
-   各节自己的卡片（.setting-card / .setting-line，各页共用的旧类名）在这里统一成同一种样子。 */
+   各节自己的卡片（.setting-card）在这里统一成同一种样子。 */
 
 .root {
   flex: 1;
@@ -230,17 +230,8 @@
   gap: var(--space-4);
 }
 
-.content :global(.setting-line) {
-  position: relative;
-  gap: var(--space-4);
-  min-height: calc(var(--hit) + var(--space-3));
-  padding: var(--space-3) var(--space-4);
-  border-top: 0;
-  font-size: var(--text-md);
-}
-
-/* 行间细线：从文字起点开始，到卡片右边；第一行上面、最后一行下面都没有。 */
-.content :global(.setting-card):not(.modelGrid) > :global(.setting-line ~ .setting-line::before) {
+/* Cards own inset dividers between shared rows. */
+:global(.setting-card) > :global([data-setting-row] ~ [data-setting-row]::before) {
   content: "";
   position: absolute;
   top: 0;
@@ -250,10 +241,6 @@
   background: var(--glass-border);
 }
 
-.content :global(.setting-label) {
-  color: var(--color-text);
-  font-weight: var(--weight-medium);
-}
 .content :global(.setting-hint) {
   margin-top: var(--space-1);
   color: var(--color-text-tertiary);
@@ -285,26 +272,18 @@
 }
 
 /* 关于 → 下载加速 */
-.mirrorLine {
-  flex-wrap: wrap;
-  align-items: flex-start;
-}
-.mirrorMain {
-  flex: 1 1 calc(var(--space-7) * 4);
-  min-width: 0;
-}
 .mirrorForm {
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-top: var(--space-2);
+  min-width: 0;
 }
 .mirrorInput {
   flex: 1 1 calc(var(--space-7) * 4);
   min-width: 0;
 }
 .mirrorSelect {
-  flex-shrink: 0;
   width: auto;
+  max-width: 100%;
   font-size: var(--text-sm);
 }
 
@@ -416,17 +395,11 @@
 .settingsSearch { display: flex; align-items: center; gap: var(--space-2); max-width: 320px; padding: var(--space-1-5) var(--space-3); border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); }
 .settingsSearch input { border: 0; outline: 0; background: none; flex: 1; min-width: 0; padding: 0; color: var(--text); }
 :global(.setting-card) { background-color: var(--color-raised); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-raised); }
-:global(.setting-line) { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--glass-border); min-width: 0; max-width: 100%; }
-:global(.setting-line > *) { min-width: 0; max-width: 100%; }
-:global(.setting-card > .setting-line:first-child) { border-top: 0; }
 .modelGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.modelGrid :global(.setting-line) { flex-wrap: nowrap; }
-.modelGrid :global(.setting-line:nth-child(2)) { border-top: 0; }
-.modelGrid :global(.setting-line:nth-child(odd)) { border-right: 1px solid var(--border); }
-:global(.model-name) { min-width: 0; }
-:global(.model-name .setting-label) { display: flex; align-items: center; gap: var(--space-1-5); }
-:global(.model-name .setting-hint) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:global(.setting-hint.mono) { font-family: var(--font-mono); font-size: var(--text-xs); }
+.modelGrid > :global([data-setting-row]) { border-top: 1px solid var(--glass-border); }
+.modelGrid > :global([data-setting-row]::before) { display: none; }
+.modelGrid > :global([data-setting-row]:nth-child(-n+2)) { border-top: 0; }
+.modelGrid > :global([data-setting-row]:nth-child(odd)) { border-right: 1px solid var(--border); }
 :global(.chip.small) { font-size: var(--text-xs); padding: 0 var(--space-1-5); }
 :global(.toggle) { flex-shrink: 0; position: relative; width: 34px; height: 20px; padding: 0; border: 0; border-radius: 999px; background: var(--border-strong, var(--border)); cursor: pointer; transition: background 0.15s; }
 :global(.toggle span) { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--on-accent); box-shadow: var(--shadow-toggle-knob); transition: transform 0.15s; }
@@ -439,6 +412,7 @@
 .modelFamilyHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2-5) var(--space-4); background: var(--hover); }
 .modelFamily:first-child .modelFamilyHead { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .modelFamilyName { display: flex; align-items: center; gap: var(--space-2); padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; }
+.modelFamilyName > span { font-weight: var(--weight-medium); }
 .modelFamilyName:disabled { cursor: default; }
 .modelFamilyName :global(.chip.muted) { color: var(--muted); }
 .modelFamilyName :global(.family-mark) { flex-shrink: 0; }
@@ -446,27 +420,20 @@
 @container app (max-width: 719px) {
   .modelGrid,
   .modelFamily .modelGrid { grid-template-columns: minmax(0, 1fr); }
-  .modelGrid :global(.setting-line:nth-child(odd)) { border-right: 0; }
-  .modelGrid :global(.setting-line:nth-child(2)) { border-top: 1px solid var(--border); }
+  .modelGrid > :global([data-setting-row]:nth-child(odd)) { border-right: 0; }
+  .modelGrid > :global([data-setting-row]:nth-child(2)) { border-top: 1px solid var(--border); }
 }
-:global(.setting-label) { font-weight: 500; display: inline-flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
 :global(.setting-hint) { font-size: var(--text-xs); color: var(--muted); margin-top: var(--space-0-5); }
 
 .inlineRename { display: inline-flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
-.inlineRename input { width: min(220px, 55vw); min-height: 28px; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); }
-/* 设置 → 设备: a revoked credential stays listed, faded, with when it was revoked. */
-:global(.device-row .setting-label) { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
+.inlineRename input { width: min(220px, 100%); max-width: 100%; min-width: 0; min-height: 28px; padding: var(--space-1) var(--space-2); font-size: var(--text-sm); }
+/* 设置 → 设备：连接状态与时间说明。 */
 .deviceTimes { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
-.deviceTimes :global(.setting-hint) { margin-top: 0; }
-:global(.device-row.revoked) { opacity: 0.55; }
-:global(.device-row.revoked .device-name) { min-width: 0; }
-
 
 :global(.os-icon) { color: var(--muted); vertical-align: -2px; }
 .devicePresence { display: inline-flex; align-items: center; gap: var(--space-1-5); }
 .hubCard { background-image: linear-gradient(var(--color-hover), var(--color-hover)); }
 
-.deviceActions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; flex-wrap: nowrap; }
 :global(.device-level-select) {
   width: auto;
   max-width: 100%;
@@ -484,8 +451,5 @@
 
 
 @container app (max-width: 719px) {
-  .deviceActions { gap: var(--space-2); flex-wrap: nowrap; }
-  .deviceActions button:global(.small) { padding: var(--space-1) var(--space-2); white-space: nowrap; }
   :global(.device-level-select) { font-size: var(--text-xs); max-width: 148px; }
-
 }

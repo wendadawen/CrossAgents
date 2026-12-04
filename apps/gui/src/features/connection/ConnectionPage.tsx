@@ -8,7 +8,8 @@ import { useHosts } from "../../lib/useHosts";
 import { useRemoteSnapshot } from "../../lib/useRemoteSnapshot";
 import { usePlatform } from "../../platform";
 import { getConnectionBridge, getLocalHubBridge } from "../../platform/bridge";
-import { ErrorBox, InfoTip, SettingLabel } from "../../ui";
+import { ErrorBox } from "../../ui";
+import { SettingRow } from "../../ui/SettingRow";
 import styles from "./Connection.module.css";
 import { HostPoolCard } from "./HostPoolCard";
 import { PairingPanel } from "./PairingPanel";
@@ -77,12 +78,10 @@ function ClientIdentityCard({
         <h2>客户端名称</h2>
       </div>
       <div className="setting-card">
-        <div className="setting-line">
-          <SettingLabel
-            label="当前客户端名称"
-            hint="已连接的各个 Hub 都会在客户端列表里显示这个名称，修改后自动同步。"
-          />
-          <form className={styles.clientNameForm} onSubmit={(e) => void submit(e)}>
+        <SettingRow
+          label="当前客户端名称"
+          descriptionTip="已连接的各个 Hub 都会在客户端列表里显示这个名称，修改后自动同步。"
+          control={<form className={styles.clientNameForm} onSubmit={(e) => void submit(e)}>
             <input
               className={styles.renameInput}
               value={draft}
@@ -99,8 +98,8 @@ function ClientIdentityCard({
               {busy ? "保存中…" : "保存"}
             </button>
             {saved && !dirty && <span className="chip small ok">已同步</span>}
-          </form>
-        </div>
+          </form>}
+        />
       </div>
       {error && <ErrorBox error={error} />}
     </section>
@@ -172,23 +171,20 @@ function LocalHubCard({
         <h2>本机 Hub 服务</h2>
       </div>
       <div className="setting-card">
-        <div className="setting-line">
-          <div className={styles.hostIdentity}>
-            <div className={styles.hostTitleRow}>
-              <span className={styles.hostName}>本机后台服务</span>
-              <InfoTip text={localHubTip} />
-              <span className={`chip small ${badge.cls}`}>{badge.label}</span>
-              {status?.updateAvailable && (
-                <span className="chip small warn" title={`当前运行 v${status.runningVersion ?? "?"}，可升级至 v${status.bundledVersion ?? "?"}`}>
-                  有新版本
-                </span>
-              )}
-              {alreadyActive && <span className="chip small accent">当前已连接</span>}
-            </div>
-            {liveMeta && <div className="setting-hint">{liveMeta}</div>}
-          </div>
-
-          <div className={styles.hostActions}>
+        <SettingRow
+          label={<>
+            <span>本机后台服务</span>
+            <span className={`chip small ${badge.cls}`}>{badge.label}</span>
+            {status?.updateAvailable && (
+              <span className="chip small warn" title={`当前运行 v${status.runningVersion ?? "?"}，可升级至 v${status.bundledVersion ?? "?"}`}>
+                有新版本
+              </span>
+            )}
+            {alreadyActive && <span className="chip small accent">当前已连接</span>}
+          </>}
+          descriptionTip={localHubTip}
+          value={liveMeta ? { kind: "text", text: liveMeta } : undefined}
+          control={status?.installed || status?.running ? <>
             {status?.running ? (
               <>
                 {status.updateAvailable && (
@@ -251,8 +247,8 @@ function LocalHubCard({
                 </>
               )
             )}
-          </div>
-        </div>
+          </> : undefined}
+        />
       </div>
       {error && <ErrorBox error={error} />}
     </section>

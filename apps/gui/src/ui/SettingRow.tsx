@@ -2,41 +2,59 @@ import type { ReactNode } from "react";
 import { InfoTip } from "./InfoTip";
 import styles from "./SettingRow.module.css";
 
+export type SettingValue = (
+  | { kind: "text"; text: string }
+  | { kind: "mono"; text: string; badge?: ReactNode }
+  | { kind: "status"; content: ReactNode }
+) & { placement?: "end" };
+
 export type SettingRowProps = {
   label: ReactNode;
-  tip?: string;
+  descriptionTip?: string;
+  value?: SettingValue;
+  control?: ReactNode;
   className?: string;
-  children?: ReactNode;
-} & (
-  | { hint?: never; monoHint?: never }
-  | { hint: string; monoHint: true }
-);
+  "data-role"?: string;
+  "data-host-id"?: string;
+};
 
-/**
- * `tip` is explanatory copy shown on demand. The explicit mono hint is visible data
- * such as a model ID.
- */
+/** Visible data can wrap; explanations open on demand. Controls have their own wrapping track. */
 export function SettingRow({
   label,
-  hint,
-  tip,
+  descriptionTip,
+  value,
+  control,
   className,
-  children,
+  "data-role": role,
+  "data-host-id": hostId,
 }: SettingRowProps) {
+  const renderedValue = value && (
+    <div
+      data-setting-value={value.kind}
+      className={`${styles.rowValue} ${value.kind === "mono" ? styles.mono : ""} ${value.placement === "end" ? styles.endValue : ""}`}
+    >
+      {value.kind === "status" ? value.content : value.text}
+      {value.kind === "mono" && value.badge}
+    </div>
+  );
   return (
-    <div className={className ? `setting-line ${styles.row} ${className}` : `setting-line ${styles.row}`}>
-      <div className={styles.rowBody}>
-        <div className={`setting-label ${styles.rowLabel}`}>
-          {label}
-          {tip && <InfoTip text={tip} />}
+    <div
+      data-setting-row=""
+      data-role={role}
+      data-host-id={hostId}
+      className={className ? `${styles.row} ${className}` : styles.row}
+    >
+      <div className={styles.rowBody} data-setting-body="">
+        <div className={styles.rowLabel} data-setting-label="">
+          {typeof label === "string" ? <span>{label}</span> : label}
+          {descriptionTip && <InfoTip text={descriptionTip} />}
         </div>
-        {hint !== undefined && (
-          <div className={`setting-hint mono ${styles.rowHintMono}`}>
-            {hint}
-          </div>
-        )}
+        {value?.placement !== "end" && renderedValue}
       </div>
-      {children !== undefined && children !== null && <div className={styles.rowControl}>{children}</div>}
+      {value?.placement === "end" && renderedValue}
+      {control != null && control !== false && (
+        <div className={styles.rowControl} data-setting-control="">{control}</div>
+      )}
     </div>
   );
 }

@@ -14,52 +14,12 @@
   color: var(--color-danger);
 }
 
-.hostMain {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.hostIdentity {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.hostTitleRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.hostName {
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hostActions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  flex: none;
-}
-
 .clientNameForm {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
-  flex: 1 1 calc(var(--space-7) * 4);
+  min-width: 0;
   justify-content: flex-end;
 }
 

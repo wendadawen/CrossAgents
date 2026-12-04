@@ -1,6 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import type { EgressCandidate } from "@bindings/EgressCandidate";
 import { ErrorBox, InfoTip, VendorMark } from "../ui";
+import { SettingRow } from "../ui/SettingRow";
 import { useNetworkData } from "./useNetworkData";
 import { isImeEvent } from "../lib/ime";
 import styles from "./Network.module.css";
@@ -94,25 +95,20 @@ export function NetworkPage() {
         </div>
 
         <div className="setting-card">
-          <div className="setting-line net-line">
-            <span className="setting-label net-line-label">默认出口</span>
-            <ProxyPicker
+          <SettingRow label="默认出口" control={<ProxyPicker
               label="默认出口"
               value={currentDefault}
               choices={defaultChoices}
               disabled={saving || probingAll || !overview}
               onChange={(next) => void saveDefaultProxy(next || null)}
-            />
-          </div>
+            />}
+          />
 
-          <div className="setting-line net-line">
-            <span className="setting-label net-line-label">实际出口</span>
-            <ExitPill exit={overview?.default_exit} />
-          </div>
+          <SettingRow label="实际出口" value={{ kind: "status", content: <ExitPill exit={overview?.default_exit} />, placement: "end" }} />
 
           {adding && (
-            <div className="setting-line network-add-line">
-              <input
+            <SettingRow label="添加代理" control={<>
+              <input aria-label="代理地址"
                 value={customUrl}
                 onChange={(e) => setCustomUrl(e.target.value)}
                 placeholder="代理地址，如 http://127.0.0.1:7890"
@@ -124,6 +120,7 @@ export function NetworkPage() {
                 }}
               />
               <input
+                aria-label="代理名称"
                 value={customLabel}
                 onChange={(e) => setCustomLabel(e.target.value)}
                 placeholder="名称（可选，如 美区节点）"
@@ -134,45 +131,44 @@ export function NetworkPage() {
                   }
                 }}
               />
-              <div className="network-add-actions">
-                <button
-                  type="button"
-                  className="ghost small"
-                  disabled={saving || !customUrl.trim()}
-                  onClick={() => void addCustomProxy(false)}
-                >
-                  {saving ? "添加中…" : "仅添加到列表"}
-                </button>
-                <button
-                  type="button"
-                  className="primary small"
-                  disabled={saving || !customUrl.trim()}
-                  onClick={() => void addCustomProxy(true)}
-                >
-                  {saving ? "检测中…" : "保存并设为默认"}
-                </button>
-              </div>
-            </div>
+              <button
+                type="button"
+                className="ghost small"
+                disabled={saving || !customUrl.trim()}
+                onClick={() => void addCustomProxy(false)}
+              >
+                {saving ? "添加中…" : "仅添加到列表"}
+              </button>
+              <button
+                type="button"
+                className="primary small"
+                disabled={saving || !customUrl.trim()}
+                onClick={() => void addCustomProxy(true)}
+              >
+                {saving ? "检测中…" : "保存并设为默认"}
+              </button>
+            </>}
+            />
           )}
 
           {customProxies.map((c) => (
-            <div key={c.value} className="setting-line network-custom-proxy-line">
+            <SettingRow key={c.value} label={<>
               <span className={`net-region${isChinaCountry(c.country) ? " cn" : ""}${c.country ? "" : " none"}`}>
                 {c.country?.toUpperCase() ?? "—"}
               </span>
-              <span className="network-custom-proxy-text">{proxyName(c)}</span>
+              <span>{proxyName(c)}</span>
               <span className={`net-choice-ms${c.ip ? "" : " bad"}`}>
                 {c.ip ? (c.latency_ms != null ? `${c.latency_ms}ms` : "") : "不通"}
               </span>
-              <button
+            </>} control={<button
                 type="button"
                 className="ghost small danger"
                 disabled={saving}
                 onClick={() => void removeCustomProxy(c.value)}
               >
                 移除
-              </button>
-            </div>
+              </button>}
+            />
           ))}
         </div>
       </section>
@@ -190,12 +186,10 @@ export function NetworkPage() {
             const enabled = overview?.cn_guard_providers.includes(provider) ?? false;
             const label = providerDisplayName(provider);
             return (
-              <div key={provider} className="setting-line net-line">
-                <div className="setting-label network-provider-label">
+              <SettingRow key={provider} label={<>
                   <VendorMark plugin={provider} size={16} />
                   <span>{label}</span>
-                </div>
-                <button
+                </>} control={<button
                   type="button"
                   role="switch"
                   aria-checked={enabled}
@@ -205,8 +199,8 @@ export function NetworkPage() {
                   onClick={() => void toggleCnGuard(provider)}
                 >
                   <span />
-                </button>
-              </div>
+                </button>}
+              />
             );
           })}
         </div>
@@ -220,9 +214,7 @@ export function NetworkPage() {
 
         <div className="setting-card">
           {overview && accounts.length === 0 && (
-            <div className="setting-line">
-              <span className="setting-hint net-one" title="先在「AI 服务」里添加账号">还没有账号</span>
-            </div>
+            <SettingRow label="还没有账号" descriptionTip="先在「AI 服务」里添加账号" />
           )}
 
           {accounts.map((acc) => {
@@ -235,10 +227,9 @@ export function NetworkPage() {
             const busy = probingId === acc.account_id || probingAll;
             const currentValue = acc.proxy ?? "";
             return (
-              <div key={acc.account_id} className="setting-line network-account-line">
-                <div className="net-acc-head">
+              <SettingRow key={acc.account_id} label={<>
                   <VendorMark plugin={acc.provider} size={16} />
-                  <span className="net-acc-name">{displayLabel}</span>
+                  <span>{displayLabel}</span>
                   {loggedIn !== undefined && (
                     <span
                       className={`net-dot ${loggedIn ? "ok" : "warn"}`}
@@ -247,9 +238,9 @@ export function NetworkPage() {
                     />
                   )}
                   <ExitPill exit={acc.exit} />
-                </div>
-                {identityMeta && <div className="net-acc-meta">{identityMeta}</div>}
-                <div className="network-account-controls">
+                </>}
+                value={identityMeta ? { kind: "text", text: identityMeta } : undefined}
+                control={<>
                   <ProxyPicker
                     label={`${displayLabel} 的出口`}
                     value={currentValue}
@@ -265,8 +256,8 @@ export function NetworkPage() {
                   >
                     {busy ? "实测中…" : "测 IP"}
                   </button>
-                </div>
-              </div>
+                </>}
+              />
             );
           })}
         </div>

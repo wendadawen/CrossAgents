@@ -2,7 +2,8 @@ import { useRef, useState, type ChangeEvent } from "react";
 import { errorText } from "../../api";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../../lib/preferencesTransfer";
 import { FONT_SIZES, MODES, setTheme, useTheme } from "../../lib/theme";
-import { ErrorBox, SettingLabel } from "../../ui";
+import { ErrorBox } from "../../ui";
+import { SettingRow } from "../../ui/SettingRow";
 import { AboutPage } from "./AboutPage";
 
 /** Consolidated `偏好与关于` settings page: theme/appearance, preference transfer, and version/updates. */
@@ -15,40 +16,46 @@ export function PreferencesPage() {
           <h2>外观与偏好</h2>
         </div>
         <div className="setting-card">
-          <div className="setting-line">
-            <SettingLabel label="主题" hint="跟随系统时自动切换深浅色。" />
-            <div className="segmented" role="radiogroup" aria-label="主题">
-              {MODES.map((m) => (
-                <button
-                  key={m.key}
-                  type="button"
-                  role="radio"
-                  aria-checked={theme.mode === m.key}
-                  className={theme.mode === m.key ? "active" : ""}
-                  onClick={() => setTheme({ mode: m.key })}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="setting-line">
-            <SettingLabel label="字体大小" hint="全局缩放界面与对话文字大小。" />
-            <div className="segmented" role="radiogroup" aria-label="字体大小" title="全局缩放界面与对话文字大小">
-              {FONT_SIZES.map((f) => (
-                <button
-                  key={f.key}
-                  type="button"
-                  role="radio"
-                  aria-checked={theme.fontSize === f.key}
-                  className={theme.fontSize === f.key ? "active" : ""}
-                  onClick={() => setTheme({ fontSize: f.key })}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <SettingRow
+            label="主题"
+            descriptionTip="跟随系统时自动切换深浅色。"
+            control={
+              <div className="segmented" role="radiogroup" aria-label="主题">
+                {MODES.map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={theme.mode === m.key}
+                    className={theme.mode === m.key ? "active" : ""}
+                    onClick={() => setTheme({ mode: m.key })}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+          <SettingRow
+            label="字体大小"
+            descriptionTip="全局缩放界面与对话文字大小。"
+            control={
+              <div className="segmented" role="radiogroup" aria-label="字体大小" title="全局缩放界面与对话文字大小">
+                {FONT_SIZES.map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={theme.fontSize === f.key}
+                    className={theme.fontSize === f.key ? "active" : ""}
+                    onClick={() => setTheme({ fontSize: f.key })}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
         </div>
         <PreferencesTransfer />
       </section>
@@ -95,14 +102,15 @@ function PreferencesTransfer() {
 
   return (
     <div className="setting-card">
-      <div className="setting-line">
-        <SettingLabel label="迁移个性化设置" hint="导出或导入本机主题、资料和布局。" />
-        <div className="row">
+      <SettingRow
+        label="迁移个性化设置"
+        descriptionTip="导出或导入本机主题、资料和布局。"
+        control={<>
           <button type="button" onClick={download}>导出设置</button>
           <button type="button" onClick={() => picker.current?.click()}>导入设置</button>
           <input ref={picker} type="file" accept=".json,application/json" hidden onChange={upload} />
-        </div>
-      </div>
+        </>}
+      />
       <ErrorBox error={error} />
     </div>
   );

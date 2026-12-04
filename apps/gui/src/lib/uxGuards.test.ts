@@ -233,7 +233,6 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   const vendorModelsTsx = readGui("views/services/VendorModelsSection.tsx");
   const serviceCardSrc = readGui("views/services/ServiceAccountCard.tsx");
   const networkTsx = readGui("views/Network.tsx");
-  const networkCss = readGui("views/Network.module.css");
 
   assert.equal(servicesTsx.includes("key={`cli-${activeVendor}`}"), true);
   assert.equal(servicesTsx.includes("key={`accounts-${activeVendor}`}"), true);
@@ -258,23 +257,26 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   assert.equal(networkTsx.includes("shortProxyAddress"), false);
   assert.equal(networkTsx.includes("proxyName"), true);
   assert.equal(networkTsx.includes("<ProxyPicker"), true);
-  assert.equal(networkTsx.includes("network-custom-proxy-line"), true);
-  assert.equal(/\.network-add-line\)\s*\{[^}]*flex-wrap:\s*wrap;/.test(networkCss), true);
-  assert.equal(/\.network-custom-proxy-line\)\s*\{[^}]*flex-wrap:\s*nowrap;/.test(networkCss), true);
+  assert.match(networkTsx, /<SettingRow label="添加代理" control=/);
+  assert.match(networkTsx, /customProxies\.map\(\(c\) => \(\s*<SettingRow key=\{c.value\}/);
+  assert.match(networkTsx, /<span>\{proxyName\(c\)\}<\/span>/);
+  assert.match(networkTsx, /onClick=\{\(\) => void removeCustomProxy\(c.value\)\}/);
 });
 
-test("CLI self-check result is one line cut to fit and Network view follows native Settings cards with account identity", () => {
+test("CLI diagnostics follow shared settings rows and Network retains account identity", () => {
   const cliSectionTsx = readGui("views/services/VendorCliSection.tsx");
   const networkTsx = readGui("views/Network.tsx");
   const networkCss = readGui("views/Network.module.css");
   const entryTs = readFileSync(join(repoRoot, "packages/protocol/bindings/AccountNetworkEntry.ts"), "utf8");
 
-  const modelNameIdx = cliSectionTsx.indexOf('<div className="model-name">');
-  const cliActionsIdx = cliSectionTsx.indexOf('<div className="cli-actions">', modelNameIdx);
+  const modelNameIdx = cliSectionTsx.indexOf('<SettingRow', cliSectionTsx.indexOf("const canInstall"));
+  const cliActionsIdx = cliSectionTsx.indexOf('control={', modelNameIdx);
   const selfCheckIdx = cliSectionTsx.indexOf("<SelfCheckStatus", modelNameIdx);
   assert.ok(modelNameIdx !== -1 && cliActionsIdx !== -1 && selfCheckIdx > cliActionsIdx);
-  assert.equal(/\.cli-done\)\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(networkCss), true);
-  assert.equal(/\.cli-check-result\)\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(networkCss), true);
+  assert.match(cliSectionTsx, /value=\{cli.installed \? \{ kind: "mono", text:/);
+  assert.match(networkCss, /\.cli-done\)\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+  assert.match(networkCss, /\.cli-check-result\)\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+  assert.match(networkCss, /\.net-pick \.net-choice-name\)\s*\{[^}]*overflow-wrap:\s*anywhere;/);
 
   assert.equal(networkTsx.includes("network-switch"), false);
   assert.equal(networkTsx.includes("network-guard-item"), false);
@@ -345,9 +347,9 @@ test("Hub settings show concise statuses and open explanatory details on demand"
   assert.match(guide, /className="chip small warn">仅限局域网<\/span>/);
   assert.match(guide, /className="setting-hint danger">\{words.detail\}<\/div>/);
   assert.doesNotMatch(guide, /中继连接中，仅限局域网。|配对码已过期，请重新生成。/);
-  assert.doesNotMatch(settingRow, /typeof hint/);
-  assert.match(settingRow, /hint: string; monoHint: true/);
-  assert.match(settingRow, /tip && <InfoTip text=\{tip\}/);
+  assert.doesNotMatch(settingRow, /monoHint|hint\??:/);
+  assert.match(settingRow, /kind: "mono"; text: string/);
+  assert.match(settingRow, /descriptionTip && <InfoTip text=\{descriptionTip\}/);
 });
 
 test("Settings uses 连接与Hub naming, flush-left natural drag nav (no collapse button), font-size controls, and hidden mobile back button on desktop", () => {
