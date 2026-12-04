@@ -63,13 +63,6 @@ impl Orchestrator {
         role: ClaimRole,
         fresh: bool,
     ) -> Result<(), CoreError> {
-        if self.store.session_domain(agent.id).await? != crossagents_core::SessionDomain::Team {
-            return Err(CoreError::Conflict("solo sessions cannot hold execution claims".into()));
-        }
-        if let Ok(round) = self.store.get_run(run).await
-            && self.store.team_work(agent.id).await? != round.work_id {
-            return Err(CoreError::Conflict("session is outside this work group".into()));
-        }
         let claim = AgentClaim::new(agent.id, run, task, role, fresh);
         match self.store.claim_agent(&claim).await? {
             None => Ok(()),
@@ -341,6 +334,7 @@ impl Orchestrator {
         plan: &SegmentPlan,
     ) -> Result<(), CoreError> {
         let keeps = plan.session == SegmentSession::Keep;
+        self.require_teammate(run, agent).await?;
         self.may_take_self_with_move(run, agent, restore, keeps)
             .await?;
         if agent.archived_at.is_some() {
@@ -352,6 +346,7 @@ impl Orchestrator {
                 agent.name
             )));
         }
+        let team = if keeps { self.quota_members(run, agent.id).await? } else { Vec::new() };
         self.claim(agent, run.id, Some(task.id), role, false)
             .await?;
         if keeps {
@@ -359,8 +354,6 @@ impl Orchestrator {
             // Moving because another account resets sooner is not a reason to refuse: only
             // an account that cannot take the work at all is. (A new session starts on
             // whichever account has quota: `routed_worker` chose it.)
-            let mut team: Vec<AgentId> = run.config.team.clone();
-            team.push(run.config.worker);
             let decision = self
                 .host
                 .route(agent.id, &team, None, RouteMode::Rework)

@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Agent, AgentClaim, AgentId, AgentStatus, CoreError, NameSource, RunId, SessionDomain,
+    Agent, AgentClaim, AgentId, AgentStatus, ClaimRole, CoreError, NameSource, Run, RunId,
+    SessionDomain, Task, TaskStatus, Work, WorkId,
 };
 use crossagents_core::store::{RosterSnapshot, SessionIdentity};
 use sqlx::Row;
@@ -282,11 +283,93 @@ impl SqliteStore {
         &self,
         claim: &AgentClaim,
     ) -> Result<Option<AgentClaim>, CoreError> {
-        if self.session_domain_impl(claim.agent_id).await? != SessionDomain::Team {
+        // Roster edits also take the SQLite write lock first. Admission, including the
+        // explicit pending assignment, and the insertion therefore see one durable roster.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
+        let identity: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT session_domain, team_work_id FROM agents WHERE id = ?",
+        )
+        .bind(claim.agent_id.to_string())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage)?;
+        let (domain, owner) = identity.ok_or_else(|| not_found(claim.agent_id))?;
+        if enum_from::<SessionDomain>(&domain)? != SessionDomain::Team {
             return Err(CoreError::Conflict("solo sessions cannot hold execution claims".into()));
         }
-        // One statement: the primary key decides between two runs taking the agent at once.
-        let result = sqlx::query(
+
+        if let Some(row) = sqlx::query("SELECT * FROM agent_claims WHERE agent_id = ?")
+            .bind(claim.agent_id.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?
+        {
+            // An existing claim remains valid when its worker is removed.
+            let holder = claim_from_row(&row)?;
+            tx.commit().await.map_err(storage)?;
+            return Ok(Some(holder));
+        }
+
+        let run_data: Option<String> = sqlx::query_scalar("SELECT data FROM runs WHERE id = ?")
+            .bind(claim.run_id.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?;
+        let run: Option<Run> = run_data.as_deref().map(serde_json::from_str).transpose().map_err(storage)?;
+        let owner: Option<WorkId> = owner.as_deref().map(str::parse).transpose().map_err(storage)?;
+        let work_id = match &run {
+            Some(run) => run.work_id,
+            // The lead is claimed while its new checkout is prepared, before the run
+            // exists. An already owned lead must still be the Work's lead.
+            None if claim.role == ClaimRole::Lead => owner,
+            None => None,
+        };
+        let denied = || CoreError::Conflict("session is no longer on this run's team".into());
+        if owner != work_id {
+            return Err(denied());
+        }
+        if let Some(work_id) = work_id {
+            let data: Option<String> = sqlx::query_scalar(
+                "SELECT data FROM works WHERE id = ? AND archived_at IS NULL",
+            )
+            .bind(work_id.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?;
+            let work: Work = serde_json::from_str(&data.ok_or_else(denied)?).map_err(storage)?;
+            let eligible = |id| {
+                work.team.contains(&id)
+                    || (id == work.lead && run.as_ref().is_none_or(|run| run.planner == id))
+            };
+            if !eligible(claim.agent_id)
+                || (run.is_none() && claim.agent_id != work.lead)
+            {
+                return Err(denied());
+            }
+            // Quota routing can take a different teammate. An explicit pending assignment
+            // removed during routing must still wait for its issuer to reassign it.
+            if claim.role == ClaimRole::Worker && let Some(task_id) = claim.task_id {
+                let data: Option<String> = sqlx::query_scalar(
+                    "SELECT data FROM tasks WHERE id = ? AND run_id = ?",
+                )
+                .bind(task_id.to_string())
+                .bind(claim.run_id.to_string())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(storage)?;
+                if let Some(data) = data {
+                    let task: Task = serde_json::from_str(&data).map_err(storage)?;
+                    if task.status == TaskStatus::Pending
+                        && task.worker_template.is_some_and(|id| !eligible(id))
+                    {
+                        return Err(CoreError::Conflict(
+                            "the explicitly assigned teammate is no longer on this run's team; task_assign it to someone else".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        sqlx::query(
             "INSERT INTO agent_claims (agent_id, run_id, task_id, role, fresh, since)
              VALUES (?, ?, ?, ?, ?, ?)",
         )
@@ -296,21 +379,11 @@ impl SqliteStore {
         .bind(claim.role.sql_word())
         .bind(claim.fresh)
         .bind(claim.since.to_rfc3339())
-        .execute(&self.pool)
-        .await;
-        match result {
-            Ok(_) => Ok(None),
-            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-                match self.claim_of_impl(claim.agent_id).await? {
-                    Some(holder) => Ok(Some(holder)),
-                    // Let go between the insert and this read: say so rather than retry.
-                    None => Err(CoreError::Busy(
-                        "the agent was just let go by another run; try again".into(),
-                    )),
-                }
-            }
-            Err(e) => Err(storage(e)),
-        }
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
+        Ok(None)
     }
 
     pub(super) async fn release_agent_impl(

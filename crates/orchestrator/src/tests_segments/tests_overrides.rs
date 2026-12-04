@@ -410,3 +410,22 @@ async fn a_lead_that_cannot_move_and_is_held_elsewhere_is_busy() {
         .unwrap_err();
     assert!(matches!(err, CoreError::Busy(_)), "{err:?}");
 }
+
+#[tokio::test]
+async fn quota_routing_cannot_seat_a_removed_teammate() {
+    let f = Fixture::new().await;
+    let mut work = f.store.get_work(f.run.work_id.unwrap()).await.unwrap();
+    work.team.retain(|id| *id != f.max.id);
+    f.store.update_work(&work).await.unwrap();
+    f.host.route_to(crate::host::Route::Teammate {
+        agent: f.max.id,
+        reason: "quota decision from an obsolete roster".into(),
+    });
+    f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
+    let task = f.task_by_key("a").await;
+    assert_eq!((task.status, task.assignee, task.worker_template),
+        (TaskStatus::Pending, None, Some(f.rex.id)));
+    assert!(f.claim_of(f.max.id).await.is_none());
+    assert!(f.host.segments().await.is_empty());
+    assert!(task.handoffs.is_empty());
+}
