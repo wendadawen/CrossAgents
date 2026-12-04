@@ -24,7 +24,7 @@ export function ConversationListPage() {
     (item: WaitItem, s: { busy?: boolean; error?: string; result?: string }): WaitEntry => ({ item, ...s }),
     [],
   );
-  const { now, agents, works, runTree, waits, entries, answer, merge } = useWaitQueue({
+  const { now, agents, works, runTree, waits, entries, answer, merge } = useWaitQueue<WaitItem, WaitEntry>({
     toWaitItems,
     doneWordFor,
     waitResult,

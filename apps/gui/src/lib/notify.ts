@@ -17,16 +17,16 @@ const IDENTITY_WAIT_MS = 5_000;
 async function readIdentity<T>(read: () => Promise<T | undefined>, deadline: number): Promise<T | undefined> {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
   try {
     return await Promise.race([
       read(),
-      new Promise<undefined>(resolve => { timer = setTimeout(resolve, remaining); }),
+      new Promise<undefined>(resolve => { timer = globalThis.setTimeout(() => resolve(undefined), remaining); }),
     ]);
   } catch {
     return undefined;
   } finally {
-    clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 

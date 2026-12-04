@@ -163,6 +163,7 @@ test("结果词：不到一分钟只有词，之后带等了多久；拒绝单�
   assert.equal(waitResult({ ...item, since: at(0) }, now), "已回答：12 小时");
   assert.equal(waitResult({ ...item, since: "2026-10-28T12:00:00Z" }, now), "已回答：4 天");
   assert.equal(waitResult({ ...item, since: "bad" }, now), "已回答");
+  assert.equal(waitResult({ ...item, since: null }, now), "已回答");
   assert.equal(doneWordFor({ kind: "confirm", action: "work", doneWord: "已确认" }, "拒绝"), "已拒绝");
   assert.equal(doneWordFor({ kind: "confirm", action: "work", doneWord: "已确认" }, "允许"), "已确认");
   assert.equal(doneWordFor({ kind: "question", doneWord: "已回答" }, "拒绝"), "已回答");
