@@ -7,9 +7,10 @@ use chrono::{Duration, Utc};
 use common::{TestHub, crossagents_bin, mock_plugins};
 use common::continuation::{fixture, tool};
 use crossagents_core::{
-    CarriedNotice, EventKind, MessageId, MessageSource, NoticeClass, PendingNotice,
+    CarriedNotice, EventKind, MessageId, MessageSource, NoticeClass, PendingNotice, Store,
 };
 use crossagents_hub::HubConfig;
+use crossagents_store_sqlite::SqliteStore;
 use serde_json::json;
 
 /// Each case uses a real slow fixture turn to hold a durable wake in the inbox. In the
@@ -167,7 +168,7 @@ async fn restart_reconciles_wait_and_preserves_the_breaker_until_explicit_reset(
     let mut t = TestHub::start().await;
     let (run, old) = fixture(&t).await;
     tool(&t, &run, "run_wait", json!({"reason": "Discussion"})).await;
-    let store = t.hub.bus.store().clone();
+    let store = t.hub.bus.store();
     let mut parked = store.get_run(run.id).await.unwrap();
     let state = parked.continuation.as_mut().unwrap();
     state.health.pause(Utc::now(), "test breaker".into());
@@ -190,11 +191,13 @@ async fn restart_reconciles_wait_and_preserves_the_breaker_until_explicit_reset(
     t.hub.wait().await.unwrap();
     // Reproduce a crash window: the wait decision is durable, but a prior version was
     // still present when the old Hub died. Recovery must not present it to the fixture.
-    store.upsert_pending_notice(&old).await.unwrap();
+    // Shutdown closes the Hub's pool, so write the crash state through a fresh connection.
+    let offline_store = SqliteStore::open(&t.paths.db()).await.unwrap();
+    offline_store.upsert_pending_notice(&old).await.unwrap();
     // An accepted digest whose withdrawal event was lost must also be recognized even
     // if its original carrier row no longer identifies that message.
     let orphan = MessageId::new();
-    store
+    offline_store
         .append_event(EventKind::NoticeCarried {
             id: run.planner,
             message_id: orphan,
@@ -206,7 +209,7 @@ async fn restart_reconciles_wait_and_preserves_the_breaker_until_explicit_reset(
         })
         .await
         .unwrap();
-    store
+    offline_store
         .append_event(EventKind::AgentInput {
             id: run.planner,
             message_id: orphan,
@@ -230,8 +233,8 @@ async fn restart_reconciles_wait_and_preserves_the_breaker_until_explicit_reset(
         class: NoticeClass::Silent,
         ..old.clone()
     };
-    store.upsert_pending_notice(&other).await.unwrap();
-    store
+    offline_store.upsert_pending_notice(&other).await.unwrap();
+    offline_store
         .append_event(EventKind::AgentInput {
             id: run.planner,
             message_id: recovered_person,
@@ -247,7 +250,7 @@ async fn restart_reconciles_wait_and_preserves_the_breaker_until_explicit_reset(
         })
         .await
         .unwrap();
-    store
+    offline_store
         .mark_notices_carried(
             run.planner,
             &[(other.topic.clone(), other.updated_at)],
@@ -255,7 +258,8 @@ async fn restart_reconciles_wait_and_preserves_the_breaker_until_explicit_reset(
         )
         .await
         .unwrap();
-    drop(store);
+    offline_store.close().await;
+    drop(offline_store);
     let mut config = HubConfig::new(t.paths.clone(), 0);
     config.plugins = mock_plugins();
     config.mcp_command = Some(vec![crossagents_bin().display().to_string(), "mcp".into()]);
