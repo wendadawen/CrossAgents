@@ -5,7 +5,8 @@ use std::time::Duration;
 use crossagents_api_types::{
     SendMessageResponse, ToolCallDetailResponse, Transcript, TranscriptItem,
 };
-use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
+use crossagents_core::event::ToolOrphanReason;
+use crossagents_core::tool_lifecycle::{ToolCallKey, ToolLifecycle, ToolOutcome};
 use crossagents_core::{Agent, DriverKind, EventKind, MessageId};
 use crossagents_hub::{HubConfig, Paths, RunningHub};
 use reqwest::Client;
@@ -28,14 +29,16 @@ for line in sys.stdin:
     elif method in ['session/new','session/load']:
         result = {'sessionId':'fixture-session'}
     elif method == 'session/prompt':
-        text = ' '.join(p.get('text','') for p in request['params']['prompt'])
+        assert request['params']['sessionId'] == 'fixture-session'
+        # ACP sends Hub instructions before the user's prompt on a fresh process.
+        text = request['params']['prompt'][-1]['text']
+        assert text in ('first', 'second', 'disconnect'), text
         update(sessionUpdate='tool_call_update', toolCallId='orphan', status='completed')
         update(sessionUpdate='tool_call', toolCallId='reused', title='fixture command', kind='execute', status='in_progress')
         update(sessionUpdate='tool_call', toolCallId='reused', title='fixture command', kind='execute', status='in_progress')
-        if 'disconnect' in text:
+        if text == 'disconnect':
             sys.exit(0)
-        word = 'second' if 'second' in text else 'first'
-        process = subprocess.run([sys.executable, '-c', 'print(' + repr(word) + ')'], capture_output=True, text=True, check=True)
+        process = subprocess.run([sys.executable, '-c', 'print(' + repr(text) + ')'], capture_output=True, text=True, check=True)
         content = [{'type':'content','content':{'type':'text','text':process.stdout}}]
         update(sessionUpdate='tool_call_update', toolCallId='reused', content=content)
         update(sessionUpdate='tool_call_update', toolCallId='reused', status='completed', content=content)
@@ -228,6 +231,50 @@ async fn assert_projections(
     lazy
 }
 
+async fn assert_acp_ledger(hub: &RunningHub, agent: &Agent, message: MessageId) -> ToolCallKey {
+    let events = hub
+        .bus
+        .store()
+        .agent_events(agent.id, 0, 500)
+        .await
+        .unwrap();
+    let starts = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            EventKind::AgentToolObserved {
+                key, started: true, ..
+            } if key.message_id == message => Some((event.seq, key)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        starts.len(), 1,
+        "expected one persisted start for {message}; events: {events:#?}"
+    );
+    let (start_seq, key) = starts[0];
+    assert_eq!(key.vendor_call_id, "reused");
+    assert!(events.iter().any(|event| event.seq < start_seq && matches!(&event.kind,
+        EventKind::AgentToolSession { session_instance_id, vendor_session_id: Some(session), message_id: None, .. }
+            if *session_instance_id == key.session_instance_id && session == "fixture-session")),
+        "missing persisted ACP session binding: {events:#?}");
+    assert!(events.iter().any(|event| event.seq < start_seq && matches!(&event.kind,
+        EventKind::AgentToolTurn { session_instance_id, message_id, vendor_turn_id: None, .. }
+            if *session_instance_id == key.session_instance_id && *message_id == message)),
+        "missing persisted serial turn binding: {events:#?}");
+    let turn_seq = events
+        .iter()
+        .find(|event| matches!(&event.kind,
+            EventKind::AgentTurnStarted { message_id, .. } if *message_id == message))
+        .unwrap()
+        .seq;
+    assert!(turn_seq < start_seq);
+    assert!(events.iter().any(|event| turn_seq < event.seq && event.seq < start_seq && matches!(&event.kind,
+        EventKind::AgentToolOrphan { session_instance_id, vendor_session_id: Some(session), vendor_call_id: Some(call), vendor_request_id: Some(_), reason: ToolOrphanReason::MissingStart, .. }
+            if *session_instance_id == key.session_instance_id && session == "fixture-session" && call == "orphan")),
+        "orphan must be rejected with a matched session and turn: {events:#?}");
+    key.clone()
+}
+
 #[tokio::test]
 async fn durable_reused_calls_orphans_disconnect_and_reopen() {
     let home = tempfile::tempdir().unwrap();
@@ -247,9 +294,13 @@ async fn durable_reused_calls_orphans_disconnect_and_reopen() {
         .await
         .unwrap();
     let first = send(&client, &hub, &agent, "first").await;
+    let first_key = assert_acp_ledger(&hub, &agent, first).await;
     let second = send(&client, &hub, &agent, "second").await;
+    let second_key = assert_acp_ledger(&hub, &agent, second).await;
     let before = assert_projections(&client, &hub, &agent, first).await;
     let second_detail = assert_projections(&client, &hub, &agent, second).await;
+    assert_eq!(before.key.as_ref(), Some(&first_key));
+    assert_eq!(second_detail.key.as_ref(), Some(&second_key));
     assert_success(&before, "first\n");
     assert_success(&second_detail, "second\n");
     assert_ne!(before.key, second_detail.key);
@@ -259,7 +310,9 @@ async fn durable_reused_calls_orphans_disconnect_and_reopen() {
     );
 
     let disconnected = send(&client, &hub, &agent, "disconnect").await;
+    let disconnected_key = assert_acp_ledger(&hub, &agent, disconnected).await;
     let disconnected_detail = assert_projections(&client, &hub, &agent, disconnected).await;
+    assert_eq!(disconnected_detail.key.as_ref(), Some(&disconnected_key));
     assert!(matches!(
         disconnected_detail.lifecycle,
         ToolLifecycle::Terminal {
@@ -286,7 +339,9 @@ async fn durable_reused_calls_orphans_disconnect_and_reopen() {
         disconnected_detail
     );
     let fresh = send(&client, &hub, &agent, "second").await;
+    let fresh_key = assert_acp_ledger(&hub, &agent, fresh).await;
     let fresh_detail = assert_projections(&client, &hub, &agent, fresh).await;
+    assert_eq!(fresh_detail.key.as_ref(), Some(&fresh_key));
     assert_success(&fresh_detail, "second\n");
     assert_ne!(
         fresh_detail.key.unwrap().session_instance_id,

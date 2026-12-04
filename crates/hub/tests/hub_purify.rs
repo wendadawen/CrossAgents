@@ -1,16 +1,22 @@
 //! End-to-end tests for HubInfo.summary SSOT, POST /v1/hub/name, GET /v1/dirs,
 //! obsolete /v1/nodes removal, and immediate SSE device.revoked delivery + EOF.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use chrono::Utc;
 use crossagents_api_types::{
     CreateDeviceResponse, Event, EventKind, HubActivitySummary, HubInfo, ListDirsResponse,
 };
+use crossagents_core::human::ApprovalRecord;
+use crossagents_core::tool_lifecycle::{
+    ApprovalCancellationReason, ApprovalDenialReason, ApprovalKey, ApprovalReceipt,
+    ApprovalRequestId, ApprovalResolution, SessionInstanceId,
+};
 use crossagents_core::{
     Agent, AgentId, AgentStatus, HumanAction, HumanItem, HumanItemKind, HumanItemStatus,
-    NameSource, Run, RunConfig, RunId, RunMode, RunPolicy, RunStatus, Store,
+    NameSource, PermissionRequest, Run, RunConfig, RunId, RunMode, RunPolicy, RunStatus, Store,
 };
 use crossagents_hub::{HubConfig, Paths, RunningHub};
 use crossagents_store_sqlite::SqliteStore;
@@ -86,7 +92,7 @@ fn make_agent(name: &str, status: AgentStatus, archived: bool) -> Agent {
     }
 }
 
-fn make_run(worker: AgentId, status: RunStatus) -> Run {
+fn make_run(worker: AgentId, status: RunStatus, repo: &Path, branch: &str) -> Run {
     let now = Utc::now();
     Run {
         origin_chat_id: None,
@@ -105,9 +111,9 @@ fn make_run(worker: AgentId, status: RunStatus) -> Run {
             team: vec![worker],
             policy: RunPolicy::default(),
         },
-        repo: PathBuf::from("."),
+        repo: repo.to_path_buf(),
         base_branch: "main".into(),
-        branch: "ca/test".into(),
+        branch: branch.into(),
         mode: RunMode::worktree(),
         note: None,
         plan: Vec::new(),
@@ -125,6 +131,27 @@ fn make_run(worker: AgentId, status: RunStatus) -> Run {
         created_at: now,
         updated_at: now,
     }
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(repo)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[tokio::test]
@@ -198,16 +225,31 @@ async fn info_summary_reflects_sqlite_store_state() {
         })
     );
 
-    // AwaitingApproval run + matching Approval item deduplicates, Paused run ignored,
-    // Completed unlanded run counted.
-    let awaiting_run = make_run(agent.id, RunStatus::AwaitingApproval);
-    let paused_run = make_run(agent.id, RunStatus::Paused);
-    let unlanded_run = make_run(agent.id, RunStatus::Completed);
+    // Landing waits are projected from the actual Git branch comparison. A
+    // completed run alone is insufficient evidence of work waiting to land.
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-q", "-b", "main"]);
+    git(repo.path(), &["commit", "--allow-empty", "-m", "base"]);
+    git(repo.path(), &["checkout", "-b", "ca/test"]);
+    std::fs::write(repo.path().join("change.txt"), "pending work\n").unwrap();
+    git(repo.path(), &["add", "change.txt"]);
+    git(repo.path(), &["commit", "-m", "change"]);
+    git(repo.path(), &["checkout", "main"]);
+
+    let awaiting_run = make_run(agent.id, RunStatus::AwaitingApproval, repo.path(), "ca/awaiting");
+    let paused_run = make_run(agent.id, RunStatus::Paused, repo.path(), "ca/paused");
+    let missing_branch = make_run(agent.id, RunStatus::Completed, repo.path(), "ca/missing");
     store.insert_run(&awaiting_run).await.unwrap();
     store.insert_run(&paused_run).await.unwrap();
+    store.insert_run(&missing_branch).await.unwrap();
+    assert_eq!(t.info().await.summary.unwrap().waiting_count, 2);
+
+    let unlanded_run = make_run(agent.id, RunStatus::Completed, repo.path(), "ca/test");
     store.insert_run(&unlanded_run).await.unwrap();
     assert_eq!(t.info().await.summary.unwrap().waiting_count, 3);
 
+    // A historical card with no approval owner or receipt is not a waiting
+    // decision. The run's independent plan approval still counts.
     let approval = HumanItem {
         id: "approval-1".into(),
         kind: HumanItemKind::Question,
@@ -216,9 +258,9 @@ async fn info_summary_reflects_sqlite_store_state() {
         task_id: None,
         text: "Approve plan?".into(),
         detail: None,
-        options: vec!["Approve".into()],
-        default: None,
-        timeout_at: None,
+        options: vec!["允许".into(), "拒绝".into()],
+        default: Some("拒绝".into()),
+        timeout_at: Some(Utc::now() + chrono::Duration::minutes(1)),
         status: HumanItemStatus::Open,
         answer: None,
         answered_at: None,
@@ -226,6 +268,107 @@ async fn info_summary_reflects_sqlite_store_state() {
         created_at: Utc::now(),
     };
     store.put_human_item(&approval).await.unwrap();
+    assert_eq!(t.info().await.summary.unwrap().waiting_count, 3);
+
+    let unowned = HumanItem {
+        id: "unowned-approval".into(),
+        run_id: None,
+        ..approval
+    };
+    store.put_human_item(&unowned).await.unwrap();
+    assert_eq!(t.info().await.summary.unwrap().waiting_count, 3);
+
+    let lost_owner = HumanItem {
+        id: "lost-owner-approval".into(),
+        ..unowned
+    };
+    let lost_key = ApprovalKey {
+        agent_id: agent.id,
+        session_instance_id: SessionInstanceId::new(),
+        message_id: None,
+        request_id: ApprovalRequestId::new(),
+    };
+    store
+        .insert_approval(
+            &ApprovalRecord {
+                receipt: ApprovalReceipt::new(lost_key),
+                card_id: Some(lost_owner.id.clone()),
+                deadline: lost_owner.timeout_at,
+                kind: "command".into(),
+                title: "fixture command".into(),
+                vendor_request: None,
+            },
+            Some(&lost_owner),
+        )
+        .await
+        .unwrap();
+    assert_eq!(t.info().await.summary.unwrap().waiting_count, 3);
+
+    // Exercise the real approval owner's registration and durable insertion, then
+    // settle the same receipt through the public HTTP answer route.
+    let key = ApprovalKey {
+        agent_id: agent.id,
+        session_instance_id: SessionInstanceId::new(),
+        message_id: None,
+        request_id: ApprovalRequestId::new(),
+    };
+    let (_cancel, cancellation) = tokio::sync::watch::channel(ApprovalCancellationReason::Vendor);
+    let orchestrator = t.hub.orchestrator.clone();
+    let approval_agent = agent.clone();
+    let approval_key = key.clone();
+    let decision = tokio::spawn(async move {
+        orchestrator
+            .decide_approval(
+                &approval_agent,
+                &approval_key,
+                &PermissionRequest {
+                    id: "fixture-request".into(),
+                    turn_id: None,
+                    kind: "command".into(),
+                    title: "fixture command".into(),
+                    command: None,
+                },
+                cancellation,
+            )
+            .await
+    });
+    let record = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(record) = store.get_approval(&key).await.unwrap() {
+                break record;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("approval owner did not persist its receipt");
+    assert!(record.receipt.resolution().is_none());
+    let card = store
+        .get_human_item(record.card_id.as_deref().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(card.status, HumanItemStatus::Open);
+    assert_eq!(t.info().await.summary.unwrap().waiting_count, 4);
+
+    t.request(
+        Method::POST,
+        &format!("/v1/questions/{}/answer", card.id),
+        &t.hub.token,
+    )
+    .json(&json!({"answer": card.options.last().unwrap()}))
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+    let denied = ApprovalResolution::Denied {
+        reason: ApprovalDenialReason::Human,
+    };
+    assert_eq!(decision.await.unwrap(), denied);
+    assert_eq!(
+        store.get_approval(&key).await.unwrap().unwrap().receipt.resolution(),
+        Some(denied)
+    );
     assert_eq!(t.info().await.summary.unwrap().waiting_count, 3);
 
     store.close().await;

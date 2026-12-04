@@ -278,13 +278,14 @@ struct RuntimeInner {
 
 /// Messages to an agent's event forwarder, kept in order with the session's own events.
 enum Control {
-    TurnStarted(MessageId),
+    /// The turn loop waits until the forwarder owns this message before invoking
+    /// the driver, whose first event may be a synchronous turn boundary.
+    TurnStarted(MessageId, tokio::sync::oneshot::Sender<()>),
     /// The turn's outcome, and what it changed when the hub works that out itself; the
     /// forwarder has published all of it once it answers.
     ///
-    /// The next turn waits for that answer: its prompt may already be on its way to the
-    /// session, and the forwarder must not still be reading the last turn's output then
-    /// (it would file it under the new turn).
+    /// The next turn waits for that answer so its prompt cannot reach the session while
+    /// the forwarder is still reading the last turn's output.
     TurnFinished(
         MessageId,
         Result<StopReason, String>,
