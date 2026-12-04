@@ -384,7 +384,7 @@ impl Orchestrator {
                 .report
                 .checks
                 .iter()
-                .find(|c| !c.passed)
+                .find(|c| !c.passed())
                 .map(|c| c.command.clone())
                 .unwrap_or_default();
             let head = format!(

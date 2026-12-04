@@ -121,16 +121,14 @@ impl ToolEvidence {
                 call_id,
                 ..
             } => {
+                let identity = DriverToolIdentity {
+                    session_id: session_id.clone(),
+                    turn: turn.clone(),
+                    request_id: None,
+                    call_id: call_id.clone(),
+                };
                 if let Err(error) = self
-                    .approval_resolved(
-                        bus,
-                        *approval_id,
-                        request,
-                        *resolution,
-                        session_id,
-                        turn,
-                        call_id,
-                    )
+                    .approval_resolved(bus, *approval_id, request, *resolution, &identity)
                     .await
                 {
                     tracing::warn!(%error, "cannot persist approval resolution");
@@ -144,8 +142,14 @@ impl ToolEvidence {
                 call_id,
                 ..
             } => {
+                let identity = DriverToolIdentity {
+                    session_id: session_id.clone(),
+                    turn: turn.clone(),
+                    request_id: None,
+                    call_id: call_id.clone(),
+                };
                 if let Err(error) = self
-                    .approval_delivered(bus, *approval_id, *delivery, session_id, turn, call_id)
+                    .approval_delivered(bus, *approval_id, *delivery, &identity)
                     .await
                 {
                     tracing::warn!(%error, "cannot persist approval transport evidence");

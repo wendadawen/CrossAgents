@@ -22,17 +22,9 @@ impl ToolEvidence {
     fn approval_link(
         &self,
         key: &ApprovalKey,
-        session_id: &Option<String>,
-        turn: &DriverTurnRef,
-        call_id: &Option<String>,
+        identity: &DriverToolIdentity,
     ) -> Option<ProtocolToolCallLink> {
-        let identity = DriverToolIdentity {
-            session_id: session_id.clone(),
-            turn: turn.clone(),
-            request_id: None,
-            call_id: call_id.clone(),
-        };
-        let call = self.key(&identity).ok()?;
+        let call = self.key(identity).ok()?;
         if !self.calls.contains_key(&call) {
             return None;
         }
@@ -45,9 +37,7 @@ impl ToolEvidence {
         approval_id: ApprovalRequestId,
         request: &PermissionRequest,
         resolution: ApprovalResolution,
-        session_id: &Option<String>,
-        turn: &DriverTurnRef,
-        call_id: &Option<String>,
+        identity: &DriverToolIdentity,
     ) -> Result<(), CoreError> {
         let key = self.approval_key(approval_id);
         let store = bus.store();
@@ -101,7 +91,7 @@ impl ToolEvidence {
                 kind: record.kind,
                 title: record.title,
                 resolution,
-                link: self.approval_link(&key, session_id, turn, call_id),
+                link: self.approval_link(&key, identity),
             })
             .await?;
         }
@@ -113,9 +103,7 @@ impl ToolEvidence {
         bus: &EventBus,
         approval_id: ApprovalRequestId,
         delivery: ApprovalDelivery,
-        session_id: &Option<String>,
-        turn: &DriverTurnRef,
-        call_id: &Option<String>,
+        identity: &DriverToolIdentity,
     ) -> Result<(), CoreError> {
         let key = self.approval_key(approval_id);
         let store = bus.store();
@@ -141,7 +129,7 @@ impl ToolEvidence {
                 id: self.agent,
                 key: key.clone(),
                 delivery,
-                link: self.approval_link(&key, session_id, turn, call_id),
+                link: self.approval_link(&key, identity),
             })
             .await?;
         }

@@ -481,7 +481,8 @@ impl Orchestrator {
     /// What a round handed on from `previous` carries (`brief::handoff`): its records, and the
     /// team's constraints as the team note holds them.
     async fn carryover(&self, previous: RunId) -> Result<brief::Carryover, CoreError> {
-        let previous = self.store.get_run(previous).await?;
+        let mut previous = self.store.get_run(previous).await?;
+        previous.delivery = Some(self.project_delivery(&previous).await);
         let constraints = self
             .store
             .get_note(NoteScope::Team, None, previous.work_id, brief::CONSTRAINTS_NOTE)
@@ -489,8 +490,7 @@ impl Orchestrator {
             .map(|note| note.text);
         // Open questions only: a notice is for reading, and nothing waits on it.
         let waiting = self
-            .store
-            .list_human_items(true)
+            .human_items(true)
             .await?
             .into_iter()
             .filter(|item| item.run_id == Some(previous.id) && item.kind == HumanItemKind::Question)
