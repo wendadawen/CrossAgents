@@ -100,24 +100,3 @@ export function tailLines(text: string, max: number): { text: string; hidden: nu
   if (lines.length <= max) return { text: lines.join("\n"), hidden: 0 };
   return { text: lines.slice(-max).join("\n"), hidden: lines.length - max };
 }
-
-export type TurnDiffState<T> = {
-  key: string;
-  data?: T;
-  error?: string;
-};
-
-export function turnDiffKey(
-  messageId: string,
-  stat: { files: readonly unknown[]; added: number; removed: number },
-): string {
-  return `${messageId}:${stat.files.length}:${stat.added}:${stat.removed}`;
-}
-
-/** Returns `state` only when it belongs to `key` so stale turn diffs/errors never flash during loads. */
-export function activeTurnDiffState<T>(
-  state: TurnDiffState<T> | undefined,
-  key: string,
-): TurnDiffState<T> | undefined {
-  return state?.key === key ? state : undefined;
-}

@@ -10,13 +10,5 @@ export function useRunDiff(runId: string, enabled: boolean) {
   );
 }
 
-export function useRunChangesDiff(runId: string) {
-  return useHubData(
-    () => api.runDiff(runId),
-    [runId],
-    (e) => e.type === "task.status_changed" && e.data.run_id === runId,
-  );
-}
-
 export const landRun = (runId: string, mode: LandMode) => api.landRun(runId, mode);
 export const finishRun = (runId: string) => api.finishRun(runId);

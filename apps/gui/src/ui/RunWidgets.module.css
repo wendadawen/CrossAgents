@@ -203,19 +203,11 @@ button.onelineMain:hover:not(:disabled) { background: var(--hover); }
 .actionReason { color: var(--danger-text); }
 
 /* Review: line numbers that open a comment, drafts under lines. */
-.review { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.reviewFiles { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.reviewFile { display: flex; justify-content: space-between; gap: var(--space-2-5); align-items: center; border: none; border-radius: 0; background: none; padding: var(--space-1) var(--space-2-5); font-size: var(--text-xs); text-align: left; min-width: 0; }
-.reviewFile :global(.mono) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reviewFile + .reviewFile { border-top: 1px solid var(--border); }
 .reviewing {}
 .diff.reviewing .dl { padding-left: 0; }
 .dl .ln { display: inline-block; flex: none; width: 44px; padding: 0 var(--space-2) 0 0; margin-right: var(--space-1); text-align: right; color: var(--muted); border: none; border-radius: 0; background: none; font: inherit; user-select: none; }
 .dl button.ln { cursor: pointer; }
 .dl button.ln:hover { color: var(--accent-text); background: var(--surface-sunk); }
-.runChanges { margin-top: var(--space-2); }
-.runChanges > summary { cursor: pointer; color: var(--text-2); }
-.runChanges .review { margin-top: var(--space-2); }
 @container app (max-width: 719px) {
   .dl .ln { width: 34px; }
 }
@@ -245,7 +237,6 @@ button.onelineMain:hover:not(:disabled) { background: var(--hover); }
 .deleteBranchRow { gap: var(--space-2); }
 .deleteFilesList { margin: var(--space-1) 0 0; padding-left: var(--space-4); }
 .deleteActions { justify-content: flex-end; }
-.truncated { margin-left: var(--space-1-5); }
 
 .miniFiles { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; }
 .miniFiles .thumb { border-radius: 3px; }

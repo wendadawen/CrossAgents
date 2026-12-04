@@ -46,9 +46,9 @@ function PaneBody({
       {kind === "events" && (agent ? <EventsPane key={agent} agent={agent} /> : <Blank text="打开一个会话，这里显示它的原始 hub 事件。" />)}
       {kind === "graph" &&
         (routeRun ? (
-          <CommitGraphView key={routeRun} scope={{ kind: "run", run: routeRun }} conversation={agent} />
+          <CommitGraphView key={routeRun} scope={{ kind: "run", run: routeRun }} />
         ) : agent ? (
-          <CommitGraphView key={agent} scope={{ kind: "agent", agent }} conversation={agent} />
+          <CommitGraphView key={agent} scope={{ kind: "agent", agent }} />
         ) : (
           <Blank text="打开一个对话，这里显示它的提交图。" />
         ))}

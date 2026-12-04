@@ -1,22 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { activeTurnDiffState, turnDiffKey } from "../../lib/diff.ts";
 
-test("activeTurnDiffState hides previous turn diff or error while new turn loads", () => {
-  const k1 = turnDiffKey("turn-1", { files: [{ path: "a.ts", added: 1, removed: 0 }], added: 1, removed: 0 });
-  const k2 = turnDiffKey("turn-2", { files: [{ path: "b.ts", added: 2, removed: 1 }], added: 2, removed: 1 });
+const read = (file: string) => readFileSync(new URL(`../../views/widgets/${file}`, import.meta.url), "utf8");
 
-  const loadedTurn1 = { key: k1, data: { diff: "diff --git a/a.ts b/a.ts" } };
-  assert.equal(activeTurnDiffState(loadedTurn1, k1), loadedTurn1);
-  assert.equal(activeTurnDiffState(loadedTurn1, k2), undefined);
-
-  const erroredTurn1 = { key: k1, error: "failed" };
-  assert.equal(activeTurnDiffState(erroredTurn1, k2), undefined);
-});
-
-test("Commit graph gates TurnDiff rendering on activeTurnDiffState / state?.key === key", () => {
-  const src = readFileSync(fileURLToPath(new URL("../../views/widgets/useCommitGraph.ts", import.meta.url)), "utf8");
-  assert.equal(src.includes("activeTurnDiffState(state, key)"), true);
+test("the graph fetches immutable diffs by selected commit and repository scope", () => {
+  const hook = read("useCommitGraph.ts");
+  assert.match(hook, /api\.runCommitDiff\(scope\.run, sha\)/);
+  assert.match(hook, /api\.agentCommitDiff\(scope\.agent, sha\)/);
+  assert.match(hook, /\[scope\.kind, key, sha\]/);
+  assert.doesNotMatch(hook, /useGraphTurns|useTurnDiff|api\.turnDiff|api\.runDiff|useSession/);
+  const graph = read("commitgraph.tsx");
+  // useHubData intentionally retains data during revalidation. A new selection must
+  // mount a fresh diff so the previous commit's files or error cannot flash under its SHA.
+  assert.match(graph, /<CommitDiff\s+key=\{picked\}[^>]*sha=\{picked\}/);
+  assert.match(graph, /useCommitDiff\(scope, sha\)/);
+  assert.match(graph, /parseDiff\(changes\.data\.diff\)/);
 });

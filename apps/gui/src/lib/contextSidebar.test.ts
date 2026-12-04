@@ -50,15 +50,22 @@ test("one sidebar renders team context on either width and owns the team's appro
   assert.doesNotMatch(read("features/session/WorkSide.module.css"), /\.dock\b|\.convo\b/);
 });
 
-test("commit and turn diffs have one tool entry, with no duplicate menu or transcript link", () => {
+test("the commit graph is the one tool entry, with no duplicate menu or transcript link", () => {
   for (const file of ["features/session/SessionMoreMenu.tsx", "features/session/LiveStatus.tsx", "features/session/TaskCardBody.tsx", "ui/TaskChanges.tsx", "views/Run.tsx"]) {
     assert.doesNotMatch(read(file), /查看改动|看改动|openTool\("(?:graph|changes)"\)/, file);
   }
   const graph = read("views/widgets/commitgraph.tsx");
-  assert.match(graph, /<CommitHistory/);
-  assert.match(graph, /<RunChanges/);
-  assert.match(graph, /<TurnDiffs/);
+  assert.match(graph, /export function CommitGraphView/);
+  assert.match(graph, /layoutGraph\(graph\.data\)/);
+  assert.match(graph, /<CommitDiff/);
   assert.match(graph, /<DiffView/);
+  assert.doesNotMatch(graph, /GraphView\s*=|TurnDiffs?|RunChanges|viewPicker|对话轮次|本轮差异|>提交<|差异范围/);
+  assert.doesNotMatch(read("shell/ToolPaneBody.tsx"), /<CommitGraphView[^>]*conversation=/);
+  assert.doesNotMatch(read("views/widgets/CommitGraph.module.css"), /\.(?:viewPicker|turnPicker)\b/);
+  assert.doesNotMatch(read("views/useRunEnding.ts"), /useRunChangesDiff/);
+  assert.equal(exists("views/widgets/review.tsx"), false);
+  assert.doesNotMatch(read("ui/RunWidgets.module.css"), /\.(?:reviewFiles?|runChanges|review)\b/);
+  assert.doesNotMatch(read("lib/diff.ts"), /activeTurnDiffState|turnDiffKey|TurnDiffState/);
 });
 
 test("team title uses the shared title editor contract", () => {
