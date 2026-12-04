@@ -13,7 +13,12 @@ test("menu metadata, optional explanations and desktop shortcuts have distinct f
   assert.match(menu, /showShortcut && item\.shortcut/);
   assert.match(menu, /item\.disabledReason && showReason/);
   assert.match(menu, /if \(item\.disabled\) \{\s*if \(item\.disabledReason\) setDetail/);
-  assert.match(menu, /layout !== "narrow" && input !== "touch"/);
+  assert.match(menu, /const touch = input === "touch";/);
+  assert.match(menu, /const useSheet = layout === "narrow" \|\| touch;/);
+  assert.match(menu, /showShortcut=\{!useSheet\} touch=\{touch\}/);
+  assert.match(menu, /const showShortcut = !touch && layout !== "narrow";/);
+  assert.doesNotMatch(menu, /touch=\{input === "touch"\}/);
+  assert.match(menu, /touch && !item\.disabled && item\.tip && <InfoTip/);
   assert.match(menu, /variant === "icon-only"/);
   assert.match(read("features/session/ModelPick.tsx"), /variant=\{compact \? "icon-only"/);
   assert.doesNotMatch(read("features/session/SessionMoreMenu.tsx"), /<kbd>/);
@@ -51,7 +56,10 @@ test("action menus and composer menus do not render explanations as metadata", (
 test("sheet actions share menu rows and have only section dividers", () => {
   const menu = read("ui/Menu.tsx");
   const css = read("ui/Menu.module.css");
-  assert.equal(menu.match(/<MenuRows /g)?.length, 2);
+  assert.equal(menu.match(/<MenuRows /g)?.length, 1);
+  assert.match(menu, /<MenuRows [^>]+\/>/);
+  assert.match(menu, /<div ref=\{ref\} className=\{styles\.sheetList\}[^>]+>\s*\{rows\}/);
+  assert.match(menu, /<div ref=\{ref\} className=\{`menu \$\{styles\.pop\}`\}[^>]+>\s*\{rows\}/);
   assert.doesNotMatch(css, /\.item\s*\+\s*\.item|\.ca-row-menu-item\s*\+\s*\.ca-row-menu-item/);
 });
 
