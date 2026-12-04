@@ -29,6 +29,9 @@ async function startFixtureServer(proxies) {
       method: req.method, headers: req.headers,
     }, response => {
       res.writeHead(response.statusCode, response.headers);
+      // The live Hub SSE stream may have no events until its 15s heartbeat.
+      // Forward its response headers immediately, just like the inner GUI proxy.
+      res.flushHeaders();
       response.pipe(res);
     });
     res.on("close", () => relay.destroy());
@@ -98,6 +101,7 @@ function desktopFixture(hosts) {
       case "connection_get": return connection();
       case "connection_switch_host": {
         for (const stream of streams) stream.abort();
+        state.streamHost = null;
         for (const id of views.keys()) close(id);
         index = ids.indexOf(args.hostId);
         sessionStorage.setItem("browser-fixture-host", ids[index]);
@@ -118,7 +122,8 @@ function desktopFixture(hosts) {
         const query = args.lastId ? `since=${args.lastId}&browser=true` : "live=true&browser=true";
         try {
           const res = await fetch(`/hub/${index}/v1/events?${query}`, { signal: stream.signal });
-          if (!res.ok) throw new Error("real Hub event stream failed");
+          if (!res.ok || !res.headers.get("content-type")?.startsWith("text/event-stream")) throw new Error("real Hub event stream failed");
+          if (stream.signal.aborted) return;
           state.streamHost = host;
           args.frames.send({ type: "connected" });
           const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -185,6 +190,7 @@ async function createSession(hub, name, plugin) {
   });
   assert.equal(created.status, 201, created.text);
   const agent = created.json();
+  assert.equal(agent.topic, name);
   const receipt = await hubRequest(hub.port, "POST", `/v1/agents/${agent.id}/messages`, {
     token: hub.token, body: { text: "Start browser test session." },
   });
@@ -196,7 +202,7 @@ async function createSession(hub, name, plugin) {
       try {
         const tokens = JSON.parse(readFileSync(file, "utf8"));
         const token = Object.entries(tokens).find(([, identity]) => identity.agent === agent.id)?.[0];
-        if (token) return { id: agent.id, hub, token };
+        if (token) return { id: agent.id, topic: agent.topic, hub, token };
       } catch { /* The real Hub is updating its fixture sessions. */ }
     }
     await sleep(50);
@@ -247,9 +253,13 @@ export async function verifyBrowserIsolation(binPath = resolveHubBinary()) {
     const tabList = "Array.from(document.querySelectorAll('[data-tab^=web]'), row => row.dataset.tab.slice(4))";
     const selected = "document.querySelector('[data-tab^=web] [aria-selected=true]')?.parentElement.dataset.tab.slice(4)";
     const wait = (expression, label) => waitUntil(page, expression, label, 10_000);
+    const conversationReady = agent => {
+      const host = hosts[hubs.indexOf(agent.hub)];
+      return `browserFixture.streamHost === ${JSON.stringify(host.id)} && location.hash === ${JSON.stringify(route(agent))} && document.querySelector('.ca-chat-head button.ca-chat-title')?.textContent === ${JSON.stringify(agent.topic)} && !!document.querySelector('.ca-chat-head button[aria-label="工具与浏览器"]')`;
+    };
     const switchRoute = async (agent) => {
       await page.evaluate(`location.hash = ${JSON.stringify(route(agent))}`);
-      await wait(`!!document.querySelector('.topbar button[aria-label="工具与浏览器"]') && location.hash === ${JSON.stringify(route(agent))}`, "conversation route");
+      await wait(conversationReady(agent), "conversation route");
     };
     const expectTabs = async (tabs) => {
       await wait(`JSON.stringify(${tabList}.sort()) === ${JSON.stringify(JSON.stringify(tabs.slice().sort()))}`, "isolated tab row");
@@ -261,7 +271,7 @@ export async function verifyBrowserIsolation(binPath = resolveHubBinary()) {
     const url = name => `${server.url}/fixture/${name}`;
 
     await page.navigate(server.url + route(a));
-    await wait(`browserFixture.streamHost === ${JSON.stringify(hosts[0].id)} && !!document.querySelector('.topbar button[aria-label="工具与浏览器"]')`, "real browser SSE and Maya route");
+    await wait(conversationReady(a), "real browser SSE and Maya route");
     const aTab = (await browserTool(a, "browser_open", { url: url("a") })).tab;
     await expectTabs([aTab]);
     await expectVisible("a");
@@ -307,6 +317,7 @@ export async function verifyBrowserIsolation(binPath = resolveHubBinary()) {
     await browserTool(a, "browser_close", { tab: popup });
     await expectTabs([aTab]);
     await page.navigate(server.url + "/?reload=1" + route(a));
+    await wait(conversationReady(a), "real browser SSE and Maya route after reload");
     await expectTabs([aTab]);
     await expectVisible("a");
     assert.deepEqual(await toolTabs(a), [aTab]);
