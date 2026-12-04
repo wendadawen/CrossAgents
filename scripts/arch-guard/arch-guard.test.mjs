@@ -522,6 +522,20 @@ test("Axis8 requires the workspace identity regression in every real browser ent
   }
 });
 
+test("Axis8 rejects geometry checks against the deleted session rail", () => {
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const source = readFileSync(new URL(`../../${chrome}`, import.meta.url), "utf8");
+  const root = makeTempRepo({ [chrome]: source });
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Tool column E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    writeFileSync(join(root, chrome), `${source}\nconst rail = document.querySelector(".pane .rail");\n`);
+    assert.deepEqual(failures(), ["Tool column E2E: obsolete session rail selector must be removed"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("host layout rejects resurrected native shell and generated WASM paths", () => {
   const root = makeTempRepo({
     "apps/android/src-tauri/Cargo.toml": "",

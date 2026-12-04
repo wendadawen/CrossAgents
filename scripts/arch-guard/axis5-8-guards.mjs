@@ -622,6 +622,14 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     }
   }
 
+  const chromePath = resolve(root, "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs");
+  if (existsSync(chromePath)) {
+    const chrome = stripComments(readFileSync(chromePath, "utf8"), { backticks: true });
+    if (/\.pane\s+\.rail\b/.test(chrome)) {
+      failures.push("Tool column E2E: obsolete session rail selector must be removed");
+    }
+  }
+
   // 8b. apps/gui/package.json must wire remote tests, simulated E2E & real-Hub E2E scripts
   const pkgPath = resolve(root, "apps/gui/package.json");
   if (!existsSync(pkgPath)) {
