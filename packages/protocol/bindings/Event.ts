@@ -4,6 +4,9 @@ import type { AccountCandidate } from "./AccountCandidate";
 import type { Agent } from "./Agent";
 import type { AgentId } from "./AgentId";
 import type { AgentStatus } from "./AgentStatus";
+import type { ApprovalDelivery } from "./ApprovalDelivery";
+import type { ApprovalKey } from "./ApprovalKey";
+import type { ApprovalResolution } from "./ApprovalResolution";
 import type { Attachment } from "./Attachment";
 import type { BrowserAgent } from "./BrowserAgent";
 import type { CarriedNotice } from "./CarriedNotice";
@@ -19,6 +22,7 @@ import type { ExecutionOutcome } from "./ExecutionOutcome";
 import type { ExitCause } from "./ExitCause";
 import type { Handoff } from "./Handoff";
 import type { HumanItem } from "./HumanItem";
+import type { JsonValue } from "./serde_json/JsonValue";
 import type { Landing } from "./Landing";
 import type { MessageId } from "./MessageId";
 import type { MessageSource } from "./MessageSource";
@@ -26,6 +30,7 @@ import type { NoteScope } from "./NoteScope";
 import type { NoticeClass } from "./NoticeClass";
 import type { OutputStream } from "./OutputStream";
 import type { PermissionDecision } from "./PermissionDecision";
+import type { ProtocolToolCallLink } from "./ProtocolToolCallLink";
 import type { QueuedReason } from "./QueuedReason";
 import type { RateLimits } from "./RateLimits";
 import type { RoundNotice } from "./RoundNotice";
@@ -44,7 +49,6 @@ import type { ToolLifecycle } from "./ToolLifecycle";
 import type { ToolOrphanReason } from "./ToolOrphanReason";
 import type { ToolStatus } from "./ToolStatus";
 import type { Work } from "./Work";
-import type { JsonValue } from "./serde_json/JsonValue";
 
 export type Event = { 
 /**
@@ -104,7 +108,7 @@ message_id?: MessageId,
 /**
  * Who worked it out; absent means the driver.
  */
-source?: DiffSource, } } | { "type": "agent.permission", "data": { id: AgentId, kind: string, title: string, decision: PermissionDecision, } } | { "type": "agent.rate_limits", "data": { id: AgentId, limits: RateLimits, } } | { "type": "agent.warning", "data": { id: AgentId, message: string, } } | { "type": "agent.compacted", "data": { id: AgentId, } } | { "type": "agent.turn_completed", "data": { id: AgentId, message_id: MessageId, stop_reason: StopReason, } } | { "type": "notice.carried", "data": { id: AgentId, message_id: MessageId, notices: Array<CarriedNotice>, } } | { "type": "agent.tool_used", "data": { id: AgentId, tool: string, ok: boolean, } } | { "type": "agent.prompt_via_file", "data": { id: AgentId, } } | { "type": "agent.round", "data": { id: AgentId, 
+source?: DiffSource, } } | { "type": "agent.permission", "data": { id: AgentId, kind: string, title: string, decision: PermissionDecision, } } | { "type": "agent.approval_resolved", "data": { id: AgentId, key: ApprovalKey, kind: string, title: string, resolution: ApprovalResolution, link: ProtocolToolCallLink | null, } } | { "type": "agent.approval_delivered", "data": { id: AgentId, key: ApprovalKey, delivery: ApprovalDelivery, link: ProtocolToolCallLink | null, } } | { "type": "agent.rate_limits", "data": { id: AgentId, limits: RateLimits, } } | { "type": "agent.warning", "data": { id: AgentId, message: string, } } | { "type": "agent.compacted", "data": { id: AgentId, } } | { "type": "agent.turn_completed", "data": { id: AgentId, message_id: MessageId, stop_reason: StopReason, } } | { "type": "notice.carried", "data": { id: AgentId, message_id: MessageId, notices: Array<CarriedNotice>, } } | { "type": "agent.tool_used", "data": { id: AgentId, tool: string, ok: boolean, } } | { "type": "agent.prompt_via_file", "data": { id: AgentId, } } | { "type": "agent.round", "data": { id: AgentId, 
 /**
  * The message that started the turn, then any steered in during it.
  */

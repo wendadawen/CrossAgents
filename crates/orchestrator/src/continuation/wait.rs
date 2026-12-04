@@ -50,10 +50,15 @@ impl Orchestrator {
             self.commit_continuation(&run).await?;
             return Ok(json!({ "waiting_for_user": true, "reason": reason }));
         }
-        if self.store.list_human_items(true).await?.iter().any(|item| {
-            item.run_id == Some(id) && item.kind == HumanItemKind::Question
-        }) {
-            return Err(CoreError::Conflict("the round already has an open human question".into()));
+        if self
+            .human_items(true)
+            .await?
+            .iter()
+            .any(|item| item.run_id == Some(id) && item.kind == HumanItemKind::Question)
+        {
+            return Err(CoreError::Conflict(
+                "the round already has an open human question".into(),
+            ));
         }
         let mut state = run.continuation.as_deref().cloned()
             .unwrap_or_else(|| ContinuationState::new(run.planner));

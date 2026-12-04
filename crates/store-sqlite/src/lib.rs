@@ -7,6 +7,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use crossagents_core::human::{ApprovalRecord, ApprovalSettlement};
+use crossagents_core::tool_lifecycle::{
+    ApprovalDelivery, ApprovalKey, ApprovalResolution, MergeResult,
+};
 use crossagents_core::{
     Account, Agent, AgentClaim, AgentId, AgentStatus, CoreError, Device, DeviceLevel, DeviceOs,
     EgressRecord, Event, EventKind, HumanItem, MessageId, NameSource, Note, NoteScope,
@@ -272,6 +276,42 @@ impl Store for SqliteStore {
     async fn delete_note(&self, scope: NoteScope, run_id: Option<RunId>, work_id: Option<WorkId>, key: &str) -> Result<(), CoreError> {
         self.delete_note_impl(scope, run_id, work_id, key).await
     }
+    async fn insert_approval(
+        &self,
+        record: &ApprovalRecord,
+        card: Option<&HumanItem>,
+    ) -> Result<(), CoreError> {
+        self.insert_approval_impl(record, card).await
+    }
+
+    async fn get_approval(&self, key: &ApprovalKey) -> Result<Option<ApprovalRecord>, CoreError> {
+        self.get_approval_impl(key).await
+    }
+
+    async fn approval_for_card(&self, id: &str) -> Result<Option<ApprovalRecord>, CoreError> {
+        self.approval_for_card_impl(id).await
+    }
+
+    async fn pending_approvals(&self) -> Result<Vec<ApprovalRecord>, CoreError> {
+        self.pending_approvals_impl().await
+    }
+
+    async fn settle_approval(
+        &self,
+        key: &ApprovalKey,
+        resolution: ApprovalResolution,
+    ) -> Result<Option<ApprovalSettlement>, CoreError> {
+        self.settle_approval_impl(key, resolution).await
+    }
+
+    async fn record_approval_delivery(
+        &self,
+        key: &ApprovalKey,
+        delivery: ApprovalDelivery,
+    ) -> Result<MergeResult, CoreError> {
+        self.record_approval_delivery_impl(key, delivery).await
+    }
+
     async fn put_human_item(&self, item: &HumanItem) -> Result<(), CoreError> {
         self.put_human_item_impl(item).await
     }

@@ -4,12 +4,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use crossagents_core::driver::WorkerSessionPermission;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, AttachmentSupport, CoreError, DriverSession, EventKind,
     McpServerSpec, MessageId, PermissionPolicy, RESUME_SESSION, SessionEvent, SessionSpec,
 };
 use tokio::sync::mpsc;
-use crossagents_core::driver::WorkerSessionPermission;
 
 use super::controls::{command_of, permission_of};
 use super::inbox::Inbox;
@@ -71,6 +71,7 @@ pub(super) struct Live {
     pub(super) generation: u64,
     pub(super) credential: Option<String>,
     pub(super) session: Arc<dyn DriverSession>,
+    pub(super) permissions: Option<Arc<dyn crossagents_core::PermissionHandler>>,
     pub(super) inbox: Arc<Inbox>,
     pub(super) control: mpsc::UnboundedSender<Control>,
     /// What the session's agent declared it takes as files (ACP `promptCapabilities`);
@@ -167,14 +168,27 @@ impl Runtime {
             return Ok(false);
         };
         let work = self.store().get_work(work_id).await?;
-        Ok(work.lead != id && (work.team.contains(&id) || self.store().claim_of(id)
-            .await?.is_some_and(|c| c.role != crossagents_core::ClaimRole::Lead)))
+        Ok(work.lead != id
+            && (work.team.contains(&id)
+                || self
+                    .store()
+                    .claim_of(id)
+                    .await?
+                    .is_some_and(|c| c.role != crossagents_core::ClaimRole::Lead)))
     }
 
-    pub(super) async fn worker_permission(&self, agent: &Agent, effective: PermissionPolicy) -> Result<Option<WorkerSessionPermission>, CoreError> {
-        Ok(self.is_worker(agent.id).await?.then_some(WorkerSessionPermission {
-            configured: PermissionPolicy::configured(agent), effective,
-        }))
+    pub(super) async fn worker_permission(
+        &self,
+        agent: &Agent,
+        effective: PermissionPolicy,
+    ) -> Result<Option<WorkerSessionPermission>, CoreError> {
+        Ok(self
+            .is_worker(agent.id)
+            .await?
+            .then_some(WorkerSessionPermission {
+                configured: PermissionPolicy::configured(agent),
+                effective,
+            }))
     }
 
     async fn record_worker_permission(
@@ -183,7 +197,11 @@ impl Runtime {
         permission: Option<WorkerSessionPermission>,
     ) -> Result<(), CoreError> {
         match permission {
-            Some(permission) => self.store().set_worker_session_permission(id, Some(permission)).await,
+            Some(permission) => {
+                self.store()
+                    .set_worker_session_permission(id, Some(permission))
+                    .await
+            }
             None => Ok(()),
         }
     }
@@ -209,25 +227,47 @@ impl Runtime {
             let current = if self.is_worker(id).await? {
                 let agent = self.store().get_agent(id).await?;
                 let effective = match &self.inner.setup {
-                    Some(setup) => setup.permissions(&agent).await.0.unwrap_or_else(|| permission_of(&agent)),
+                    Some(setup) => setup
+                        .permissions(&agent)
+                        .await
+                        .0
+                        .unwrap_or_else(|| permission_of(&agent)),
                     None => permission_of(&agent),
                 };
-                Some(WorkerSessionPermission { configured: PermissionPolicy::configured(&agent), effective })
-            } else { None };
-            if current == launched { return Ok(false); }
+                Some(WorkerSessionPermission {
+                    configured: PermissionPolicy::configured(&agent),
+                    effective,
+                })
+            } else {
+                None
+            };
+            if current == launched {
+                return Ok(false);
+            }
             // A sender holding admission may still be putting a message in the old inbox.
             let admission = live.inbox.admit.lock().await;
-            if !live.inbox.close_if_idle() { return Ok(false); }
+            if !live.inbox.close_if_idle() {
+                return Ok(false);
+            }
             {
                 let mut active = self.inner.live.lock().await;
                 let mut carried = self.inner.carried.lock().await;
                 // A different inbox: the old Live's Drop closes its own queue.
-                carried.entry(id).or_insert_with(|| Arc::new(Inbox::default()))
+                carried
+                    .entry(id)
+                    .or_insert_with(|| Arc::new(Inbox::default()))
                     .take_from(&live.inbox);
                 active.remove(&id);
             }
             drop(admission);
             self.revoke_credential(live.credential.as_deref()).await;
+            if let Some(handler) = &live.permissions {
+                handler
+                    .cancel_approvals(
+                        crossagents_core::tool_lifecycle::ApprovalCancellationReason::SessionEnded,
+                    )
+                    .await;
+            }
             live.session.shutdown().await;
             let _ = live.control.send(Control::Stopped);
             set_status(&self.inner.bus, id, AgentStatus::Stopped).await;
@@ -390,21 +430,47 @@ impl Runtime {
         let effective = extras.permission.unwrap_or_else(|| permission_of(&agent));
         let worker_permission = self.worker_permission(&agent, effective).await?;
         // A crash during launch must not leave a receipt for an older process.
-        if let Err(err) = self.store().set_worker_session_permission(agent.id, None).await {
+        if let Err(err) = self
+            .store()
+            .set_worker_session_permission(agent.id, None)
+            .await
+        {
             self.revoke_credential(extras.credential.as_deref()).await;
             return Err(err);
         }
-        let spec = |events: &mpsc::UnboundedSender<SessionEvent>| SessionSpec {
-            agent: agent.clone(),
-            mcp_servers: extras.mcp_servers.clone(),
-            permission: effective,
-            permissions: extras.permissions.clone(),
-            command: command_of(&agent),
-            instructions: extras.instructions.clone(),
-            env: extras.env.clone(),
-            events: events.clone(),
-            context_windows: context_windows.clone(),
+        // The physical session identity is established before any permission callback.
+        let mut tool_evidence = match super::tool_evidence::ToolEvidence::open(
+            &self.inner.bus,
+            agent.id,
+            super::tool_evidence::SessionOrigin::Opened,
+        )
+        .await
+        {
+            Ok(evidence) => evidence,
+            Err(error) => {
+                self.revoke_credential(extras.credential.as_deref()).await;
+                return Err(error);
+            }
         };
+        let mut permissions = extras.permissions.clone();
+        if let Some(handler) = &permissions {
+            handler.bind_approval_session(tool_evidence.instance());
+        }
+        let spec =
+            |events: &mpsc::UnboundedSender<SessionEvent>,
+             permissions: Option<Arc<dyn crossagents_core::PermissionHandler>>| {
+                SessionSpec {
+                    agent: agent.clone(),
+                    mcp_servers: extras.mcp_servers.clone(),
+                    permission: effective,
+                    permissions,
+                    command: command_of(&agent),
+                    instructions: extras.instructions.clone(),
+                    env: extras.env.clone(),
+                    events: events.clone(),
+                    context_windows: context_windows.clone(),
+                }
+            };
         // Carry on the agent's last conversation when the driver can, unless it is known
         // not to carry on from where the agent is now.
         let lost = agent.context_lost().map(str::to_owned);
@@ -426,7 +492,9 @@ impl Runtime {
         let opened = match previous {
             Some(previous) => match tokio::time::timeout(
                 OPEN_TIMEOUT,
-                resolved.driver.resume(&previous, spec(&events_tx)),
+                resolved
+                    .driver
+                    .resume(&previous, spec(&events_tx, permissions.clone())),
             )
             .await
             .unwrap_or_else(|_| Err(CoreError::Agent("启动会话超时（超过 90 秒）".into())))
@@ -451,21 +519,64 @@ impl Runtime {
                     // A channel of its own: what the failed attempt still reports (its
                     // process exiting) must not end the new session.
                     (events_tx, events_rx) = mpsc::unbounded_channel();
-                    tokio::time::timeout(OPEN_TIMEOUT, resolved.driver.open(spec(&events_tx)))
+                    // A failed resume and its pending permissions belong to
+                    // that physical attempt. A fresh process receives a new
+                    // authority and cannot be authorized by an old card.
+                    if let Some(handler) = &permissions {
+                        handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::SessionEnded).await;
+                    }
+                    async {
+                        if permissions.is_some() {
+                            let setup = self.inner.setup.as_ref().ok_or_else(|| {
+                                CoreError::Conflict(
+                                    "cannot restore the session's permission handler".into(),
+                                )
+                            })?;
+                            let (policy, handler) = setup.permissions(&agent).await;
+                            if handler.is_none()
+                                || policy.unwrap_or_else(|| permission_of(&agent)) != effective
+                            {
+                                return Err(CoreError::Conflict(
+                                    "permission changed during session launch".into(),
+                                ));
+                            }
+                            permissions = handler;
+                        }
+                        tool_evidence = super::tool_evidence::ToolEvidence::open(
+                            &self.inner.bus,
+                            agent.id,
+                            super::tool_evidence::SessionOrigin::Opened,
+                        )
+                        .await?;
+                        if let Some(handler) = &permissions {
+                            handler.bind_approval_session(tool_evidence.instance());
+                        }
+                        tokio::time::timeout(
+                            OPEN_TIMEOUT,
+                            resolved.driver.open(spec(&events_tx, permissions.clone())),
+                        )
                         .await
                         .unwrap_or_else(|_| {
                             Err(CoreError::Agent("启动会话超时（超过 90 秒）".into()))
                         })
+                    }
+                    .await
                 }
             },
-            None => tokio::time::timeout(OPEN_TIMEOUT, resolved.driver.open(spec(&events_tx)))
-                .await
-                .unwrap_or_else(|_| Err(CoreError::Agent("启动会话超时（超过 90 秒）".into()))),
+            None => tokio::time::timeout(
+                OPEN_TIMEOUT,
+                resolved.driver.open(spec(&events_tx, permissions.clone())),
+            )
+            .await
+            .unwrap_or_else(|_| Err(CoreError::Agent("启动会话超时（超过 90 秒）".into()))),
         };
         drop(events_tx);
         let session: Arc<dyn DriverSession> = match opened {
             Ok(session) => Arc::from(session),
             Err(err) => {
+                if let Some(handler) = &permissions {
+                    handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::SessionEnded).await;
+                }
                 self.revoke_credential(extras.credential.as_deref()).await;
                 publish(
                     &self.inner.bus,
@@ -504,8 +615,18 @@ impl Runtime {
             }
         }
 
-        if let Err(err) = self.record_worker_permission(agent.id, worker_permission).await {
+        if let Err(err) = self
+            .record_worker_permission(agent.id, worker_permission)
+            .await
+        {
             self.revoke_credential(extras.credential.as_deref()).await;
+            if let Some(handler) = &permissions {
+                handler
+                    .cancel_approvals(
+                        crossagents_core::tool_lifecycle::ApprovalCancellationReason::SessionEnded,
+                    )
+                    .await;
+            }
             session.shutdown().await;
             return Err(err);
         }
@@ -522,6 +643,8 @@ impl Runtime {
                 generation,
                 credential: extras.credential,
                 worker_permission,
+                permissions,
+                tool_evidence,
             },
             diff_dir,
             super::tool_evidence::SessionOrigin::Opened,
@@ -551,6 +674,13 @@ impl Runtime {
         };
         self.revoke_credential(live.credential.as_deref()).await;
         self.withdraw_waiting(agent.id, &live).await;
+        if let Some(handler) = &live.permissions {
+            handler
+                .cancel_approvals(
+                    crossagents_core::tool_lifecycle::ApprovalCancellationReason::SessionEnded,
+                )
+                .await;
+        }
         let _ = live.session.interrupt().await;
         live.session.shutdown().await;
         let _ = live.control.send(Control::Stopped);
@@ -608,6 +738,13 @@ impl Runtime {
             self.inner.live.lock().await.remove(&agent.id);
             self.revoke_credential(live.credential.as_deref()).await;
             let _ = live.session.interrupt().await;
+            if let Some(handler) = &live.permissions {
+                handler
+                    .cancel_approvals(
+                        crossagents_core::tool_lifecycle::ApprovalCancellationReason::SessionEnded,
+                    )
+                    .await;
+            }
             live.session.shutdown().await;
             let _ = live.control.send(Control::Stopped);
         }

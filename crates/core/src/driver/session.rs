@@ -8,7 +8,9 @@ use super::{
 };
 use crate::attachment::AttachmentSupport;
 use crate::error::CoreError;
-use crate::tool_lifecycle::{ApprovalDelivery, ToolLifecycle};
+use crate::tool_lifecycle::{
+    ApprovalDelivery, ApprovalRequestId, ApprovalResolution, ToolLifecycle,
+};
 
 /// Something that happened inside a session, in the hub's own terms.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60,6 +62,7 @@ pub enum SessionEventKind {
     },
     /// Delivery of an approval answer, independently of the approval owner's decision.
     ApprovalDelivered {
+        approval_id: ApprovalRequestId,
         request_id: String,
         session_id: Option<String>,
         turn: DriverTurnRef,
@@ -96,8 +99,13 @@ pub enum SessionEventKind {
     /// The agent asked before acting; `decision` is the policy or handler decision
     /// before the driver maps it into the vendor protocol. Delivery is a separate fact.
     PermissionRequested {
+        approval_id: ApprovalRequestId,
         request: PermissionRequest,
+        session_id: Option<String>,
+        turn: DriverTurnRef,
+        call_id: Option<String>,
         decision: PermissionDecision,
+        resolution: ApprovalResolution,
     },
     TurnCompleted {
         turn_id: Option<String>,

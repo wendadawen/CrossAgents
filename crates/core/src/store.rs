@@ -6,11 +6,12 @@ use crate::account::{Account, EgressRecord};
 use crate::claim::AgentClaim;
 use crate::error::CoreError;
 use crate::event::{Event, EventKind};
-use crate::human::HumanItem;
+use crate::human::{ApprovalRecord, ApprovalSettlement, HumanItem};
 use crate::ids::{AgentId, MessageId, RunId, TaskId};
 use crate::model::{Agent, AgentStatus, Run, Task};
 use crate::note::{Note, NoteScope};
 use crate::notify::{PendingNotice, Reminder, Watch};
+use crate::tool_lifecycle::{ApprovalDelivery, ApprovalKey, ApprovalResolution, MergeResult};
 
 /// Filters for cross-session full-text search (`Store::search_sessions`).
 #[derive(Debug, Clone, Default)]
@@ -590,6 +591,52 @@ pub trait Store: Send + Sync {
         let _ = open_only;
         Ok(Vec::new())
     }
+    /// Inserts an approval and, when present, its human card in one transaction.
+    async fn insert_approval(
+        &self,
+        record: &ApprovalRecord,
+        card: Option<&HumanItem>,
+    ) -> Result<(), CoreError> {
+        let _ = (record, card);
+        Err(CoreError::Unsupported("approval records".into()))
+    }
+
+    async fn get_approval(&self, key: &ApprovalKey) -> Result<Option<ApprovalRecord>, CoreError> {
+        let _ = key;
+        Ok(None)
+    }
+
+    async fn approval_for_card(&self, id: &str) -> Result<Option<ApprovalRecord>, CoreError> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// All unresolved approvals, including those whose deadline has passed.
+    async fn pending_approvals(&self) -> Result<Vec<ApprovalRecord>, CoreError> {
+        Ok(Vec::new())
+    }
+
+    /// Commits exactly one resolution and updates the card atomically. The store
+    /// checks the actual deadline under its write lock before accepting an answer.
+    async fn settle_approval(
+        &self,
+        key: &ApprovalKey,
+        resolution: ApprovalResolution,
+    ) -> Result<Option<ApprovalSettlement>, CoreError> {
+        let _ = (key, resolution);
+        Err(CoreError::Unsupported("approval records".into()))
+    }
+
+    /// Records transport evidence independently of the authority's resolution.
+    async fn record_approval_delivery(
+        &self,
+        key: &ApprovalKey,
+        delivery: ApprovalDelivery,
+    ) -> Result<MergeResult, CoreError> {
+        let _ = (key, delivery);
+        Err(CoreError::Unsupported("approval records".into()))
+    }
+
     /// The thread and text of a message delivered earlier, if it is known.
     async fn find_message(
         &self,

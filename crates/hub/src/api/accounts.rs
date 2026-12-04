@@ -36,7 +36,7 @@ pub(super) async fn list_questions(
     Query(query): Query<QuestionsQuery>,
 ) -> ApiResult<Json<ListQuestionsResponse>> {
     Ok(Json(ListQuestionsResponse {
-        items: state.store().list_human_items(!query.all).await?,
+        items: state.orchestrator.human_items(!query.all).await?,
     }))
 }
 

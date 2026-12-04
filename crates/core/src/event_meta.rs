@@ -41,6 +41,8 @@ impl EventKind {
             AgentToolObserved => "agent.tool_observed",
             AgentTurnDiff => "agent.turn_diff",
             AgentPermission => "agent.permission",
+            AgentApprovalResolved => "agent.approval_resolved",
+            AgentApprovalDelivered => "agent.approval_delivered",
             AgentCompacted => "agent.compacted",
             AgentTurnCompleted => "agent.turn_completed",
             AgentToolUsed => "agent.tool_used",
@@ -215,6 +217,8 @@ impl EventKind {
             | Self::AgentToolTurn { id, .. }
             | Self::AgentTurnDiff { id, .. }
             | Self::AgentPermission { id, .. }
+            | Self::AgentApprovalResolved { id, .. }
+            | Self::AgentApprovalDelivered { id, .. }
             | Self::AgentRateLimits { id, .. }
             | Self::AgentWarning { id, .. }
             | Self::AgentCompacted { id }

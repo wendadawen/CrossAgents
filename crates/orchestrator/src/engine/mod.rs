@@ -193,7 +193,12 @@ pub struct Orchestrator {
     relay_tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     pub(crate) messaging: Mutex<crate::messaging::MessagingState>,
     /// Approvals waiting for the person, by question id.
-    pub(crate) approvals: std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
+    pub(crate) approvals: std::sync::Mutex<
+        HashMap<
+            String,
+            tokio::sync::oneshot::Sender<crossagents_core::tool_lifecycle::ApprovalResolution>,
+        >,
+    >,
     /// Context tokens each agent last reported in use, for handoff cards.
     pub(crate) contexts: std::sync::Mutex<HashMap<AgentId, u64>>,
     /// Leads copied for a run, to be archived once the turn that closed it ends; their

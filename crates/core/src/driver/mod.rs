@@ -20,6 +20,10 @@ use crate::account::{Credits, LimitGroup, RateWindow, ResetCredit};
 use crate::attachment::AttachmentSupport;
 use crate::error::CoreError;
 use crate::model::Agent;
+use crate::tool_lifecycle::{
+    ApprovalCancellationReason, ApprovalDenialReason, ApprovalGrantReason, ApprovalRequestId,
+    ApprovalResolution, ApprovalScope, ApprovalUnknownReason, SessionInstanceId,
+};
 
 pub mod host_delivery;
 mod session;
@@ -264,10 +268,65 @@ pub enum PermissionDecision {
     Cancel,
 }
 
+/// The owner's permission answer, independent of how the driver encodes or
+/// delivers it over the vendor protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionAnswer {
+    pub decision: PermissionDecision,
+    pub resolution: ApprovalResolution,
+}
+
+impl PermissionAnswer {
+    pub fn policy(decision: PermissionDecision) -> Self {
+        let resolution = match decision {
+            PermissionDecision::Allow => ApprovalResolution::Allowed {
+                reason: ApprovalGrantReason::Policy,
+                scope: ApprovalScope::Once,
+            },
+            PermissionDecision::AllowForSession => ApprovalResolution::Allowed {
+                reason: ApprovalGrantReason::Policy,
+                scope: ApprovalScope::Session,
+            },
+            PermissionDecision::Deny => ApprovalResolution::Denied {
+                reason: ApprovalDenialReason::Policy,
+            },
+            PermissionDecision::Cancel => ApprovalResolution::Cancelled {
+                reason: ApprovalCancellationReason::Vendor,
+            },
+        };
+        Self {
+            decision,
+            resolution,
+        }
+    }
+}
+
 /// Decides permission requests on the hub's behalf (rules, the Planner, a human).
 #[async_trait]
 pub trait PermissionHandler: Send + Sync {
     async fn decide(&self, request: &PermissionRequest) -> PermissionDecision;
+
+    /// A session owns its own approval request identities. Driver adapters mint
+    /// the request id once and retain it for resolution and response delivery.
+    async fn decide_with_receipt(
+        &self,
+        _request_id: ApprovalRequestId,
+        request: &PermissionRequest,
+    ) -> PermissionAnswer {
+        PermissionAnswer {
+            decision: self.decide(request).await,
+            resolution: ApprovalResolution::Unknown {
+                reason: ApprovalUnknownReason::ResolutionLost,
+            },
+        }
+    }
+
+    /// Bind a callback to the Hub's actual session, before any driver request
+    /// can reach it. Handlers outside the Hub need no session binding.
+    fn bind_approval_session(&self, _instance: SessionInstanceId) {}
+
+    /// Settle pending callbacks when their session is cancelled or disconnected.
+    async fn cancel_approvals(&self, _reason: ApprovalCancellationReason) {}
 }
 
 /// An MCP server to mount into the session (stdio transport).

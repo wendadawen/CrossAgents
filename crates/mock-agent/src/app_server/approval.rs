@@ -24,6 +24,24 @@ impl MockAppServer {
                 }
             });
         if let Some(command) = tool {
+            // The marker scenario advertises a guarded command via the actual vendor
+            // protocol, but its only possible effect is a file in the test checkout.
+            let marker = matches!(command.as_str(), "-marker" | "-disconnect-marker");
+            if command == "-disconnect-marker" {
+                let signal = std::path::Path::new(thread["cwd"].as_str().expect("fixture cwd"))
+                    .join("disconnect-now");
+                tokio::spawn(async move {
+                    while !signal.exists() {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    std::process::exit(0);
+                });
+            }
+            let command = if marker {
+                "echo marker > .github/approval-marker".to_owned()
+            } else {
+                command
+            };
             let (command, approval_method, approval_params) = if let Some(argv) =
                 command.strip_prefix("-argv ")
             {
@@ -63,13 +81,22 @@ impl MockAppServer {
                 .and_then(|a| a["decision"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| "error".into());
             let mut item = item;
-            item["status"] =
-                if decision.starts_with("accept") || decision.starts_with("approved") {
+            let approved = decision.starts_with("accept") || decision.starts_with("approved");
+            if marker && approved {
+                let cwd = thread["cwd"].as_str().expect("fixture working directory");
+                let dir = std::path::Path::new(cwd).join(".github");
+                let result = std::fs::create_dir_all(&dir)
+                    .and_then(|()| std::fs::write(dir.join("approval-marker"), b"ran"));
+                item["exitCode"] = json!(if result.is_ok() { 0 } else { 1 });
+                item["status"] = if result.is_ok() {
                     "completed"
                 } else {
-                    "declined"
+                    "failed"
                 }
                 .into();
+            } else {
+                item["status"] = if approved { "completed" } else { "declined" }.into();
+            }
             self.notify(
                 "item/completed",
                 json!({ "threadId": tid, "turnId": uid, "item": item }),

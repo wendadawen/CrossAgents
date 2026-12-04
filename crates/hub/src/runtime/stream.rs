@@ -286,6 +286,7 @@ pub(super) struct ForwardEvents {
     pub(super) account: Option<String>,
     pub(super) adopted: Option<MessageId>,
     pub(super) tool_evidence: ToolEvidence,
+    pub(super) permissions: Option<Arc<dyn crossagents_core::PermissionHandler>>,
 }
 
 /// Turns session events and turn control into published events, coalescing output text.
@@ -306,6 +307,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
         account,
         adopted,
         mut tool_evidence,
+        permissions,
     } = ctx;
     let mut out = Coalescer::default();
     let mut tick = tokio::time::interval(FLUSH_INTERVAL);
@@ -328,6 +330,9 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                     if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                     let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
                     if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules, &mut tool_evidence, running).await {
+                        if let Some(handler) = &permissions {
+                            handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::Disconnected).await;
+                        }
                         if let Some(message_id) = running.take() {
                             learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                             publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
@@ -344,6 +349,9 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                 }
                 None => {
                     events_open = false;
+                    if let Some(handler) = &permissions {
+                        handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::Disconnected).await;
+                    }
                     out.flush(&bus, id).await;
                     settle_tools(&bus, &mut tool_evidence, None, UnknownEvidence::EventStreamLost).await;
                 },
@@ -360,6 +368,9 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                         if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                         let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
                         if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules, &mut tool_evidence, running).await {
+                            if let Some(handler) = &permissions {
+                                handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::Disconnected).await;
+                            }
                             if let Some(message_id) = running.take() {
                                 learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                                 publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
@@ -388,6 +399,9 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                     }
                     Some(Control::Compacted) => rules.compacted(),
                     Some(Control::TurnFinished(message_id, result, diff, done)) => {
+                        if let Some(handler) = &permissions {
+                            handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::Vendor).await;
+                        }
                         settle_tools(&bus, &mut tool_evidence, Some(message_id), UnknownEvidence::TurnEndedWithoutCompletion).await;
                         if running == Some(message_id) {
                             running = None;
@@ -445,13 +459,21 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                         let _ = done.send(());
                     }
                     Some(Control::Stopped) | None => {
+                        if let Some(handler) = &permissions {
+                            handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::SessionEnded).await;
+                        }
                         settle_tools(&bus, &mut tool_evidence, None, UnknownEvidence::SessionEndedWithoutCompletion).await;
                         if let Some(message_id) = running.take() {
                             publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: StopReason::Cancelled }).await;
                         }
                         return;
                     }
-                    Some(Control::Detached) => return,
+                    Some(Control::Detached) => {
+                        if let Some(handler) = &permissions {
+                            handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::Disconnected).await;
+                        }
+                        return;
+                    },
                 }
             },
             _ = tick.tick() => out.flush(&bus, id).await,
@@ -557,12 +579,7 @@ async fn handle_session_event(
         },
         SessionEventKind::RateLimits { limits } => EventKind::AgentRateLimits { id, limits },
         SessionEventKind::ContextBreakdown { parts } => EventKind::AgentContext { id, parts },
-        SessionEventKind::PermissionRequested { request, decision } => EventKind::AgentPermission {
-            id,
-            kind: request.kind,
-            title: request.title,
-            decision,
-        },
+        SessionEventKind::PermissionRequested { .. } => return false,
         SessionEventKind::Warning { message } => EventKind::AgentWarning { id, message },
         SessionEventKind::Error { message } => EventKind::AgentError { id, message },
         SessionEventKind::SteerRead { message_id } => EventKind::AgentSteerRead { id, message_id },

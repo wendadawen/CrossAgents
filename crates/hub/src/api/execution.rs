@@ -35,7 +35,7 @@ impl AppState {
                     .flat_map(|task| [task.assignee, task.reviewer].into_iter().flatten()),
             )
             .collect();
-        let questions = self.store().list_human_items(true).await?;
+        let questions = self.orchestrator.human_items(true).await?;
         let waiting: HashSet<_> = questions
             .iter()
             .filter(|item| {

@@ -285,7 +285,7 @@ async fn smoke_acp_mcp_permission_and_rotated_session_credentials() {
             "{text} {events:?}"
         );
         assert!(events.iter().any(|event| matches!(event,
-            SessionEventKind::PermissionRequested { request, decision: PermissionDecision::Allow } if request.title.contains("probe_ping")
+            SessionEventKind::PermissionRequested { request, decision: PermissionDecision::Allow, .. } if request.title.contains("probe_ping")
         )), "no native MCP permission callback: {events:?}");
         assert!(
             events.iter().any(|event| matches!(

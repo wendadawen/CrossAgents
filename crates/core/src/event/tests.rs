@@ -18,10 +18,13 @@ use crate::model::{
 };
 use crate::note::NoteScope;
 use crate::state::TaskStatus;
-use crate::tool_lifecycle::{SessionInstanceId, ToolCallKey, ToolLifecycle};
+use crate::tool_lifecycle::{
+    ApprovalDelivery, ApprovalDenialReason, ApprovalKey, ApprovalRequestId, ApprovalResolution,
+    DeliveryEvidence, SessionInstanceId, ToolCallKey, ToolLifecycle,
+};
 use crate::{Device, DeviceLevel, NoticeClass};
 
-const VARIANT_COUNT: usize = 85;
+const VARIANT_COUNT: usize = 87;
 
 fn sample_agent(id: AgentId) -> Agent {
     let now = Utc::now();
@@ -204,6 +207,8 @@ fn variant_index(kind: &EventKind) -> usize {
         EventKind::AgentToolTurn { .. } => 82,
         EventKind::AgentToolObserved { .. } => 83,
         EventKind::AgentToolOrphan { .. } => 84,
+        EventKind::AgentApprovalResolved { .. } => 85,
+        EventKind::AgentApprovalDelivered { .. } => 86,
     }
 }
 
@@ -211,6 +216,12 @@ fn all_event_kinds() -> Vec<EventKind> {
     let now = Utc::now();
     let id = AgentId::new();
     let message_id = MessageId::new();
+    let approval = ApprovalKey {
+        agent_id: id,
+        session_instance_id: SessionInstanceId::new(),
+        message_id: Some(message_id),
+        request_id: ApprovalRequestId::new(),
+    };
     let session_instance_id = SessionInstanceId::new();
     let run_id = RunId::new();
     let task_id = TaskId::new();
@@ -376,6 +387,25 @@ fn all_event_kinds() -> Vec<EventKind> {
             kind: "command".into(),
             title: "ls".into(),
             decision: PermissionDecision::Allow,
+        },
+        EventKind::AgentApprovalResolved {
+            id,
+            key: approval.clone(),
+            kind: "command".into(),
+            title: "ls".into(),
+            resolution: ApprovalResolution::Denied {
+                reason: ApprovalDenialReason::Human,
+            },
+            link: None,
+        },
+        EventKind::AgentApprovalDelivered {
+            id,
+            key: approval,
+            delivery: ApprovalDelivery {
+                action: PermissionDecision::Deny,
+                evidence: DeliveryEvidence::Written,
+            },
+            link: None,
         },
         EventKind::AgentRateLimits {
             id,
@@ -778,7 +808,6 @@ fn a_historical_steer_has_no_invented_parent() {
         }
     ));
 }
-
 
 #[test]
 fn delivery_events_preserve_real_order_and_historical_unknown_order() {

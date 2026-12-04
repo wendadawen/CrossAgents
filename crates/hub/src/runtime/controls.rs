@@ -62,7 +62,16 @@ impl Runtime {
         let agent = self.store().get_agent(id).await?;
         let live = self.inner.live.lock().await.get(&agent.id).cloned();
         match live {
-            Some(live) => live.session.interrupt().await,
+            Some(live) => {
+                if let Some(handler) = &live.permissions {
+                    handler
+                        .cancel_approvals(
+                            crossagents_core::tool_lifecycle::ApprovalCancellationReason::Human,
+                        )
+                        .await;
+                }
+                live.session.interrupt().await
+            }
             None => Err(CoreError::Conflict(format!(
                 "agent {} is not running",
                 agent.name

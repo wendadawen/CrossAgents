@@ -7,7 +7,10 @@ use crossagents_api_types::{
     AgentExit, MessageReceipt, TimelineEntry, TimelineNoticeLevel, ToolCallDetailResponse,
     TranscriptItem, TranscriptTurn, TranscriptUsage, TurnDiffStat,
 };
-use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome, UnknownEvidence};
+use crossagents_core::tool_lifecycle::{
+    ApprovalDelivery, ApprovalKey, ApprovalReceipt, ApprovalResolution, ApprovalUnknownReason,
+    ProtocolToolCallLink, ToolLifecycle, ToolOutcome, UnknownEvidence,
+};
 use crossagents_core::{AgentId, Event, EventKind, MessageId};
 
 mod cache;
@@ -25,6 +28,7 @@ pub(crate) struct Fold {
     pub entries: Vec<TimelineEntry>,
     pub messages: HashMap<MessageId, MessageReceipt>,
     execution_indices: HashMap<MessageId, usize>,
+    approval_indices: HashMap<ApprovalKey, usize>,
     legacy_call_turn: HashMap<String, MessageId>,
     pub usage: Option<TranscriptUsage>,
     pub last_seq: u64,
@@ -53,6 +57,59 @@ impl Fold {
     /// Iterates over all turns in chronological order.
     pub(crate) fn turns(&self) -> impl DoubleEndedIterator<Item = &TranscriptTurn> {
         self.entries.iter().filter_map(TimelineEntry::as_turn)
+    }
+
+    fn fold_approval(
+        &mut self,
+        event: &Event,
+        key: &ApprovalKey,
+        resolved: Option<(&String, &String, ApprovalResolution)>,
+        delivered: Option<ApprovalDelivery>,
+        link: Option<&ProtocolToolCallLink>,
+    ) {
+        let index = *self.approval_indices.entry(key.clone()).or_insert_with(|| {
+            let index = self.entries.len();
+            self.entries.push(TimelineEntry::Approval {
+                seq: event.seq,
+                at: event.ts,
+                receipt: ApprovalReceipt::new(key.clone()),
+                request_kind: String::new(),
+                title: String::new(),
+                link: None,
+            });
+            index
+        });
+        let Some(TimelineEntry::Approval {
+            receipt,
+            request_kind,
+            title,
+            link: saved_link,
+            ..
+        }) = self.entries.get_mut(index)
+        else {
+            return;
+        };
+        if let Some((kind, display, resolution)) = resolved {
+            if request_kind.is_empty() {
+                *request_kind = kind.clone();
+                *title = display.clone();
+            }
+            receipt.record_resolution(key, resolution);
+        }
+        if let Some(delivery) = delivered {
+            if receipt.resolution().is_none() {
+                receipt.record_resolution(
+                    key,
+                    ApprovalResolution::Unknown {
+                        reason: ApprovalUnknownReason::ResolutionLost,
+                    },
+                );
+            }
+            receipt.record_delivery(key, delivery);
+        }
+        if saved_link.is_none() {
+            *saved_link = link.cloned();
+        }
     }
 
     /// Full tool payload and the same identity and lifecycle used by the transcript page.
@@ -119,9 +176,7 @@ impl Fold {
         self.entries
             .iter()
             .map(|entry| match entry {
-                TimelineEntry::Turn(t) => {
-                    256 + t.items.iter().map(item).sum::<usize>()
-                }
+                TimelineEntry::Turn(t) => 256 + t.items.iter().map(item).sum::<usize>(),
                 other => timeline::non_turn_approx_bytes(other),
             })
             .sum::<usize>()
@@ -371,6 +426,30 @@ impl Fold {
                     self.diffs.insert(target_id, diff.clone());
                 }
             }
+            EventKind::AgentApprovalResolved {
+                key,
+                kind,
+                title,
+                resolution,
+                link,
+                ..
+            } => {
+                self.fold_approval(
+                    event,
+                    key,
+                    Some((kind, title, *resolution)),
+                    None,
+                    link.as_ref(),
+                );
+            }
+            EventKind::AgentApprovalDelivered {
+                key,
+                delivery,
+                link,
+                ..
+            } => {
+                self.fold_approval(event, key, None, Some(*delivery), link.as_ref());
+            }
             EventKind::AgentPermission {
                 kind,
                 title,
@@ -472,9 +551,9 @@ impl Fold {
                     return;
                 }
                 // Old events lack the parent. Only use execution order known at this event.
-                let parent = parent_message_id.or(self.current).or_else(|| {
-                    self.turns().next_back().map(|turn| turn.message_id)
-                });
+                let parent = parent_message_id
+                    .or(self.current)
+                    .or_else(|| self.turns().next_back().map(|turn| turn.message_id));
                 let read_at = self.read_early.remove(message_id);
                 if let Some(turn) = parent.and_then(|id| self.turn_mut(id)) {
                     turn.items.push(TranscriptItem::Steer {
@@ -502,11 +581,21 @@ impl Fold {
             }
             EventKind::AgentSteerRead { message_id, .. } => {
                 let found = self.entries.iter_mut().rev().find_map(|entry| match entry {
-                    TimelineEntry::Turn(turn) => turn.items.iter_mut().find_map(|item| match item {
-                        TranscriptItem::Steer { message_id: id, read_at, .. } if id == message_id => Some(read_at),
-                        _ => None,
-                    }),
-                    TimelineEntry::UnattachedSteer { message_id: id, read_at, .. } if id == message_id => Some(read_at),
+                    TimelineEntry::Turn(turn) => {
+                        turn.items.iter_mut().find_map(|item| match item {
+                            TranscriptItem::Steer {
+                                message_id: id,
+                                read_at,
+                                ..
+                            } if id == message_id => Some(read_at),
+                            _ => None,
+                        })
+                    }
+                    TimelineEntry::UnattachedSteer {
+                        message_id: id,
+                        read_at,
+                        ..
+                    } if id == message_id => Some(read_at),
                     _ => None,
                 });
                 if let Some(read_at) = found {

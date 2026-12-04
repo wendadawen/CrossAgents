@@ -73,3 +73,25 @@ pub struct HumanItem {
     pub action: Option<HumanAction>,
     pub created_at: DateTime<Utc>,
 }
+
+/// The authority's record for one permission request. The optional card is a
+/// projection for human decisions; policy decisions do not need a card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalRecord {
+    pub receipt: crate::tool_lifecycle::ApprovalReceipt,
+    pub card_id: Option<String>,
+    pub deadline: Option<DateTime<Utc>>,
+    pub kind: String,
+    pub title: String,
+    /// The guarded vendor request id and optional vendor turn. Retained only
+    /// by the authority to reject a replay across transport adoption.
+    pub vendor_request: Option<(String, Option<String>)>,
+}
+
+/// A newly committed decision and its corresponding card projection. The store
+/// returns no settlement for a decision that has already been committed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApprovalSettlement {
+    pub record: ApprovalRecord,
+    pub card: Option<HumanItem>,
+}

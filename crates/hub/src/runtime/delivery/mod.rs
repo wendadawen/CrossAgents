@@ -15,7 +15,7 @@ use crossagents_orchestrator::ContinuationIntent;
 use super::inbox::{Delivery, Inbox};
 use super::lifecycle::Live;
 use super::stream::{ForwardEvents, forward_events, run_turns};
-use super::tool_evidence::{SessionOrigin, ToolEvidence};
+use super::tool_evidence::SessionOrigin;
 use super::{Channels, Runtime, TurnSession, publish, set_status};
 use crate::runtime::stream_rules::{self, StreamRules};
 
@@ -184,14 +184,17 @@ impl Runtime {
         };
         match inbox {
             Some(inbox) => inbox.delivery(),
-            None => (DeliveryStatus {
-                state: if agent.status == AgentStatus::Starting {
-                    DeliveryState::Starting
-                } else {
-                    DeliveryState::Idle
+            None => (
+                DeliveryStatus {
+                    state: if agent.status == AgentStatus::Starting {
+                        DeliveryState::Starting
+                    } else {
+                        DeliveryState::Idle
+                    },
+                    queued: 0,
                 },
-                queued: 0,
-            }, Vec::new()),
+                Vec::new(),
+            ),
         }
     }
 
@@ -230,18 +233,12 @@ impl Runtime {
             generation,
             credential,
             worker_permission,
+            permissions,
+            tool_evidence,
         } = channels;
         let adopted = match origin {
             SessionOrigin::Opened => None,
             SessionOrigin::Adopted { running } => running,
-        };
-        let tool_evidence = match ToolEvidence::open(&self.inner.bus, id, origin).await {
-            Ok(evidence) => evidence,
-            Err(error) => {
-                self.revoke_credential(credential.as_deref()).await;
-                session.shutdown().await;
-                return Err(error);
-            }
         };
         // The stream rules of the agent's workspace, read as its session starts.
         let (rules, witness) = match self.store().get_agent(id).await {
@@ -273,6 +270,7 @@ impl Runtime {
                 generation,
                 credential: credential.clone(),
                 session: session.clone(),
+                permissions: permissions.clone(),
                 inbox: inbox.clone(),
                 control: control_tx.clone(),
                 attachments: session.attachment_support(),
@@ -302,6 +300,7 @@ impl Runtime {
             account,
             adopted,
             tool_evidence,
+            permissions,
         }));
         if adopted.is_none() && inbox.is_idle() {
             set_status(&self.inner.bus, id, AgentStatus::Idle).await;

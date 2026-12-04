@@ -13,8 +13,10 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::wire::{self, TurnEnd, method};
 use crate::jsonrpc::{RpcError, RpcHandler, RpcReply};
-use crossagents_core::driver::DriverTurnRef;
-use crossagents_core::tool_lifecycle::{ApprovalDelivery, DeliveryEvidence, DeliveryUnknownReason};
+use crossagents_core::driver::{DriverTurnRef, PermissionAnswer};
+use crossagents_core::tool_lifecycle::{
+    ApprovalDelivery, ApprovalRequestId, DeliveryEvidence, DeliveryUnknownReason,
+};
 
 /// Messages for a thread no session has claimed yet, kept for it (adopted processes only).
 const ORPHANS_KEPT: usize = 5_000;
@@ -278,15 +280,16 @@ impl RpcHandler for ServerHandler {
             Some(id) => self.router.claimed(id).await,
             None => None,
         };
-        let decision = match &sink {
+        let approval_id = ApprovalRequestId::new();
+        let permission = match &sink {
             Some(sink) => match &sink.permissions {
-                Some(handler) => handler.decide(&request).await,
-                None => sink.permission.decide(),
+                Some(handler) => handler.decide_with_receipt(approval_id, &request).await,
+                None => PermissionAnswer::policy(sink.permission.decide()),
             },
             // Not one of ours: never approve on someone else's behalf.
-            None => PermissionDecision::Deny,
+            None => PermissionAnswer::policy(PermissionDecision::Deny),
         };
-        let (answer, given) = wire::permission_response(method, &params, decision);
+        let (answer, given) = wire::permission_response(method, &params, permission.decision);
         let Some(sink) = sink else {
             return RpcReply::plain(Ok(answer));
         };
@@ -303,7 +306,15 @@ impl RpcHandler for ServerHandler {
             .and_then(Value::as_str)
             .map(str::to_owned);
         sink.emit(
-            SessionEventKind::PermissionRequested { request, decision },
+            SessionEventKind::PermissionRequested {
+                approval_id,
+                request,
+                session_id: session_id.clone(),
+                turn: turn.clone(),
+                call_id: call_id.clone(),
+                decision: permission.decision,
+                resolution: permission.resolution,
+            },
             Some(&params),
         );
         RpcReply {
@@ -320,6 +331,7 @@ impl RpcHandler for ServerHandler {
                 };
                 sink.emit(
                     SessionEventKind::ApprovalDelivered {
+                        approval_id,
                         request_id,
                         session_id,
                         turn,

@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
+use crossagents_core::driver::{
+    DriverToolEvent, DriverToolIdentity, DriverToolObservation, DriverTurnRef,
+};
 use crossagents_core::event::ToolOrphanReason;
 use crossagents_core::tool_lifecycle::{
     LifecycleRecord, MergeResult, SessionInstanceId, ToolCallKey, ToolLifecycle, ToolOutcome,
@@ -10,6 +12,7 @@ use crossagents_core::tool_lifecycle::{
 };
 use crossagents_core::{AgentId, CoreError, EventBus, EventKind, MessageId, SessionEventKind};
 
+mod approval;
 mod correlation;
 mod replay;
 
@@ -32,6 +35,10 @@ pub(super) struct ToolEvidence {
 }
 
 impl ToolEvidence {
+    pub(super) fn instance(&self) -> SessionInstanceId {
+        self.instance
+    }
+
     fn new(agent: AgentId, instance: SessionInstanceId) -> Self {
         Self {
             agent,
@@ -105,6 +112,45 @@ impl ToolEvidence {
                     .await?;
                 }
             }
+            SessionEventKind::PermissionRequested {
+                approval_id,
+                request,
+                resolution,
+                session_id,
+                turn,
+                call_id,
+                ..
+            } => {
+                if let Err(error) = self
+                    .approval_resolved(
+                        bus,
+                        *approval_id,
+                        request,
+                        *resolution,
+                        session_id,
+                        turn,
+                        call_id,
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "cannot persist approval resolution");
+                }
+            }
+            SessionEventKind::ApprovalDelivered {
+                approval_id,
+                delivery,
+                session_id,
+                turn,
+                call_id,
+                ..
+            } => {
+                if let Err(error) = self
+                    .approval_delivered(bus, *approval_id, *delivery, session_id, turn, call_id)
+                    .await
+                {
+                    tracing::warn!(%error, "cannot persist approval transport evidence");
+                }
+            }
             SessionEventKind::ToolObserved { observation } => {
                 let matched = self.tool(bus, observation).await?;
                 return Ok(matched.is_some() && matched == running);
@@ -119,7 +165,7 @@ impl ToolEvidence {
         bus: &EventBus,
         observation: &DriverToolObservation,
     ) -> Result<Option<MessageId>, CoreError> {
-        let key = match self.key(observation) {
+        let key = match self.key(&observation.identity) {
             Ok(key) => key,
             Err(reason) => {
                 self.orphan(bus, observation, reason).await?;

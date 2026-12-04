@@ -14,7 +14,10 @@ use crate::ids::{AgentId, MessageId, RunId, TaskId};
 use crate::model::{Agent, AgentStatus, CheckResult, Landing, Run, RunStatus};
 use crate::note::NoteScope;
 use crate::state::TaskStatus;
-use crate::tool_lifecycle::{SessionInstanceId, ToolCallKey, ToolLifecycle};
+use crate::tool_lifecycle::{
+    ApprovalDelivery, ApprovalKey, ApprovalResolution, ProtocolToolCallLink, SessionInstanceId,
+    ToolCallKey, ToolLifecycle,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -253,6 +256,24 @@ pub enum EventKind {
         kind: String,
         title: String,
         decision: PermissionDecision,
+    },
+    /// An authoritative resolution of one approval, independent of execution.
+    #[serde(rename = "agent.approval_resolved")]
+    AgentApprovalResolved {
+        id: AgentId,
+        key: ApprovalKey,
+        kind: String,
+        title: String,
+        resolution: ApprovalResolution,
+        link: Option<ProtocolToolCallLink>,
+    },
+    /// The observed vendor transport response, independent of resolution.
+    #[serde(rename = "agent.approval_delivered")]
+    AgentApprovalDelivered {
+        id: AgentId,
+        key: ApprovalKey,
+        delivery: ApprovalDelivery,
+        link: Option<ProtocolToolCallLink>,
     },
     /// The account quota as the agent saw it on its last model call.
     #[serde(rename = "agent.rate_limits")]

@@ -16,6 +16,8 @@ export const CONVERSATION_ACTIVITY_TYPES = [
   "agent.tool_observed",
   "agent.turn_diff",
   "agent.permission",
+  "agent.approval_resolved",
+  "agent.approval_delivered",
   "agent.compacted",
   "agent.turn_completed",
   "agent.tool_used",

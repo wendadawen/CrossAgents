@@ -84,7 +84,12 @@ impl Orchestrator {
             .list_human_items(true)
             .await?
             .into_iter()
-            .find(|i| i.from == caller.id && i.text == a.text && i.kind == HumanItemKind::Question)
+            .find(|i| {
+                i.from == caller.id
+                    && i.text == a.text
+                    && i.kind == HumanItemKind::Question
+                    && i.action.is_none()
+            })
         {
             return Ok(json!({ "question_id": same.id, "repeated": true }));
         }
@@ -165,11 +170,20 @@ impl Orchestrator {
         // Read under the card's lock: a second 开始 that arrived while the first was
         // starting the run finds the card answered.
         let _card = self.lock_card(id).await;
-        let mut item = self.store().get_human_item(id).await?;
+        let mut item = match self.store().get_human_item(id).await {
+            Ok(item) => item,
+            Err(error) => {
+                self.fail_approval_waiter(id);
+                return Err(error);
+            }
+        };
         if item.kind != HumanItemKind::Question {
             return Err(CoreError::Conflict(format!(
                 "{id} is a notice, not a question"
             )));
+        }
+        if item.action == Some(HumanAction::Approval) {
+            return self.answer_approval_locked(item, Some(&answer)).await;
         }
         let previous = item.status;
         if !matches!(previous, HumanItemStatus::Open | HumanItemStatus::Defaulted) {
@@ -186,11 +200,6 @@ impl Orchestrator {
         self.publish(EventKind::HumanAnswered { item: item.clone() })
             .await;
 
-        // The agent waits on its own request; the answer goes there, not as a message.
-        if item.action == Some(HumanAction::Approval) {
-            self.approval_decided(&item.id, Some(&answer));
-            return Ok(item);
-        }
         let text = if previous == HumanItemStatus::Defaulted {
             format!(
                 "The person has now answered your question {id} (you went ahead with the default \"{}\"): {answer}",
@@ -218,7 +227,16 @@ impl Orchestrator {
 
     pub async fn dismiss_human(&self, id: &str) -> Result<(), CoreError> {
         let _card = self.lock_card(id).await;
-        let mut item = self.store().get_human_item(id).await?;
+        let mut item = match self.store().get_human_item(id).await {
+            Ok(item) => item,
+            Err(error) => {
+                self.fail_approval_waiter(id);
+                return Err(error);
+            }
+        };
+        if item.action == Some(HumanAction::Approval) {
+            return self.answer_approval_locked(item, None).await.map(|_| ());
+        }
         if item.status == HumanItemStatus::Answered {
             return Err(CoreError::Conflict(format!("{id} is already answered")));
         }
@@ -229,9 +247,6 @@ impl Orchestrator {
         // When it was decided, for the chat's record of a Work that did not start.
         item.answered_at = Some(Utc::now());
         self.store().put_human_item(&item).await?;
-        if item.action == Some(HumanAction::Approval) {
-            self.approval_decided(&item.id, None);
-        }
         self.publish(EventKind::HumanDismissed { id: id.to_owned() })
             .await;
         Ok(())
@@ -239,10 +254,18 @@ impl Orchestrator {
 
     /// Questions past their timeout take their default answer.
     pub(crate) async fn expire_questions(&self) -> Result<(), CoreError> {
-        let now = Utc::now();
-        for mut item in self.store().list_human_items(true).await? {
-            let Some(at) = item.timeout_at else { continue };
-            if at > now || item.kind != HumanItemKind::Question {
+        self.reconcile_approvals().await?;
+        for snapshot in self.store().list_human_items(true).await? {
+            if snapshot.action == Some(HumanAction::Approval) {
+                continue;
+            }
+            let _card = self.lock_card(&snapshot.id).await;
+            let mut item = self.store().get_human_item(&snapshot.id).await?;
+            let now = Utc::now();
+            if item.kind != HumanItemKind::Question
+                || item.status != HumanItemStatus::Open
+                || item.timeout_at.is_none_or(|at| at > now)
+            {
                 continue;
             }
             item.status = HumanItemStatus::Defaulted;
@@ -251,10 +274,6 @@ impl Orchestrator {
             self.store().put_human_item(&item).await?;
             self.publish(EventKind::HumanAnswered { item: item.clone() })
                 .await;
-            if item.action == Some(HumanAction::Approval) {
-                self.approval_decided(&item.id, item.default.as_deref());
-                continue;
-            }
             let text = format!(
                 "No answer to your question {} in time; go ahead with the default: {}",
                 item.id,

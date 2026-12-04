@@ -94,9 +94,8 @@ impl ToolEvidence {
 
     pub(super) fn key(
         &self,
-        observation: &DriverToolObservation,
+        identity: &DriverToolIdentity,
     ) -> Result<ToolCallKey, ToolOrphanReason> {
-        let identity = &observation.identity;
         let session = identity
             .session_id
             .as_deref()
