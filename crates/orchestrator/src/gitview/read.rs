@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use crossagents_core::process::NoWindow;
 use tokio::process::Command;
 
-use crate::graph::{GRAPH_LIMIT, GRAPH_MAX, valid_sha};
+use crate::graph::{GRAPH_LIMIT, GRAPH_MAX, validate_sha};
 
 use super::{
     Branch, Branches, CommitDetail, FileState, GitError, RepoGraph, RepoRef, RepoRefKind,
@@ -308,11 +308,7 @@ const COMMIT_FORMAT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%s%x00%B"
 
 /// One commit's details.
 pub(super) async fn read_commit(dir: &Path, sha: &str) -> Result<CommitDetail, GitError> {
-    if !valid_sha(sha) {
-        return Err(GitError::BadRequest(format!(
-            "{sha:?} is not a commit sha (4 to 40 lowercase hex digits)"
-        )));
-    }
+    validate_sha(sha).map_err(GitError::BadRequest)?;
     let spec = format!("{sha}^{{commit}}");
     let found = run_git(dir, &["rev-parse", "--verify", "-q", &spec]).await?;
     let Some(full) = non_empty(&found.stdout).filter(|_| found.ok) else {

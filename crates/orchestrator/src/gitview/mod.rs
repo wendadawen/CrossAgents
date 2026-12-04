@@ -18,7 +18,8 @@ use crossagents_core::CoreError;
 
 use crate::engine::Orchestrator;
 use crate::files::rel_of;
-use crate::graph::CommitNode;
+use crate::graph::{CommitNode, commit_diff, validate_sha};
+use crate::review::Changes;
 
 use read::{is_absolute, is_repo, read_branches, read_commit, read_graph, read_status};
 
@@ -205,7 +206,7 @@ impl Orchestrator {
     /// A path with a `..` segment, a relative path, a symlink that leaves the project, or
     /// any absolute path outside those directories is [`GitError::Outside`]; one that is
     /// not there is [`GitError::NotFound`].
-    pub(crate) async fn git_root(&self, input: &str) -> Result<PathBuf, GitError> {
+    async fn git_root(&self, input: &str) -> Result<PathBuf, GitError> {
         let path = input.replace('\\', "/");
         if path.trim().is_empty() {
             return Err(GitError::BadRequest("give the path of a project".into()));
@@ -246,7 +247,7 @@ impl Orchestrator {
     }
 
     /// [`Self::git_root`], and then a check that git can read it.
-    pub async fn git_repo(&self, input: &str) -> Result<PathBuf, GitError> {
+    async fn git_repo(&self, input: &str) -> Result<PathBuf, GitError> {
         let root = self.git_root(input).await?;
         if !is_repo(&root).await? {
             return Err(GitError::Conflict(format!(
@@ -269,7 +270,15 @@ impl Orchestrator {
 
     /// One commit of a project: its author, time, whole message and parents.
     pub async fn git_commit(&self, path: &str, sha: &str) -> Result<CommitDetail, GitError> {
+        validate_sha(sha).map_err(GitError::BadRequest)?;
         read_commit(&self.git_repo(path).await?, sha).await
+    }
+
+    /// What one commit of a known project changed, against its first parent.
+    pub async fn git_commit_diff(&self, path: &str, sha: &str) -> Result<Changes, GitError> {
+        validate_sha(sha).map_err(GitError::BadRequest)?;
+        let root = self.git_repo(path).await?;
+        Ok(commit_diff(&root, sha).await?)
     }
 
     /// The whole repository's graph (`--all`), at most `limit` commits.
