@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hubRequest, waitUntil } from "./harness.mjs";
 import { verifyTitleEditor } from "./title-editor.mjs";
+import { verifyTeamPermission } from "./team-permission.mjs";
 
 export async function createWorkContext(hub) {
   const call = async (method, path, body) => {
@@ -48,7 +49,7 @@ export async function createWorkContext(hub) {
   assert.equal(detail.tasks[0].status, "pending");
   const questions = await call("GET", "/v1/questions?all=true");
   assert.equal(questions.items.find(item => item.id === question.id)?.run_id, first.id);
-  return { lead, member, work: first.work_id, first, second, tasks, question };
+  return { hub, lead, member, work: first.work_id, first, second, tasks, question };
 }
 
 export async function verifyWorkContext(page, fixture, solo, narrow, consoleErrors = []) {
@@ -122,4 +123,5 @@ export async function verifyWorkContext(page, fixture, solo, narrow, consoleErro
   await waitUntil(page, `document.querySelector('.ca-chat-title')?.innerText === ${JSON.stringify(solo.topic || "新对话")} && !document.querySelector('button[aria-label^="上下文"], button[aria-label^="收起上下文"], aside[aria-label="上下文"]')`, "Solo has no team progress after rapid navigation", 10_000, consoleErrors);
   console.log(`[PASS] Real-Hub ${narrow ? "narrow" : "wide"} work context — member, round selection, reload, links and isolated solo`);
   await verifyTitleEditor(page, fixture, solo, narrow, consoleErrors);
+  await verifyTeamPermission(page, fixture.hub, narrow, consoleErrors);
 }

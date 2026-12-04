@@ -173,6 +173,7 @@ test("applyEvent folds work.updated team list when work_id matches", () => {
         repo: "/repo",
         lead: "agent-1",
         team: ["a1", "a2"],
+        team_permission: null,
         created_at: "2026-12-01T00:00:00Z",
         updated_at: "2026-12-01T00:03:00Z",
       },

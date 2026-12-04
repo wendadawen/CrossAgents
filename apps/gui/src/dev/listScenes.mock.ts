@@ -45,7 +45,7 @@ export function listScene(): Scene {
   const lin = agent({ name: "Lin", plugin: "claude", model: "claude-sonnet-4-5", cwd: CROSS, createdMinutesAgo: 2 * DAY });
   const linRun = clone(lin, "qr", "running", CROSS);
   state.agents.push(theo, mira, lin, linRun);
-  const work: Work = { id: uid(), title: "登录改成扫码配对", repo: CROSS, lead: theo.id, team: [lin.id], created_at: ago(2 * DAY), updated_at: ago(3) };
+  const work: Work = { id: uid(), title: "登录改成扫码配对", repo: CROSS, lead: theo.id, team: [lin.id], team_permission: "default", created_at: ago(2 * DAY), updated_at: ago(3) };
   state.works = [work];
   const teamRun = run({ title: "扫码配对", request: "登录改成扫码配对", planner: theo, worker: lin, team: [lin], status: "running", plan: [planned("qr", "生成二维码", "生成配对二维码", "lin")], minutesAgo: 60 });
   teamRun.work_id = work.id;

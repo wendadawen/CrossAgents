@@ -50,6 +50,7 @@ import type { ToolCallDetailResponse } from "@bindings/ToolCallDetailResponse";
 import type { ListRunsResponse } from "@bindings/ListRunsResponse";
 import type { ListWorksResponse } from "@bindings/ListWorksResponse";
 import type { Work } from "@bindings/Work";
+import type { UpdateWorkPermissionRequest } from "@bindings/UpdateWorkPermissionRequest";
 import type { RenameWorkRequest } from "@bindings/RenameWorkRequest";
 import type { WorkDetail } from "@bindings/WorkDetail";
 import type { ListSessionCandidatesResponse } from "@bindings/ListSessionCandidatesResponse";
@@ -296,6 +297,8 @@ export const api = {
    * worker tasks start from (omitted: the first member). Answers with the group. */
   setWorkTeam: (id: string, req: { members: string[]; worker?: string }) =>
     request<Work>("PUT", `/v1/works/${enc(id)}/team`, req),
+  setWorkTeamPermission: (id: string, permission: UpdateWorkPermissionRequest["permission"]) =>
+    request<Work>("PUT", `/v1/works/${enc(id)}/team-permission`, { permission } satisfies UpdateWorkPermissionRequest),
   getIntegration: (key: string) => request<IntegrationStatus>("GET", `/v1/runs/${enc(key)}/integration`),
   applyRun: (key: string) => request<ApplyReport>("POST", `/v1/runs/${enc(key)}/apply`),
   getRun: (key: string) => request<RunDetail>("GET", `/v1/runs/${enc(key)}`),

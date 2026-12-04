@@ -7,52 +7,45 @@ import type { PlanApproval } from "@bindings/PlanApproval";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
+import type { Work } from "@bindings/Work";
 import { ApiError, api, errorText } from "../../api";
 import { patchWorkInCache, upsertAgentInCache, usePlugins } from "../../state/hub";
 import { failureText, resetBody } from "../../lib/continuation";
-import { applyPermission } from "../../state/agents";
 import { answerHumanItem, dismissHumanItem } from "../../state/humanItems";
-import { createAgentOn, createTeammate } from "../../state/teamAgents";
+import { createTeammate } from "../../state/teamAgents";
 import { ContextQuestions, RunSideView } from "./RunSidePanel";
 import { TeamPanelView } from "./TeamPanel";
 import workStyles from "./WorkSide.module.css";
 
 /** Team management panel connected to hub mutations and caches. */
 export function TeamPanel({
-  workId,
+  work,
   roundId,
-  team,
   worker,
-  repo,
-  lead,
   agents,
-  resetKey,
   onChanged,
   spend,
 }: {
-  workId?: string | null;
+  work: Work;
   roundId?: string;
-  team: string[];
   worker?: string;
-  repo: string;
-  lead?: string;
   agents?: Agent[];
-  resetKey: string;
   onChanged?: () => void;
   spend?: number | null;
 }) {
   const plugins = usePlugins();
   return (
     <TeamPanelView
-      workId={workId}
+      workId={work.id}
+      teamPermission={work.team_permission}
       roundId={roundId}
-      team={team}
+      team={work.team}
       worker={worker}
-      repo={repo}
-      lead={lead}
+      repo={work.repo}
+      lead={work.lead}
       agents={agents}
       plugins={plugins.data}
-      resetKey={resetKey}
+      resetKey={work.id}
       onChanged={onChanged}
       spend={spend}
       formatError={errorText}
@@ -61,11 +54,8 @@ export function TeamPanel({
         upsertAgentInCache(updated);
         return updated;
       }}
-      onCreateTeammate={async (member, memberRepo, likeAgent, picked) => {
-        const made =
-          picked === undefined
-            ? await createTeammate(member, memberRepo, likeAgent)
-            : await createAgentOn(member, memberRepo, member.effort || undefined, picked, member.speed || undefined);
+      onCreateTeammate={async (member, memberRepo) => {
+        const made = await createTeammate(member, memberRepo);
         upsertAgentInCache(made);
         return made;
       }}
@@ -74,7 +64,11 @@ export function TeamPanel({
         patchWorkInCache(updated);
         return updated;
       }}
-      onApplyPermission={(agent, choice) => applyPermission(agent, choice)}
+      onSetWorkTeamPermission={async (id, choice) => {
+        const updated = await api.setWorkTeamPermission(id, choice);
+        patchWorkInCache(updated);
+        return updated;
+      }}
     />
   );
 }
@@ -110,6 +104,7 @@ export function TeamQuestions({ items, agents, questionId, error }: { items: Hum
 
 /** RunSide connected to hub run policy and team actions. */
 export function RunSide({
+  work,
   run,
   tasks,
   tasksLoading,
@@ -126,6 +121,7 @@ export function RunSide({
   questionError,
   onPlanDone,
 }: {
+  work: Work;
   run: Run;
   tasks: Task[];
   tasksLoading: boolean;
@@ -161,14 +157,10 @@ export function RunSide({
       onPlanDone={onPlanDone}
       teamPanel={
         <TeamPanel
-          workId={run.work_id}
+          work={work}
           roundId={run.id}
-          team={run.config.team}
           worker={run.config.worker}
-          repo={run.repo}
-          lead={run.planner}
           agents={agents}
-          resetKey={run.id}
         />
       }
       onContinue={() => resetContinuation(run.id)}

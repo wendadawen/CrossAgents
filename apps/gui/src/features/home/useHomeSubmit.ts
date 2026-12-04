@@ -130,15 +130,16 @@ export function useHomeSubmit(opts: {
     setBusy(true);
     setError(undefined);
     try {
-      const planner = await createAgentOn(lead, cwd, effort, undefined, speed);
+      const planner = await createAgentOn(lead, cwd, effort, speed);
       const mates: Agent[] = [];
-      for (const m of team) mates.push(await createAgentOn(m, cwd, m.effort || undefined, workPermission, m.speed || undefined));
+      for (const m of team) mates.push(await createAgentOn(m, cwd, m.effort || undefined, m.speed || undefined));
       const run = await api.createRun(
         buildCreateRunPayload({
           request,
           plannerId: planner.id,
           teamIds: mates.map((a) => a.id),
           attachments: uploads(),
+          workPermission,
           preset,
         }),
       );
