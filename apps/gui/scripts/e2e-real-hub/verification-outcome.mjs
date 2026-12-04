@@ -49,7 +49,7 @@ models = ["fixture"]
   const worker = await call("POST", "/v1/team-agents", { name: "Verification Worker", cwd: repo, plugin: "verification", model: "fixture" });
   const plan = [
     { key: "pass", title: "Actual passing check", spec: { goal: directive("task_ask", { task_id: "{task_id}", question: "Ready to verify the passing task?" }), acceptance: ["echo passing-evidence"] } },
-    { key: "fail", title: "Actual failing check", depends_on: ["pass"], spec: { goal: `[write fail.txt=fail] ${directive("task_complete", { task_id: "{task_id}", summary: "failure reported" })}`, acceptance: ["echo failure-evidence; exit 7"] } },
+    { key: "fail", title: "Actual failing check", depends_on: ["pass"], spec: { goal: `[write fail.txt=fail] ${directive("task_complete", { task_id: "{task_id}", summary: "failure reported" })}`, acceptance: ["echo failure-evidence; exit 7"], max_returns: 3 } },
   ];
   // The real ACP fixture starts an execute tool without sending a terminal result.
   plan[0].spec.goal = `[running] ${plan[0].spec.goal}`;
@@ -81,15 +81,35 @@ models = ["fixture"]
   assert.equal(Object.hasOwn(accepted, "exit_code"), false);
 
   const transcript = () => call("GET", `/v1/agents/${run.planner}/transcript`);
+  const readTrace = () => call("GET", `${path}/trace`);
+  const outputOf = turn => turn.items.filter(item => item.type === "output").map(item => item.text).join("\n");
   const sendAndWait = async text => {
-    const { message_id } = await send(text);
-    const find = t => t.entries.find(entry => entry.kind === "turn" && entry.message_id === message_id);
-    return find(await until(transcript, t => !!find(t)?.completed_at, "lead tool call completed"));
+    const tool = text.split(" ")[1];
+    const sent = await send(text);
+    const find = t => t.entries.find(entry => entry.kind === "turn" && entry.message_id === sent.message_id);
+    let turn;
+    try {
+      turn = find(await until(transcript, t => !!find(t)?.completed_at,
+        `lead tool call completed: ${text}; admission=${JSON.stringify(sent)}`));
+    } catch (error) {
+      const trace = await readTrace();
+      console.error(`Lead tool timeout: ${JSON.stringify({ directive: text, admission: sent,
+        turns: trace.lead.turns.filter(turn => turn.message_id === sent.message_id),
+        mcp: trace.lead.mcp_requests.filter(request => request.tool === tool && request.agent === run.planner) })}`);
+      throw error;
+    }
+    const trace = await readTrace();
+    const mcp = trace.lead.mcp_requests.filter(request => request.tool === tool &&
+      request.agent === run.planner && request.at >= turn.started_at && request.at <= turn.completed_at);
+    const diagnostic = JSON.stringify({ directive: text, admission: sent, turn, mcp });
+    console.log(`Lead tool response: ${diagnostic}`);
+    assert.equal(turn.stop_reason, "end_turn", diagnostic);
+    assert.ok(outputOf(turn).includes(`called ${tool}: `), diagnostic);
+    return turn;
   };
   const disposition = (detail, task) => detail.task_verification?.[task.id];
   assert.equal(disposition(await read(), passed), "current");
   await send(directive("workspace_run", { task: "pass", command: "echo timeout-evidence; sleep 4", timeout_secs: 1 }));
-  const readTrace = () => call("GET", `${path}/trace`);
   const commandsForPass = t => t.tasks.find(task => task.task_id === passed.id)?.lane.commands ?? [];
   const mcpWorkspaceRun = t => t.lead.mcp_requests.find(request => request.tool === "workspace_run" && request.lifecycle.state === "terminal" && request.execution?.lifecycle.state === "terminal");
   const traced = await until(readTrace, t => {
@@ -198,11 +218,16 @@ models = ["fixture"]
     setReviewer(originalReviewer);
     const renewed = await reverify(rechecked);
 
-    await send(directive("task_accept", { task: "pass" }));
-    const merged = await taskAt("pass", "merged");
+    const plainReply = await sendAndWait(directive("task_accept", { task: "pass" }));
+    assert.match(outputOf(plainReply), /"merged":\s*true/);
+    const merged = byKey(await read(), "pass");
+    assert.equal(merged.status, "merged");
     assert.equal(merged.report.merged_sha, renewed.report.receipt.sha);
     assert.equal(disposition(await read(), merged), "current");
-    const failed = await taskAt("fail", "passed");
+    const failed = byKey(await until(read, d => {
+      const task = byKey(d, "fail");
+      return task?.status === "passed" && task.report.review_returns === plan[1].spec.max_returns;
+    }, "fail is passed after exhausting check returns"), "fail");
     assert.deepEqual(failed.report.checks[0].outcome.root, { kind: "exited", code: 7 });
     assert.match(failed.report.checks[0].output, /failure-evidence/);
     await show(merged, "passed");
@@ -217,9 +242,20 @@ models = ["fixture"]
     await show(failed, "failed");
     assert.ok(await page.evaluate(`${detailSelector(failed)}.innerText.includes("failure-evidence")`));
 
-    await send(directive("task_accept", { task: "fail", force: true, reason: "manual override evidence" }));
-    const forced = await taskAt("fail", "merged");
+    const forceReply = await sendAndWait(directive("task_accept", { task: "fail", force: true, reason: "manual override evidence" }));
+    const forceDetail = await read();
+    const forced = byKey(forceDetail, "fail");
+    const forceDiagnostic = JSON.stringify({ reply: forceReply, task: forced, run: forceDetail.run });
+    assert.match(outputOf(forceReply), /"merged":\s*true/, forceDiagnostic);
+    assert.match(outputOf(forceReply), /"as":\s*"forced"/, forceDiagnostic);
+    assert.equal(forced.status, "merged", forceDiagnostic);
     assert.equal(forced.report.forced, "manual override evidence");
+    assert.deepEqual(forced.report.receipt, failed.report.receipt);
+    assert.deepEqual(forced.report.checks, failed.report.checks);
+    assert.ok(forced.report.merged_sha);
+    assert.equal(forced.report.merge_base, forceDetail.run.branch);
+    git("merge-base", "--is-ancestor", forced.report.merged_sha, forceDetail.run.branch);
+    assert.equal(git("show", `${forceDetail.run.branch}:fail.txt`), "fail");
     await show(forced, "forced");
     assert.ok(await page.evaluate(`${detailSelector(forced)}.innerText.includes("manual override evidence") && ${detailSelector(forced)}.innerText.includes("failure-evidence")`));
 
