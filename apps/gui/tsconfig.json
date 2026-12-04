@@ -28,6 +28,7 @@
   "include": [
     "src",
     "scripts/browser-tests",
+    "scripts/e2e-multihost/*.ts",
     "vite.config.ts",
     "../../packages/protocol/src",
     "../../packages/core/src",
