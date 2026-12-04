@@ -26,11 +26,7 @@ pub(crate) fn permission_request(request_id: &str, request: &Value) -> Permissio
         None
     };
     PermissionRequest {
-        id: request
-            .get("tool_use_id")
-            .and_then(Value::as_str)
-            .unwrap_or(request_id)
-            .to_owned(),
+        id: request_id.to_owned(),
         turn_id: None,
         kind: match kind {
             "execute" => "command",
@@ -45,7 +41,11 @@ pub(crate) fn permission_request(request_id: &str, request: &Value) -> Permissio
 
 /// The answer to `can_use_tool`. CodeBuddy reads `allowed` and `reason` instead of
 /// `behavior` and `message` (2.174): without them it takes every answer for a denial.
-pub(crate) fn permission_response(decision: PermissionDecision, request: &Value, flavor: Flavor) -> Value {
+pub(crate) fn permission_response(
+    decision: PermissionDecision,
+    request: &Value,
+    flavor: Flavor,
+) -> Value {
     let mut answer = claude_permission_response(decision, request);
     if flavor == Flavor::Codebuddy {
         answer["allowed"] = json!(answer["behavior"] == "allow");

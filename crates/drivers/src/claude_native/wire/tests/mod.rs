@@ -1,9 +1,14 @@
+use crossagents_core::driver::{
+    DriverKind, DriverToolEvent, DriverToolIdentity, DriverToolObservation, DriverTurnRef,
+};
+use crossagents_core::tool_lifecycle::{FailureEvidence, ToolLifecycle, ToolOutcome};
+
 mod attachment_tests;
 mod translator_tests;
 
 use std::collections::BTreeMap;
 
-use crossagents_core::{McpServerSpec, OutputStream, SessionEventKind, ToolDetail, ToolStatus};
+use crossagents_core::{McpServerSpec, OutputStream, SessionEventKind, ToolDetail};
 use serde_json::{Value, json};
 
 use super::tools::{IMAGES_LIMIT, RESULT_LIMIT};
@@ -168,7 +173,13 @@ fn detail_of(name: &str, input: Value, content: Value) -> ToolDetail {
     events
         .into_iter()
         .find_map(|e| match e {
-            SessionEventKind::ToolDetail { detail, .. } => Some(detail),
+            SessionEventKind::ToolObserved {
+                observation:
+                    DriverToolObservation {
+                        event: DriverToolEvent::DetailSnapshot { detail },
+                        ..
+                    },
+            } => Some(detail),
             _ => None,
         })
         .unwrap_or_default()
@@ -298,9 +309,8 @@ fn the_api_host_follows_the_gateway_an_agent_points_the_cli_at() {
     assert_eq!(Flavor::Claude.api_host(&unset), "api.anthropic.com");
     assert_eq!(Flavor::Codebuddy.api_host(&unset), "www.codebuddy.ai");
 
-    let gateway = |url: &str| {
-        Flavor::Claude.api_host(&[("ANTHROPIC_BASE_URL".to_owned(), url.to_owned())])
-    };
+    let gateway =
+        |url: &str| Flavor::Claude.api_host(&[("ANTHROPIC_BASE_URL".to_owned(), url.to_owned())]);
     assert_eq!(
         gateway("https://api.deepseek.com/anthropic"),
         "api.deepseek.com"
@@ -333,29 +343,52 @@ fn streamed_text_is_not_repeated_and_tools_come_with_details() {
     ]}});
     assert_eq!(
         t.translate(&assistant),
-        [SessionEventKind::ToolCall {
-            tool_call_id: "t1".into(),
+        [DriverToolIdentity {
+            session_id: None,
+            turn: DriverTurnRef::Unknown,
+            request_id: None,
+            call_id: Some("t1".into())
+        }
+        .observe(DriverToolEvent::Started {
             title: "git status".into(),
             kind: Some("execute".into()),
-            status: ToolStatus::InProgress,
-        }]
+            lifecycle: ToolLifecycle::Running,
+        })]
     );
     let result = json!({ "type": "user", "parent_tool_use_id": null,
         "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "fatal: nope\nExit code 128", "is_error": true }] },
         "tool_use_result": "Error: Exit code 128" });
     let events = t.translate(&result);
-    let SessionEventKind::ToolDetail { detail, .. } = &events[0] else {
+    let SessionEventKind::ToolObserved {
+        observation:
+            DriverToolObservation {
+                event: DriverToolEvent::DetailSnapshot { detail },
+                ..
+            },
+    } = &events[1]
+    else {
         panic!("{events:?}")
     };
-    assert_eq!(detail.exit_code, Some(128));
+    assert_eq!(detail.exit_code, None);
     assert_eq!(detail.command.as_deref(), Some("git status\nmore"));
     assert_eq!(
-        events[1],
-        SessionEventKind::ToolCallUpdated {
-            tool_call_id: "t1".into(),
-            title: None,
-            status: Some(ToolStatus::Failed)
+        events[0],
+        DriverToolIdentity {
+            session_id: None,
+            turn: DriverTurnRef::Unknown,
+            request_id: None,
+            call_id: Some("t1".into())
         }
+        .observe(DriverToolEvent::Updated {
+            title: None,
+            lifecycle: Some(ToolLifecycle::Terminal {
+                outcome: ToolOutcome::Failed {
+                    evidence: FailureEvidence::VendorFailed {
+                        driver: DriverKind::ClaudeNative
+                    },
+                }
+            }),
+        })
     );
 
     // A message that was not streamed shows its text; a subagent's steps are skipped.
@@ -382,7 +415,7 @@ fn shell_output_and_file_diffs_from_structured_results() {
     );
     assert_eq!(
         (shell.output.as_deref(), shell.exit_code),
-        (Some("hi"), Some(0))
+        (Some("hi"), None)
     );
 
     let edit = tool_detail(
@@ -424,4 +457,46 @@ fn shell_output_and_file_diffs_from_structured_results() {
     );
     assert_eq!(mcp.result.as_deref(), Some("[]"));
     assert!(mcp.arguments.unwrap().contains("\"all\": true"));
+}
+
+#[test]
+fn reused_tool_id_in_another_turn_cannot_inherit_previous_command() {
+    let mut translator = Translator::new(Flavor::Claude);
+    translator.set_tool_scope(Some("session".into()), Some("first".into()));
+    translator.translate(&json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"same","name":"Bash","input":{"command":"old command"}}]}}));
+    translator.set_tool_scope(Some("session".into()), Some("second".into()));
+    let observations = translator.translate(&json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"same","content":"Exit code 9"}]}}));
+    let SessionEventKind::ToolObserved {
+        observation: result,
+    } = &observations[0]
+    else {
+        panic!("result");
+    };
+    assert_eq!(
+        result.identity.turn,
+        DriverTurnRef::Vendor {
+            turn_id: "second".into()
+        }
+    );
+    assert!(matches!(
+        result.event,
+        DriverToolEvent::Updated {
+            lifecycle: Some(ToolLifecycle::Terminal {
+                outcome: ToolOutcome::Unknown { .. }
+            }),
+            ..
+        }
+    ));
+    let SessionEventKind::ToolObserved {
+        observation: detail,
+    } = &observations[1]
+    else {
+        panic!("detail");
+    };
+    let DriverToolEvent::DetailSnapshot { detail } = &detail.event else {
+        panic!("snapshot");
+    };
+    assert_eq!(detail.command, None);
+    assert_eq!(detail.exit_code, None);
+    assert_eq!(detail.result.as_deref(), Some("Exit code 9"));
 }

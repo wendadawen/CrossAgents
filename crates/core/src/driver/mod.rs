@@ -23,7 +23,10 @@ use crate::model::Agent;
 
 mod session;
 
-pub use session::{Driver, DriverSession, SessionEvent, SessionEventKind};
+pub use session::{
+    Driver, DriverSession, DriverToolEvent, DriverToolIdentity, DriverToolObservation,
+    DriverTurnRef, SessionEvent, SessionEventKind,
+};
 
 /// Which driver runs a Profile (`driver = "..."` in its configuration).
 #[derive(

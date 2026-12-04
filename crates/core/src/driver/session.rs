@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 use super::{
     AgentCommand, Capabilities, ContextPart, DriverKind, ExitCause, OutputStream,
     PermissionDecision, PermissionRequest, RateLimits, SessionSpec, StopReason, TokenUsage,
-    ToolDetail, ToolStatus, TurnOutcome,
+    ToolDetail, TurnOutcome,
 };
 use crate::attachment::AttachmentSupport;
 use crate::error::CoreError;
+use crate::tool_lifecycle::{ApprovalDelivery, ToolLifecycle};
 
 /// Something that happened inside a session, in the hub's own terms.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,26 +49,16 @@ pub enum SessionEventKind {
         stream: OutputStream,
         text: String,
     },
-    ToolCall {
-        tool_call_id: String,
-        title: String,
-        kind: Option<String>,
-        status: ToolStatus,
+    ToolObserved {
+        observation: DriverToolObservation,
     },
-    ToolCallUpdated {
-        tool_call_id: String,
-        title: Option<String>,
-        status: Option<ToolStatus>,
-    },
-    /// More of a running tool call's output (e.g. a command's stdout).
-    ToolOutput {
-        tool_call_id: String,
-        text: String,
-    },
-    /// What a tool call did; sent when the agent reports it, usually as the call ends.
-    ToolDetail {
-        tool_call_id: String,
-        detail: ToolDetail,
+    /// Delivery of an approval answer, independently of the approval owner's decision.
+    ApprovalDelivered {
+        request_id: String,
+        session_id: Option<String>,
+        turn: DriverTurnRef,
+        call_id: Option<String>,
+        delivery: ApprovalDelivery,
     },
     /// Everything the turn changed so far, as a unified diff. Each event replaces the
     /// previous one for the same turn.
@@ -96,7 +87,8 @@ pub enum SessionEventKind {
     ContextBreakdown {
         parts: Vec<ContextPart>,
     },
-    /// The agent asked before acting; `decision` is what the driver answered.
+    /// The agent asked before acting; `decision` is the policy or handler decision
+    /// before the driver maps it into the vendor protocol. Delivery is a separate fact.
     PermissionRequested {
         request: PermissionRequest,
         decision: PermissionDecision,
@@ -135,6 +127,66 @@ pub enum SessionEventKind {
         cause: Option<ExitCause>,
         code: Option<i32>,
     },
+}
+
+/// The vendor's correlation for a tool observation. Missing or unmatched
+/// identity must remain orphaned; the hub owns the canonical call key.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DriverToolIdentity {
+    pub session_id: Option<String>,
+    pub turn: DriverTurnRef,
+    pub request_id: Option<String>,
+    pub call_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DriverTurnRef {
+    Vendor {
+        turn_id: String,
+    },
+    /// The protocol has one in-flight prompt and only delivers events for it.
+    SerialPrompt,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriverToolObservation {
+    pub identity: DriverToolIdentity,
+    pub event: DriverToolEvent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum DriverToolEvent {
+    Started {
+        title: String,
+        kind: Option<String>,
+        lifecycle: ToolLifecycle,
+    },
+    /// Updates without a matching start are orphan observations.
+    Updated {
+        title: Option<String>,
+        lifecycle: Option<ToolLifecycle>,
+    },
+    OutputDelta {
+        text: String,
+    },
+    /// A vendor snapshot of the fields provided, including any cumulative output.
+    DetailSnapshot {
+        detail: ToolDetail,
+    },
+}
+
+impl DriverToolIdentity {
+    pub fn observe(&self, event: DriverToolEvent) -> SessionEventKind {
+        SessionEventKind::ToolObserved {
+            observation: DriverToolObservation {
+                identity: self.clone(),
+                event,
+            },
+        }
+    }
 }
 
 /// A live session. Turns run one at a time: callers wait for `prompt` to return before

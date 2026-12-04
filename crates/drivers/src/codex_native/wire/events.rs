@@ -1,5 +1,10 @@
+use crossagents_core::driver::{DriverKind, DriverToolEvent, DriverToolIdentity, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{
+    CancellationEvidence, FailureEvidence, RefusalEvidence, SuccessEvidence, ToolLifecycle,
+    ToolOutcome, UnknownEvidence,
+};
 use crossagents_core::{
-    FileChange, OutputStream, SessionEventKind, StopReason, TokenUsage, ToolDetail, ToolStatus,
+    FileChange, OutputStream, SessionEventKind, StopReason, TokenUsage, ToolDetail,
 };
 use serde_json::Value;
 
@@ -68,7 +73,21 @@ pub(crate) fn token_counts(usage: &Value) -> TokenUsage {
 /// Translates one notification into hub events (none for the ones the hub ignores).
 pub(crate) fn translate(method: &str, params: &Value) -> Vec<SessionEventKind> {
     let str_at = |pointer: &str| params.pointer(pointer).and_then(Value::as_str);
-    let turn_id = || str_at("/turnId").map(str::to_owned);
+    let turn_id = || {
+        str_at("/turnId")
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    };
+    let identity = |call_id: Option<String>| DriverToolIdentity {
+        session_id: thread_of(params)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+        turn: turn_id().map_or(DriverTurnRef::Unknown, |turn_id| DriverTurnRef::Vendor {
+            turn_id,
+        }),
+        request_id: None,
+        call_id,
+    };
     let event = match method {
         method::AGENT_MESSAGE_DELTA => SessionEventKind::Output {
             stream: OutputStream::Text,
@@ -100,58 +119,48 @@ pub(crate) fn translate(method: &str, params: &Value) -> Vec<SessionEventKind> {
         // item says the same thing; both are read, as one is being retired for the other.
         method::THREAD_COMPACTED => SessionEventKind::Compacted,
         method::COMMAND_OUTPUT_DELTA => {
-            let (Some(id), Some(text)) = (str_at("/itemId"), str_at("/delta")) else {
+            let Some(text) = str_at("/delta") else {
                 return Vec::new();
             };
-            SessionEventKind::ToolOutput {
-                tool_call_id: id.to_owned(),
+            identity(
+                str_at("/itemId")
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned),
+            )
+            .observe(DriverToolEvent::OutputDelta {
                 text: text.to_owned(),
-            }
+            })
         }
-        method::ITEM_STARTED => {
+        method::ITEM_STARTED | method::ITEM_COMPLETED => {
             let Some(item) = params.get("item") else {
                 return Vec::new();
             };
+            let started = method == method::ITEM_STARTED;
+            if !started && item.get("type").and_then(Value::as_str) == Some("contextCompaction") {
+                return vec![SessionEventKind::Compacted];
+            }
             let Some((id, title, kind)) = tool_call(item) else {
                 return Vec::new();
             };
-            let mut events = vec![SessionEventKind::ToolCall {
-                tool_call_id: id.clone(),
-                title,
-                kind: Some(kind.to_owned()),
-                status: item_status(item).unwrap_or(ToolStatus::InProgress),
-            }];
-            // File changes carry their diffs before they are applied.
-            if let Some(detail) = tool_detail(item).filter(|d| !d.changes.is_empty()) {
-                events.push(SessionEventKind::ToolDetail {
-                    tool_call_id: id,
-                    detail,
-                });
-            }
-            return events;
-        }
-        method::ITEM_COMPLETED => {
-            let Some(item) = params.get("item") else {
-                return Vec::new();
-            };
-            if item.get("type").and_then(Value::as_str) == Some("contextCompaction") {
-                return vec![SessionEventKind::Compacted];
-            }
-            let Some((id, _, _)) = tool_call(item) else {
-                return Vec::new();
-            };
+            let identity = identity(id);
+            let lifecycle = item_lifecycle(item, started);
             let mut events = Vec::new();
-            if let Some(detail) = tool_detail(item) {
-                events.push(SessionEventKind::ToolDetail {
-                    tool_call_id: id.clone(),
-                    detail,
-                });
+            if started {
+                events.push(identity.observe(DriverToolEvent::Started {
+                    title,
+                    kind: Some(kind.to_owned()),
+                    lifecycle,
+                }));
             }
-            events.push(SessionEventKind::ToolCallUpdated {
-                tool_call_id: id,
-                title: None,
-                status: Some(item_status(item).unwrap_or(ToolStatus::Completed)),
-            });
+            if let Some(detail) = tool_detail(item) {
+                events.push(identity.observe(DriverToolEvent::DetailSnapshot { detail }));
+            }
+            if !started {
+                events.push(identity.observe(DriverToolEvent::Updated {
+                    title: Some(title),
+                    lifecycle: Some(lifecycle),
+                }));
+            }
             return events;
         }
         method::TOKEN_USAGE => {
@@ -191,8 +200,12 @@ pub(crate) fn translate(method: &str, params: &Value) -> Vec<SessionEventKind> {
 }
 
 /// `(id, title, kind)` for items that are tool calls.
-fn tool_call(item: &Value) -> Option<(String, String, &'static str)> {
-    let id = item.get("id")?.as_str()?.to_owned();
+fn tool_call(item: &Value) -> Option<(Option<String>, String, &'static str)> {
+    let id = item
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
     let str_of = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
     let (title, kind) = match item.get("type")?.as_str()? {
         // `commandActions` holds what the model asked for, without the shell wrapper
@@ -251,7 +264,7 @@ fn tool_detail(item: &Value) -> Option<ToolDetail> {
             exit_code: item
                 .get("exitCode")
                 .and_then(Value::as_i64)
-                .map(|c| c as i32),
+                .and_then(|c| i32::try_from(c).ok()),
             duration_ms: item.get("durationMs").and_then(Value::as_u64),
             output: text("aggregatedOutput"),
             ..ToolDetail::default()
@@ -305,13 +318,63 @@ fn change_kind(kind: Option<&Value>) -> String {
     }
 }
 
-fn item_status(item: &Value) -> Option<ToolStatus> {
-    match item.get("status")?.as_str()? {
-        "inProgress" => Some(ToolStatus::InProgress),
-        "completed" => Some(ToolStatus::Completed),
-        "failed" | "declined" => Some(ToolStatus::Failed),
-        _ => None,
+fn item_lifecycle(item: &Value, started: bool) -> ToolLifecycle {
+    let driver = DriverKind::CodexNative;
+    let status = item.get("status").and_then(Value::as_str);
+    if started && matches!(status, None | Some("inProgress")) {
+        return ToolLifecycle::Running;
     }
+    let outcome = match status {
+        Some("declined") => ToolOutcome::Refused {
+            evidence: RefusalEvidence::VendorDeclined { driver },
+        },
+        Some("cancelled" | "canceled") => ToolOutcome::Cancelled {
+            evidence: CancellationEvidence::VendorCancelled { driver },
+        },
+        _ => {
+            let exit_code = item
+                .get("exitCode")
+                .and_then(Value::as_i64)
+                .and_then(|code| i32::try_from(code).ok());
+            let mcp_error = item.get("type").and_then(Value::as_str) == Some("mcpToolCall")
+                && (item.get("error").is_some_and(|error| !error.is_null())
+                    || item.pointer("/result/isError").and_then(Value::as_bool) == Some(true));
+            let dynamic_success = (item.get("type").and_then(Value::as_str)
+                == Some("dynamicToolCall"))
+            .then(|| item.get("success").and_then(Value::as_bool))
+            .flatten();
+            if let Some(code) = exit_code.and_then(std::num::NonZeroI32::new) {
+                ToolOutcome::Failed {
+                    evidence: FailureEvidence::VendorExit { driver, code },
+                }
+            } else if mcp_error {
+                ToolOutcome::Failed {
+                    evidence: FailureEvidence::VendorMcpError { driver },
+                }
+            } else if status == Some("failed") || dynamic_success == Some(false) {
+                ToolOutcome::Failed {
+                    evidence: FailureEvidence::VendorFailed { driver },
+                }
+            } else if exit_code == Some(0) {
+                ToolOutcome::Succeeded {
+                    evidence: SuccessEvidence::VendorExitZero { driver },
+                }
+            } else if status == Some("completed") || dynamic_success == Some(true) {
+                ToolOutcome::Succeeded {
+                    evidence: SuccessEvidence::VendorCompleted { driver },
+                }
+            } else {
+                ToolOutcome::Unknown {
+                    evidence: if status.is_none() {
+                        UnknownEvidence::VendorMissingOutcome { driver }
+                    } else {
+                        UnknownEvidence::VendorUnrecognizedOutcome { driver }
+                    },
+                }
+            }
+        }
+    };
+    ToolLifecycle::Terminal { outcome }
 }
 
 /// The readable message of a `TurnError`. Upstream errors often arrive as a JSON string

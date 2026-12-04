@@ -19,6 +19,7 @@ use crate::process::StderrTail;
 /// What the reader task and the session share.
 pub(super) struct Shared {
     pub(super) session_id: String,
+    pub(super) hosted: bool,
     pub(super) writer: mpsc::Sender<WriteCommand>,
     pub(super) writer_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub(super) writer_gate: Mutex<()>,
@@ -121,6 +122,7 @@ impl Shared {
         let (writer, queue) = mpsc::channel(32);
         let shared = Arc::new(Self {
             session_id,
+            hosted: process.outlives_hub(),
             writer,
             writer_task: Mutex::new(None),
             writer_gate: Mutex::new(()),
@@ -257,7 +259,11 @@ impl Shared {
         }
     }
 
-    pub(super) async fn control(&self, request: Value, timeout: Duration) -> Result<Value, CoreError> {
+    pub(super) async fn control(
+        &self,
+        request: Value,
+        timeout: Duration,
+    ) -> Result<Value, CoreError> {
         self.control_with_id(request, timeout, new_id()).await
     }
 

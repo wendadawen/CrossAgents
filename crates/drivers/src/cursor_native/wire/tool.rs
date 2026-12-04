@@ -2,12 +2,16 @@
 
 use std::collections::HashMap;
 
-use crossagents_core::{SessionEventKind, ToolDetail, ToolStatus};
+use crossagents_core::driver::{DriverKind, DriverToolEvent, DriverToolIdentity, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{
+    FailureEvidence, RefusalEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome, UnknownEvidence,
+};
+use crossagents_core::{SessionEventKind, ToolDetail};
 use serde_json::Value;
 
 #[derive(Debug, Default)]
 pub(super) struct ToolCalls {
-    active: HashMap<String, Call>,
+    active: HashMap<DriverToolIdentity, Call>,
 }
 
 #[derive(Debug)]
@@ -38,25 +42,79 @@ impl Call {
 }
 
 impl ToolCalls {
-    pub(super) fn events(&mut self, raw: &Value) -> Vec<SessionEventKind> {
-        let Some(id) = raw["call_id"].as_str() else {
-            return vec![];
+    pub(super) fn events(
+        &mut self,
+        raw: &Value,
+        session_id: Option<&str>,
+    ) -> Vec<SessionEventKind> {
+        let id = raw["call_id"].as_str().filter(|id| !id.is_empty());
+        let reported_session = raw["session_id"].as_str().filter(|id| !id.is_empty());
+        let identity = DriverToolIdentity {
+            session_id: reported_session.or(session_id).map(str::to_owned),
+            turn: if reported_session
+                .zip(session_id)
+                .is_none_or(|(reported, expected)| reported == expected)
+            {
+                DriverTurnRef::SerialPrompt
+            } else {
+                DriverTurnRef::Unknown
+            },
+            request_id: raw["model_call_id"].as_str().map(str::to_owned),
+            call_id: id.map(str::to_owned),
         };
         let started = match raw["subtype"].as_str() {
             Some("started") => true,
             Some("completed") => false,
-            _ => return vec![],
+            _ => {
+                return vec![identity.observe(DriverToolEvent::Updated {
+                    title: None,
+                    lifecycle: Some(ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Unknown {
+                            evidence: UnknownEvidence::VendorUnrecognizedOutcome {
+                                driver: DriverKind::CursorNative,
+                            },
+                        },
+                    }),
+                })];
+            }
         };
         let envelope = &raw["tool_call"];
         let call = if started {
             Call::decode(envelope)
         } else {
-            // `call_id` is the stream identity. The completion may omit the
-            // arguments or even the entire oneof payload.
-            self.active.remove(id).or_else(|| Call::decode(envelope))
+            self.active
+                .remove(&identity)
+                .or_else(|| Call::decode(envelope))
         };
         let Some(call) = call else {
-            return vec![];
+            let event = if started {
+                DriverToolEvent::Started {
+                    title: "Tool".into(),
+                    kind: None,
+                    lifecycle: ToolLifecycle::Running,
+                }
+            } else {
+                DriverToolEvent::Updated {
+                    title: None,
+                    lifecycle: Some(ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Unknown {
+                            evidence: UnknownEvidence::VendorMissingOutcome {
+                                driver: DriverKind::CursorNative,
+                            },
+                        },
+                    }),
+                }
+            };
+            let mut events = vec![identity.observe(event)];
+            if let Some(result) = raw.get("result").filter(|result| !result.is_null()) {
+                events.push(identity.observe(DriverToolEvent::DetailSnapshot {
+                    detail: ToolDetail {
+                        result: Some(json_text(result)),
+                        ..ToolDetail::default()
+                    },
+                }));
+            }
+            return events;
         };
         let current = envelope.get(&call.variant).filter(|body| body.is_object());
         let arguments = call_arguments(&call.body).or_else(|| current.and_then(call_arguments));
@@ -76,7 +134,9 @@ impl ToolCalls {
         let result = current
             .and_then(|body| body.get("result"))
             .or_else(|| raw.get("result"));
+        let result = result.filter(|value| !value.is_null());
         let failure = result.and_then(failure_payload);
+        let mut native_exit_code = None;
         if kind == "execute" {
             let payload = failure
                 .or_else(|| result.and_then(|r| r.get("success")))
@@ -88,9 +148,10 @@ impl ToolCalls {
             detail.cwd = argument_text(arguments, &["workingDirectory"])
                 .or_else(|| argument_text(payload, &["workingDirectory"]))
                 .map(str::to_owned);
-            detail.exit_code = payload
+            native_exit_code = payload
                 .and_then(exit_code)
                 .or_else(|| result.and_then(exit_code));
+            detail.exit_code = native_exit_code;
             detail.output = payload
                 .and_then(shell_output)
                 .or_else(|| result.and_then(shell_output));
@@ -102,7 +163,7 @@ impl ToolCalls {
         }
         let failed = failure.is_some()
             || result.is_some_and(|r| r["is_error"] == true || r["isError"] == true)
-            || detail.exit_code.is_some_and(|code| code != 0);
+            || native_exit_code.is_some_and(|code| code != 0);
         if failed {
             detail.error = result.map(json_text);
         }
@@ -113,47 +174,74 @@ impl ToolCalls {
             )
         });
         let title = tool_title(name, kind, arguments, detail.command.as_deref());
-        let status = if started {
-            ToolStatus::InProgress
-        } else if failed {
-            ToolStatus::Failed
+        let driver = DriverKind::CursorNative;
+        let lifecycle = if started {
+            ToolLifecycle::Running
         } else {
-            ToolStatus::Completed
+            let outcome = if let Some(code) = native_exit_code.and_then(std::num::NonZeroI32::new) {
+                ToolOutcome::Failed {
+                    evidence: FailureEvidence::VendorExit { driver, code },
+                }
+            } else if result.is_some_and(|r| {
+                r.get("rejected").is_some_and(|v| !v.is_null())
+                    || r.get("permissionDenied").is_some_and(|v| !v.is_null())
+            }) {
+                ToolOutcome::Refused {
+                    evidence: RefusalEvidence::VendorDeclined { driver },
+                }
+            } else if failed {
+                ToolOutcome::Failed {
+                    evidence: if call.variant == "mcpToolCall" {
+                        FailureEvidence::VendorMcpError { driver }
+                    } else {
+                        FailureEvidence::VendorFailed { driver }
+                    },
+                }
+            } else if native_exit_code == Some(0) {
+                ToolOutcome::Succeeded {
+                    evidence: SuccessEvidence::VendorExitZero { driver },
+                }
+            } else if result.is_some_and(|r| {
+                r.get("success").is_some_and(|v| !v.is_null())
+                    || r["is_error"] == false
+                    || r["isError"] == false
+            }) {
+                ToolOutcome::Succeeded {
+                    evidence: SuccessEvidence::VendorCompleted { driver },
+                }
+            } else {
+                ToolOutcome::Unknown {
+                    evidence: if result.is_none() {
+                        UnknownEvidence::VendorMissingOutcome { driver }
+                    } else {
+                        UnknownEvidence::VendorUnrecognizedOutcome { driver }
+                    },
+                }
+            };
+            ToolLifecycle::Terminal { outcome }
         };
-        let mcp_rejected = !started
-            && call.variant == "mcpToolCall"
-            && detail
-                .error
-                .as_deref()
-                .is_some_and(|error| error.contains("User rejected MCP"));
         let event = if started {
-            self.active.insert(id.into(), call);
-            SessionEventKind::ToolCall {
-                tool_call_id: id.into(),
+            if identity.call_id.is_some()
+                && identity.session_id.is_some()
+                && identity.turn == DriverTurnRef::SerialPrompt
+            {
+                self.active.insert(identity.clone(), call);
+            }
+            DriverToolEvent::Started {
                 title,
                 kind: Some(kind.into()),
-                status,
+                lifecycle,
             }
         } else {
-            SessionEventKind::ToolCallUpdated {
-                tool_call_id: id.into(),
+            DriverToolEvent::Updated {
                 title: Some(title),
-                status: Some(status),
+                lifecycle: Some(lifecycle),
             }
         };
-        let mut events = vec![
-            event,
-            SessionEventKind::ToolDetail {
-                tool_call_id: id.into(),
-                detail,
-            },
-        ];
-        if mcp_rejected {
-            events.push(SessionEventKind::Warning {
-                message: "Cursor reported 'User rejected MCP'. Headless Cursor has no per-tool approval callback. The tool call did not complete.".into(),
-            });
-        }
-        events
+        vec![
+            identity.observe(event),
+            identity.observe(DriverToolEvent::DetailSnapshot { detail }),
+        ]
     }
 }
 

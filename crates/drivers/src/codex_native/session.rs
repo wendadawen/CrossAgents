@@ -84,6 +84,7 @@ impl CodexSession {
             requests: Mutex::new(Some(0)),
             usage_base: Mutex::new(None),
             turn: Mutex::new(TurnState {
+                adopting: waiter.is_some(),
                 waiter,
                 ..TurnState::default()
             }),
@@ -209,14 +210,29 @@ impl DriverSession for CodexSession {
             let interrupt = {
                 let mut turn = self.sink.turn();
                 // Unless the turn already finished.
-                if turn.waiter.is_some() && turn.active.is_none() {
-                    turn.active = Some(id.to_owned());
+                if turn.waiter.is_some() {
+                    if let Some(end) = turn.pending_ends.remove(id) {
+                        turn.active = None;
+                        turn.steers.clear();
+                        if let Some(waiter) = turn.waiter.take() {
+                            let _ = waiter.send(end);
+                        }
+                    } else {
+                        turn.active = Some(id.to_owned());
+                        turn.start_confirmed = true;
+                    }
+                    turn.pending_ends.clear();
                 }
                 turn.waiter.is_some() && std::mem::take(&mut turn.interrupt_requested)
             };
             if interrupt {
                 self.send_interrupt(id).await?;
             }
+        } else {
+            self.sink.end_turn();
+            return Err(CoreError::OutcomeUnknown(
+                "Codex did not report a turn id".into(),
+            ));
         }
         let end = rx.await.map_err(|_| {
             CoreError::Agent(

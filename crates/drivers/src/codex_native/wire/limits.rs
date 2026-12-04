@@ -122,7 +122,11 @@ pub(crate) fn rate_limits_read(result: &Value) -> Option<RateLimits> {
 }
 
 /// The request as the hub sees it, or `None` for requests that are not permission asks.
-pub(crate) fn permission_request(method: &str, params: &Value) -> Option<PermissionRequest> {
+pub(crate) fn permission_request(
+    request_id: &str,
+    method: &str,
+    params: &Value,
+) -> Option<PermissionRequest> {
     let str_of = |key: &str| params.get(key).and_then(Value::as_str);
     let mut command = None;
     let (kind, title) = match method {
@@ -173,11 +177,7 @@ pub(crate) fn permission_request(method: &str, params: &Value) -> Option<Permiss
         _ => return None,
     };
     Some(PermissionRequest {
-        id: ["approvalId", "itemId", "callId", "elicitationId"]
-            .into_iter()
-            .find_map(str_of)
-            .unwrap_or_default()
-            .to_owned(),
+        id: request_id.to_owned(),
         turn_id: str_of("turnId").map(str::to_owned),
         kind: kind.to_owned(),
         title,

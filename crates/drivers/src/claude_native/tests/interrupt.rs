@@ -96,6 +96,7 @@ fn setup_io(
     let (writer, queue) = mpsc::channel(32);
     let shared = Arc::new(Shared {
         session_id: "test".into(),
+        hosted: false,
         writer,
         writer_task: Mutex::new(None),
         writer_gate: Mutex::new(()),
@@ -665,9 +666,7 @@ async fn saturated_queue_waits_for_permission_and_cancel_before_acceptance_is_sa
     shared.turn.lock().unwrap().waiter = Some(turn_tx);
     let steer = {
         let session = session.clone();
-        tokio::spawn(
-            async move { session.steer(steer_id, &Prompt::text("not accepted")).await },
-        )
+        tokio::spawn(async move { session.steer(steer_id, &Prompt::text("not accepted")).await })
     };
     tokio::time::sleep(Duration::from_millis(50)).await;
     steer.abort();

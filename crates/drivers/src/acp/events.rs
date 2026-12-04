@@ -1,9 +1,13 @@
-use std::sync::{Arc, OnceLock};
+use crossagents_core::driver::{DriverKind, DriverToolEvent, DriverToolIdentity, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{
+    FailureEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome, UnknownEvidence,
+};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use crossagents_core::{
     FileChange, OutputStream, PermissionDecision, PermissionHandler, PermissionPolicy,
-    PermissionRequest, SessionEvent, SessionEventKind, ToolDetail, ToolStatus,
+    PermissionRequest, SessionEvent, SessionEventKind, ToolDetail,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -12,7 +16,8 @@ use super::wire::{
     PermissionOption, PermissionOutcome, ProtocolSessionId, RequestPermissionRequest,
     RequestPermissionResponse, SessionNotification, method,
 };
-use crate::jsonrpc::{RpcError, RpcHandler};
+use crate::jsonrpc::{RpcError, RpcHandler, RpcReply};
+use crossagents_core::tool_lifecycle::ApprovalDelivery;
 
 /// Answers the agent's requests and turns its updates into [`SessionEvent`]s.
 pub(super) struct ClientHandler {
@@ -21,6 +26,7 @@ pub(super) struct ClientHandler {
     pub(super) permissions: Option<Arc<dyn PermissionHandler>>,
     pub(super) once_only: bool,
     pub(super) protocol_session_id: OnceLock<ProtocolSessionId>,
+    pub(super) active_prompt: Mutex<Option<i64>>,
 }
 
 impl ClientHandler {
@@ -36,49 +42,98 @@ impl ClientHandler {
 #[async_trait]
 impl RpcHandler for ClientHandler {
     async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
-        match method {
-            method::SESSION_REQUEST_PERMISSION => {
-                let req: RequestPermissionRequest =
-                    serde_json::from_value(params).map_err(RpcError::invalid_params)?;
-                let outcome = if !self.matches_protocol_session(req.session_id.as_ref()) {
-                    PermissionOutcome::Cancelled
-                } else if self.once_only || self.permissions.is_some() {
-                    let asked = permission_request_from_acp(&req.tool_call);
-                    let decision = match &self.permissions {
-                        Some(handler) => handler.decide(&asked).await,
-                        None => match self.permission {
-                            PermissionPolicy::Bypass => PermissionDecision::Allow,
-                            PermissionPolicy::Guard | PermissionPolicy::Deny => {
-                                PermissionDecision::Deny
-                            }
-                        },
-                    };
-                    let (outcome, decision) = if self.once_only {
-                        let outcome = outcome_once(decision, &req.options);
-                        let decision = match (&outcome, decision) {
-                            (PermissionOutcome::Cancelled, _) => PermissionDecision::Cancel,
-                            (_, PermissionDecision::AllowForSession) => PermissionDecision::Allow,
-                            (_, decision) => decision,
-                        };
-                        (outcome, decision)
-                    } else {
-                        (outcome_for_decision(decision, &req.options), decision)
-                    };
-                    let _ = self.events.send(
-                        SessionEventKind::PermissionRequested {
-                            request: asked,
-                            decision,
-                        }
-                        .into(),
-                    );
-                    outcome
-                } else {
-                    choose_permission(self.permission, &req.options)
-                };
-                serde_json::to_value(RequestPermissionResponse { outcome })
-                    .map_err(|e| RpcError::new(crate::jsonrpc::INTERNAL_ERROR, e.to_string()))
+        self.request_with_id(&Value::Null, method, params)
+            .await
+            .result
+    }
+
+    async fn request_with_id(&self, id: &Value, method: &str, params: Value) -> RpcReply {
+        if method != method::SESSION_REQUEST_PERMISSION {
+            return RpcReply::plain(Err(RpcError::method_not_found(method)));
+        }
+        let req: RequestPermissionRequest = match serde_json::from_value(params) {
+            Ok(req) => req,
+            Err(error) => return RpcReply::plain(Err(RpcError::invalid_params(error))),
+        };
+        if !self.matches_protocol_session(req.session_id.as_ref()) {
+            return RpcReply::plain(
+                serde_json::to_value(RequestPermissionResponse {
+                    outcome: PermissionOutcome::Cancelled,
+                })
+                .map_err(|e| RpcError::new(crate::jsonrpc::INTERNAL_ERROR, e.to_string())),
+            );
+        }
+        let request_id = if id.is_null() {
+            String::new()
+        } else {
+            id.to_string()
+        };
+        let asked = permission_request_from_acp(request_id, &req.tool_call);
+        // ACP permission requests name a session and a tool, but carry no
+        // prompt request id. Delivery may settle after that prompt has ended.
+        let turn = DriverTurnRef::Unknown;
+        let decision = match &self.permissions {
+            Some(handler) => handler.decide(&asked).await,
+            None => match self.permission {
+                PermissionPolicy::Bypass => PermissionDecision::Allow,
+                PermissionPolicy::Guard | PermissionPolicy::Deny => PermissionDecision::Deny,
+            },
+        };
+        let outcome = if self.once_only {
+            outcome_once(decision, &req.options)
+        } else if self.permissions.is_some() {
+            outcome_for_decision(decision, &req.options)
+        } else {
+            choose_permission(self.permission, &req.options)
+        };
+        let action = match &outcome {
+            PermissionOutcome::Cancelled => PermissionDecision::Cancel,
+            PermissionOutcome::Selected { option_id } => match req
+                .options
+                .iter()
+                .find(|option| &option.option_id == option_id)
+                .map(|option| option.kind.as_str())
+            {
+                Some("allow_once") => PermissionDecision::Allow,
+                Some("allow_always") => PermissionDecision::AllowForSession,
+                Some("reject_once" | "reject_always") => PermissionDecision::Deny,
+                _ => PermissionDecision::Cancel,
+            },
+        };
+        let request_id = asked.id.clone();
+        let session_id = req.session_id.as_ref().map(|id| id.as_str().to_owned());
+        let call_id = req
+            .tool_call
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let answer = serde_json::to_value(RequestPermissionResponse { outcome })
+            .map_err(|e| RpcError::new(crate::jsonrpc::INTERNAL_ERROR, e.to_string()));
+        if answer.is_err() {
+            return RpcReply::plain(answer);
+        }
+        let _ = self.events.send(
+            SessionEventKind::PermissionRequested {
+                request: asked,
+                decision,
             }
-            _ => Err(RpcError::method_not_found(method)),
+            .into(),
+        );
+        let events = self.events.clone();
+        RpcReply {
+            result: answer,
+            receipt: Some(Box::new(move |evidence| {
+                let _ = events.send(
+                    SessionEventKind::ApprovalDelivered {
+                        request_id,
+                        session_id,
+                        turn,
+                        call_id,
+                        delivery: ApprovalDelivery { action, evidence },
+                    }
+                    .into(),
+                );
+            })),
         }
     }
 
@@ -92,14 +147,31 @@ impl RpcHandler for ClientHandler {
         if !self.matches_protocol_session(note.session_id.as_ref()) {
             return;
         }
-        let detail = parse_detail(&note.update);
-        if let Some(kind) = parse_update(&note.update) {
+        let session_id = note.session_id.as_ref().map(|id| id.as_str().to_owned());
+        let request_id = (*crate::lock_unpoisoned(&self.active_prompt))
+            .filter(|_| {
+                self.protocol_session_id
+                    .get()
+                    .is_some_and(|id| note.session_id.as_ref() == Some(id))
+            })
+            .map(|id| id.to_string());
+        let turn = if request_id.is_some() {
+            DriverTurnRef::SerialPrompt
+        } else {
+            DriverTurnRef::Unknown
+        };
+        for mut kind in parse_update(&note.update)
+            .into_iter()
+            .chain(parse_detail(&note.update))
+        {
+            if let SessionEventKind::ToolObserved { observation } = &mut kind {
+                observation.identity.session_id = session_id.clone();
+                observation.identity.turn = turn.clone();
+                observation.identity.request_id = request_id.clone();
+            }
             let _ = self
                 .events
                 .send(SessionEvent::with_raw(kind, note.update.clone()));
-        }
-        if let Some(kind) = detail {
-            let _ = self.events.send(SessionEvent::with_raw(kind, note.update));
         }
     }
 }
@@ -117,12 +189,7 @@ fn outcome_once(decision: PermissionDecision, options: &[PermissionOption]) -> P
     .unwrap_or(PermissionOutcome::Cancelled)
 }
 
-fn permission_request_from_acp(tool_call: &Value) -> PermissionRequest {
-    let id = tool_call
-        .get("toolCallId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+fn permission_request_from_acp(id: String, tool_call: &Value) -> PermissionRequest {
     let kind = tool_call
         .get("kind")
         .and_then(Value::as_str)
@@ -188,13 +255,39 @@ pub(super) fn choose_permission(
     choice.unwrap_or(PermissionOutcome::Cancelled)
 }
 
-fn tool_status(value: Option<&Value>) -> Option<ToolStatus> {
-    match value?.as_str()? {
-        "pending" => Some(ToolStatus::Pending),
-        "in_progress" => Some(ToolStatus::InProgress),
-        "completed" => Some(ToolStatus::Completed),
-        "failed" => Some(ToolStatus::Failed),
-        _ => None,
+fn tool_status(value: Option<&Value>) -> Option<ToolLifecycle> {
+    let driver = DriverKind::AcpGeneric;
+    Some(match value?.as_str() {
+        Some("pending") => ToolLifecycle::Pending,
+        Some("in_progress") => ToolLifecycle::Running,
+        Some("completed") => ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Succeeded {
+                evidence: SuccessEvidence::VendorCompleted { driver },
+            },
+        },
+        Some("failed") => ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Failed {
+                evidence: FailureEvidence::VendorFailed { driver },
+            },
+        },
+        _ => ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Unknown {
+                evidence: UnknownEvidence::VendorUnrecognizedOutcome { driver },
+            },
+        },
+    })
+}
+
+fn tool_identity(update: &Value) -> DriverToolIdentity {
+    DriverToolIdentity {
+        session_id: None,
+        turn: DriverTurnRef::Unknown,
+        request_id: None,
+        call_id: update
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
     }
 }
 
@@ -205,7 +298,6 @@ pub(super) fn parse_detail(update: &Value) -> Option<SessionEventKind> {
     if kind != "tool_call" && kind != "tool_call_update" {
         return None;
     }
-    let id = update.get("toolCallId")?.as_str()?.to_owned();
     let mut detail = ToolDetail::default();
     let mut texts = Vec::new();
     for item in update
@@ -263,10 +355,8 @@ pub(super) fn parse_detail(update: &Value) -> Option<SessionEventKind> {
             None => serde_json::to_string_pretty(output).unwrap_or_default(),
         });
     }
-    (detail != ToolDetail::default()).then_some(SessionEventKind::ToolDetail {
-        tool_call_id: id,
-        detail,
-    })
+    (detail != ToolDetail::default())
+        .then(|| tool_identity(update).observe(DriverToolEvent::DetailSnapshot { detail }))
 }
 
 /// Lines compared up to this many cells; bigger files are shown as replaced whole.
@@ -333,17 +423,15 @@ pub(super) fn parse_update(update: &Value) -> Option<SessionEventKind> {
                 text: content.get("text")?.as_str()?.to_owned(),
             })
         }
-        "tool_call" => Some(SessionEventKind::ToolCall {
-            tool_call_id: str_of("toolCallId")?.to_owned(),
+        "tool_call" => Some(tool_identity(update).observe(DriverToolEvent::Started {
             title: str_of("title").unwrap_or_default().to_owned(),
             kind: str_of("kind").map(str::to_owned),
-            status: tool_status(update.get("status")).unwrap_or(ToolStatus::Pending),
-        }),
-        "tool_call_update" => Some(SessionEventKind::ToolCallUpdated {
-            tool_call_id: str_of("toolCallId")?.to_owned(),
+            lifecycle: tool_status(update.get("status")).unwrap_or(ToolLifecycle::Pending),
+        })),
+        "tool_call_update" => Some(tool_identity(update).observe(DriverToolEvent::Updated {
             title: str_of("title").map(str::to_owned),
-            status: tool_status(update.get("status")),
-        }),
+            lifecycle: tool_status(update.get("status")),
+        })),
         "usage_update" => {
             let cost = update.get("cost");
             let cost_usd = cost
