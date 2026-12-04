@@ -9,6 +9,8 @@ import { ensureBuiltBundle, hubRequest, resolveHubBinary, startGuiProxyServer, s
 import { createSoloFixture, createCommandLogFixture, seedPdfFixture, runTest1RealSqliteAndRoutes, runTest2LiveSseRevocation, verifyCommandLogPersistence, verifyPdfMedia } from "./e2e-real-hub/http-tests.mjs";
 import { seedMarkdownOverflow } from "./e2e-real-hub/markdown-overflow.mjs";
 import { verifyWebClient } from "./e2e-real-hub/web-tests.mjs";
+import { verifyNotificationIdentity } from "./e2e-real-hub/notification-identity.mjs";
+import { runComposerContract, runSettingRowContract } from "./e2e-real-hub/ui-contracts.mjs";
 
 async function browserFixture(hub) {
   const agent = await createSoloFixture(hub);
@@ -41,6 +43,14 @@ const scenarios = {
     finally { await proxy.close(); }
   } },
   "mobile-resume": { run: verifyMobileResume },
+  "setting-row": { bundle: "gui", run: runSettingRowContract },
+  "notification-identity": { bundle: "gui", run: async hub => {
+    const proxy = await startGuiProxyServer(hub.port, hub.token);
+    try { await verifyNotificationIdentity(hub, proxy); }
+    finally { await proxy.close(); }
+  } },
+  "composer-desktop": { bundle: "gui", run: hub => runComposerContract(hub, false) },
+  "composer-mobile": { bundle: "gui", run: hub => runComposerContract(hub, true) },
 };
 
 const requested = process.argv.find(arg => arg.startsWith("--scenario="))?.slice("--scenario=".length);

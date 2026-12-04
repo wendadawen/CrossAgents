@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { verifyMobileComposerLayout } from "./composer-geometry.mjs";
 import { seedMarkdownOverflow, verifyMarkdownCodeOverflow } from "./markdown-overflow.mjs";
 import { createKeyboardScrollFixture, keyboardScrollReplayHook, verifyKeyboardScroll } from "./keyboard-scroll.mjs";
 import { createMessageTimestampFixture, verifyMessageTimestamps } from "./message-timestamp.mjs";
@@ -39,17 +38,18 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
     const topbar = document.querySelector(".pane > .topbar");
     const composer = document.querySelector(".composer");
     const textarea = composer?.querySelector("textarea");
-    const bar = composer?.querySelector(".bar");
-    const sendBtn = bar?.querySelector("button.send");
-    const firstBarChild = bar?.firstElementChild;
+    const sendBtn = composer?.querySelector("button.send");
+    const leading = textarea?.nextElementSibling;
+    const trailing = sendBtn?.parentElement;
     const rail = document.querySelector(".pane .rail");
     const paneCs = pane ? getComputedStyle(pane) : null;
     const compCs = composer ? getComputedStyle(composer) : null;
     const taCs = textarea ? getComputedStyle(textarea) : null;
-    const barCs = bar ? getComputedStyle(bar) : null;
+    const leadingCs = leading ? getComputedStyle(leading) : null;
+    const trailingCs = trailing ? getComputedStyle(trailing) : null;
     const railCs = rail ? getComputedStyle(rail) : null;
     const topRect = topbar?.getBoundingClientRect();
-    const firstRect = firstBarChild?.getBoundingClientRect();
+    const firstRect = leading?.getBoundingClientRect();
     const sendRect = sendBtn?.getBoundingClientRect();
     return {
       paneDisplay: paneCs?.display,
@@ -62,9 +62,11 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
       composerBorderW: compCs ? parseFloat(compCs.borderTopWidth) : 0,
       taBorderStyle: taCs?.borderTopStyle,
       taResize: taCs?.resize,
-      barDisplay: barCs?.display,
-      barWrap: barCs?.flexWrap,
-      barRowDelta: firstRect && sendRect ? Math.abs(Math.round(firstRect.top - sendRect.top)) : 999,
+      leadingDisplay: leadingCs?.display,
+      trailingDisplay: trailingCs?.display,
+      leadingWrap: leadingCs?.flexWrap,
+      trailingWrap: trailingCs?.flexWrap,
+      controlRowDelta: firstRect && sendRect ? Math.abs(Math.round(firstRect.top - sendRect.top)) : 999,
       sendRightOfChips: !!(firstRect && sendRect && sendRect.left > firstRect.left),
       railPos: railCs?.position ?? null,
     };
@@ -76,16 +78,18 @@ async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
     layoutState.topbarTop >= 0 && layoutState.topbarTop < 120 && layoutState.topbarHeight >= 36,
     `Session .topbar missing or pushed off-screen: ${JSON.stringify(layoutState)}`,
   );
-  assert.equal(layoutState.composerDisplay, "flex", `Session .composer lost card layout: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.composerDisplay, "grid", `Session .composer lost card layout: ${JSON.stringify(layoutState)}`);
   assert.ok(layoutState.composerRadius >= 12, `Session .composer lost rounded card radius: ${JSON.stringify(layoutState)}`);
   assert.ok(layoutState.composerBorderW >= 1, `Session .composer lost card border: ${JSON.stringify(layoutState)}`);
   assert.equal(layoutState.taBorderStyle, "none", `Session .composer textarea reverted to raw bordered input: ${JSON.stringify(layoutState)}`);
   assert.equal(layoutState.taResize, "none", `Session .composer textarea reverted to resizable handle: ${JSON.stringify(layoutState)}`);
-  assert.equal(layoutState.barDisplay, "flex", `Session .composer .bar lost horizontal flex: ${JSON.stringify(layoutState)}`);
-  assert.equal(layoutState.barWrap, "nowrap", `Session .composer .bar wrapped vertically: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.leadingDisplay, "flex", `Session leading controls lost horizontal flex: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.trailingDisplay, "flex", `Session trailing controls lost horizontal flex: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.leadingWrap, "nowrap", `Session leading controls wrapped vertically: ${JSON.stringify(layoutState)}`);
+  assert.equal(layoutState.trailingWrap, "nowrap", `Session trailing controls wrapped vertically: ${JSON.stringify(layoutState)}`);
   assert.ok(
-    layoutState.barRowDelta <= 16 && layoutState.sendRightOfChips,
-    `Session .composer .bar controls collapsed onto separate rows: ${JSON.stringify(layoutState)}`,
+    layoutState.controlRowDelta <= 16 && layoutState.sendRightOfChips,
+    `Session composer controls collapsed onto separate rows: ${JSON.stringify(layoutState)}`,
   );
   if (layoutState.railPos !== null) {
     assert.ok(
@@ -773,32 +777,7 @@ export async function runNarrowChromeDom(hub, agent) {
             await waitUntil(phone, "innerWidth === 390", "390px settings viewport restored", 5_000, mobileErrors);
           }
         }
-        if (hash === "#/new") {
-          const setupSelector = '.home-composer button[aria-label="会话设置"]';
-          await waitUntil(phone, `document.querySelector(${JSON.stringify(setupSelector)})?.getAttribute("aria-expanded") === "false"`,
-            "Fresh solo composer starts with setup collapsed", 5_000, mobileErrors);
-          await verifyMobileComposerLayout(phone, mobileErrors, ".home-composer");
-          await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
-          try {
-            await waitUntil(phone, "innerWidth === 320", "320px compact composer viewport", 5_000, mobileErrors);
-            await verifyMobileComposerLayout(phone, mobileErrors, ".home-composer");
-          } finally {
-            await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
-            await waitUntil(phone, "innerWidth === 390", "390px composer viewport restored", 5_000, mobileErrors);
-          }
-          await phone.evaluate(`document.querySelector(${JSON.stringify(setupSelector)}).click()`);
-          await waitUntil(phone, `document.querySelector('.home-composer button[aria-expanded="true"]') && [...document.querySelectorAll("button[aria-pressed]")].some(button => button.textContent === "团队" && button.getAttribute("aria-pressed") === "false")`,
-            "Solo setup exposes an explicit team switch", 5_000, mobileErrors);
-          await phone.evaluate(`[...document.querySelectorAll("button[aria-pressed]")].find(button => button.textContent === "团队").click()`);
-          await waitUntil(phone, `!!document.querySelector('.home-composer button.send[aria-label="开始"]')`,
-            "Explicit team mode changes the primary action to start", 5_000, mobileErrors);
-          await phone.evaluate(`[...document.querySelectorAll("button[aria-pressed]")].find(button => button.textContent === "团队").click()`);
-          await waitUntil(phone, `!!document.querySelector('.home-composer button.send[aria-label="发送"]')`,
-            "Returning to solo mode restores the send action", 5_000, mobileErrors);
-          await phone.evaluate(`document.querySelector(${JSON.stringify(setupSelector)}).click()`);
-        }
         if (hash.startsWith("#/s/")) {
-          await verifyMobileComposerLayout(phone, mobileErrors, ".pane .composer");
           await verifyMarkdownCodeOverflow(phone, mobileErrors, true);
           await verifyCommandLogChrome(phone, mobileErrors);
           await verifyPdfChrome(phone, mobileErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));

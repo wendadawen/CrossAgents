@@ -7,7 +7,7 @@ import { createServer, request } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
-import { ensureBuiltGui, hubRequest, resolveHubBinary, sleep, startGuiProxyServer, startRealHub, waitUntil } from "./harness.mjs";
+import { ensureBuiltBundle, hubRequest, resolveHubBinary, sleep, startGuiProxyServer, startRealHub, waitUntil } from "./harness.mjs";
 
 const pageScript = readFileSync(new URL("../../../desktop/src-tauri/src/browser_page.js", import.meta.url), "utf8");
 
@@ -347,6 +347,6 @@ export async function verifyBrowserIsolation(binPath = resolveHubBinary()) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  ensureBuiltGui();
+  ensureBuiltBundle("gui");
   await verifyBrowserIsolation();
 }

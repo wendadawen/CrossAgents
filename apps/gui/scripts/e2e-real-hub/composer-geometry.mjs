@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { waitUntil } from "./harness.mjs";
 
-/** Both entry points keep a single row until the actual draft wraps. */
-export async function verifyMobileComposerLayout(page, errors, composerSelector) {
-  await verifyComposerLayout(page, errors, composerSelector);
-  if (composerSelector === ".home-composer") await verifyHomeModes(page, errors);
+/** Save a real viewport before asserting its geometry so a failure can be inspected. */
+async function captureViewport(page, filename) {
+  if (!filename) return;
+  await page.evaluate("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))");
+  writeFileSync(filename, await page.screenshot());
 }
 
-async function verifyComposerLayout(page, errors, composerSelector) {
+async function verifyComposerLayout(page, errors, composerSelector, screenshot) {
   const inputSelector = `${composerSelector} textarea`;
   const sendSelector = `${composerSelector} button.send`;
   await waitUntil(page, `!!document.querySelector(${JSON.stringify(inputSelector)}) && !!document.querySelector(${JSON.stringify(sendSelector)})`,
@@ -81,6 +84,7 @@ async function verifyComposerLayout(page, errors, composerSelector) {
 
   await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).blur()`);
   const empty = await measure();
+  await captureViewport(page, screenshot);
   assert.equal(empty.value, "", "Expected a fresh composer draft");
   assertSingleRow(empty, "Empty phone composer");
   try {
@@ -138,7 +142,7 @@ async function click(page, expression, errors, label) {
   await page.evaluate(`(${expression}).click()`);
 }
 
-async function verifyHomeModes(page, errors) {
+async function verifyHomeModes(page, errors, screenshot) {
   const expect = (expression, label) => waitUntil(page, expression, label, 5_000, errors);
   const toggle = () => click(page, setup, errors, "Open or close mode and workspace setup");
   const opened = () => expect(`${setup}.getAttribute("aria-expanded") === "true" && !!${panel}`, "Setup is expanded");
@@ -154,6 +158,7 @@ async function verifyHomeModes(page, errors) {
     await click(page, menuItem("不选项目"), errors, "Clear the currently selected workspace");
   }
   await expect(`Boolean(${panelButton("不选项目")})`, "Solo can have no project");
+  await expect(`${panelButton("团队")}?.getAttribute("aria-pressed") === "false"`, "Solo setup exposes an explicit team switch");
   await click(page, panelButton("团队"), errors, "Switch to team");
   await expect(`${setup}.dataset.mode === "team" && ${setup}.dataset.workspaceRequired === "true" && ${primary}.getAttribute("aria-label") === "开始"`,
     "Team mode signals the missing workspace on its compact control");
@@ -175,6 +180,7 @@ async function verifyHomeModes(page, errors) {
   await page.evaluate('(() => { const el = document.querySelector(".home-composer textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, ""); el.dispatchEvent(new Event("input", { bubbles: true })); el.blur(); })()');
   await click(page, panelButton("选项"), errors, "Open advanced team options");
   await expect(`!!${advanced}`, "Advanced team permissions and roster are visible");
+  await captureViewport(page, screenshot);
   assert.ok(await page.evaluate(`(() => { const p = ${panel}; return p.scrollWidth <= p.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth; })()`),
     "Expanded setup fits the real viewport");
   await click(page, panelButton("选项"), errors, "Close advanced team options");
@@ -199,26 +205,35 @@ async function verifyHomeModes(page, errors) {
 }
 
 /** Exercise the same surface at desktop, narrow phone, landscape and increased system text size. */
-export async function verifyComposerAtViewports(page, fixtureId, mobile, errors) {
+export async function verifyComposerAtViewports(page, fixtureId, mobile, errors, visualDir) {
   const original = await page.evaluate("({ width: innerWidth, height: innerHeight, font: document.documentElement.dataset.fontSize })");
   const states = mobile ? [
+    { width: 390, height: 844, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 }, font: "md" },
+    { width: 320, height: 844, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 }, font: "md" },
     { width: 320, height: 844, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 }, font: "xl" },
     { width: 844, height: 390, mobile: true, screenWidth: 844, screenHeight: 390, screenOrientation: { type: "landscapePrimary", angle: 90 }, font: "xl" },
   ] : [
     { width: 1280, height: 800, mobile: false, font: "md" },
     { width: 1280, height: 800, mobile: false, font: "xl" },
   ];
+  if (visualDir) mkdirSync(visualDir, { recursive: true });
   try {
     for (const { font, ...state } of states) {
+      // One screenshot per surface at each distinct viewport. Keep both font sizes under assertion.
+      const visual = visualDir && (state.width === 1280 || state.width === 390 ? font === "md" : font === "xl");
+      const screenshot = surface => visual ? join(visualDir, `${state.width}x${state.height}-${font}-${surface}.png`) : undefined;
       await page.send("Emulation.setDeviceMetricsOverride", { ...state, deviceScaleFactor: 1 });
       await waitUntil(page, `innerWidth === ${state.width} && innerHeight === ${state.height}`, "Composer viewport resized", 5_000, errors);
       await page.evaluate(`document.documentElement.dataset.fontSize = ${JSON.stringify(font)}`);
       await page.evaluate('location.hash = "#/new"');
       await waitUntil(page, '!!document.querySelector(".home-composer")', "New composer ready at this viewport", 5_000, errors);
-      await verifyMobileComposerLayout(page, errors, ".home-composer");
+      await waitUntil(page, `${setup}?.getAttribute("aria-expanded") === "false"`, "Fresh solo composer starts with setup collapsed", 5_000, errors);
+      await verifyComposerLayout(page, errors, ".home-composer", screenshot("new"));
+      await verifyHomeModes(page, errors, screenshot("team-settings"));
       await page.evaluate(`location.hash = ${JSON.stringify("#/s/" + fixtureId)}`);
       await waitUntil(page, '!!document.querySelector(".pane .composer")', "Session composer ready at this viewport", 10_000, errors);
-      await verifyComposerLayout(page, errors, ".pane .composer");
+      await verifyComposerLayout(page, errors, ".pane .composer", screenshot("session"));
+      console.log(`[PASS] Real-Hub composer viewport — ${state.width}x${state.height}, ${font}`);
     }
   } finally {
     const restoreFont = original.font === undefined ? "delete document.documentElement.dataset.fontSize" : `document.documentElement.dataset.fontSize = ${JSON.stringify(original.font)}`;
