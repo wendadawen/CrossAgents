@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PERMISSION_OPTIONS, CURSOR_GUARD_REFUSED, configWithPermission, cursorCannotGuard, cursorMcpWarning, permissionCapabilities, permissionHint, permissionOf } from "./permission.ts";
+import { PERMISSION_OPTIONS, configWithPermission, permissionOf } from "./permission.ts";
+import { cursorMcpWarning, permissionCapabilities, permissionHint } from "./permissionCapabilities.ts";
+
+const CURSOR_GUARD_REFUSED = "Cursor cannot ask before each action on Windows; set this agent's permission to 自动执行 (bypass)";
 
 test("permissionOf reads the three stored states and treats anything else as follow-the-run", () => {
   assert.equal(permissionOf({ config: { permission: "guard" } }), "guard");
@@ -30,11 +33,11 @@ test("configWithPermission writes the choice into a createAgent body and 跟随 
 });
 
 test("native Cursor cannot guard on Windows, and only there", () => {
-  assert.equal(cursorCannotGuard(true, "windows"), true);
-  assert.equal(cursorCannotGuard(true, "macos"), false);
-  assert.equal(cursorCannotGuard(false, "windows"), false);
-  assert.equal(cursorCannotGuard(false, "linux"), false);
-  assert.equal(cursorCannotGuard(true, undefined), false);
+  assert.equal(permissionCapabilities({ cursorNative: true, hostOs: "windows" }).guardReason, CURSOR_GUARD_REFUSED);
+  assert.equal(permissionCapabilities({ cursorNative: true, hostOs: "macos" }).guardReason, undefined);
+  assert.equal(permissionCapabilities({ cursorNative: false, hostOs: "windows" }).guardReason, undefined);
+  assert.equal(permissionCapabilities({ cursorNative: false, hostOs: "linux" }).guardReason, undefined);
+  assert.equal(permissionCapabilities({ cursorNative: true, hostOs: undefined }).guardReason, undefined);
 });
 
 test("permission capabilities depend on the connected hub OS and distinguish Cursor guard from native MCP hints", () => {
