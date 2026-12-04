@@ -17,7 +17,7 @@ export async function verifyWebClient(hub, agent) {
   const server = await startGuiProxyServer(hub.port, undefined, { web: true });
   try {
     const consoleErrors = [];
-    const page = await launchCdpBrowser({ width: 390, height: 844, noSandbox, onConsoleError: (message) => consoleErrors.push(message) });
+    const page = await launchCdpBrowser({ width: 390, height: 844, mobile: true, noSandbox, onConsoleError: (message) => consoleErrors.push(message) });
     try {
       await page.navigate(`${server.url}/#/`);
       const gate = '[data-testid="pairing-gate"]';
@@ -35,7 +35,7 @@ export async function verifyWebClient(hub, agent) {
       await waitUntil(page, `!document.querySelector('${gate}') && !!document.querySelector('.home-composer')`, "Real client token paired through Web direct transport");
       await page.evaluate(`location.hash = ${JSON.stringify(`#/s/${agent.id}`)}`);
       await waitUntil(page, `!!document.querySelector('.pane .composer') && document.querySelector('.topbar')?.innerText.includes(${JSON.stringify(agent.topic)})`, "Web shared conversation composer rendered");
-      await verifyMarkdownCodeOverflow(page, consoleErrors);
+      await verifyMarkdownCodeOverflow(page, consoleErrors, true);
       await verifyCommandLogChrome(page, consoleErrors);
       await verifyPdfChrome(page, consoleErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
       assert.equal(await page.evaluate("document.documentElement.scrollWidth > innerWidth"), false);

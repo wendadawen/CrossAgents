@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use common::{MOCK_AGENT, wait_limit};
 use crossagents_core::{
-    DriverSession, OutputStream, PermissionPolicy, SessionEvent, SessionEventKind, StopReason,
-    ToolStatus,
+    CoreError, Driver, DriverSession, OutputStream, PermissionPolicy, SessionEvent,
+    SessionEventKind, StopReason, ToolStatus,
 };
-use crossagents_drivers::acp::{AcpLaunch, AcpOptions, AcpSession};
+use crossagents_drivers::acp::{AcpDriver, AcpLaunch, AcpOptions, AcpSession};
 use tokio::sync::mpsc;
 
 fn launch() -> AcpLaunch {
@@ -212,17 +212,32 @@ async fn shutdown_is_not_reported_as_exit() {
 
 #[tokio::test]
 async fn optional_operations_are_unsupported() {
-    let (session, _rx) = start(PermissionPolicy::Bypass, None, None).await;
+    let driver = AcpDriver::new("mock", vec![MOCK_AGENT.into()], vec![], None);
+    let capabilities = driver.capabilities();
+    assert!(!capabilities.resume);
+    assert!(!capabilities.rollback);
+    assert!(!capabilities.set_model);
+    assert!(!capabilities.compaction);
+
+    let (session, mut rx) = start(PermissionPolicy::Bypass, None, None).await;
     for result in [
         session.suspend().await,
         session.rollback("t", false).await,
-        session.set_model(Some("m"), None).await,
+        // The mock offers this model at startup, but generic ACP does not expose
+        // switching models between turns.
+        session.set_model(Some("haiku"), None).await,
         session.compact().await,
     ] {
         assert!(
-            matches!(result, Err(crossagents_core::CoreError::Unsupported(_))),
+            matches!(result, Err(CoreError::Unsupported(_))),
             "{result:?}"
         );
     }
+    session.prompt("still here").await.unwrap();
+    let (text, _) = drain_text(&mut rx);
+    assert_eq!(
+        text,
+        "echo(model=mock-opus,mode=bypassPermissions): still here"
+    );
     session.shutdown().await;
 }

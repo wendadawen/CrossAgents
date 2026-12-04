@@ -58,16 +58,21 @@ jobs:
 
       - name: Full workspace crate tests
         run: |
-          cargo test -p crossagents-core --locked
-          cargo test -p crossagents-api-types --locked
-          cargo test -p crossagents-store-sqlite --locked
-          cargo test -p crossagents-orchestrator --locked
-          cargo test -p crossagents-drivers --locked
-          cargo test -p crossagents-plugins --locked
-          cargo test -p crossagents-link --locked
-          cargo test -p crossagents-cli --locked
-          cargo test -p crossagents-hub --locked
-          cargo test -p crossagents-mock-agent --locked
+          failed=()
+          cargo test -p crossagents-core --locked --no-fail-fast || failed+=(crossagents-core)
+          cargo test -p crossagents-api-types --locked --no-fail-fast || failed+=(crossagents-api-types)
+          cargo test -p crossagents-store-sqlite --locked --no-fail-fast || failed+=(crossagents-store-sqlite)
+          cargo test -p crossagents-orchestrator --locked --no-fail-fast || failed+=(crossagents-orchestrator)
+          cargo test -p crossagents-drivers --locked --no-fail-fast || failed+=(crossagents-drivers)
+          cargo test -p crossagents-plugins --locked --no-fail-fast || failed+=(crossagents-plugins)
+          cargo test -p crossagents-link --locked --no-fail-fast || failed+=(crossagents-link)
+          cargo test -p crossagents-cli --locked --no-fail-fast || failed+=(crossagents-cli)
+          cargo test -p crossagents-hub --locked --no-fail-fast || failed+=(crossagents-hub)
+          cargo test -p crossagents-mock-agent --locked --no-fail-fast || failed+=(crossagents-mock-agent)
+          if ((${#failed[@]})); then
+            printf 'Failed crate tests: %s\n' "${failed[@]}"
+            exit 1
+          fi
 
       - name: WASM Clippy & protocol tests
         run: |
