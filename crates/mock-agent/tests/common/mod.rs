@@ -226,6 +226,11 @@ fn tempdir() -> tempfile::TempDir {
 
 /// A git repository with one commit.
 pub fn git_repo() -> tempfile::TempDir {
+    git_repo_with_files(&[])
+}
+
+/// A git repository whose initial commit also contains the given fixture files.
+pub fn git_repo_with_files(files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempdir();
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
@@ -241,6 +246,11 @@ pub fn git_repo() -> tempfile::TempDir {
     };
     git(&["init", "-q", "-b", "main"]);
     std::fs::write(dir.path().join("README.md"), "test repo\n").unwrap();
+    for &(name, contents) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
     git(&["add", "-A"]);
     git(&[
         "-c",
