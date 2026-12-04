@@ -513,8 +513,19 @@ async fn removed_workers_finish_existing_claims_but_get_no_new_assignment() {
     let (t, lead, removed) = common::setup_team(repo.path()).await;
     let current = t.add_team_agent_in("backup", None, repo.path()).await;
     let other_lead = t.add_team_agent_in("other-lead", None, repo.path()).await;
-    let namesake = t.add_team_agent_in("coder", None, repo.path()).await;
-    common::work::insert_group(&t, "Other team", repo.path().to_path_buf(), other_lead.id, vec![namesake.id]).await;
+    let duplicate = t.post_json_expect("/v1/team-agents", json!({
+        "name":"coder", "plugin":"mock", "cwd":repo.path()
+    }), 409).await;
+    assert_eq!(duplicate["error"]["code"], "conflict");
+    assert_eq!(duplicate["error"]["message"], "conflict: agent name \"coder\" is already taken");
+    let agents = t.get_json("/v1/agents").await;
+    let coders: Vec<_> = agents["agents"].as_array().unwrap().iter()
+        .filter(|agent| agent["name"] == "coder")
+        .map(|agent| agent["id"].clone())
+        .collect();
+    assert_eq!(coders, [json!(removed)]);
+    let outside = t.add_team_agent_in("outside-coder", None, repo.path()).await;
+    let other = common::work::insert_group(&t, "Other team", repo.path().to_path_buf(), other_lead.id, vec![outside.id]).await;
 
     let ask = call("task_ask", json!({"task_id": "{task_id}", "question": "Ready to proceed?"}));
     let plan = call("plan_submit", json!({"tasks": [
@@ -570,6 +581,16 @@ async fn removed_workers_finish_existing_claims_but_get_no_new_assignment() {
     })).await.unwrap_err();
     assert!(refused.to_string().contains("not on this run's team"), "{refused}");
     assert_eq!(t.hub.bus.store().claim_of(removed).await.unwrap(), Some(initial_claim.clone()));
+    // An unrelated team's session cannot use the stalled task's narrow resume exception.
+    for address in [outside.name.clone(), outside.id.to_string()] {
+        let refused = t.execute_tool(&boss, "task_assign", json!({
+            "task":"a", "to":address, "fresh": false
+        })).await.unwrap_err();
+        assert!(refused.to_string().contains("not on this run's team"), "{refused}");
+    }
+    assert_eq!(t.hub.bus.store().claim_of(removed).await.unwrap(), Some(initial_claim.clone()));
+    assert_eq!(t.hub.bus.store().team_work(outside.id).await.unwrap(), Some(other.id));
+    assert!(t.hub.bus.store().claim_of(outside.id).await.unwrap().is_none());
 
     // The issuer resumes that exact claim instead of starting a new segment.
     t.send(lead, &call("task_assign", json!({
@@ -590,7 +611,18 @@ async fn removed_workers_finish_existing_claims_but_get_no_new_assignment() {
     assert!(waiting.progress.as_deref().is_some_and(|line| line.contains("task_assign")));
     assert!(waiting.handoffs.is_empty());
     assert!(t.hub.bus.store().claim_of(removed).await.unwrap().is_none());
-    assert!(t.hub.bus.store().claim_of(namesake.id).await.unwrap().is_none());
+    assert!(t.hub.bus.store().claim_of(outside.id).await.unwrap().is_none());
+    // Neither the removed worker nor an outside agent may be assigned a new task.
+    for who in [removed, outside.id] {
+        let refused = t.execute_tool(&boss, "task_assign", json!({
+            "task":"b", "to":who, "fresh": false
+        })).await.unwrap_err();
+        assert!(refused.to_string().contains("not on this run's team"), "{refused}");
+    }
+    let still_waiting = task(&t, &run, "b").await;
+    assert_eq!((still_waiting.status, still_waiting.assignee, still_waiting.worker_template),
+        (TaskStatus::Pending, None, Some(removed)));
+    assert!(still_waiting.handoffs.is_empty());
 
     t.send(lead, &call("task_assign", json!({"task":"b", "to":"backup"}))).await;
     watch.find("reassigned task passes", task_is("b", TaskStatus::Passed)).await;

@@ -2,8 +2,9 @@
 use super::git::text as git;
 use super::native::claude as reviewer_plugin;
 use super::{TestHub, call, crossagents_bin, mock_plugins};
-use crossagents_core::{AgentId, AgentStatus, EventKind, MessageId, RunId, Task, TaskStatus};
+use crossagents_core::{AgentId, AgentStatus, EventKind, MessageId, RunId, Store, Task, TaskStatus};
 use crossagents_hub::HubConfig;
+use crossagents_store_sqlite::SqliteStore;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -72,11 +73,13 @@ pub async fn restart_hub(
     repo: &Path,
     missing: Option<&Path>,
 ) -> TestHub {
-    let store = t.hub.bus.store().clone();
     t.hub.shutdown();
     t.hub.wait().await.unwrap();
+    // Shutdown closes the Hub's pool. Inject the durable crash state offline through
+    // an independent connection, then close it before the new Hub recovers the review.
+    let store = SqliteStore::open(&t.paths.db()).await.unwrap();
     store.update_agent_cwd(reviewer, repo).await.unwrap();
-    drop(store);
+    store.close().await;
     if let Some(path) = missing {
         git(
             repo,
