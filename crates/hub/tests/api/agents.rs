@@ -983,3 +983,17 @@ async fn explicit_team_work_rejects_solo_and_foreign_members() {
     let response = t.client.get(t.url("/v1/me/tools")).bearer_auth(&token).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn profile_route_is_deleted_and_agent_has_no_legacy_fields() {
+    let t = TestHub::start().await;
+    let resp = t.create("ada").await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let ada: Value = resp.json().await.unwrap();
+    assert!(ada.get("profile").is_none(), "{ada}");
+    assert!(ada.get("role").is_none(), "{ada}");
+    assert!(ada.get("node").is_none(), "{ada}");
+
+    let path = format!("/v1/agents/{}/profile", ada["id"].as_str().unwrap());
+    t.post_expect(&path, json!({}), 404).await;
+}

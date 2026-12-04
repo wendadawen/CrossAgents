@@ -2,126 +2,19 @@
 
 mod common;
 
-use std::process::Stdio;
-
-use common::{TestHub, crossagents_bin, wait_limit};
+use common::TestHub;
+use common::mcp::{McpStdio, metadata, receipt_events};
 use crossagents_core::tool_lifecycle::{
-    McpRequestId, RefusalEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome, UnknownEvidence,
+    RefusalEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome, UnknownEvidence,
 };
-use crossagents_core::{AgentId, EventKind, NoteScope, Work, WorkId};
-use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-
-struct McpStdio {
-    child: Child,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
-}
-
-impl McpStdio {
-    async fn start(base: &str, token: &str) -> Self {
-        let mut child = Command::new(crossagents_bin())
-            .arg("mcp")
-            .env(crossagents_hub::collab::URL_ENV, base)
-            .env(crossagents_hub::collab::TOKEN_ENV, token)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let input = child.stdin.take().unwrap();
-        let output = BufReader::new(child.stdout.take().unwrap());
-        let mut session = Self {
-            child,
-            input,
-            output,
-        };
-        let initialized = session.request(1, "initialize", json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}})).await;
-        assert_eq!(initialized["serverInfo"]["name"], "crossagents");
-        session
-            .write(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
-            .await;
-        session
-    }
-
-    async fn write(&mut self, value: Value) {
-        self.input
-            .write_all(format!("{value}\n").as_bytes())
-            .await
-            .unwrap();
-        self.input.flush().await.unwrap();
-    }
-
-    async fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
-        self.write(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
-            .await;
-        let mut line = String::new();
-        let n = tokio::time::timeout(wait_limit(), self.output.read_line(&mut line))
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(n > 0);
-        let response: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(response["id"], id);
-        assert!(response.get("error").is_none(), "{response}");
-        response["result"].clone()
-    }
-}
-
-fn metadata(value: &Value) -> (McpRequestId, ToolOutcome) {
-    let meta = &value["_meta"]["crossagents.dev/evidence"];
-    (
-        serde_json::from_value(meta["request_id"].clone()).unwrap(),
-        serde_json::from_value(meta["outcome"].clone()).unwrap(),
-    )
-}
-
-async fn receipt_events(
-    hub: &crossagents_hub::RunningHub,
-    agent: AgentId,
-    request_id: McpRequestId,
-) -> Vec<EventKind> {
-    hub.bus
-        .store()
-        .agent_events(agent, 0, 1000)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter_map(|event| {
-            let matched = match &event.kind {
-                EventKind::AgentMcpRequest { key, .. }
-                | EventKind::AgentMcpCallerDisconnected { key } => key.request_id == request_id,
-                EventKind::AgentMcpExecution { key, .. } => key.request.request_id == request_id,
-                _ => false,
-            };
-            matched.then_some(event.kind)
-        })
-        .collect()
-}
+use crossagents_core::{EventKind, NoteScope};
+use serde_json::json;
 
 #[tokio::test]
 async fn one_mutation_one_durable_receipt_across_rpc_and_http_replay_and_restart() {
     let test = TestHub::start().await;
     let agent = test.add_team_agent("receipt", None).await;
-    let work = WorkId::new();
-    test.hub
-        .bus
-        .store()
-        .insert_work(&Work {
-            id: work,
-            title: "receipt fixture".into(),
-            repo: agent.cwd.clone(),
-            lead: agent.id,
-            team: vec![],
-            team_permission: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-            archived_at: None,
-        })
-        .await
-        .unwrap();
+    let work = common::work::insert_group(&test, "receipt fixture", agent.cwd.clone(), agent.id, vec![]).await.id;
     let token = test.hub.issue_agent_token(agent.id).await;
     let mut stdio = McpStdio::start(&test.base, &token).await;
     let arguments = json!({"key":"receipt-fixture","text":"private fixture value","scope":"team"});

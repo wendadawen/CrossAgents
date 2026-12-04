@@ -4,7 +4,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{MOCK_AGENT, wait_limit};
+use common::{mock_agent, wait_limit};
 use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
 use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use crossagents_core::{
@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 
 fn launch() -> AcpLaunch {
     AcpLaunch {
-        program: MOCK_AGENT.into(),
+        program: mock_agent(),
         args: vec![],
         env: vec![],
         cwd: std::env::temp_dir(),
@@ -259,7 +259,7 @@ async fn shutdown_is_not_reported_as_exit() {
 
 #[tokio::test]
 async fn optional_operations_are_unsupported() {
-    let driver = AcpDriver::new("mock", vec![MOCK_AGENT.into()], vec![], None);
+    let driver = AcpDriver::new("mock", vec![mock_agent()], vec![], None);
     let capabilities = driver.capabilities();
     assert!(!capabilities.resume);
     assert!(!capabilities.rollback);

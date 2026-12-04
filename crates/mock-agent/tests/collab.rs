@@ -3,8 +3,11 @@
 
 mod common;
 
-use common::TestHub;
-use crossagents_core::{EventKind, MessageSource};
+use common::{TestHub, call, git_repo, task_is};
+use common::approval::permission_turn;
+use common::work::{accept_verified as accept, assert_dispatch, complete_named_file as complete, task_by_key as task};
+use crossagents_core::{AgentId, EventKind, MessageSource, Run, TaskStatus};
+use serde_json::json;
 use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 
 fn input_of(event: &crossagents_core::Event) -> Option<(&str, &MessageSource)> {
@@ -18,18 +21,8 @@ fn input_of(event: &crossagents_core::Event) -> Option<(&str, &MessageSource)> {
     }
 }
 
-async fn group(t: &TestHub, lead: &crossagents_core::Agent, team: Vec<crossagents_core::AgentId>) {
-    t.hub.bus.store().insert_work(&crossagents_core::Work {
-        id: crossagents_core::WorkId::new(),
-        title: "Collaboration".into(),
-        repo: lead.home.clone(),
-        lead: lead.id,
-        team,
-        team_permission: None,
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
-        archived_at: None,
-    }).await.unwrap();
+async fn group(t: &TestHub, lead: &crossagents_core::Agent, team: Vec<AgentId>) {
+    common::work::insert_group(t, "Collaboration", lead.home.clone(), lead.id, team).await;
 }
 
 #[tokio::test]
@@ -78,11 +71,10 @@ async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
     ]);
     let (t, lead) = common::setup_lead(repo.path()).await;
     let mut watcher = t.watch().await;
-    let response = t.post("/v1/works", serde_json::json!({
+    let response = t.post_expect("/v1/works", serde_json::json!({
         "planner": lead,
         "request": "Inspect the executor contract.",
-    })).await;
-    assert_eq!(response.status(), 201, "{}", response.text().await.unwrap());
+    }), 201).await;
     let run: crossagents_core::Run = response.json().await.unwrap();
     assert!(run.works_in_checkout());
     assert_eq!(run.planner, lead);
@@ -102,7 +94,7 @@ async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
     watcher
         .until(
             "lead kickoff completed",
-            |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == lead),
+            common::agent_completed(lead),
         )
         .await;
 
@@ -120,7 +112,7 @@ async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
         watcher
             .until(
                 "executor probe completed",
-                |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == agent),
+                common::agent_completed(agent),
             )
             .await;
         let out = watcher.output();
@@ -136,7 +128,7 @@ async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
         watcher
             .until(
                 "resource probe completed",
-                |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == agent),
+                common::agent_completed(agent),
             )
             .await;
         let out = watcher.output();
@@ -272,13 +264,13 @@ async fn reminders_and_watches_arrive_as_one_digest() {
     // While Alice is busy, news about Bob gathers in one waiting digest.
     w.until(
         "alice read the notice",
-        |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == alice.id),
+        common::agent_completed(alice.id),
     )
     .await;
     t.send(alice.id, "[slow]").await;
     w.until(
         "alice busy",
-        |e| matches!(e.kind, EventKind::AgentTurnStarted { id, .. } if id == alice.id),
+        common::agent_started(alice.id),
     )
     .await;
     t.send(bob.id, "one").await;
@@ -410,78 +402,23 @@ async fn an_answer_only_written_reaches_the_teammate_who_asked() {
 
 #[tokio::test]
 async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
-    use crossagents_core::{AgentId, HumanAction, MessageId, PermissionDecision, driver::StopReason};
-
-    // Race any approval against the completion of this very turn. An unexpected
-    // answer from the policy is an assertion failure, not a timeout waiting for a question.
-    async fn permission_turn(
-        t: &TestHub,
-        w: &mut common::Watcher,
-        id: AgentId,
-        prompt: &str,
-        question: Option<(&str, &str)>,
-        expected: &str,
-    ) {
-        let start = w.seen.len();
-        let sent = t.send(id, prompt).await;
-        let message: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
-        let question_or_completion = |e: &crossagents_core::Event| {
-            matches!(&e.kind, EventKind::HumanAsked { item } if item.from == id)
-                || matches!(e.kind, EventKind::AgentTurnCompleted { id: agent, message_id, .. }
-                    if agent == id && message_id == message)
-        };
-        let mut event = w.until(prompt, question_or_completion).await;
-        if let Some((reason, title)) = question {
-            let EventKind::HumanAsked { item } = event.kind else {
-                panic!("{prompt}: completed without required human approval: {}", w.output());
-            };
-            assert_eq!(item.action, Some(HumanAction::Approval));
-            assert!(item.text.contains(reason), "{}", item.text);
-            assert!(item.text.contains(title), "{}", item.text);
-            assert_eq!(item.options, vec!["允许".to_owned(), "拒绝".to_owned()]);
-            assert_eq!(item.default.as_deref(), Some("拒绝"));
-            t.post(
-                &format!("/v1/questions/{}/answer", item.id),
-                serde_json::json!({"answer":"拒绝"}),
-            )
-            .await
-            .error_for_status()
-            .unwrap();
-            event = w.until("turn after human refusal", question_or_completion).await;
-        }
-        assert!(
-            matches!(event.kind, EventKind::AgentTurnCompleted { stop_reason: StopReason::EndTurn, .. }),
-            "{prompt}: expected turn completion, got {:?}", event.kind
-        );
-        let output: String = w.seen[start..]
-            .iter()
-            .filter_map(|e| match &e.kind {
-                EventKind::AgentOutput { id: agent, text, .. } if *agent == id => Some(text.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            output.contains(&format!("permission={expected} ")),
-            "{prompt}: {output}"
-        );
-    }
+    use crossagents_core::{MessageId, PermissionDecision, StopReason};
 
     let t = TestHub::start().await;
     let lead = t.add_team_agent("permission-lead", Some("mock-haiku")).await;
     let first = t.add_team_agent("permission-first", Some("mock-haiku")).await;
     assert!(first.config.get("permission").is_none());
     let mut w = t.watch().await;
-    let response = t.post("/v1/works", serde_json::json!({
+    let response = t.post_expect("/v1/works", serde_json::json!({
         "planner": lead.id, "worker": first.id, "request": "Prepare the group.",
         "team_permission": "bypass"
-    })).await;
-    assert_eq!(response.status(), 201);
+    }), 201).await;
     let run: crossagents_core::Run = response.json().await.unwrap();
     let work_id = run.work_id.unwrap();
     assert_eq!(t.hub.bus.store().get_work(work_id).await.unwrap().team_permission,
         Some(crossagents_core::driver::TeamPermission::Bypass));
     assert_eq!(t.agent(first.id).await.config["permission"], "bypass");
-    w.until("lead kickoff", |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == lead.id)).await;
+    w.until("lead kickoff", common::agent_completed(lead.id)).await;
     let sent = t.send(lead.id, &common::call("agent_spawn", serde_json::json!({"name":"permission-recruit"}))).await;
     let recruit_turn: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
     let result = w
@@ -521,7 +458,7 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
     assert_eq!(t.agent(first.id).await.config["permission"], "bypass");
     assert!(t.hub.bus.store().get_work(work_id).await.unwrap().team.contains(&recruited.id));
     assert_eq!(t.hub.bus.store().team_work(recruited.id).await.unwrap(), Some(work_id));
-    assert!(t.hub.bus.store().get_run(run.id).await.unwrap().config.team.contains(&recruited.id));
+    assert!(t.run(run.id).await.config.team.contains(&recruited.id));
     // Establish that the original live process actually bypasses the dangerous request.
     permission_turn(&t, &mut w, recruited.id, "[tool]", None, "yes").await;
     // Change the live worker's choice before its next turn. The old process must not
@@ -571,28 +508,100 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
 }
 
 #[tokio::test]
-async fn creating_work_with_explicit_default_ignores_staged_worker_overrides() {
-    use crossagents_core::driver::TeamPermission;
-    use serde_json::json;
+async fn removed_workers_finish_existing_claims_but_get_no_new_assignment() {
+    let repo = git_repo();
+    let (t, lead, removed) = common::setup_team(repo.path()).await;
+    let current = t.add_team_agent_in("backup", None, repo.path()).await;
+    let other_lead = t.add_team_agent_in("other-lead", None, repo.path()).await;
+    let namesake = t.add_team_agent_in("coder", None, repo.path()).await;
+    common::work::insert_group(&t, "Other team", repo.path().to_path_buf(), other_lead.id, vec![namesake.id]).await;
 
-    let t = TestHub::start().await;
-    let lead = t.add_team_agent("default-lead", Some("mock-haiku")).await;
-    let worker = t.add_team_agent("default-worker", Some("mock-haiku")).await;
-    let reviewer = t.add_team_agent("default-reviewer", Some("mock-haiku")).await;
-    for (id, permission) in [(lead.id, "deny"), (worker.id, "guard"), (reviewer.id, "deny")] {
-        t.post(&format!("/v1/agents/{id}/settings"), json!({"permission":permission}))
-            .await.error_for_status().unwrap();
-    }
-    let response = t.post("/v1/works", json!({
-        "planner": lead.id, "worker": worker.id, "reviewer": reviewer.id,
-        "request": "Prepare the group.", "team_permission": "default"
-    })).await;
-    assert_eq!(response.status(), 201);
-    let run: crossagents_core::Run = response.json().await.unwrap();
-    let work = t.hub.bus.store().get_work(run.work_id.unwrap()).await.unwrap();
-    assert_eq!(work.team_permission, Some(TeamPermission::Default));
-    assert_eq!(t.agent(lead.id).await.config["permission"], "deny");
-    for member in [worker.id, reviewer.id] {
-        assert!(t.agent(member).await.config.get("permission").is_none());
+    let ask = call("task_ask", json!({"task_id": "{task_id}", "question": "Ready to proceed?"}));
+    let plan = call("plan_submit", json!({"tasks": [
+        {"key":"a", "title":"a", "assignee":"coder", "spec":{
+            "goal":ask, "scope":{"allow":["a.txt"]}, "acceptance":["git grep -q done -- a.txt"]
+        }},
+        {"key":"b", "title":"b", "assignee":"coder", "depends_on":["a"], "spec":{
+            "goal":complete("b"), "scope":{"allow":["b.txt"]}, "acceptance":["git grep -q done -- b.txt"]
+        }},
+        {"key":"c", "title":"c", "depends_on":["a"], "spec":{
+            "goal":complete("c"), "scope":{"allow":["c.txt"]}, "acceptance":["git grep -q done -- c.txt"]
+        }}
+    ]}));
+    let mut watch = t.watch().await;
+    let run: Run = t.post("/v1/works", json!({
+        "request": plan, "planner": lead, "worker": removed, "team": [current.id],
+        "auto_approve": true
+    })).await.error_for_status().unwrap().json().await.unwrap();
+    watch.until("first worker waiting for its answer", task_is("a", TaskStatus::WaitingAnswer)).await;
+    let a = task(&t, &run, "a").await;
+    let b = task(&t, &run, "b").await;
+    let c = task(&t, &run, "c").await;
+    assert_eq!(a.assignee, Some(removed));
+    assert_eq!((b.status, b.worker_template), (TaskStatus::Pending, Some(removed)));
+    assert_eq!((c.status, c.worker_template), (TaskStatus::Pending, None));
+    assert_dispatch(&t, &run, "a", removed).await;
+    let initial_claim = t.hub.bus.store().claim_of(removed).await.unwrap().unwrap();
+
+    let work_id = run.work_id.unwrap();
+    t.client.put(format!("{}/v1/works/{work_id}/team", t.base))
+        .bearer_auth(&t.hub.token)
+        .json(&json!({"members": [current.id], "worker": current.id}))
+        .send().await.unwrap().error_for_status().unwrap();
+    watch.find("explicit pending assignment waits for reassignment", |event| matches!(&event.kind,
+        EventKind::NoticeRecorded { id, line, .. }
+            if *id == lead && line.contains("#b") && line.contains("task_assign")
+    )).await;
+    assert_eq!(t.hub.bus.store().claim_of(removed).await.unwrap(), Some(initial_claim.clone()));
+
+    // A real Hub restart retains the admission of the existing task. Its issuer can
+    // answer the question and the removed worker's original segment can finish.
+    drop(watch);
+    let t = t.restart().await;
+    let mut watch = t.watch().await;
+    assert_eq!(t.hub.bus.store().claim_of(removed).await.unwrap(), Some(initial_claim.clone()));
+    // The old segment answers and writes, but ends twice without reporting and stalls.
+    t.send(lead, &call("task_answer", json!({"task":"a", "answer":"[write a.txt=done]"}))).await;
+    watch.find("removed worker stalls while still holding its claim", task_is("a", TaskStatus::Stalled)).await;
+    assert_eq!(t.hub.bus.store().claim_of(removed).await.unwrap(), Some(initial_claim.clone()));
+    let boss = t.agent(lead).await;
+    let refused = t.hub.orchestrator.call_tool(&boss, "task_assign", json!({
+        "task":"a", "to": removed, "fresh": true
+    })).await.unwrap_err();
+    assert!(refused.to_string().contains("not on this run's team"), "{refused}");
+    assert_eq!(t.hub.bus.store().claim_of(removed).await.unwrap(), Some(initial_claim.clone()));
+
+    // The issuer resumes that exact claim instead of starting a new segment.
+    t.send(lead, &call("task_assign", json!({
+        "task":"a", "to":"coder", "fresh": false, "reason": complete("a")
+    }))).await;
+    watch.find("resumed worker reports", task_is("a", TaskStatus::Passed)).await;
+    assert_eq!(t.hub.bus.store().claim_of(removed).await.unwrap(), Some(initial_claim));
+    assert_dispatch(&t, &run, "a", removed).await;
+    common::lead_accepts_when_waiting(&t, &mut watch, lead, "a", &accept("a")).await;
+    watch.find("automatic task passes", task_is("c", TaskStatus::Passed)).await;
+    assert_dispatch(&t, &run, "c", current.id).await;
+    common::lead_accepts_when_waiting(&t, &mut watch, lead, "c", &accept("c")).await;
+    watch.find("automatic task merged", task_is("c", TaskStatus::Merged)).await;
+
+    let waiting = task(&t, &run, "b").await;
+    assert_eq!((waiting.status, waiting.assignee, waiting.worker_template),
+        (TaskStatus::Pending, None, Some(removed)));
+    assert!(waiting.progress.as_deref().is_some_and(|line| line.contains("task_assign")));
+    assert!(waiting.handoffs.is_empty());
+    assert!(t.hub.bus.store().claim_of(removed).await.unwrap().is_none());
+    assert!(t.hub.bus.store().claim_of(namesake.id).await.unwrap().is_none());
+
+    t.send(lead, &call("task_assign", json!({"task":"b", "to":"backup"}))).await;
+    watch.find("reassigned task passes", task_is("b", TaskStatus::Passed)).await;
+    assert_dispatch(&t, &run, "b", current.id).await;
+    common::lead_accepts_when_waiting(&t, &mut watch, lead, "b", &accept("b")).await;
+    watch.find("reassigned task merged", task_is("b", TaskStatus::Merged)).await;
+    for key in ["a", "b", "c"] {
+        let output = std::process::Command::new("git")
+            .current_dir(repo.path()).args(["show", &format!("{}:{key}.txt", run.branch)])
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "done");
     }
 }

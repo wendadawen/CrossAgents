@@ -5,87 +5,12 @@ mod common;
 
 use chrono::{Duration, Utc};
 use common::{TestHub, crossagents_bin, mock_plugins};
+use common::continuation::{fixture, tool};
 use crossagents_core::{
-    AgentClaim, CarriedNotice, ClaimRole, ContinuationState, EventKind, MessageId, MessageSource,
-    NoticeClass, PendingNotice, Run, RunId, RunRecord, Work, WorkId, WorkspaceVcs,
+    CarriedNotice, EventKind, MessageId, MessageSource, NoticeClass, PendingNotice,
 };
 use crossagents_hub::HubConfig;
 use serde_json::json;
-
-async fn fixture(t: &TestHub) -> (Run, PendingNotice) {
-    let lead = t.add_team_agent("Vale", None).await;
-    let mate = t.add_team_agent("Fern", None).await;
-    let now = Utc::now();
-    let work = Work {
-        id: WorkId::new(),
-        title: "Discussion".into(),
-        repo: lead.cwd.clone(),
-        lead: lead.id,
-        team: vec![mate.id],
-        team_permission: None,
-        created_at: now,
-        updated_at: now,
-        archived_at: None,
-    };
-    let store = t.hub.bus.store();
-    store.insert_work(&work).await.unwrap();
-    let mut run: Run = serde_json::from_value(json!({
-        "id": RunId::new(), "work_id": work.id, "title": "Discussion",
-        "request": "Keep this round open", "planner": lead.id, "status": "planning",
-        "config": {"worker": mate.id, "max_attempts": 3, "team": [mate.id],
-            "policy": {"continuation": {"max_attempts": 3, "interval_seconds": 3600}}},
-        "repo": lead.cwd, "base_branch": "", "branch": "",
-        "mode": crossagents_core::RunMode::in_place(WorkspaceVcs::None),
-        "created_at": now, "updated_at": now
-    }))
-    .unwrap();
-    let mut state = ContinuationState::new(lead.id);
-    state.attempts = 1;
-    state.last_attempt_at = Some(now);
-    state.next_at = Some(now + Duration::hours(1));
-    state.phase = "continue".into();
-    state.health.runs.push(RunRecord { at: now, ok: false });
-    run.continuation = Some(Box::new(state));
-    store.insert_run(&run).await.unwrap();
-    store
-        .claim_agent(&AgentClaim::new(
-            lead.id,
-            run.id,
-            None,
-            ClaimRole::Lead,
-            false,
-        ))
-        .await
-        .unwrap();
-    let notice = PendingNotice {
-        agent: lead.id,
-        topic: format!("continuation:{}", run.id),
-        line: "OLD AUTOMATIC CONTINUATION".into(),
-        class: NoticeClass::Decide,
-        first_at: now,
-        updated_at: now,
-        carried_by: None,
-        wake_tries: 0,
-    };
-    (run, notice)
-}
-
-async fn tool(t: &TestHub, run: &Run, name: &str, args: serde_json::Value) {
-    let token = t.hub.issue_agent_token(run.planner).await;
-    t.client
-        .post(format!("{}/v1/me/tools/{name}", t.base))
-        .bearer_auth(token)
-        .json(&args)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
-}
-
-fn message_id(value: &serde_json::Value) -> MessageId {
-    value["message_id"].as_str().unwrap().parse().unwrap()
-}
 
 /// Each case uses a real slow fixture turn to hold a durable wake in the inbox. In the
 /// final case a human message takes over its notices before the lead chooses to wait.
@@ -100,11 +25,8 @@ async fn wait_revokes_queued_continuation_with_or_without_a_human_carrier() {
         let (run, old) = fixture(&t).await;
         let store = t.hub.bus.store();
         let mut w = t.watch().await;
-        let running = message_id(&t.send(run.planner, "[slow]").await);
-        w.until("running fixture", |event| {
-            matches!(event.kind,
-            EventKind::AgentTurnStarted { message_id, .. } if message_id == running)
-        })
+        let running = t.send_id(run.planner, "[slow]").await;
+        w.until("running fixture", common::started(running))
         .await;
         // Model the process dying after a reservation and pending row were written, but
         // before it could be delivered. The real Hub then picks up that SQLite row.
@@ -132,19 +54,7 @@ async fn wait_revokes_queued_continuation_with_or_without_a_human_carrier() {
                 .any(|row| row.topic == replacement.topic
                     && row.updated_at == replacement.updated_at)
         );
-        let receipt = w
-            .until("durable wake queued", |e| {
-                matches!(&e.kind,
-            EventKind::NoticeCarried { id, notices, .. }
-            if *id == run.planner && notices.iter().any(|n| n.topic == old.topic))
-            })
-            .await;
-        let EventKind::NoticeCarried {
-            message_id: wake, ..
-        } = receipt.kind
-        else {
-            unreachable!()
-        };
+        let wake = common::continuation::wait_carrier(&mut w, run.planner, &old.topic, "durable wake queued").await;
         w.until("wake in the actual pending queue", |e| {
             matches!(&e.kind,
             EventKind::AgentDeliveryChanged { id, pending: Some(pending), .. }
@@ -152,9 +62,7 @@ async fn wait_revokes_queued_continuation_with_or_without_a_human_carrier() {
         })
         .await;
         let discussion = if carried_by_person {
-            Some(message_id(
-                &t.send(run.planner, "ordinary discussion").await,
-            ))
+            Some(t.send_id(run.planner, "ordinary discussion").await)
         } else {
             None
         };
@@ -174,35 +82,18 @@ async fn wait_revokes_queued_continuation_with_or_without_a_human_carrier() {
             assert_eq!(silent.wake_tries, 0);
         }
         assert!(
-            !t.events("").await.iter().any(|event| matches!(event.kind,
-            EventKind::AgentTurnCompleted { message_id, .. } if message_id == running)),
+            !t.events("").await.iter().any(common::completed(running)),
             "waiting interrupted a turn which had already started"
         );
-        assert_eq!(
-            t.post(&format!("/v1/agents/{}/cancel", run.planner), json!({}))
-                .await
-                .status(),
-            204
-        );
+        t.cancel(run.planner).await;
         let discussion = match discussion {
             Some(id) => id,
-            None => message_id(&t.send(run.planner, "ordinary discussion").await),
+            None => t.send_id(run.planner, "ordinary discussion").await,
         };
-        w.until("ordinary discussion completed", |e| {
-            matches!(e.kind,
-            EventKind::AgentTurnCompleted { message_id, .. } if message_id == discussion)
-        })
+        w.until("ordinary discussion completed", common::completed(discussion))
         .await;
         let events = t.events("").await;
-        let output: String = events
-            .iter()
-            .filter_map(|event| match &event.kind {
-                EventKind::AgentOutput { id, text, .. } if *id == run.planner => {
-                    Some(text.as_str())
-                }
-                _ => None,
-            })
-            .collect();
+        let output = common::transcript::agent_output(&events, run.planner);
         assert!(output.contains("ordinary discussion"), "{output}");
         assert!(output.contains("UNRELATED NOTICE"), "{output}");
         assert!(!output.contains("OLD AUTOMATIC CONTINUATION"), "{output}");
@@ -232,24 +123,8 @@ async fn waiting_keeps_a_claimed_continuation_running_but_retires_its_failed_wak
     let store = t.hub.bus.store();
     let mut w = t.watch().await;
     store.upsert_pending_notice(&old).await.unwrap();
-    let receipt = w
-        .until("durable continuation receipt", |e| {
-            matches!(&e.kind,
-        EventKind::NoticeCarried { id, notices, .. }
-        if *id == run.planner && notices.iter().any(|n| n.topic == old.topic))
-        })
-        .await;
-    let EventKind::NoticeCarried {
-        message_id: running,
-        ..
-    } = receipt.kind
-    else {
-        unreachable!()
-    };
-    w.until("continuation already executing", |e| {
-        matches!(e.kind,
-        EventKind::AgentTurnStarted { message_id, .. } if message_id == running)
-    })
+    let running = common::continuation::wait_carrier(&mut w, run.planner, &old.topic, "durable continuation receipt").await;
+    w.until("continuation already executing", common::started(running))
     .await;
     w.until("fixture in the slow turn", |e| {
         matches!(&e.kind,
@@ -264,26 +139,14 @@ async fn waiting_keeps_a_claimed_continuation_running_but_retires_its_failed_wak
     )
     .await;
     assert!(store.get_run(run.id).await.unwrap().is_waiting_for_user());
-    assert!(!t.events("").await.iter().any(|e| matches!(e.kind,
-        EventKind::AgentTurnCompleted { message_id, .. } if message_id == running)));
+    assert!(!t.events("").await.iter().any(common::completed(running)));
     // If the already-claimed turn subsequently fails to finish, the canceled intent
     // must stay invalid rather than returning to the pending wake pool.
-    assert_eq!(
-        t.post(&format!("/v1/agents/{}/cancel", run.planner), json!({}))
-            .await
-            .status(),
-        204
-    );
-    w.until("claimed wake interrupted by the person", |e| {
-        matches!(e.kind,
-        EventKind::AgentTurnCompleted { message_id, .. } if message_id == running)
-    })
+    t.cancel(run.planner).await;
+    w.until("claimed wake interrupted by the person", common::completed(running))
     .await;
-    let discussion = message_id(&t.send(run.planner, "ordinary follow-up").await);
-    w.until("human follow-up completed", |e| {
-        matches!(e.kind,
-        EventKind::AgentTurnCompleted { message_id, .. } if message_id == discussion)
-    })
+    let discussion = t.send_id(run.planner, "ordinary follow-up").await;
+    w.until("human follow-up completed", common::completed(discussion))
     .await;
     assert!(
         store
@@ -399,22 +262,13 @@ async fn restart_reconciles_wait_and_preserves_the_breaker_until_explicit_reset(
     t.hub = crossagents_hub::start(config).await.unwrap();
     t.base = format!("http://{}", t.hub.addr);
     let mut w = t.watch().await;
-    let discussion = message_id(
-        &t.send(run.planner, "ordinary discussion after restart")
-            .await,
-    );
-    w.until("discussion after restart completed", |e| {
-        matches!(e.kind,
-        EventKind::AgentTurnCompleted { message_id, .. } if message_id == discussion)
-    })
+    let discussion = t.send_id(run.planner, "ordinary discussion after restart").await;
+    w.until("discussion after restart completed", common::completed(discussion))
     .await;
     let recovered_events = tokio::time::timeout(common::wait_limit(), async {
         loop {
             let events = t.events("").await;
-            if events.iter().any(|e| {
-                matches!(e.kind, EventKind::AgentTurnCompleted { message_id, .. }
-                if message_id == recovered_person)
-            }) && t.agent(run.planner).await.status == crossagents_core::AgentStatus::Idle
+            if events.iter().any(common::completed(recovered_person)) && t.agent(run.planner).await.status == crossagents_core::AgentStatus::Idle
             {
                 break events;
             }
@@ -425,15 +279,8 @@ async fn restart_reconciles_wait_and_preserves_the_breaker_until_explicit_reset(
     .expect("the recovered human receipt completed");
     assert!(recovered_events.iter().any(|e| matches!(e.kind,
         EventKind::AgentInputWithdrawn { message_id, .. } if message_id == orphan)));
-    assert!(!recovered_events.iter().any(|e| matches!(e.kind,
-        EventKind::AgentTurnStarted { message_id, .. } if message_id == orphan)));
-    let output: String = recovered_events
-        .iter()
-        .filter_map(|e| match &e.kind {
-            EventKind::AgentOutput { id, text, .. } if *id == run.planner => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
+    assert!(!recovered_events.iter().any(common::started(orphan)));
+    let output = common::transcript::agent_output(&recovered_events, run.planner);
     assert!(output.contains("persisted human discussion"), "{output}");
     assert!(output.contains("PERSISTED ORDINARY NOTICE"), "{output}");
     let store = t.hub.bus.store();
@@ -495,10 +342,7 @@ async fn restart_reconciles_wait_and_preserves_the_breaker_until_explicit_reset(
     else {
         unreachable!()
     };
-    w.until("new continuation fixture completed", |e| {
-        matches!(e.kind,
-        EventKind::AgentTurnCompleted { message_id, .. } if message_id == fresh)
-    })
+    w.until("new continuation fixture completed", common::completed(fresh))
     .await;
     assert!(w.output().contains("Run continuation 1/3"));
     let state = store.get_run(run.id).await.unwrap().continuation.unwrap();

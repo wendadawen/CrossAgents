@@ -3,6 +3,7 @@
 mod common;
 
 use common::{TestHub, call, git_repo};
+use common::mcp::{persisted_token, tools};
 use crossagents_core::{EventKind, SessionDomain};
 use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use serde_json::{Value, json};
@@ -18,9 +19,8 @@ async fn solo_process_has_browser_only_mcp_and_cannot_create_team() {
     assert!(w.output().contains("需要打开 CrossAgents 窗口"), "{}", w.output());
     assert!(w.output().contains("whoami is not available"), "{}", w.output());
     assert_eq!(t.hub.bus.store().session_domain(solo.id).await.unwrap(), SessionDomain::Solo);
-    let response = t.post("/v1/works", json!({"planner":solo.id,"request":"separate team"})).await;
-    assert_eq!(response.status(), 409);
-    let works: Value = t.get("/v1/works").await.json().await.unwrap();
+    t.post_expect("/v1/works", json!({"planner":solo.id,"request":"separate team"}), 409).await;
+    let works: Value = t.get_json("/v1/works").await;
     assert!(works["works"].as_array().unwrap().is_empty());
 }
 
@@ -42,13 +42,10 @@ async fn solo_process_browser_round_trip_through_a_browser_host() {
         if key.request.agent_id == solo.id && key.request.session_instance_id.is_some() && tool == "browser_tabs")).await;
     w.turn_completed().await;
     assert!(w.output().contains("called browser_tabs"), "{}", w.output());
-    let tokens: Value = serde_json::from_slice(&std::fs::read(t.paths.home.join("agent-tokens.json")).unwrap()).unwrap();
-    let token = tokens.as_object().unwrap().iter()
-        .find(|(_, identity)| identity["agent"] == json!(solo.id))
-        .map(|(token, _)| token.clone()).expect("solo browser credential");
+    let token = persisted_token(&t, solo.id);
     let response = t.post(&format!("/v1/agents/{}/stop", solo.id), json!({})).await;
     assert!(response.status().is_success());
-    let response = t.client.get(format!("{}/v1/me/tools", t.base)).bearer_auth(&token).send().await.unwrap();
+    let response = tools(&t, &token).await;
     assert_eq!(response.status(), 401);
 }
 
@@ -59,11 +56,10 @@ async fn explicit_team_process_has_scoped_mcp_and_first_round() {
     let lead = t.add_team_agent_in("team-lead", Some("haiku"), repo.path()).await;
     let solo = t.add_agent_in("solo", Some("haiku"), repo.path()).await;
     let mut w = t.watch().await;
-    let response = t.post("/v1/works", json!({
+    let response = t.post_expect("/v1/works", json!({
         "planner": lead.id,
         "request": format!("Own work. {}", call("whoami", json!({})))
-    })).await;
-    assert_eq!(response.status(), 201, "{}", response.text().await.unwrap());
+    }), 201).await;
     let run: crossagents_core::Run = response.json().await.unwrap();
     let work = run.work_id.unwrap();
     assert_eq!(run.planner, lead.id);
@@ -72,19 +68,16 @@ async fn explicit_team_process_has_scoped_mcp_and_first_round() {
     assert!(w.output().contains("whoami"));
     assert_eq!(t.hub.bus.store().team_work(lead.id).await.unwrap(), Some(work));
     assert_eq!(t.hub.bus.store().team_work(solo.id).await.unwrap(), None);
-    let tokens: Value = serde_json::from_slice(&std::fs::read(t.paths.home.join("agent-tokens.json")).unwrap()).unwrap();
-    let token = tokens.as_object().unwrap().iter()
-        .find(|(_, identity)| identity["agent"] == json!(lead.id))
-        .map(|(token, _)| token.clone()).expect("team session credential");
-    let response = t.client.get(format!("{}/v1/me/tools", t.base)).bearer_auth(&token).send().await.unwrap();
+    let token = persisted_token(&t, lead.id);
+    let response = tools(&t, &token).await;
     assert_eq!(response.status(), 200);
-    let tools: Value = response.json().await.unwrap();
-    assert!(!tools["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "work_start"));
+    let available: Value = response.json().await.unwrap();
+    assert!(!available["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "work_start"));
     let response = t.post(&format!("/v1/agents/{}/stop", lead.id), json!({})).await;
     assert!(response.status().is_success());
-    let response = t.client.get(format!("{}/v1/me/tools", t.base)).bearer_auth(&token).send().await.unwrap();
+    let response = tools(&t, &token).await;
     assert_eq!(response.status(), 401);
-    let transcript: Value = t.get(&format!("/v1/agents/{}/transcript", lead.id)).await.json().await.unwrap();
+    let transcript: Value = t.transcript(lead.id).await;
     assert!(!transcript["entries"].as_array().unwrap().is_empty());
 }
 
@@ -97,8 +90,7 @@ async fn removing_a_team_round_keeps_the_independent_solo_history() {
     let mut events = t.watch().await;
     t.send(solo.id, "independent-history").await;
     events.turn_completed().await;
-    let response = t.post("/v1/works", json!({"planner":lead.id,"request":"team work"})).await;
-    assert_eq!(response.status(), 201);
+    let response = t.post_expect("/v1/works", json!({"planner":lead.id,"request":"team work"}), 201).await;
     let run: crossagents_core::Run = response.json().await.unwrap();
     assert_eq!(run.origin_chat_id, None);
     assert_eq!(run.planner, lead.id);
@@ -107,24 +99,11 @@ async fn removing_a_team_round_keeps_the_independent_solo_history() {
     let response = t.delete(&format!("/v1/runs/{}", run.id)).await;
     assert!(response.status().is_success());
     let work = run.work_id.unwrap();
-    let response = t.post(&format!("/v1/works/{work}/rounds"), json!({"request":"another round"})).await;
-    assert_eq!(response.status(), 201, "{}", response.text().await.unwrap());
+    let response = t.post_expect(&format!("/v1/works/{work}/rounds"), json!({"request":"another round"}), 201).await;
     let next: crossagents_core::Run = response.json().await.unwrap();
     assert_eq!(next.work_id, Some(work));
     assert_eq!(next.planner, lead.id);
-    let transcript: Value = t.get(&format!("/v1/agents/{}/transcript", solo.id)).await.json().await.unwrap();
+    let transcript: Value = t.transcript(solo.id).await;
     assert!(transcript.to_string().contains("independent-history"));
     assert_eq!(t.hub.bus.store().session_domain(solo.id).await.unwrap(), SessionDomain::Solo);
-}
-
-#[tokio::test]
-async fn staged_team_session_is_not_another_kind_of_solo_chat() {
-    let t = TestHub::start().await;
-    let staged = t.add_team_agent("staged", None).await;
-    let solo = t.add_agent("solo", None).await;
-    let response = t.post("/v1/works", json!({"planner":staged.id,"team":[solo.id],"request":"team work"})).await;
-    assert_eq!(response.status(), 409);
-    assert_eq!(t.hub.bus.store().team_work(staged.id).await.unwrap(), None);
-    assert_eq!(t.hub.bus.store().team_work(solo.id).await.unwrap(), None);
-    assert_eq!(t.hub.bus.store().session_domain(staged.id).await.unwrap(), SessionDomain::Team);
 }

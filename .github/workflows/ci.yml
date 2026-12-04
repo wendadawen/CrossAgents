@@ -41,7 +41,7 @@ jobs:
         run: node scripts/arch-guard.mjs --require-cargo
       - name: Arch-Guard self-tests
         if: ${{ !cancelled() }}
-        run: node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/session-domain-guard.test.mjs
+        run: node --test scripts/arch-guard.test.mjs scripts/arch-guard/arch-guard.test.mjs scripts/arch-guard/ci-contracts.test.mjs scripts/session-domain-guard.test.mjs
 
   rust:
     name: Rust Check, Clippy, Crate Tests & Generated Bindings
@@ -67,6 +67,10 @@ jobs:
       - name: Clippy check (all targets, warnings as errors)
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build the real driver protocol fixture
+        if: ${{ !cancelled() }}
+        run: cargo build -p crossagents-cli -p crossagents-mock-agent --locked
 
       - name: Full workspace crate tests
         if: ${{ !cancelled() }}
@@ -245,6 +249,10 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test -p crossagents-mock-agent --test work_start --locked
+      - name: Native Hub work admission test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-hub --test api --locked work_admission::staged_team_session_is_not_another_kind_of_solo_chat -- --exact
       - name: Native executor process tests
         if: ${{ !cancelled() }}
         shell: bash
@@ -330,6 +338,18 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test -p crossagents-mock-agent --test host_commit_evidence --locked
+      - name: Native SQLite physical host receipt test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-store-sqlite --lib --locked tests::host_receipts::sqlite_receipts_are_contiguous_durable_and_scoped_to_a_physical_epoch -- --exact
+      - name: Build the real host receipt process fixtures
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo build -p crossagents-cli -p crossagents-mock-agent --locked
+      - name: Native driver runtime-host SQLite failure test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-drivers --test host_receipt_process --locked
       - name: Native host wire round-trip test
         if: ${{ !cancelled() }}
         shell: bash
