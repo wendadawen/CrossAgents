@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createKeyboardScrollFixture, keyboardScrollReplayHook, verifyKeyboardScroll } from "./keyboard-scroll.mjs";
 import { createWorkContext, verifyWorkContext } from "./work-context.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import {
@@ -586,6 +587,7 @@ export async function verifyPdfChrome(page, errors = [], expectedPdf) {
 
 export async function runTest3RealChromeDom(hub, initialInfo, agent) {
   seedMarkdownOverflow(hub, agent);
+  const keyboardFixture = await createKeyboardScrollFixture(hub, agent.cwd);
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
   let workContext;
   try {
@@ -857,6 +859,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
         }
       }
 
+      await verifyKeyboardScroll(page, hub, keyboardFixture, false, consoleErrors);
       workContext = await createWorkContext(hub);
       await verifyWorkContext(page, workContext, agent, false, consoleErrors);
       const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
@@ -899,6 +902,11 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           window.addEventListener("unhandledrejection", (ev) => window.__REAL_HUB_MOBILE_ERRORS__.push(String(ev.reason)));
         })();`,
       });
+      await phone.send("Page.addScriptToEvaluateOnNewDocument", { source: keyboardScrollReplayHook });
+      await phone.send("Emulation.setDeviceMetricsOverride", {
+        width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+        screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 },
+      });
       await phone.navigate(`${uiSrv.url}/#/s/${encodeURIComponent(agent.id)}`);
       for (const [hash, readyExpr] of [
         [`#/s/${encodeURIComponent(agent.id)}`, '!!document.querySelector(".pane .composer") && !!document.querySelector(".ca-chat-head")'],
@@ -925,12 +933,12 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           assert.ok(check.text.includes("连接的客户端"), "Mobile My Hub includes the client list title");
           assert.ok(check.text.includes("共享 Hub（Real-Hub-Alpha）"), "Mobile sharing title names the current Hub");
           await verifyHubSettingsLayout(phone, mobileErrors);
-          await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true });
+          await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
           try {
             await waitUntil(phone, "innerWidth === 320", "320px compact settings viewport", 5_000, mobileErrors);
             await verifyHubSettingsLayout(phone, mobileErrors, true);
           } finally {
-            await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+            await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
             await waitUntil(phone, "innerWidth === 390", "390px settings viewport restored", 5_000, mobileErrors);
           }
         }
@@ -939,12 +947,12 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           await waitUntil(phone, `document.querySelector(${JSON.stringify(setupSelector)})?.getAttribute("aria-expanded") === "false"`,
             "Fresh solo composer starts with setup collapsed", 5_000, mobileErrors);
           await verifyMobileComposerLayout(phone, mobileErrors, ".home-composer");
-          await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true });
+          await phone.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
           try {
             await waitUntil(phone, "innerWidth === 320", "320px compact composer viewport", 5_000, mobileErrors);
             await verifyMobileComposerLayout(phone, mobileErrors, ".home-composer");
           } finally {
-            await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+            await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844, screenOrientation: { type: "portraitPrimary", angle: 0 } });
             await waitUntil(phone, "innerWidth === 390", "390px composer viewport restored", 5_000, mobileErrors);
           }
           await phone.evaluate(`document.querySelector(${JSON.stringify(setupSelector)}).click()`);
@@ -969,6 +977,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           }
         }
       }
+      await verifyKeyboardScroll(phone, hub, keyboardFixture, true, mobileErrors);
       await verifyWorkContext(phone, workContext, agent, true, mobileErrors);
       const uncaught = await phone.evaluate("window.__REAL_HUB_MOBILE_ERRORS__ || []");
       assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);

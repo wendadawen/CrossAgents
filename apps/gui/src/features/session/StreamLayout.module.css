@@ -8,9 +8,13 @@
 
 .convo {
   flex: 1;
+  min-height: 0;
   overflow: auto;
   scrollbar-width: none;
 }
+
+/* Leave native reading-position anchoring enabled when browsing history. */
+.convo[data-following] { overflow-anchor: none; }
 
 .convoInner {
   max-width: 780px;

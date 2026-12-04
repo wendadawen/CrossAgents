@@ -22,10 +22,8 @@ export function startPhoneViewport(): () => void {
   if (!vv) return () => {};
   const root = document.documentElement;
   let tallest = { portrait: 0, landscape: 0 };
-  let frame = 0;
 
   const apply = () => {
-    frame = 0;
     // Pinch zoom also shrinks the visual viewport; that is not the keyboard, leave the page be.
     if (getInputMode() !== "touch" || Math.abs(vv.scale - 1) > 0.01) {
       root.style.removeProperty("--app-height");
@@ -33,27 +31,31 @@ export function startPhoneViewport(): () => void {
       return;
     }
     const height = Math.round(vv.height);
-    const side = window.innerWidth > window.innerHeight ? "landscape" : "portrait";
-    // Without the keyboard the visual viewport is as tall as the layout one.
-    const full = Math.max(height, Math.round(window.innerHeight));
+    // Keyboard height can make a portrait window wider than it is tall. Use screen orientation.
+    const landscape = window.screen.orientation?.type.startsWith("landscape") ??
+      window.screen.width > window.screen.height;
+    const side = landscape ? "landscape" : "portrait";
+    // An orientation event can precede its viewport resize. Bound the baseline by the
+    // new screen's height so stale portrait dimensions cannot mark landscape as a keyboard.
+    const screenHeight = landscape
+      ? Math.min(window.screen.width, window.screen.height)
+      : Math.max(window.screen.width, window.screen.height);
+    const full = Math.min(screenHeight, Math.max(height, Math.round(window.innerHeight)));
     tallest = { ...tallest, [side]: Math.max(tallest[side], full) };
     root.style.setProperty("--app-height", `${height}px`);
     root.classList.toggle("ca-keyboard", height < tallest[side] * KEYBOARD_SHARE);
     // Undo the browser's pan: the page is already as tall as what shows.
     if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
   };
-  const schedule = () => {
-    if (!frame) frame = requestAnimationFrame(apply);
-  };
-
   apply();
-  vv.addEventListener("resize", schedule);
-  vv.addEventListener("scroll", schedule);
-  window.addEventListener("orientationchange", schedule);
+  vv.addEventListener("resize", apply);
+  vv.addEventListener("scroll", apply);
+  window.addEventListener("resize", apply);
+  window.addEventListener("orientationchange", apply);
   return () => {
-    if (frame) cancelAnimationFrame(frame);
-    vv.removeEventListener("resize", schedule);
-    vv.removeEventListener("scroll", schedule);
-    window.removeEventListener("orientationchange", schedule);
+    vv.removeEventListener("resize", apply);
+    vv.removeEventListener("scroll", apply);
+    window.removeEventListener("resize", apply);
+    window.removeEventListener("orientationchange", apply);
   };
 }
