@@ -5,7 +5,6 @@ import type { Member } from "../../lib/team";
 import { PermissionPicks } from "../../ui/PermissionPicks";
 import { TeamDraftEditor } from "../../ui/TeamEditor";
 import styles from "./HomeWorkOptions.module.css";
-import homeStyles from "./Home.module.css";
 
 /** Work-group permission and team draft options tucked behind the Home composer's options toggle. */
 export function HomeWorkOptions({
@@ -27,7 +26,7 @@ export function HomeWorkOptions({
   onTeam: (team: Member[]) => void;
 }) {
   return (
-    <div className={`card ${homeStyles.homeOptions} ${styles.options}`} aria-label="团队选项">
+    <div className={styles.options} aria-label="团队选项">
       <div className={styles.section}>
         <span className={styles.label} title="队员做事时，危险操作怎么处理">
           队员权限

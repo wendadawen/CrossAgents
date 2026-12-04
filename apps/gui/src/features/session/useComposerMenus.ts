@@ -24,10 +24,9 @@ export function useComposerMenus(opts: {
   delivery: DeliveryStatus;
   steer: boolean;
   canInterrupt: boolean;
-  narrow: boolean;
   touch: boolean;
 }) {
-  const { agent, mates, plugins, textareaRef, setDraft, delivery, steer, canInterrupt, narrow, touch } = opts;
+  const { agent, mates, plugins, textareaRef, setDraft, delivery, steer, canInterrupt, touch } = opts;
   const named = goesByName(agent, useWorkGroupMembers());
   const mention = useMention(
     textareaRef,
@@ -72,17 +71,20 @@ export function useComposerMenus(opts: {
     },
   ];
   const slash = useSlash(textareaRef, setDraft, groups);
-  const placeholder = composerPlaceholder({
+  const inputTitle = composerPlaceholder({
     name: named ? displayName(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin),
     state: delivery.state,
     steer,
     platform: shortcutPlatform,
     touch,
   });
-  const shortcutHint =
-    narrow && touch
-      ? ""
-      : composerHint({ state: delivery.state, steer, interrupt: canInterrupt, platform: shortcutPlatform, touch });
+  const placeholder = {
+    idle: "发消息…",
+    starting: "准备中…",
+    held: "等待接收…",
+    turn: "消息排队…",
+  }[delivery.state];
+  const shortcutHint = composerHint({ state: delivery.state, steer, interrupt: canInterrupt, platform: shortcutPlatform, touch });
 
-  return { mention, compact, slash, placeholder, shortcutHint };
+  return { mention, compact, slash, placeholder, inputTitle, shortcutHint };
 }

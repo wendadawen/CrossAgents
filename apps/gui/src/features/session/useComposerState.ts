@@ -50,9 +50,8 @@ export function useComposerState(opts: {
   const files = useHeld(setError, support, driver);
   const platform = usePlatform();
   const touch = platform.input === "touch";
-  const narrow = platform.layout === "narrow";
 
-  const { mention, compact, slash, placeholder, shortcutHint } = useComposerMenus({
+  const { mention, compact, slash, placeholder, inputTitle, shortcutHint } = useComposerMenus({
     agent,
     mates,
     plugins: plugins.data,
@@ -61,7 +60,6 @@ export function useComposerState(opts: {
     delivery,
     steer,
     canInterrupt,
-    narrow,
     touch,
   });
 
@@ -177,7 +175,6 @@ export function useComposerState(opts: {
   return {
     ref,
     touch,
-    narrow,
     plan,
     deferred,
     setDeferred,
@@ -192,6 +189,7 @@ export function useComposerState(opts: {
     files,
     canInterrupt,
     placeholder,
+    inputTitle,
     shortcutHint,
     send,
     interrupt,

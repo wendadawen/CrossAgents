@@ -10,59 +10,60 @@
   justify-content: flex-start;
 }
 
-/* Minimal hero lockup: BrandMark + CrossAgents wordmark + greeting heading. */
 .hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-3);
   text-align: center;
-}
-.brandRow {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.brandRow :global(.brand-mark) {
-  color: var(--color-accent);
-}
-.wordmark {
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-  letter-spacing: -0.01em;
-  color: var(--color-text-secondary);
 }
 .hero .greeting {
   margin: 0;
   font-size: var(--text-xl);
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
   line-height: var(--leading-tight);
-  letter-spacing: -0.02em;
   color: var(--color-text);
 }
 
 .stack {
   width: 100%;
-  max-width: 660px;
+  max-width: 560px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
 }
 
-/* Optional conversation setup. */
-.contextBar {
+.contextPanel {
+  margin-top: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: var(--glass-bg-strong);
+  min-width: 0;
+}
+
+.contextRow {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-2) var(--space-1) 0;
+  gap: var(--space-1);
 }
+
+.contextRow > :global(.chip-menu) { min-width: 0; max-width: 100%; }
+.contextRow > :global(.chip-menu) > button {
+  max-width: 100%;
+  height: var(--hit);
+}
+.contextRow > button { min-height: var(--hit); }
+.contextRow > button[aria-pressed="true"],
+.contextRow > button[aria-expanded="true"] {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border-color: transparent;
+}
+.requiredWorkspace > button { color: var(--color-accent); }
 .quietToggle {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  min-height: var(--hit);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
@@ -85,31 +86,25 @@
   background: var(--color-accent-soft);
 }
 
-.contextButton {
-  width: var(--hit);
-  height: var(--hit);
-  padding: 0;
+.contextButton { position: relative; }
+.contextButton[aria-expanded="true"],
+.contextButton[data-mode="team"] {
+  color: var(--color-accent);
+}
+.contextButton[data-workspace-required="true"]::after {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 5px;
   border-radius: var(--radius-full);
+  background: var(--color-wait);
+  top: 25%;
+  right: 22%;
+  pointer-events: none;
 }
 
 .errorWrap {
   margin-top: var(--space-3);
-}
-
-@container app (max-width: 719px) {
-  .hero {
-    gap: var(--space-1);
-    margin-bottom: var(--space-4);
-  }
-  .brandRow {
-    gap: var(--space-1);
-  }
-  .wordmark {
-    font-size: var(--text-xs);
-  }
-  .hero .greeting {
-    font-size: var(--text-lg);
-  }
 }
 
 /* Home page container. */
@@ -117,19 +112,11 @@
   background: var(--color-canvas);
 }
 :global(.page-inner.home.ca-home) {
-  max-width: calc(640px + 2 * var(--space-5));
-  padding: var(--space-6) var(--space-5) 14dvh;
-}
-:global(.ca-home-title) {
-  margin: 0 0 var(--space-5);
-  color: var(--color-text);
-  font-size: var(--text-xl);
-  font-weight: var(--weight-strong);
-  line-height: var(--leading-tight);
-  text-align: center;
+  max-width: calc(560px + 2 * var(--space-5));
+  padding: var(--space-4) var(--space-5);
 }
 .homeNote {
-  margin: var(--space-3) 0 0;
+  margin: var(--space-2) 0 0;
   min-height: 18px;
   text-align: center;
   font-size: var(--text-sm);
@@ -137,16 +124,14 @@
 }
 .homeNote:empty { display: none; }
 
-.homeOptions { margin-top: var(--space-3); }
-
-.homePath { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-0-5) var(--space-2); }
+.homePath { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-0-5) 0; }
 .homePath input { flex: 1 1 180px; min-width: 0; }
 
 .wsDot { width: 9px; height: 9px; border-radius: 3px; background: var(--hue); flex-shrink: 0; display: inline-block; }
 
 @container app (max-width: 719px) {
   :global(.page-inner.home.ca-home) {
-    padding: var(--space-6) var(--space-4) calc(var(--space-6) + var(--safe-bottom));
+    padding: var(--space-3) var(--space-3) calc(var(--space-3) + var(--safe-bottom));
   }
   :global(.ca-keyboard) .page > .home { padding-top: var(--sp-4); padding-bottom: var(--sp-4); }
 }

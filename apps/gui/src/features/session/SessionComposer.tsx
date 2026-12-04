@@ -3,7 +3,7 @@ import type { Agent } from "@bindings/Agent";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { RunDetail } from "@bindings/RunDetail";
-import { ErrorBox, InfoTip, Vendor, VendorMark } from "../../ui";
+import { ErrorBox, InfoTip, Vendor } from "../../ui";
 import { Composer as ComposerCard, ComposerAction } from "../../ui/Composer";
 import { PlanDock } from "./PlanDock";
 import { ModelEffortPicks } from "./ModelPick";
@@ -35,7 +35,7 @@ export function Composer({
   mates: Agent[];
 }) {
   const s = useComposerState({ agent, startRoundWorkId, capabilities, driver, delivery, cite, plans, mates });
-  const { ref, touch, narrow, plan } = s;
+  const { ref, touch, plan } = s;
 
   useEffect(() => {
     if (!touch && !plan) ref.current?.focus();
@@ -64,7 +64,7 @@ export function Composer({
         value={s.draft}
         onChange={s.setDraft}
         onKeyDown={s.onKey}
-        inputProps={s.slash.textarea}
+        inputProps={{ ...s.slash.textarea, title: s.inputTitle }}
         menus={[s.slash, s.mention]}
         files={s.files}
         draftNote={s.keepNote}
@@ -73,16 +73,14 @@ export function Composer({
         leading={
           <>
             {agent.plugin === "external" ? (
-              narrow ? <span title={agent.model ?? "外部会话"}><VendorMark plugin={agent.plugin} size={16} /></span> : (
-                <span className="chip"><Vendor plugin={agent.plugin} model={agent.model} /></span>
-              )
+              <span className="chip" title={agent.model ?? "外部会话"}><Vendor plugin={agent.plugin} model={agent.model} /></span>
             ) : (
-              <ModelEffortPicks agent={agent} compact={narrow} />
+              <ModelEffortPicks agent={agent} />
             )}
             {agent.plugin !== "external" && s.files.picker}
           </>
         }
-        trailing={!narrow && s.shortcutHint && <InfoTip label="快捷键说明" text={s.shortcutHint} />}
+        trailing={s.shortcutHint && <InfoTip label="快捷键说明" text={s.shortcutHint} />}
         action={stopping ? (
           <ComposerAction
             stop

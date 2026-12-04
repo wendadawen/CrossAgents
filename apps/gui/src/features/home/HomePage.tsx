@@ -5,7 +5,6 @@ import { ErrorBox } from "../../ui";
 import styles from "./Home.module.css";
 import { HomeComposer } from "./HomeComposer";
 import { HomeHero } from "./HomeHero";
-import { HomeWorkOptions } from "./HomeWorkOptions";
 import { useHomeController } from "./useHomeController";
 
 /** Start with one composer. Workspace and team settings appear on demand. */
@@ -39,17 +38,6 @@ export function HomePage() {
             </span>
           )}
         </div>
-        {ctrl.options && ctrl.mode === "run" && (
-          <HomeWorkOptions
-            plugins={ctrl.pluginsData}
-            permission={ctrl.workPermission}
-            capabilities={ctrl.workPermissionCapabilities}
-            onPermission={ctrl.setWorkPermission}
-            team={ctrl.team}
-            fallback={ctrl.defaults[0]}
-            onTeam={ctrl.setTeam}
-          />
-        )}
         {ctrl.error && (
           <div className={styles.errorWrap}>
             <ErrorBox error={ctrl.error} />

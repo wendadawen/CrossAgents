@@ -61,7 +61,7 @@ export function Composer({
   const syncMenus = () => menus.forEach((menu) => menu.sync());
   const hasExtras = !!(files.held.length || draftNote || status);
   return (
-    <div className={`composer ${styles.card} ${hasExtras ? styles.withExtras : ""} ${className ?? ""}`} onDrop={files.onDrop} onDragOver={files.onDragOver}>
+    <div className={`composer ${styles.card} ${className ?? ""}`} onDrop={files.onDrop} onDragOver={files.onDragOver}>
       {menus.map((menu, index) => <Fragment key={index}>{menu.menu}</Fragment>)}
       {hasExtras && (
         <div className={styles.extras}>
@@ -88,12 +88,10 @@ export function Composer({
         placeholder={placeholder}
         autoFocus={autoFocus}
       />
-      <div className={`bar ${styles.bar}`}>
-        <div className={styles.leading}>{leading}</div>
-        <div className={styles.trailing}>
-          {trailing}
-          {action}
-        </div>
+      <div className={styles.leading}>{leading}</div>
+      <div className={styles.trailing}>
+        {trailing}
+        {action}
       </div>
     </div>
   );

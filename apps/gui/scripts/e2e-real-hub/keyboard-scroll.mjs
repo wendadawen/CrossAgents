@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { hubRequest, waitUntil } from "./harness.mjs";
+import { verifyComposerAtViewports } from "./composer-geometry.mjs";
 
 const initialOutput = "Keyboard scroll fixture live reply";
 const finalOutput = "Keyboard scroll fixture last delta";
@@ -238,6 +239,7 @@ export async function verifyKeyboardScroll(page, hub, fixture, mobile, errors) {
   const width = mobile ? 390 : 1280;
   const height = mobile ? 844 : 800;
   const shrinks = mobile ? [760, 680, 580, 480, 380, 300, 420, 520, 680, height] : [700, 560, 680, height];
+  await verifyComposerAtViewports(page, fixture.id, mobile, errors);
   await page.evaluate(`location.hash = ${JSON.stringify(`#/s/${fixture.id}`)}`);
   await waitUntil(page, `(() => {
     const el = document.querySelector(".convo");
