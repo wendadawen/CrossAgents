@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { waitUntil } from "./harness.mjs";
+import { hubRequest, waitUntil } from "./harness.mjs";
 
 const head = ".ca-chat-head";
 const titles = `${head} .ca-chat-titles`;
-const titleInput = `${titles} input`;
-const titleButton = `${titles} > button`;
+const titleInput = `${titles} > input.title-editor-primary`;
+const titleButton = `${titles} > button.ca-chat-title.name-button`;
 const moreButton = `${head} button[aria-label="更多操作"]`;
 const progressButton = `${titles} button[aria-expanded]`;
 
@@ -63,27 +63,62 @@ async function press(page, selector, narrow) {
     await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
   }
 }
-const draft = (page, selector, value) => page.evaluate(`(() => {
-  const input = document.querySelector(${JSON.stringify(selector)});
-  input.focus();
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
-  input.dispatchEvent(new Event('input', {bubbles: true}));
-})()`);
-const finish = (page, selector, key, composing = false) => page.evaluate(`(() => {
-  const input = document.querySelector(${JSON.stringify(selector)});
-  input.dispatchEvent(new KeyboardEvent('keydown', {key: ${JSON.stringify(key)}, bubbles: true, cancelable: true, isComposing: ${composing}}));
-  if (!${composing}) input.blur();
-})()`);
+const focused = (page, selector) => page.evaluate(`document.hasFocus() && document.activeElement === document.querySelector(${JSON.stringify(selector)})`);
+
+async function focusInput(page, selector) {
+  await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+  assert.equal(await focused(page, selector), true, `${selector} owns browser focus`);
+}
+
+async function draft(page, selector, value) {
+  await focusInput(page, selector);
+  await page.evaluate(`document.activeElement.select()`);
+  await page.send("Input.insertText", { text: value });
+  assert.equal(await focused(page, selector), true, "Typing must leave focus in the editor");
+  assert.equal(await page.evaluate(`document.activeElement.value`), value, "Browser input reached the editor");
+}
+
+async function keyPress(page, key) {
+  const windowsVirtualKeyCode = { Enter: 13, Escape: 27, Tab: 9 }[key];
+  const params = { key, code: key, windowsVirtualKeyCode };
+  await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...params });
+}
+
+async function blurFocused(page, selector) {
+  assert.equal(await focused(page, selector), true, `Cannot blur an unfocused ${selector}`);
+  await page.evaluate(`(() => {
+    window.__titleEditorCalls.focusout = false;
+    document.activeElement.addEventListener('focusout', event => {
+      window.__titleEditorCalls.focusout = event.isTrusted;
+    }, {once: true});
+  })()`);
+  await keyPress(page, "Tab");
+  assert.equal(await page.evaluate(`window.__titleEditorCalls.focusout`), true, "Tab generated a native focusout on the editor");
+  assert.equal(await focused(page, selector), false, "Focus moved out of the editor");
+}
+
+async function finish(page, selector, key, composing = false) {
+  assert.equal(await focused(page, selector), true, `${key} must target the focused editor`);
+  if (composing) {
+    await page.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: ${JSON.stringify(key)}, bubbles: true, cancelable: true, isComposing: true}))`);
+    return;
+  }
+  await keyPress(page, key);
+  if (await focused(page, selector)) await blurFocused(page, selector);
+}
 
 /** Exercise the production React controls, real computed layout and real Hub mutations. */
 export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErrors = []) {
   const mode = narrow ? "narrow" : "wide";
   const ready = (expr, label) => waitUntil(page, expr, `${mode} ${label}`, 10_000, consoleErrors);
-  const open = async (hash, selector) => {
+  const open = async (hash, selector, expectedTitle) => {
     await page.evaluate(`location.hash = ${JSON.stringify(hash)}`);
-    await ready(`!!document.querySelector(${JSON.stringify(selector)})`, `open ${hash}`);
+    await ready(`location.hash === ${JSON.stringify(hash)} && document.querySelector(${JSON.stringify(selector)})?.textContent === ${JSON.stringify(expectedTitle)}`, `open ${hash} with its saved title`);
     await ready(`!document.querySelector('.frame-main')?.getAnimations().some(a => a.playState === 'running')`, "page navigation settled");
   };
+  await page.send("Page.bringToFront");
+  await ready(`document.hasFocus()`, "browser document focused");
   // Observe real Hub calls. For a rejection case only, send an invalid body to the same
   // endpoint and hold its real HTTP response so the editor's pending state can be inspected.
   await page.evaluate(`(() => {
@@ -110,9 +145,10 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
   })()`);
   const writesTo = (path) => page.evaluate(`window.__titleEditorCalls.writes.filter(path => path === ${JSON.stringify(path)}).length`);
   const startEdit = async (button, input) => {
-    await click(page, button);
+    await press(page, button, narrow);
     await ready(`!!document.querySelector(${JSON.stringify(input)})`, "editor mounted");
     if (narrow) assert.equal(await page.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(input)})`), false, "Touch rename must not force the keyboard up");
+    else assert.equal(await focused(page, input), true, "Pointer rename focuses the editor");
   };
   const rejectSave = async (path, body, input, expectedDraft, errorPattern) => {
     const before = await writesTo(path);
@@ -121,9 +157,11 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
       rejection.released = new Promise(resolve => { rejection.release = resolve; });
       window.__titleEditorCalls.rejection = rejection;
     })()`);
-    await finish(page, input, "Enter");
     const el = `document.querySelector(${JSON.stringify(input)})`;
     try {
+      assert.equal(await focused(page, input), true, "Enter targets the draft before rejection");
+      await keyPress(page, "Enter");
+      await blurFocused(page, input);
       await ready(`window.__titleEditorCalls.rejection.status >= 400`, "real Hub rejected save");
       assert.equal(await page.evaluate(`${el}?.getAttribute('aria-busy')`), "true", "Editor remains pending until the API completes");
       assert.equal(await page.evaluate(`${el}?.readOnly`), true);
@@ -135,18 +173,25 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     assert.equal(await page.evaluate(`${el}.value`), expectedDraft);
     const error = await page.evaluate("document.querySelector('.title-editor-error[role=alert]')?.textContent");
     assert.match(error, errorPattern);
-    await page.evaluate(`(() => { const input = ${el}; input.focus(); input.blur(); })()`);
+    await focusInput(page, input);
+    await blurFocused(page, input);
     assert.equal(await writesTo(path), before + 1, "A failed draft is not resubmitted by blur");
-    await page.evaluate(`${el}.focus()`);
+    await focusInput(page, input);
     await finish(page, input, "Enter");
     await ready(`!${el}`, "successful retry closes the editor");
     assert.equal(await writesTo(path), before + 2, "Explicit retry saves the same draft once");
   };
   try {
     const workPath = `/v1/works/${fixture.work}/title`;
-    await open(`#/work/${fixture.work}/${fixture.second.id}`, `${titles} button[title="点击改名"]`);
+    const workTitle = async () => {
+      const { hub, work } = fixture;
+      const response = await hubRequest(hub.port, "GET", `/v1/works/${work}`, { token: hub.token });
+      assert.equal(response.status, 200, response.text);
+      return response.json().work.title;
+    };
+    const original = await workTitle();
+    await open(`#/work/${fixture.work}/${fixture.second.id}`, titleButton, original);
     if (narrow) await ready(`!!document.querySelector(${JSON.stringify(progressButton)})`, "inline round progress present");
-    const original = await page.evaluate(`document.querySelector(${JSON.stringify(titleButton)}).textContent`);
     const long = `${mode} ${"团队重命名长标题".repeat(25)}`;
     const before = await headerLayout(page, titleButton);
     await startEdit(titleButton, titleInput);
@@ -157,6 +202,7 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     assert.equal(await page.evaluate(`!!document.querySelector(${JSON.stringify(titleInput)})`), true);
     await rejectSave(workPath, { title: "" }, titleInput, `  ${long}  `, /团队名称不能为空/);
     await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === ${JSON.stringify(long)}`, "long team title persisted");
+    assert.equal(await workTitle(), long);
     await ready("document.body.innerText.includes('已更新团队名称')", "successful team rename toast");
     assert.equal(await writesTo(workPath), 2);
 
@@ -174,14 +220,16 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     assert.equal(await writesTo(workPath), 2);
     await startEdit(titleButton, titleInput);
     await draft(page, titleInput, original);
-    await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).blur()`);
+    await blurFocused(page, titleInput);
+    assert.equal(await writesTo(workPath), 3, "Native focusout submits the changed title once");
     await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === ${JSON.stringify(original)}`, "blur restores original through hub");
+    assert.equal(await workTitle(), original);
     assert.equal(await writesTo(workPath), 3);
     await startEdit(titleButton, titleInput);
     await draft(page, titleInput, original);
     await press(page, moreButton, narrow);
     await ready(`document.querySelector(${JSON.stringify(moreButton)})?.getAttribute('aria-expanded') === 'true'`, "more actions opens while renaming");
-    await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)})?.blur()`);
+    if (await focused(page, titleInput)) await blurFocused(page, titleInput);
     await click(page, moreButton);
     await ready(`document.querySelector(${JSON.stringify(moreButton)})?.getAttribute('aria-expanded') === 'false'`, "more actions closed");
     await ready(`!document.querySelector(${JSON.stringify(titleInput)})`, "unchanged title edit closed");
@@ -191,8 +239,7 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     // must keep its draft and report the real error, then permit a corrected submission.
     const nameButton = `${titles} > .name-button`;
     const namePath = `/v1/agents/${fixture.member.id}/name`;
-    await open(`#/s/${fixture.member.id}`, nameButton);
-    await ready(`document.querySelector(${JSON.stringify(nameButton)})?.textContent === ${JSON.stringify(fixture.member.name)}`, "member title shown");
+    await open(`#/s/${fixture.member.id}`, nameButton, fixture.member.name);
     const nameBefore = await headerLayout(page, nameButton);
     await startEdit(nameButton, titleInput);
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).maxLength`), 32);
@@ -200,11 +247,12 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await draft(page, titleInput, "1invalid");
     await finish(page, titleInput, "Enter");
     await ready(`document.querySelector(${JSON.stringify(titleInput)})?.getAttribute('aria-invalid') === 'true'`, "real invalid-name error shown");
-    const error = await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).title`);
+    const error = await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).getAttribute('aria-description')`);
     assert.match(error, /1invalid/);
     assert.equal(await writesTo(namePath), 1, "asynchronous Enter plus blur writes once");
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).value`), "1invalid");
-    await page.evaluate(`(() => { const input = document.querySelector(${JSON.stringify(titleInput)}); input.focus(); input.blur(); })()`);
+    await focusInput(page, titleInput);
+    await blurFocused(page, titleInput);
     assert.equal(await writesTo(namePath), 1, "a rejected draft is not resubmitted by a trailing blur");
     const newName = `Context Member ${narrow ? "Narrow" : "Wide"}`;
     await draft(page, titleInput, newName);
