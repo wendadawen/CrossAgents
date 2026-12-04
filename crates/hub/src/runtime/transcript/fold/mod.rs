@@ -623,4 +623,3 @@ fn advance_output_at(turn: &mut TranscriptTurn, at: DateTime<Utc>) {
         _ => at,
     });
 }
-
