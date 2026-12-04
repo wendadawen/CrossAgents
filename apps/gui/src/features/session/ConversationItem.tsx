@@ -14,7 +14,7 @@ import {
   WorkNote,
   type RoundMark,
 } from "./ConversationNotes";
-import { ReceiptRow, TurnRow } from "./TurnRow";
+import { ApprovalRow, ReceiptRow, TurnRow } from "./TurnRow";
 import { entryKey, receiptOf } from "../../lib/transcriptFold";
 import { reasonText } from "../../lib/delivery";
 import { isPerson } from "../../lib/conversation";
@@ -90,6 +90,7 @@ export function ConversationItem({
     const receipt = receiptOf(transcript, item.message_id);
     return receipt ? <ReceiptRow receipt={receipt} pending={transcript.pending.includes(item.message_id)} agent={agent} tree={tree} onJump={onJump} onSendNow={onSendNow} onWithdraw={onWithdraw} /> : null;
   }
+  if (item.kind === "approval") return <ApprovalRow entry={item} transcript={transcript} onJump={onJump} />;
   if (item.kind === "turn") {
     return <TurnRow turn={item} receipt={receiptOf(transcript, item.message_id)} agent={agent} agents={agents} tree={tree} onJump={onJump} />;
   }

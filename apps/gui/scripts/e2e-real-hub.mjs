@@ -13,6 +13,7 @@ import { verifyNotificationIdentity } from "./e2e-real-hub/notification-identity
 import { runComposerContract, runSettingRowContract } from "./e2e-real-hub/ui-contracts.mjs";
 import { runVerificationOutcome } from "./e2e-real-hub/verification-outcome.mjs";
 import { runQueueLifecycle } from "./e2e-real-hub/queue-lifecycle.mjs";
+import { runApprovalEvidence } from "./e2e-real-hub/approval-evidence.mjs";
 
 async function browserFixture(hub) {
   const agent = await createSoloFixture(hub);
@@ -57,6 +58,9 @@ const scenarios = {
   "queue-desktop": { bundle: "gui", runWithBinary: (binPath, startHub) => runQueueLifecycle(binPath, { width: 1280, web: false, startHub }) },
   "queue-narrow": { bundle: "gui", runWithBinary: (binPath, startHub) => runQueueLifecycle(binPath, { width: 390, web: false, startHub }) },
   "queue-web": { bundle: "web", runWithBinary: (binPath, startHub) => runQueueLifecycle(binPath, { width: 390, web: true, startHub }) },
+  "approval-desktop": { bundle: "gui", runWithBinary: (binPath, startHub) => runApprovalEvidence(binPath, startHub) },
+  "approval-narrow": { bundle: "gui", runWithBinary: (binPath, startHub) => runApprovalEvidence(binPath, startHub, { width: 390 }) },
+  "approval-web": { bundle: "web", runWithBinary: (binPath, startHub) => runApprovalEvidence(binPath, startHub, { width: 390, web: true }) },
 };
 
 const requested = process.argv.find(arg => arg.startsWith("--scenario="))?.slice("--scenario=".length);

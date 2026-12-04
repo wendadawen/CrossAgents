@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import type { ApprovalKey } from "@bindings/ApprovalKey";
+import type { ProtocolToolCallLink } from "@bindings/ProtocolToolCallLink";
 import type { Event as HubEvent } from "@bindings/Event";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { Transcript } from "@bindings/Transcript";
@@ -259,6 +261,47 @@ test("real identity isolates reused calls, late evidence, orphan and buffered re
   assert.deepEqual(turnsOf(live)[0].items, [{ type: "tool_call", key: first, tool_call_id: first.vendor_call_id, title: "printf log", kind: "execute", lifecycle: failure, output: "prefix\nsuffix\nlate\n", detail: { command: "printf log", cwd: "/repo", output: "prefix\nsuffix\nlate\n", exit_code: 7, changes: [] } }]);
   assert.deepEqual(turnsOf(live)[1].items, [{ type: "tool_call", key: second, tool_call_id: second.vendor_call_id, title: "New turn", kind: "read", lifecycle: success, output: "second log" }]);
   assert.equal(receiptOf(live, "second")?.execution_seq, 19);
+});
+
+test("approval receipt folds independently at its first anchor with strong identity and monotonic evidence", () => {
+  const initial = makeTranscript(10, ["active"]);
+  seedTurn(initial);
+  const key: ApprovalKey = { agent_id: "agent-1", session_instance_id: "session", message_id: null, request_id: "request" };
+  const other = { ...key, session_instance_id: "other-session" };
+  const link: ProtocolToolCallLink = { call: toolKey("active"), related: { kind: "approval", key } };
+  const allowed = { kind: "allowed", reason: "human", scope: "once" } as const;
+  const expired = { kind: "denied", reason: "expired" } as const;
+  const acknowledged = { action: "allow", evidence: { kind: "acknowledged" } } as const;
+  const events = [
+    observed(11, link.call, { started: true, title: "run", lifecycle: running }),
+    event(12, "agent.approval_delivered", { id: key.agent_id, key, delivery: { action: "allow", evidence: { kind: "queued" } }, link: null }),
+    event(13, "agent.approval_resolved", { id: key.agent_id, key: other, kind: "exec", title: "expired", resolution: expired, link: null }),
+    event(14, "agent.approval_resolved", { id: key.agent_id, key, kind: "exec", title: "allowed", resolution: allowed, link }),
+    event(15, "agent.approval_delivered", { id: key.agent_id, key, delivery: acknowledged, link: null }),
+    event(16, "agent.approval_resolved", { id: key.agent_id, key, kind: "exec", title: "conflict", resolution: expired, link: null }),
+    event(17, "agent.approval_delivered", { id: key.agent_id, key, delivery: { action: "allow", evidence: { kind: "queued" } }, link: null }),
+    event(18, "agent.approval_resolved", { id: key.agent_id, key: other, kind: "exec", title: "late answer", resolution: allowed, link: null }),
+    event(19, "agent.approval_delivered", { id: key.agent_id, key, delivery: { action: "deny", evidence: { kind: "acknowledged" } }, link: { ...link, call: toolKey("unrelated") } }),
+  ];
+  const early = events.slice(0, 2).reduce(applyEvent, initial);
+  assert.deepEqual(early.entries.at(-1), { kind: "approval", seq: 12, at: timestamp, request_kind: "", title: "", receipt: { key, resolution: { kind: "unknown", reason: "resolution_lost" }, delivery: { action: "allow", evidence: { kind: "queued" } } }, link: null });
+  const live = events.reduce(applyEvent, initial);
+  assert.deepEqual(reconcileTranscriptWithBuffer(early, [...events].reverse(), applyEvent), live);
+  assert.deepEqual(live.entries.filter(e => e.kind === "approval"), [
+    { kind: "approval", seq: 12, at: timestamp, receipt: { key, resolution: allowed, delivery: acknowledged }, request_kind: "exec", title: "allowed", link },
+    { kind: "approval", seq: 13, at: timestamp, receipt: { key: other, resolution: expired, delivery: null }, request_kind: "exec", title: "expired", link: null },
+  ]);
+  assert.equal(turnsOf(live)[0].items.length, 1);
+  assert.deepEqual(turnsOf(live)[0], turnsOf(early)[0]);
+  const page = { ...early, entries: early.entries.slice(0, -1), has_more: true };
+  assert.equal(applyTranscriptEvent(page, events[3]).gap, true);
+});
+
+test("legacy permission with no turn is an unknown notice, never a synthetic receipt", () => {
+  const t = makeTranscript(10);
+  const legacy = event(11, "agent.permission", { id: t.agent.id, kind: "exec", title: "historical", decision: "allow" });
+  const next = applyEvent(t, legacy);
+  assert.deepEqual(next.entries, [{ kind: "notice", id: "notice-11", seq: 11, at: timestamp, level: "info", message: "historical · 审批结果未知（历史记录）" }]);
 });
 
 test("late tool events on slim history request recovery without changing evidence or output", () => {

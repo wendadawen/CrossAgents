@@ -2,11 +2,8 @@ use crossagents_api_types::{TranscriptItem, TranscriptTurn};
 use crossagents_core::ToolDetail;
 use crossagents_core::tool_lifecycle::{LifecycleRecord, MergeResult, ToolCallKey, ToolLifecycle};
 
-pub(super) fn find_tool_call_mut<'a>(
-    turn: &'a mut TranscriptTurn,
-    key: &ToolCallKey,
-) -> Option<&'a mut TranscriptItem> {
-    turn.items.iter_mut().find(|item| {
+pub(super) fn tool_call_index(turn: &TranscriptTurn, key: &ToolCallKey) -> Option<usize> {
+    turn.items.iter().position(|item| {
         matches!(item,
         TranscriptItem::ToolCall { key: Some(existing), .. } if existing == key)
     })

@@ -20,7 +20,7 @@ mod tool_calls;
 
 pub(crate) use cache::{FoldCache, FoldSlot};
 pub(crate) use timeline::apply_round_places;
-use tool_calls::{append_tool_output, find_tool_call_mut, merge_tool_call, merge_tool_detail};
+use tool_calls::{append_tool_output, merge_tool_call, merge_tool_detail, tool_call_index};
 
 /// Folds an agent's events, oldest first, into a single chronological timeline.
 #[derive(Debug, Default)]
@@ -339,15 +339,17 @@ impl Fold {
                 let Some(turn) = self.turn_mut(key.message_id) else {
                     return;
                 };
-                if let Some(item) = find_tool_call_mut(turn, key) {
-                    merge_tool_call(item, key, title.as_deref(), kind.as_deref(), *lifecycle);
-                    if let Some(text) = output_delta {
-                        append_tool_output(item, text);
-                    }
-                    if let Some(detail) = detail_snapshot {
-                        merge_tool_detail(item, detail);
-                    }
+                let index = if let Some(index) = tool_call_index(turn, key) {
+                    merge_tool_call(
+                        &mut turn.items[index],
+                        key,
+                        title.as_deref(),
+                        kind.as_deref(),
+                        *lifecycle,
+                    );
+                    index
                 } else if *started && let Some(lifecycle) = lifecycle {
+                    let index = turn.items.len();
                     turn.items.push(TranscriptItem::ToolCall {
                         key: Some(key.clone()),
                         tool_call_id: key.vendor_call_id.clone(),
@@ -358,8 +360,16 @@ impl Fold {
                         detail: None,
                         has_detail: None,
                     });
+                    index
                 } else {
                     return;
+                };
+                let item = &mut turn.items[index];
+                if let Some(text) = output_delta {
+                    append_tool_output(item, text);
+                }
+                if let Some(detail) = detail_snapshot {
+                    merge_tool_detail(item, detail);
                 }
                 advance_output_at(turn, event.ts);
             }
@@ -468,7 +478,7 @@ impl Fold {
                         seq: event.seq,
                         at: event.ts,
                         level: TimelineNoticeLevel::Info,
-                        message: format!("{title} ({decision:?})"),
+                        message: format!("{title} · 审批结果未知（历史记录）"),
                         exit: None,
                     });
                 }

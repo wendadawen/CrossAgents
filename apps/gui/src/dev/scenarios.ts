@@ -86,6 +86,29 @@ function soloSession(withDiagram = false) {
   return { state, script: [] as Step[], route: `#/s/${nova.id}` };
 }
 
+function approvalScene() {
+  const scene = soloSession();
+  const nova = scene.state.agents[0];
+  const history = scene.state.transcripts.get(nova.id)!;
+  const key = { agent_id: nova.id, session_instance_id: `fixture-${nova.id}`, message_id: null, request_id: uid() };
+  history.entries.push({
+    kind: "approval", seq: ++history.last_seq, at: ago(2), title: "git status", request_kind: "execute",
+    receipt: { key, resolution: { kind: "allowed", reason: "policy", scope: "once" }, delivery: { action: "allow", evidence: { kind: "written" } } },
+    link: null,
+  }, {
+    kind: "approval", seq: ++history.last_seq, at: ago(1), title: "npm install", request_kind: "execute",
+    receipt: { key: { ...key, request_id: uid() }, resolution: { kind: "denied", reason: "expired" }, delivery: { action: "deny", evidence: { kind: "unknown", reason: "write_unconfirmed" } } },
+    link: null,
+  });
+  scene.state.questions.push({
+    id: uid(), kind: "question", from: nova.id, run_id: null, task_id: null,
+    text: `${nova.name} 想要执行（命令）：\n npm test`, detail: null,
+    options: ["允许", "拒绝"], default: "拒绝", timeout_at: new Date(Date.now() + 180_000).toISOString(),
+    status: "open", answer: null, answered_at: null, action: "approval", created_at: ago(0),
+  });
+  return scene;
+}
+
 function modelSearchScene() {
   const state = emptyHub();
   const claude = state.plugins.find((p) => p.name === "claude")!;
@@ -136,6 +159,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "home", label: "首页（新对话）", hint: "空白或已有账号的发起对话页", build: () => ({ state: emptyHub(), script: [], route: "#/" }) },
   { key: "session", label: "单人对话", hint: "推理、工具步骤、代码改动与 / 指令", build: () => soloSession(false) },
   { key: "work", label: "团队完成", hint: "任务已合并，准备落地或查看详情", build: () => oauthRun("completed") },
+  { key: "approval", label: "权限审批", hint: "待审批、已决议与实际送达", build: approvalScene },
   { key: "review", label: "审批方案", hint: "等待人工审批的多任务计划", build: () => oauthRun("awaiting_approval") },
   { key: "settings", label: "设置页", hint: "我的连接、我的Hub、AI 服务与用量、偏好与关于", build: settingsScene },
   { key: "mobile", label: "移动端（对话与待办）", hint: "配合 --mobile 1 查看 390×844 适配", build: listScene },

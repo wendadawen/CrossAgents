@@ -61,3 +61,13 @@ test("no id in the link means nothing to look up", () => {
   assert.equal(lookupQuestion({ id: undefined, items: [human("q")], loading: false, now }), "none");
   assert.equal(lookupQuestion({ id: "", items: [human("q")], loading: false, now }), "none");
 });
+
+test("an expired approval is terminal and cannot appear as a changeable default", () => {
+  const items = [
+    human("approval", { action: "approval", status: "defaulted", answered_at: new Date(now - 1000).toISOString() }),
+    human("question", { status: "defaulted", answered_at: new Date(now - 1000).toISOString() }),
+    human("pending-approval", { action: "approval" }),
+  ];
+  assert.deepEqual(pending(items, now).map(item => item.id), ["pending-approval", "question"]);
+  assert.equal(lookupQuestion({ id: "approval", items, loading: false, now }), "handled");
+});
