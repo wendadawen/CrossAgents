@@ -1,12 +1,18 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
+import type { RunTrace } from "@bindings/RunTrace";
+import type { CheckResult } from "@bindings/CheckResult";
 import { useTaskTranscript } from "../../lib/useTaskTranscript";
 import { parseHash, replaceNavigate } from "../../state/router";
-import { taskTone } from "../../lib/status";
+import { request } from "../../lib/apiClient";
+import { checkGroupOutcome, executionOutcome, verificationOutcome } from "../../lib/executionOutcome";
+import { taskState } from "../../lib/taskState";
 import { agentName, sessionHref } from "../../lib/text";
 import { full as time, when as ago } from "../../lib/time";
-import { ErrorBox, StatusChip } from "../../ui";
+import { ErrorBox } from "../../ui";
+import { StateWord } from "../../ui/StateWord";
+import { useSharedHubResource } from "../../state/hubCacheStore";
 import { HandoffChain } from "../../ui/Handoff";
 import { SpecView } from "../../ui/PlanTasks";
 import { FileScopeProvider, Prose } from "../../ui/Prose";
@@ -23,6 +29,7 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
   };
   const ref = useRef<HTMLDivElement>(null);
   const task = detail.data?.tasks.find((t) => t.id === taskId || t.key === taskId);
+  const evidence = task ? verificationOutcome(task) : undefined;
   const historyAgents = [...new Set((task?.runs ?? []).map((attempt) => attempt.agent).filter((agent): agent is string => Boolean(agent)))];
   const workerTranscript = useTaskTranscript(task?.assignee ?? undefined);
 
@@ -38,8 +45,7 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
         <FileScopeProvider value={task.worktree ? { kind: "task", run: detail.data!.run.id, task: task.id } : { kind: "run", run: detail.data!.run.id }}>
           <div className={`row ${rw.gap}`}>
             <code>#{task.key}</code>
-            <StatusChip status={task.status} tone={taskTone(task.status)} />
-            {task.status === "passed" && task.report.checks.some((c) => !c.passed) && <span className="chip danger">验收未过</span>}
+            <StateWord state={taskState(task, detail.data?.tasks)} />
           </div>
           <h3 className={rw.title}>{task.title}</h3>
           {historyAgents.length > 0 && <div className="row small">
@@ -108,20 +114,11 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
           )}
           <TaskChanges task={task} agents={agents ?? []} transcript={workerTranscript.data} title={(children) => <Section title="改动">{children}</Section>} />
           <Section title="验收">
-            {task.report.checks.length ? (
-              task.report.checks.map((check, i) => (
-                <details className={rw.checkResult} key={i} open={!check.passed}>
-                  <summary>
-                    <span className={check.passed ? rw.pass : rw.fail}>{check.passed ? "✓" : "✗"}</span>
-                    <code>{check.command}</code>
-                    <span className="muted small">exit {check.exit_code ?? "—"}</span>
-                  </summary>
-                  <pre>{check.output || "（无输出）"}</pre>
-                </details>
-              ))
-            ) : (
-              <p className="muted small">还没有运行验收。</p>
-            )}
+            {evidence && <p className={`small state ${evidence.tone}`} data-verification={evidence.kind} title={evidence.detail}>{evidence.word}</p>}
+            {task.report.forced && <p className="small">{task.report.forced}</p>}
+            {task.report.receipt && <p className="muted small">验收提交 <code>{task.report.receipt.sha}</code></p>}
+            {task.report.checks.map((check, i) => <CheckEvidence key={check.execution_id ?? i} check={check} />)}
+            <VerificationHistory key={task.id} runId={task.run_id} taskId={task.id} />
           </Section>
           <Section title="规格">
             <SpecView spec={task.spec} />
@@ -138,5 +135,58 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h2>{title}</h2>
       {children}
     </section>
+  );
+}
+
+function CheckEvidence({ check }: { check: CheckResult }) {
+  const outcome = executionOutcome(check);
+  return (
+    <details className={rw.checkResult} open={outcome.kind !== "passed"} data-execution-outcome={outcome.kind}>
+      <summary title={check.execution_id ?? undefined}>
+        <span className={outcome.kind === "passed" ? rw.pass : outcome.tone === "danger" ? rw.fail : "muted"}>{outcome.kind === "passed" ? "✓" : outcome.tone === "danger" ? "✗" : "○"}</span>
+        <code>{check.command}</code>
+        <span className="small">{outcome.word}</span>
+      </summary>
+      <p className="muted small">{outcome.detail}</p>
+      <pre>{check.output || "（无输出）"}</pre>
+    </details>
+  );
+}
+
+/** The Hub's event trace survives a retry, worktree cleanup and worker archive. */
+function VerificationHistory({ runId, taskId }: { runId: string; taskId: string }) {
+  const [open, setOpen] = useState(false);
+  const trace = useSharedHubResource<RunTrace>(
+    open ? `runTrace:${runId}` : null,
+    () => request<RunTrace>("GET", `/v1/runs/${encodeURIComponent(runId)}/trace`),
+    event => event.type === "agent.turn_completed" || ((event.type === "task.command" || event.type === "task.checked") && event.data.run_id === runId),
+  );
+  const history = trace.data?.tasks.find(task => task.task_id === taskId);
+  return (
+    <details data-testid="verification-history" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>验收与命令历史</summary>
+      {trace.error && <ErrorBox error={trace.error} />}
+      {trace.loading && <p className="muted small">加载中…</p>}
+      {trace.data && !history?.checks.length && !history?.lane.commands.length && <p className="muted small">暂无历史记录</p>}
+      {history?.checks.map((attempt, i) => {
+        const outcome = checkGroupOutcome(attempt);
+        return (
+          <details key={i}>
+            <summary data-history-check={outcome.kind}>{ago(attempt.at)} · {outcome.word}</summary>
+            {attempt.checks.map((check, j) => <CheckEvidence key={check.execution_id ?? j} check={check} />)}
+          </details>
+        );
+      })}
+      {history?.lane.commands.map((command, i) => {
+        const outcome = executionOutcome(command);
+        return (
+          <details key={command.execution_id ?? i} className={rw.checkResult} data-history-command={outcome.kind}>
+            <summary title={command.execution_id ?? undefined}><code>{command.command}</code> · {outcome.word}</summary>
+            <p className="muted small">{outcome.detail} · {ago(command.at)}</p>
+            {command.output_tail && <pre>{command.output_tail}</pre>}
+          </details>
+        );
+      })}
+    </details>
   );
 }

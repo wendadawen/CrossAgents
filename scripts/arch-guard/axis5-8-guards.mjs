@@ -396,6 +396,10 @@ function checkRequiredCiLanes(ci) {
     "cargo test -p crossagents-core --test exec_locks --locked",
     "cargo test -p crossagents-core --test exec_kill_regression --locked",
     "cargo test -p crossagents-core --test lock_kill_race --locked",
+    "cargo test -p crossagents-orchestrator --lib --locked verify::tests::",
+    "cargo test -p crossagents-orchestrator --lib --locked tests_verification::tests_checks::",
+    "cargo test -p crossagents-core --lib --locked check_result_tests::",
+    "cargo test -p crossagents-api-types --lib --locked trace::tests::",
     "cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources",
   ]) requireStep("tauri-desktop-native", cmd);
 
@@ -457,12 +461,12 @@ function checkRequiredCiLanes(ci) {
     "http-routes": null, "command-log": null, pdf: null, "sse-revocation": null,
     wide: "gui", narrow: "gui", web: "web", mismatch: "gui", "mobile-resume": null,
     "setting-row": "gui", "notification-identity": "gui", "composer-desktop": "gui", "composer-mobile": "gui",
-    "queue-desktop": "gui", "queue-narrow": "gui", "queue-web": "web", "browser-isolation": "gui",
+    "queue-desktop": "gui", "queue-narrow": "gui", "queue-web": "web", "verification-outcome": "gui", "browser-isolation": "gui",
   };
   for (const [job, scenarios] of Object.entries({ "multi-host-e2e": { desktop: "desktop", android: "android" }, "real-hub-e2e": realScenarios })) {
     for (const [id, bundle] of Object.entries(scenarios)) {
       const real = job === "real-hub-e2e";
-      const mockAgent = id === "browser-isolation" || id.startsWith("queue-") ? " && steps.mock-agent-build.outcome == 'success'" : "";
+      const mockAgent = id === "browser-isolation" || id === "verification-outcome" || id.startsWith("queue-") ? " && steps.mock-agent-build.outcome == 'success'" : "";
       const condition = real
         ? `\${{ !cancelled() && steps.hub-build.outcome == 'success'${bundle ? ` && steps.download-${bundle}.outcome == 'success'` : ""}${mockAgent} }}`
         : after(`download-${bundle}`);
@@ -599,6 +603,8 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/scripts/e2e-real-hub.mjs",
     "apps/gui/scripts/e2e-real-hub/workspace-label.mjs",
     "apps/gui/scripts/e2e-real-hub/queue-lifecycle.mjs",
+    "apps/gui/scripts/e2e-real-hub/verification-outcome.mjs",
+    "apps/gui/src/lib/executionOutcome.test.ts",
     "apps/gui/scripts/e2e-real-hub/overlay-contract.mjs",
     "scripts/arch-guard.test.mjs",
   ];
@@ -626,6 +632,13 @@ export function checkAxis8(root = DEFAULT_ROOT) {
   ];
   for (const line of requiredQueueWiring) {
     if (!runnerLines.includes(line)) failures.push(`Queue lifecycle E2E: missing runner wiring '${line}'`);
+  }
+
+  for (const line of [
+    'import { runVerificationOutcome } from "./e2e-real-hub/verification-outcome.mjs";',
+    '"verification-outcome": { bundle: "gui", runWithBinary: (binPath, startHub) => runVerificationOutcome(binPath, startHub) },',
+  ]) {
+    if (!runnerLines.includes(line)) failures.push(`Verification outcome E2E: missing runner wiring '${line}'`);
   }
 
   // Each required Real-Hub browser entry must actually exercise workspace identity and overlays.

@@ -2,6 +2,7 @@ import { type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
+import { executionOutcome, verificationOutcome } from "../../lib/executionOutcome";
 import { runHash } from "../../lib/routes";
 import { displayName, sessionHref } from "../../lib/text";
 import { FileScopeProvider, Prose } from "../../ui/Prose";
@@ -9,7 +10,7 @@ import rw from "../../ui/RunWidgets.module.css";
 
 export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Run; owner?: Agent; agents: Agent[] }) {
   const report = task.report;
-  const failedChecks = report.checks.filter((c) => !c.passed);
+  const evidence = verificationOutcome(task);
   const reviewer = task.reviewer ? agents.find((a) => a.id === task.reviewer) : undefined;
   return (
     <FileScopeProvider value={task.worktree ? { kind: "task", run: run.id, task: task.id } : { kind: "run", run: run.id }}>
@@ -39,22 +40,23 @@ export function TaskCardBody({ task, run, owner, agents }: { task: Task; run: Ru
             <Prose text={report.summary} />
           </TcSection>
         )}
-        {report.checks.length > 0 && (
+        {(report.summary || report.checks.length > 0 || report.verified_sha || report.forced || report.interrupted || report.unchecked || task.status === "passed" || task.status === "merged") && (
           <TcSection title="验收">
-            {failedChecks.length ? (
-              failedChecks.map((c, i) => (
-                <details key={i} className={rw.checkResult} open={i === 0}>
-                  <summary>
-                    <span className={rw.fail}>✕</span> <code>{c.command}</code> <span className="muted small">exit {c.exit_code ?? "—"}</span>
+            <span className={`small state ${evidence.tone}`} data-verification={evidence.kind} title={evidence.detail}>{evidence.word}</span>
+            {report.forced && <p className="small">{report.forced}</p>}
+            {report.checks.map((check, i) => {
+              const outcome = executionOutcome(check);
+              return (
+                <details key={check.execution_id ?? i} className={rw.checkResult} open={outcome.kind !== "passed"} data-execution-outcome={outcome.kind}>
+                  <summary title={check.execution_id ?? undefined}>
+                    <span className={outcome.kind === "passed" ? rw.pass : outcome.tone === "danger" ? rw.fail : "muted"}>{outcome.kind === "passed" ? "✓" : outcome.tone === "danger" ? "✕" : "○"}</span>
+                    <code>{check.command}</code> <span className="small">{outcome.word}</span>
                   </summary>
-                  <pre>{c.output || "（无输出）"}</pre>
+                  <p className="muted small">{outcome.detail}</p>
+                  <pre>{check.output || "（无输出）"}</pre>
                 </details>
-              ))
-            ) : (
-              <span className="small">
-                <span className={rw.pass}>✓</span> {report.checks.length} 条验收命令都通过了
-              </span>
-            )}
+              );
+            })}
           </TcSection>
         )}
         <div className={rw.tcActions}>

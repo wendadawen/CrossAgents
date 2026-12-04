@@ -6,6 +6,8 @@ import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { Task } from "@bindings/Task";
 import type { TaskStatus } from "@bindings/TaskStatus";
+import type { CheckResult } from "@bindings/CheckResult";
+import { executionOutcome, verificationOutcome, type VerificationTask } from "./executionOutcome.ts";
 
 /** ○ waits on someone · ● moving · ✓ done · ✕ ended without a result. */
 export type Glyph = "○" | "●" | "✓" | "✕";
@@ -22,27 +24,20 @@ const s = (glyph: Glyph, word: string, tone: StateTone, bucket: Bucket, live = f
 
 type Sibling = Pick<Task, "key" | "status">;
 
-/** What a state needs of a task: the facts its report carries are optional (old records). */
-type Reported = Pick<Task, "status" | "attempts" | "depends_on"> & { report?: Task["report"] };
+/** What a state needs of a task: reports are optional in sparse task lists. */
+type Reported = Pick<Task, "status" | "attempts" | "depends_on"> & VerificationTask;
 
-/**
- * `passed` only says the report is ready and waits for its issuer: the
- * word follows what the report says actually happened, so "done" never stands for "unchecked".
- */
-function reportedState(report: Task["report"] | undefined): State {
-  if (report?.interrupted) return s("○", "验收中断", "warn", "waiting");
-  if (report?.unchecked) return s("○", "未验 · 待接收", "warn", "waiting");
-  const checks = report?.checks ?? [];
-  if (!checks.length) return s("○", "待检查", "ok", "waiting");
-  if (checks.every((c) => c.passed)) return s("○", "检查通过", "ok", "waiting");
-  return s("○", "验收未过", "danger", "waiting");
+function reportedState(task: Reported): State {
+  const evidence = verificationOutcome(task);
+  return s("○", evidence.word, evidence.tone, "waiting");
 }
 
 /** `siblings` (the run's tasks) lets a pending task say which dependencies it still waits for. */
 export function taskState(task: Reported, siblings?: Sibling[], activity?: ExecutionActivity): State {
-  if (activity === "stalled") return s("○", "卡住", "warn", "waiting");
-  if (activity === "retrying") return s("○", "待重试", "warn", "waiting");
-  if (activity === "waiting_human") return s("○", "等你", "warn", "needs_you");
+  const reported = ["passed", "merged", "failed", "cancelled"].includes(task.status);
+  if (!reported && activity === "stalled") return s("○", "卡住", "warn", "waiting");
+  if (!reported && activity === "retrying") return s("○", "待重试", "warn", "waiting");
+  if (!reported && activity === "waiting_human") return s("○", "等你", "warn", "needs_you");
   if (activity === "working" && ["stalled", "retrying", "escalated"].includes(task.status)) return s("●", "运行中", "accent", "active", true);
   const status: TaskStatus = task.status;
   switch (status) {
@@ -63,11 +58,16 @@ export function taskState(task: Reported, siblings?: Sibling[], activity?: Execu
     case "reviewing":
       return s("●", "审查中", "accent", "active", true);
     case "passed":
-      return reportedState(task.report);
+      return reportedState(task);
     case "stalled":
       return s("○", "卡住", "warn", "waiting");
-    case "merged":
+    case "merged": {
+      const evidence = verificationOutcome(task);
+      if (task.report && (task.report.forced || task.report.checks.length || task.report.unchecked || task.report.interrupted || task.report.receipt || task.report.verified_sha || task.report.summary || task.report.failure) && evidence.kind !== "passed") {
+        return s("✓", `完成 · ${evidence.word}`, evidence.tone, "ended");
+      }
       return s("✓", "完成", "ok", "ended");
+    }
     case "failed":
       return s("✕", "失败", "danger", "ended");
     case "cancelled":
@@ -116,7 +116,7 @@ export const isRunActive = (status: RunStatus): boolean =>
  * "3/4 检查通过", from a task's latest acceptance. Empty when no check has run: the task has not
  * been verified, and counting its spec's commands as failures would say something untrue.
  */
-export function checksPassed(checks: { passed: boolean }[]): string {
+export function checksPassed(checks: CheckResult[]): string {
   if (!checks.length) return "";
-  return `${checks.filter((c) => c.passed).length}/${checks.length} 检查通过`;
+  return `${checks.filter((c) => executionOutcome(c).kind === "passed").length}/${checks.length} 检查通过`;
 }
