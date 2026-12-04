@@ -376,7 +376,7 @@ export async function verifyKeyboardScroll(page, hub, fixture, mobile, errors) {
     await assertFrames(page, "resumed follow stays pinned");
 
     if (mobile) {
-      // This deep link is older than the initial 50-turn server page. On leaving and returning
+      // This deep link is older than the initial 50-entry server page. On leaving and returning
       // without the link, the saved anchor must restore the same paginated reading position.
       const target = `[data-turn="${fixture.historyId}"]`;
       const route = `#/s/${fixture.id}`;
@@ -386,6 +386,11 @@ export async function verifyKeyboardScroll(page, hub, fixture, mobile, errors) {
         const scroller = document.querySelector(".convo");
         return el && !scroller.hasAttribute("data-following") && Math.abs(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 48;
       })()`, "deep link loaded older history", 10_000, errors);
+      assert.ok(await page.evaluate(`(() => {
+        const execution = document.querySelector(${JSON.stringify(target)});
+        const receipt = document.querySelector('[data-receipt="${fixture.historyId}"]');
+        return receipt && Number(receipt.dataset.entry) < Number(execution.dataset.entry);
+      })()`), "deep link preserves independent receipt and execution seq anchors");
       const offset = await page.evaluate(`document.querySelector(${JSON.stringify(target)}).getBoundingClientRect().top - document.querySelector(".convo").getBoundingClientRect().top`);
       await page.evaluate('location.hash = "#/new"');
       await waitUntil(page, '!!document.querySelector(".home-composer")', "left paginated session", 5_000, errors);

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { QueuedReason } from "@bindings/QueuedReason";
+import type { MessageReceipt } from "@bindings/MessageReceipt";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { useDelivery } from "../../state/activity";
 import { agentModel } from "../../lib/brands";
@@ -99,7 +100,7 @@ export function WaitingTurn({
   onSendNow,
   onWithdraw,
 }: {
-  turn: TranscriptTurn;
+  turn: MessageReceipt;
   onSendNow: (messageId: string) => Promise<unknown>;
   onWithdraw: (messageId: string) => Promise<unknown>;
 }) {
@@ -129,14 +130,16 @@ export function WaitingTurn({
 }
 
 /** Why a turn stopped, and the completion time when it has a visible result. */
-export function TurnFoot({ turn, timestampInReply }: { turn: TranscriptTurn; timestampInReply: boolean }) {
+export function TurnFoot({ turn, timestampInReply, queued }: { turn: TranscriptTurn; timestampInReply: boolean; queued: boolean }) {
   const note = turnStopNote(turn);
   const visibleResult = !!note || turn.items.some((item) =>
     item.type !== "steer" && (item.type !== "output" || item.text.trim().length > 0),
   );
-  const stamp = turn.completed_at && visibleResult && !timestampInReply
+  const processed = queued && turn.stop_reason === "end_turn" && !visibleResult;
+  const stamp = turn.completed_at && (visibleResult || processed) && !timestampInReply
     ? <MessageTimestamp at={turn.completed_at} kind="completed" />
     : null;
+  if (processed) return <div className="turn-note" role="status">已处理 {stamp}</div>;
   if (!note) return stamp;
   return (
     <div className={`turn-note ${note.danger ? "danger" : ""}`} title={note.title}>

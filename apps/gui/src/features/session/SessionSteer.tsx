@@ -1,9 +1,14 @@
 import { createContext, useContext } from "react";
+import type { Agent } from "@bindings/Agent";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { Attachment } from "@bindings/Attachment";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import { TurnFiles } from "../../ui/Attachments";
 import { CopyButton } from "../../ui";
 import { Prose, useFileScope } from "../../ui/Prose";
+import { isPerson } from "../../lib/conversation";
+import { queueSourceLabel } from "../../lib/queueSource";
+import { MessageTimestamp } from "./MessageTimestamp";
 import { PersonMessage } from "./SessionMessage";
 import styles from "./Steer.module.css";
 import msgStyles from "./SessionMessage.module.css";
@@ -15,44 +20,33 @@ type Steer = Extract<TranscriptItem, { type: "steer" }>;
 export const TurnEnded = createContext(false);
 
 /**
- * A message handed to the running turn. Until the
- * model reads it, it is a pale dashed bubble — inserted, not yet part of the conversation; once
- * read it is an ordinary message of yours, with its files. A turn that ended without reading it
- * says so, and the text can be copied to send again.
+ * An accepted insertion keeps its source and independently recorded acceptance and read times.
+ * A missing read report remains unconfirmed after the execution ends.
  */
-export function SteerItem({ item }: { item: TranscriptItem }) {
+export function SteerItem({ item, agents = [] }: { item: TranscriptItem | Extract<TimelineEntry, { kind: "unattached_steer" }>; agents?: Agent[] }) {
   const ended = useContext(TurnEnded);
-  if (item.type !== "steer") return null;
-  return (
-    <PersonMessage>
-      {item.read ? (
-        // Read: an ordinary message of yours, the same as Bubble's.
-        <div className={`bubble ${msgStyles.bubbleMd}`}>
-          <div className="bubble-text">
-            <Prose text={item.text} />
-          </div>
-          <div className="bubble-foot">
-            <CopyButton className="msg-copy" text={item.text} iconOnly title="复制这条消息的 markdown 原文" />
-          </div>
-        </div>
-      ) : (
-        <div className={styles.steerInserted}>
-          <div className={`bubble ${msgStyles.bubbleMd} ${styles.steerWaiting}`}>
-            <div className="bubble-text">
-              <Prose text={item.text} />
-            </div>
-            {ended && (
-              <div className="bubble-foot">
-                <CopyButton className="msg-copy" text={item.text} iconOnly title="复制这条消息的 markdown 原文" />
-              </div>
-            )}
-          </div>
-          <span className={ended ? `${styles.steerNote} ${styles.steerLost}` : styles.steerNote}>{ended ? "模型没有读到这条插话，需要的话请重新发送" : "已插入，等待模型读取"}</span>
-        </div>
-      )}
-      <SteerFiles item={item} />
-    </PersonMessage>
-  );
+  if ("type" in item && item.type !== "steer") return null;
+  const unattached = !("type" in item);
+  const acceptedAt = unattached ? item.at : item.accepted_at;
+  const person = isPerson(item.from);
+  const source = person ? undefined : item.from?.kind === "notice" ? "系统通知" : item.from?.kind === "orchestrator" ? "编排" : queueSourceLabel(item.from, agents);
+  const status = unattached ? "所属执行未知" : !item.read_at ? (ended ? "本轮已结束，未确认模型读取" : "已插入，等待模型读取") : undefined;
+  const content = <>
+    {source && <div className="turn-note">插话 · {source}</div>}
+    <div className={`${person ? "bubble " + msgStyles.bubbleMd : ""} ${!item.read_at && person ? styles.steerWaiting : ""}`}>
+      <div className="bubble-text"><Prose text={item.text} /></div>
+      {(item.read_at || ended || unattached) && <div className="bubble-foot">
+        <CopyButton className="msg-copy" text={item.text} iconOnly title="复制这条消息的 markdown 原文" />
+      </div>}
+    </div>
+    <SteerFiles item={item} />
+    <div className={`turn-note ${msgStyles.steerTimes}`}>
+      <span>接收 <MessageTimestamp at={acceptedAt} kind="received" /></span>
+      {item.read_at && <span>读取 <MessageTimestamp at={item.read_at} kind="read" /></span>}
+    </div>
+    {status && <span className={ended ? `${styles.steerNote} ${styles.steerLost}` : styles.steerNote}>{status}</span>}
+  </>;
+  return <div data-steer={item.message_id}>{person ? <PersonMessage>{content}</PersonMessage> : content}</div>;
 }
 
 /**
@@ -60,7 +54,7 @@ export function SteerItem({ item }: { item: TranscriptItem }) {
  * item itself: a session's own page names its agent in the file scope, a run's or task's scope
  * does not, so there the files show as cards instead of thumbnails.
  */
-function SteerFiles({ item }: { item: Steer }) {
+function SteerFiles({ item }: { item: Pick<Steer, "attachments"> }) {
   const scope = useFileScope();
   const files = item.attachments ?? [];
   if (!files.length) return null;

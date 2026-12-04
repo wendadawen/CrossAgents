@@ -4,6 +4,7 @@ import type { Capabilities } from "@bindings/Capabilities";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
 import type { RunDetail } from "@bindings/RunDetail";
+import type { MessageReceipt } from "@bindings/MessageReceipt";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { Icon } from "../../ui";
 import { questionsFrom } from "../../lib/conversation";
@@ -53,7 +54,7 @@ export function SessionDock({
   delivery: DeliveryStatus;
   everyone: Agent[];
   questions: { data?: ListQuestionsResponse; loading: boolean; error?: string };
-  queued: TranscriptTurn[];
+  queued: MessageReceipt[];
   pendingPlans: RunDetail[];
   mates: Agent[];
   poisoned?: TranscriptTurn;

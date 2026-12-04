@@ -106,7 +106,7 @@ export function TaskDetail({ taskId, detail, agents }: { taskId: string; detail:
           {task.report.result !== undefined && (
             <details><summary>执行结果</summary><pre>{JSON.stringify(task.report.result, null, 2)}</pre></details>
           )}
-          <TaskChanges task={task} agents={agents ?? []} entries={workerTranscript.data?.entries} title={(children) => <Section title="改动">{children}</Section>} />
+          <TaskChanges task={task} agents={agents ?? []} transcript={workerTranscript.data} title={(children) => <Section title="改动">{children}</Section>} />
           <Section title="验收">
             {task.report.checks.length ? (
               task.report.checks.map((check, i) => (

@@ -124,7 +124,7 @@ export function SessionPage({
               led={led}
               execution={data.execution.data?.execution}
               live={view.live}
-              entries={entries}
+              transcript={transcript}
               hasMore={!!transcript.has_more}
               olderCount={Math.max(0, (transcript.total_entries ?? 0) - entries.length)}
               fetchEarlier={data.fetchEarlier}

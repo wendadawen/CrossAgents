@@ -1,18 +1,20 @@
 import { useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { TranscriptTurn } from "@bindings/TranscriptTurn";
+import type { MessageReceipt } from "@bindings/MessageReceipt";
 import { agentModel } from "../../lib/brands";
 import { isKickoff } from "../../lib/messageText";
 import { taskQuestionOf } from "../../lib/peerQuestion";
 import { taskState } from "../../lib/taskState";
 import { displayName, sessionHref } from "../../lib/text";
 import { findTask } from "../../lib/runTasks";
+import { TurnFiles } from "../../ui/Attachments";
 import { StateWord } from "../../ui/StateWord";
 import { TaskCard } from "./TaskCard";
 import { Avatar } from "../../ui/Avatar";
 import { CopyButton } from "../../ui";
 import msgStyles from "./SessionMessage.module.css";
+import { MessageTimestamp } from "./MessageTimestamp";
 import rw from "../../ui/RunWidgets.module.css";
 
 function preview(text: string): string {
@@ -30,11 +32,9 @@ function preview(text: string): string {
  * `↙ 编排 · #a 已合并  first line ›`, or `↙ 来自 [avatar] Rex  first line ›`. Only a person's own
  * messages are bubbles on the right.
  */
-export function PeerMessage({ turn, agents, tree }: { turn: TranscriptTurn; agents: Agent[]; tree?: RunDetail[] }) {
+export function PeerMessage({ turn, agents, tree, agentId }: { turn: MessageReceipt; agents: Agent[]; tree?: RunDetail[]; agentId: string }) {
   const [open, setOpen] = useState(false);
   const from = turn.from!;
-  // A system notice goes to the agent, not onto the page.
-  if (from.kind === "notice") return null;
   const sender = from.kind === "agent" ? agents.find((a) => a.id === from.agent_id) : undefined;
   const found = from.kind === "orchestrator" ? findTask(tree, from.task_id) : undefined;
   const run = from.kind === "orchestrator" ? (found?.run ?? tree?.find((d) => d.run.id === from.run_id)?.run) : undefined;
@@ -70,7 +70,7 @@ export function PeerMessage({ turn, agents, tree }: { turn: TranscriptTurn; agen
             {sender ? displayName(sender) : "另一个 agent"}
           </span>
         ) : (
-          <span className={rw.peerFrom}>编排</span>
+          <span className={rw.peerFrom}>{from.kind === "notice" ? "系统通知" : "编排"}</span>
         )}
         {turn.reply_excerpt && (
           <span className="peer-reply" title="回复的消息">
@@ -84,7 +84,7 @@ export function PeerMessage({ turn, agents, tree }: { turn: TranscriptTurn; agen
           </span>
         )}
         {!found && run && <span className={rw.peerRun}>{run.title}</span>}
-        <span className={rw.peerPreview}>{from.kind === "orchestrator" && isKickoff(turn.input) ? "开始新一轮" : preview(body)}</span>
+        {!open && <span className={rw.peerPreview}>{from.kind === "orchestrator" && isKickoff(turn.input) ? "开始新一轮" : preview(body)}</span>}
         <span className="disclosure" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
@@ -93,6 +93,8 @@ export function PeerMessage({ turn, agents, tree }: { turn: TranscriptTurn; agen
         <div className={`peer-body ${rw.peerBody}`}>
           {card && <TaskCard task={card.task} run={card.run} agents={agents} siblings={card.tasks} />}
           <div className={rw.peerText}>{body}</div>
+          <TurnFiles agent={agentId} files={turn.attachments ?? []} />
+          <MessageTimestamp at={turn.accepted_at} kind="received" />
           <div className="copy-row">
             <CopyButton className="msg-copy" text={body} iconOnly title="复制这条消息的 markdown 原文" />
           </div>

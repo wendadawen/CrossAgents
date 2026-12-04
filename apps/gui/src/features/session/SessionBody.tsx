@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { RunDetail } from "@bindings/RunDetail";
+import type { Transcript } from "@bindings/Transcript";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { LiveTurn } from "./liveTurnModel";
 import type { SegmentMark } from "../../lib/segments";
@@ -19,7 +20,7 @@ export function SessionBody({
   led,
   execution,
   live,
-  entries,
+  transcript,
   hasMore,
   olderCount,
   fetchEarlier,
@@ -43,7 +44,7 @@ export function SessionBody({
   led: RunDetail[];
   execution?: Execution;
   live?: LiveTurn;
-  entries: TimelineEntry[];
+  transcript: Transcript;
   hasMore: boolean;
   olderCount: number;
   fetchEarlier: (all?: boolean) => Promise<TimelineEntry[]>;
@@ -70,7 +71,7 @@ export function SessionBody({
         <ConversationStream
           key={agent.id}
           agent={agent}
-          entries={entries}
+          transcript={transcript}
           hasMore={hasMore}
           olderCount={olderCount}
           fetchEarlier={fetchEarlier}

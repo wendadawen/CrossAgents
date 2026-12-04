@@ -541,3 +541,5 @@
   .composerWrap { padding: 0 var(--sp-3) calc(var(--sp-2) + var(--safe-bottom)); }
   :global(.ca-keyboard) .composerWrap { padding-bottom: var(--sp-2); }
 }
+
+.dock :global([data-queue-count]) { max-height: min(40dvh, 320px); overflow-y: auto; }

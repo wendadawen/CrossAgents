@@ -6,7 +6,6 @@ import { view } from "../../state/activity";
 import { api } from "../../api";
 import { useAgents, useWorkGroupMembers } from "../../state/agents";
 import { useHubData } from "../../state/hub";
-import { turnsOf } from "../../lib/transcriptFold";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../state/outbox";
 import { selectWorkspace } from "../../state/workspace";
 import { answerHumanItem, dismissHumanItem, useQuestions } from "../../state/humanItems";
@@ -22,7 +21,7 @@ export function useSessionData(name: string, activeRun?: Run, onRunStopped?: () 
   const questions = useQuestions();
   const agentId = transcript?.agent.id;
   const ledRuns = useRunsLedBy(agentId);
-  const outgoing = useOutbox(agentId, turnsOf(transcript));
+  const outgoing = useOutbox(agentId, transcript);
   const [resumeOpen, setResumeOpen] = useState(false);
   const runs = tree.data ?? [];
   const led = ledRuns.data ?? [];
