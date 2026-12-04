@@ -505,6 +505,20 @@ mod tests {
     }
 
     #[test]
+    fn guard_distinguishes_typed_and_unclassified_requests() {
+        assert_eq!(
+            danger(&request("edit", "Edit .github/workflows/ci.yml", None)),
+            Some("changes CI configuration")
+        );
+        assert_eq!(
+            danger(&request("execute", "git status", None)),
+            Some("cannot verify command details")
+        );
+        assert_eq!(danger(&request("read", "Read src/main.rs", None)), None);
+        assert_eq!(danger(&request("tool", "tool", None)), None);
+    }
+
+    #[test]
     fn ci_inspection_titles_without_structured_commands_still_ask() {
         for title in [
             "rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head",
