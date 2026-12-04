@@ -3,9 +3,12 @@
 use anyhow::Result;
 use clap::{Args, Subcommand};
 use crossagents_api_types::{
-    ContinuationUpdate, CreateRunRequest, DeleteRunResponse, Event, EventKind, ListRunsResponse,
-    RejectRunRequest, Run, RunDetail, RunTrace, Task, TaskStatus, UpdateRunPolicyRequest, handoff,
+    CommandTraceEvidence, ContinuationUpdate, CreateRunRequest, DeleteRunResponse, Event,
+    EventKind, ListRunsResponse, RejectRunRequest, Run, RunDetail, RunTrace, Task, TaskStatus,
+    UpdateRunPolicyRequest, handoff,
 };
+
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 
 use super::Context;
 use super::agent::enum_name;
@@ -534,20 +537,20 @@ fn print_trace(ctx: &Context, trace: &RunTrace) -> Result<()> {
         let failed = l
             .commands
             .iter()
-            .filter(|c| c.checker && !c.outcome.passed())
+            .filter(|c| c.evidence.checker_problem().is_some())
             .count();
         let unknown = l
             .commands
             .iter()
-            .filter(|command| {
-                matches!(
-                    command.outcome,
-                    crossagents_core::exec::ExecutionOutcome::Unknown { .. }
-                )
-            })
+            .filter(|command| command.evidence.is_unknown())
+            .count();
+        let vendor = l
+            .commands
+            .iter()
+            .filter(|command| matches!(&command.evidence, CommandTraceEvidence::VendorTool { .. }))
             .count();
         format!(
-            "{} turn(s), {} command(s) ({failed} checks did not pass, {unknown} execution outcomes unknown), {}",
+            "{} turn(s), {} command(s) ({failed} checks did not pass, {vendor} vendor observations, {unknown} command outcomes unknown), {}",
             l.turns.len(),
             l.commands.len(),
             spent(&l.spent)
@@ -587,18 +590,27 @@ fn print_trace(ctx: &Context, trace: &RunTrace) -> Result<()> {
         if !task.handoffs.is_empty() {
             println!("  handoffs: {}", handoff::chain(&task.handoffs));
         }
-        for c in task
-            .lane
-            .commands
-            .iter()
-            .filter(|c| c.checker && !c.outcome.passed())
-        {
-            println!(
-                "  ✗ {} ({}) {}",
-                c.command,
-                c.outcome.description(),
-                local_time(c.at)
-            );
+        for c in &task.lane.commands {
+            if let Some(problem) = c.evidence.checker_problem() {
+                println!("  ✗ {} ({problem}) {}", c.command, local_time(c.at));
+            } else if let CommandTraceEvidence::VendorTool { lifecycle, .. } = &c.evidence {
+                let state = match lifecycle {
+                    ToolLifecycle::Pending => "pending",
+                    ToolLifecycle::Running => "running",
+                    ToolLifecycle::Terminal { outcome } => match outcome {
+                        ToolOutcome::Succeeded { .. } => "succeeded",
+                        ToolOutcome::Failed { .. } => "failed",
+                        ToolOutcome::Refused { .. } => "refused",
+                        ToolOutcome::Cancelled { .. } => "cancelled",
+                        ToolOutcome::Unknown { .. } => "unknown",
+                    },
+                };
+                let observed = c.evidence.exit_code().map_or_else(
+                    || state.to_owned(),
+                    |code| format!("{state}, exited {code}"),
+                );
+                println!("  {} (vendor: {observed}) {}", c.command, local_time(c.at));
+            }
         }
     }
     Ok(())

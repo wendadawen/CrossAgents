@@ -271,46 +271,90 @@ pub struct TurnTrace {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct CommandTrace {
     /// Who ran it: the agent itself, or a checker through `workspace_run`.
     pub agent: AgentId,
     pub command: String,
-    /// Vendor identity and lifecycle, when the command is a driver observation.
-    #[serde(default)]
-    pub tool_call_key: Option<ToolCallKey>,
-    #[serde(default)]
-    pub tool_lifecycle: Option<ToolLifecycle>,
-    #[serde(default)]
-    pub execution_id: Option<ExecutionId>,
-    #[serde(default)]
-    pub outcome: ExecutionOutcome,
+    pub evidence: CommandTraceEvidence,
     #[ts(type = "number | null")]
     pub duration_ms: Option<u64>,
     pub at: DateTime<Utc>,
-    /// `true` for `workspace_run`.
-    pub checker: bool,
     /// The end of the reported output, when available.
     pub output_tail: Option<String>,
 }
 
-impl CommandTrace {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export)]
+pub enum CommandTraceEvidence {
+    LocalExecutor {
+        execution_id: ExecutionId,
+        outcome: ExecutionOutcome,
+    },
+    VendorTool {
+        key: ToolCallKey,
+        lifecycle: ToolLifecycle,
+    },
+    Unknown {
+        checker: bool,
+    },
+}
+
+impl CommandTraceEvidence {
+    /// Only the workspace_run event can establish checker provenance.
+    pub fn checker_problem(&self) -> Option<String> {
+        match self {
+            Self::LocalExecutor { outcome, .. } if !outcome.passed() => Some(outcome.description()),
+            Self::Unknown { checker: true } => {
+                Some("historical command evidence unavailable".into())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn is_unknown(&self) -> bool {
+        matches!(
+            self,
+            Self::Unknown { .. }
+                | Self::LocalExecutor {
+                    outcome: ExecutionOutcome::Unknown { .. },
+                    ..
+                }
+                | Self::VendorTool {
+                    lifecycle: ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Unknown { .. }
+                    },
+                    ..
+                }
+        )
+    }
+
     pub fn exit_code(&self) -> Option<i32> {
-        match self.tool_lifecycle {
-            Some(ToolLifecycle::Terminal {
-                outcome:
-                    ToolOutcome::Succeeded {
-                        evidence: SuccessEvidence::VendorExitZero { .. },
+        match self {
+            Self::VendorTool {
+                lifecycle:
+                    ToolLifecycle::Terminal {
+                        outcome:
+                            ToolOutcome::Succeeded {
+                                evidence: SuccessEvidence::VendorExitZero { .. },
+                            },
                     },
-            }) => Some(0),
-            Some(ToolLifecycle::Terminal {
-                outcome:
-                    ToolOutcome::Failed {
-                        evidence: FailureEvidence::VendorExit { code, .. },
+                ..
+            } => Some(0),
+            Self::VendorTool {
+                lifecycle:
+                    ToolLifecycle::Terminal {
+                        outcome:
+                            ToolOutcome::Failed {
+                                evidence: FailureEvidence::VendorExit { code, .. },
+                            },
                     },
-            }) => Some(code.get()),
-            Some(_) => None,
-            None => self.outcome.exit_code(),
+                ..
+            } => Some(code.get()),
+            Self::LocalExecutor { outcome, .. } => outcome.exit_code(),
+            _ => None,
         }
     }
 }

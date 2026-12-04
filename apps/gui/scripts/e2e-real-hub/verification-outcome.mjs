@@ -51,6 +51,8 @@ models = ["fixture"]
     { key: "pass", title: "Actual passing check", spec: { goal: directive("task_ask", { task_id: "{task_id}", question: "Ready to verify the passing task?" }), acceptance: ["echo passing-evidence"] } },
     { key: "fail", title: "Actual failing check", depends_on: ["pass"], spec: { goal: `[write fail.txt=fail] ${directive("task_complete", { task_id: "{task_id}", summary: "failure reported" })}`, acceptance: ["echo failure-evidence; exit 7"] } },
   ];
+  // The real ACP fixture starts an execute tool without sending a terminal result.
+  plan[0].spec.goal = `[running] ${plan[0].spec.goal}`;
   const run = await call("POST", "/v1/works", {
     request: directive("plan_submit", { tasks: plan }), planner: lead.id, worker: worker.id, team: [worker.id], lead_place: "worktree",
   });
@@ -88,12 +90,32 @@ models = ["fixture"]
   assert.equal(disposition(await read(), passed), "current");
   await send(directive("workspace_run", { task: "pass", command: "echo timeout-evidence; sleep 4", timeout_secs: 1 }));
   const readTrace = () => call("GET", `${path}/trace`);
-  const traced = await until(readTrace, t => t.tasks.find(task => task.task_id === passed.id)?.lane.commands.some(c => c.checker), "workspace_run recorded its execution");
-  const command = traced.tasks.find(task => task.task_id === passed.id).lane.commands.find(c => c.checker);
-  assert.ok(command.execution_id);
-  assert.equal(command.outcome.kind, "started");
-  assert.equal(command.outcome.completion.kind, "timed_out");
-  assert.equal(Object.hasOwn(command, "exit_code"), false);
+  const commandsForPass = t => t.tasks.find(task => task.task_id === passed.id)?.lane.commands ?? [];
+  const mcpWorkspaceRun = t => t.lead.mcp_requests.find(request => request.tool === "workspace_run" && request.lifecycle.state === "terminal" && request.execution?.lifecycle.state === "terminal");
+  const traced = await until(readTrace, t => {
+    const commands = commandsForPass(t);
+    return commands.some(c => c.evidence.kind === "local_executor")
+      && commands.some(c => c.evidence.kind === "vendor_tool" && c.evidence.lifecycle.state === "terminal")
+      && !!mcpWorkspaceRun(t);
+  }, "local executor, independent MCP receipt and ACP observation are all recorded");
+  const command = commandsForPass(traced).find(c => c.evidence.kind === "local_executor");
+  assert.ok(command.evidence.execution_id);
+  assert.equal(command.evidence.outcome.kind, "started");
+  assert.equal(command.evidence.outcome.completion.kind, "timed_out");
+  const mcp = mcpWorkspaceRun(traced);
+  assert.deepEqual(mcp.execution.key.request, mcp.key);
+  assert.notEqual(mcp.execution.key.execution_id, command.evidence.execution_id);
+  assert.equal(mcp.lifecycle.outcome.kind, "succeeded");
+  assert.equal(mcp.execution.lifecycle.outcome.kind, "succeeded");
+  const vendor = commandsForPass(traced).find(c => c.evidence.kind === "vendor_tool" && c.evidence.lifecycle.state === "terminal");
+  assert.ok(vendor.evidence.key.session_instance_id);
+  assert.ok(vendor.evidence.key.message_id);
+  assert.equal(vendor.evidence.lifecycle.outcome.kind, "unknown");
+  for (const row of [command, vendor]) {
+    for (const field of ["exit_code", "execution_id", "outcome", "checker", "tool_call_key", "tool_lifecycle"]) {
+      assert.equal(Object.hasOwn(row, field), false, `obsolete command trace field ${field}`);
+    }
+  }
 
   let proxy;
   let page;
@@ -185,7 +207,13 @@ models = ["fixture"]
     assert.match(failed.report.checks[0].output, /failure-evidence/);
     await show(merged, "passed");
     await page.evaluate(`${detailSelector(merged)}.querySelector('[data-testid="verification-history"] > summary').click()`);
-    await ready(`!!${detailSelector(merged)}?.querySelector('[data-history-command="timed_out"]') && !!${detailSelector(merged)}?.querySelector('[data-history-check="passed"]')`, "typed command timeout and actual check history");
+    await ready(`!!${detailSelector(merged)}?.querySelector('[data-history-command-domain="local_executor"][data-history-command="timed_out"]') && !!${detailSelector(merged)}?.querySelector('[data-history-command-domain="vendor_tool"][data-history-command="unknown"]') && !!${detailSelector(merged)}?.querySelector('[data-history-check="passed"]')`, "local timeout, vendor unknown, and actual check history");
+    const leadMcp = `${detailSelector(merged)}.querySelector('[data-history-mcp-lane="lead"]')`;
+    const requestRow = `(${leadMcp})?.querySelector('[data-mcp-request-id="${mcp.key.request_id}"]')`;
+    await ready(`!!(${requestRow})`, "lead MCP receipt is listed independently of task commands");
+    await page.evaluate(`(${leadMcp}).querySelector('summary').click(); (${requestRow}).querySelector('summary').click()`);
+    await ready(`(${requestRow})?.dataset.historyMcpRequest === "succeeded" && !!(${requestRow})?.querySelector('[data-history-mcp-execution="succeeded"][data-mcp-execution-id="${mcp.execution.key.execution_id}"][data-mcp-execution-request-id="${mcp.key.request_id}"]')`, "actual MCP request and execution are separately successful while local command timed out");
+    assert.ok(await page.evaluate(`(${requestRow}).innerText.includes("请求成功") && (${requestRow}).innerText.includes("执行成功")`));
     await show(failed, "failed");
     assert.ok(await page.evaluate(`${detailSelector(failed)}.innerText.includes("failure-evidence")`));
 
@@ -224,19 +252,57 @@ models = ["fixture"]
     // deserializer and then the same UI, rather than stubbing a modern unknown result in the browser.
     const old = { ...merged, id: randomUUID(), key: "historical", title: "Historical check", report: { ...merged.report, receipt: null, passed_on: null,
       checks: [{ command: "old check", passed: true, exit_code: 0, output: "historical evidence" }] } };
+    const disconnectedKey = { agent_id: old.assignee ?? worker.id, session_instance_id: null, request_id: randomUUID() };
+    const disconnectedExecution = { request: disconnectedKey, execution_id: randomUUID() };
     const db = new DatabaseSync(join(hub.home, "state.db"));
     try {
-      db.exec("PRAGMA busy_timeout=5000");
+      db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
       db.prepare("INSERT INTO tasks (id, run_id, status, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?)")
         .run(old.id, run.id, old.status, old.created_at, old.updated_at, JSON.stringify(old));
+
+      // Store pre-receipt command events verbatim, including misleading success fields.
+      const legacyWorker = old.assignee ?? worker.id;
+      const legacyMessage = randomUUID();
+      const insert = db.prepare("INSERT INTO events (id, ts, schema, type, data, agent_id, message_id) VALUES (?, ?, 1, ?, ?, ?, ?)");
+      const append = (type, data, agent) => insert.run(randomUUID(), new Date().toISOString(), type, JSON.stringify(data), agent, null);
+      append("task.status_changed", { run_id: run.id, id: old.id, key: old.key, from: "pending", to: "running", assignee: legacyWorker }, legacyWorker);
+      append("agent.turn_started", { id: legacyWorker, message_id: legacyMessage }, legacyWorker);
+      append("agent.tool_call", { id: legacyWorker, tool_call_id: "historical-tool", title: "old vendor command", kind: "execute", status: "completed" }, legacyWorker);
+      append("agent.tool_detail", { id: legacyWorker, tool_call_id: "historical-tool", detail: { changes: [], exit_code: 0, output: "old vendor output" } }, legacyWorker);
+      append("agent.turn_completed", { id: legacyWorker, message_id: legacyMessage, stop_reason: "end_turn" }, legacyWorker);
+      append("task.command", { run_id: run.id, id: old.id, key: old.key, by: run.planner, command: "old local command", exit_code: 0, duration_ms: 15 }, run.planner);
+      append("agent.tool_used", { id: legacyWorker, tool: "legacy_mcp", ok: true }, legacyWorker);
+      append("agent.mcp_request", { key: disconnectedKey, tool: "whoami", lifecycle: { state: "pending" } }, legacyWorker);
+      append("agent.mcp_execution", { key: disconnectedExecution, tool: "whoami", lifecycle: { state: "running" } }, legacyWorker);
+      append("agent.mcp_caller_disconnected", { key: disconnectedKey }, legacyWorker);
+      append("agent.mcp_execution", { key: disconnectedExecution, tool: "whoami", lifecycle: { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "mcp_result" } } } }, legacyWorker);
+      append("agent.mcp_request", { key: disconnectedKey, tool: "whoami", lifecycle: { state: "terminal", outcome: { kind: "unknown", evidence: { source: "mcp_transport_lost" } } } }, legacyWorker);
+      db.exec("COMMIT");
     } finally { db.close(); }
     const persisted = byKey(await read(), old.key);
     assert.equal(persisted.report.checks[0].outcome.kind, "unknown");
     assert.equal(persisted.report.checks[0].execution_id, null);
+    const oldTrace = (await readTrace()).tasks.find(task => task.task_id === old.id).lane.commands;
+    assert.deepEqual(oldTrace.map(c => c.evidence), [{ kind: "unknown", checker: false }, { kind: "unknown", checker: true }]);
+    assert.equal(oldTrace[0].output_tail, "old vendor output");
     // Reload to invalidate the shared run-detail cache after the historical fixture insertion.
     await page.navigate(`${proxy.url}/?history=1${route(old)}`);
     await ready(`!!${detailSelector(old)}?.querySelector('[data-verification="unknown"]')`, "historical purported pass is unknown");
     assert.ok(await page.evaluate(`${detailSelector(old)}.innerText.includes("历史结果未知") && ${detailSelector(old)}.innerText.includes("historical evidence")`));
+    await page.evaluate(`${detailSelector(old)}.querySelector('[data-testid="verification-history"] > summary').click()`);
+    await ready(`${detailSelector(old)}?.querySelectorAll('[data-history-command-domain="unknown"][data-history-command="unknown"]').length === 2`, "legacy vendor and local command history are both unknown");
+    assert.ok(await page.evaluate(`Array.from(${detailSelector(old)}.querySelectorAll('[data-history-command-domain="unknown"] summary')).every(e => e.innerText.includes("历史结果未知"))`));
+    const taskMcp = `${detailSelector(old)}.querySelector('[data-history-mcp-lane="task"]')`;
+    const disconnectedRow = `(${taskMcp})?.querySelector('[data-mcp-request-id="${disconnectedKey.request_id}"]')`;
+    await ready(`!!(${disconnectedRow})`, "persisted MCP task lane uses its own request identity");
+    await page.evaluate(`(${taskMcp}).querySelector('summary').click(); (${disconnectedRow}).querySelector('summary').click()`);
+    await ready(`(${disconnectedRow})?.dataset.historyMcpRequest === "unknown" && (${disconnectedRow})?.dataset.mcpCallerDisconnected === "true" && !!(${disconnectedRow})?.querySelector('[data-history-mcp-execution="succeeded"][data-mcp-execution-id="${disconnectedExecution.execution_id}"][data-mcp-execution-request-id="${disconnectedKey.request_id}"]')`, "unknown disconnected request retains confirmed handler success");
+    assert.ok(await page.evaluate(`(${disconnectedRow}).innerText.includes("调用方已断开") && (${disconnectedRow}).innerText.includes("执行成功")`));
+    const legacyRow = `Array.from((${taskMcp}).querySelectorAll('[data-history-mcp-request="unknown"]')).find(e => e.querySelector('summary').textContent.includes("legacy_mcp"))`;
+    await ready(`!!(${legacyRow}) && !(${legacyRow}).hasAttribute("data-mcp-request-id") && !(${legacyRow}).querySelector("[data-history-mcp-execution]")`, "boolean-only historical MCP observation has neither identity nor execution");
+    await page.evaluate(`(${legacyRow}).querySelector('summary').click()`);
+    assert.ok(await page.evaluate(`(${legacyRow}).innerText.includes("历史请求结果未知") && (${legacyRow}).innerText.includes("无执行收据")`));
+
     // A real successful run check is current on its checked commit, then stale after
     // the actual merge incorporates changes from the advancing main branch.
     const secondRepo = join(hub.home, "delivery-repo");

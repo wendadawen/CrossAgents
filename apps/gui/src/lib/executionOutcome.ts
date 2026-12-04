@@ -1,5 +1,7 @@
+import { toolPresentation } from "./toolcall.ts";
 import type { CheckResult } from "@bindings/CheckResult";
-import type { CommandTrace } from "@bindings/CommandTrace";
+import type { CommandTraceEvidence } from "@bindings/CommandTraceEvidence";
+import type { ToolLifecycle } from "@bindings/ToolLifecycle";
 import type { CheckTrace } from "@bindings/CheckTrace";
 import type { ExecutionOutcome } from "@bindings/ExecutionOutcome";
 import type { NotStartedReason } from "@bindings/NotStartedReason";
@@ -10,6 +12,7 @@ import type { TaskVerification } from "@bindings/TaskVerification";
 
 type Tone = "ok" | "warn" | "danger";
 type ExecutionKind = "passed" | "failed" | "not_started" | "cancelled" | "timed_out" | "unknown";
+type CommandKind = ExecutionKind | "pending" | "running" | "succeeded" | "refused";
 type VerificationKind = ExecutionKind | "forced" | "stale" | "unchecked" | "interrupted";
 type Projection<K> = { kind: K; word: string; tone: Tone; detail: string };
 
@@ -30,12 +33,12 @@ const PHASE: Record<ExecutionPhase, string> = {
 };
 
 /** The same success predicate as the executor: root exit zero, finished, and confirmed tree cleanup. */
-type ExecutionEvidence = { outcome: ExecutionOutcome | undefined } & Partial<Pick<CheckResult, "execution_id"> & Pick<CommandTrace, "checker">>;
+type ExecutionEvidence = { outcome: ExecutionOutcome | undefined } & Partial<Pick<CheckResult, "execution_id">>;
 
-export function executionOutcome({ outcome, execution_id, checker }: ExecutionEvidence): Projection<ExecutionKind> {
+export function executionOutcome({ outcome, execution_id }: ExecutionEvidence): Projection<ExecutionKind> {
   if (!outcome || outcome.kind === "unknown") {
     if (!outcome || outcome.reason === "evidence_unavailable") {
-      const word = !execution_id && checker !== false ? "历史结果未知" : "执行结果未知";
+      const word = !execution_id ? "历史结果未知" : "执行结果未知";
       return result("unknown", word, "warn", "缺少执行证据");
     }
     return result("unknown", "执行结果未知", "warn", `${PHASE[outcome.phase]} · ${UNKNOWN_REASON[outcome.reason]}`);
@@ -55,6 +58,39 @@ export function executionOutcome({ outcome, execution_id, checker }: ExecutionEv
   if (completion.kind === "unknown") return result("unknown", "执行结果未知", "warn", `${detail} · ${UNKNOWN_REASON[completion.reason]}`);
   if (root.kind === "unknown") return result("unknown", "执行结果未知", "warn", detail);
   return root.kind === "exited" && root.code === 0 ? result("passed", "通过", "ok", detail) : result("failed", "失败", "danger", detail);
+}
+
+/** Project command history from its own authority, using the same vendor labels as tool cards. */
+export function commandTraceOutcome(evidence: CommandTraceEvidence): Projection<CommandKind> {
+  switch (evidence.kind) {
+    case "local_executor":
+      return executionOutcome(evidence);
+    case "unknown":
+      return result("unknown", "历史结果未知", "warn", evidence.checker ? "缺少本地执行证据" : "缺少厂商工具证据");
+    case "vendor_tool": {
+      const view = toolPresentation({ key: evidence.key, lifecycle: evidence.lifecycle });
+      const detail = view.state === "failed" && view.exitCode !== undefined
+        ? `厂商工具 · 退出码 ${view.exitCode}`
+        : `厂商工具 · ${view.label}`;
+      return result(view.state, view.label, view.tone === "running" ? "warn" : view.tone, detail);
+    }
+  }
+}
+
+/** MCP has separate request and handler outcomes. Neither is a vendor or local process exit. */
+export function mcpLifecycleOutcome(lifecycle: ToolLifecycle, phase: "request" | "execution") {
+  const label = phase === "request" ? "请求" : "执行";
+  if (lifecycle.state === "pending") return result("pending", phase === "request" ? "请求待处理" : "等待执行", "warn");
+  if (lifecycle.state === "running") return result("running", `${label}中`, "warn");
+  switch (lifecycle.outcome.kind) {
+    case "succeeded": return result("succeeded", `${label}成功`, "ok");
+    case "failed": return result("failed", `${label}失败`, "danger");
+    case "refused": return result("refused", `${label}已拒绝`, "danger");
+    case "cancelled": return result("cancelled", `${label}已取消`, "warn");
+    case "unknown":
+      return result("unknown", lifecycle.outcome.evidence.source === "legacy_missing_evidence"
+        ? `历史${label}结果未知` : `${label}结果未知`, "warn");
+  }
 }
 
 /** Check attempts (including history) require coverage of the complete declaration. */

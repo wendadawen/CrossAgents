@@ -757,3 +757,140 @@ async fn explicit_discussion_wait_is_independent_of_the_wakeup_policy() {
     hub.shutdown();
     hub.wait().await.unwrap();
 }
+
+#[tokio::test]
+async fn run_trace_keeps_persisted_command_evidence_in_its_own_domain() {
+    use crossagents_api_types::{CommandTraceEvidence, RunTrace};
+    use crossagents_core::exec::{
+        ExecutionOutcome, ExecutionPhase, ExecutionReceipt, NotStartedReason,
+    };
+    use crossagents_core::tool_lifecycle::{
+        SessionInstanceId, SuccessEvidence, ToolCallKey, ToolLifecycle, ToolOutcome,
+    };
+    use crossagents_core::{DriverKind, EventKind, MessageId, TaskId, TaskStatus, ToolStatus};
+
+    let t = TestHub::start().await;
+    let lead: Agent = t.create_team("trace-lead").await.json().await.unwrap();
+    let worker: Agent = t.create_team("trace-worker").await.json().await.unwrap();
+    let store = t.hub.bus.store();
+    let now = chrono::Utc::now();
+    let run: Run = serde_json::from_value(json!({
+        "id": crossagents_core::RunId::new(),
+        "title": "Command evidence", "request": "Read the trace",
+        "planner": lead.id, "status": "completed",
+        "config": { "worker": worker.id, "max_attempts": 3, "team": [worker.id] },
+        "repo": lead.cwd, "base_branch": "", "branch": "",
+        "mode": crossagents_core::RunMode::in_place(crossagents_core::WorkspaceVcs::None),
+        "created_at": now, "updated_at": now
+    }))
+    .unwrap();
+    store.insert_run(&run).await.unwrap();
+    let task = TaskId::new();
+    let message = MessageId::new();
+    let key = ToolCallKey {
+        agent_id: worker.id,
+        session_instance_id: SessionInstanceId::new(),
+        message_id: message,
+        vendor_call_id: "call".into(),
+    };
+    let lifecycle = ToolLifecycle::Terminal {
+        outcome: ToolOutcome::Succeeded {
+            evidence: SuccessEvidence::VendorExitZero {
+                driver: DriverKind::CodexNative,
+            },
+        },
+    };
+    let receipt = ExecutionReceipt::new(ExecutionOutcome::not_started(
+        ExecutionPhase::Acquire,
+        NotStartedReason::LockTimeout,
+    ));
+    let old: EventKind = serde_json::from_value(json!({
+        "type": "task.command", "data": {
+            "run_id": run.id, "id": task, "key": "test", "by": lead.id,
+            "command": "legacy checker", "exit_code": 0, "duration_ms": 2
+        }
+    }))
+    .unwrap();
+
+    for event in [
+        EventKind::TaskStatusChanged {
+            run_id: run.id,
+            id: task,
+            key: "test".into(),
+            from: TaskStatus::Pending,
+            to: TaskStatus::Running,
+            assignee: Some(worker.id),
+        },
+        EventKind::AgentTurnStarted {
+            id: worker.id,
+            message_id: message,
+        },
+        EventKind::AgentToolObserved {
+            id: worker.id,
+            key: key.clone(),
+            started: true,
+            title: Some("echo vendor".into()),
+            kind: Some("execute".into()),
+            lifecycle: Some(lifecycle),
+            output_delta: Some("vendor output".into()),
+            detail_snapshot: None,
+        },
+        EventKind::AgentToolCall {
+            id: worker.id,
+            tool_call_id: "legacy".into(),
+            title: "legacy vendor".into(),
+            kind: Some("execute".into()),
+            status: ToolStatus::Completed,
+        },
+        EventKind::TaskCommand {
+            run_id: run.id,
+            id: task,
+            key: "test".into(),
+            by: lead.id,
+            command: "actual checker".into(),
+            execution_id: Some(receipt.id),
+            outcome: receipt.outcome,
+            duration_ms: 1,
+        },
+        old,
+    ] {
+        store.append_event(event).await.unwrap();
+    }
+
+    let trace: RunTrace = t
+        .get(&format!("/v1/runs/{}/trace", run.id))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let lane = &trace.tasks[0].lane;
+    assert_eq!(lane.commands.len(), 4);
+    assert_eq!(
+        lane.commands[0].evidence,
+        CommandTraceEvidence::VendorTool { key, lifecycle }
+    );
+    assert_eq!(
+        lane.commands[0].output_tail.as_deref(),
+        Some("vendor output")
+    );
+    assert_eq!(
+        lane.commands[1].evidence,
+        CommandTraceEvidence::Unknown { checker: false }
+    );
+    assert_eq!(
+        lane.commands[2].evidence,
+        CommandTraceEvidence::LocalExecutor {
+            execution_id: receipt.id,
+            outcome: receipt.outcome,
+        }
+    );
+    assert_eq!(
+        lane.commands[3].evidence,
+        CommandTraceEvidence::Unknown { checker: true }
+    );
+    assert!(lane.mcp_requests.is_empty());
+}
