@@ -311,15 +311,24 @@ test("Guard 4: wire parity detects a missing variant in either Rust source and i
     const mutatedSource = sources[source].replace(rust, `/* ${rust} */`);
     assert.notEqual(mutatedSource, sources[source], wire);
     const missingRust = { ...sources, [source]: mutatedSource };
-    assert.throws(() => assertEventWireParity(missingRust.kind, missingRust.work, binding), {
-      message: `packages/protocol/bindings/Event.ts variants missing from Rust EventKind: ${wire}`,
-    });
+    const reportsMissing = (message: string) => (error: unknown) => {
+      assert.ok(error instanceof assert.AssertionError);
+      assert.equal(error.message.split("\n")[0], message);
+      assert.deepEqual(error.actual, [wire]);
+      assert.deepEqual(error.expected, []);
+      return true;
+    };
+    assert.throws(
+      () => assertEventWireParity(missingRust.kind, missingRust.work, binding),
+      reportsMissing(`packages/protocol/bindings/Event.ts variants missing from Rust EventKind: ${wire}`),
+    );
 
     const missingTs = binding.replace(ts, "");
     assert.notEqual(missingTs, binding, wire);
-    assert.throws(() => assertEventWireParity(kind, work, missingTs), {
-      message: `Rust EventKind variants missing from packages/protocol/bindings/Event.ts: ${wire}`,
-    });
+    assert.throws(
+      () => assertEventWireParity(kind, work, missingTs),
+      reportsMissing(`Rust EventKind variants missing from packages/protocol/bindings/Event.ts: ${wire}`),
+    );
   }
 });
 
