@@ -9,8 +9,8 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use super::wire::{
-    PermissionOption, PermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SessionNotification, method,
+    PermissionOption, PermissionOutcome, ProtocolSessionId, RequestPermissionRequest,
+    RequestPermissionResponse, SessionNotification, method,
 };
 use crate::jsonrpc::{RpcError, RpcHandler};
 
@@ -20,16 +20,16 @@ pub(super) struct ClientHandler {
     pub(super) permission: PermissionPolicy,
     pub(super) permissions: Option<Arc<dyn PermissionHandler>>,
     pub(super) once_only: bool,
-    pub(super) session_id: OnceLock<String>,
+    pub(super) protocol_session_id: OnceLock<ProtocolSessionId>,
 }
 
 impl ClientHandler {
-    fn matches_session(&self, id: Option<&str>) -> bool {
+    fn matches_protocol_session(&self, id: Option<&ProtocolSessionId>) -> bool {
         !self.once_only
             || self
-                .session_id
+                .protocol_session_id
                 .get()
-                .is_some_and(|expected| id == Some(expected.as_str()))
+                .is_some_and(|expected| id == Some(expected))
     }
 }
 
@@ -40,7 +40,7 @@ impl RpcHandler for ClientHandler {
             method::SESSION_REQUEST_PERMISSION => {
                 let req: RequestPermissionRequest =
                     serde_json::from_value(params).map_err(RpcError::invalid_params)?;
-                let outcome = if !self.matches_session(req.session_id.as_deref()) {
+                let outcome = if !self.matches_protocol_session(req.session_id.as_ref()) {
                     PermissionOutcome::Cancelled
                 } else if self.once_only || self.permissions.is_some() {
                     let asked = permission_request_from_acp(&req.tool_call);
@@ -89,7 +89,7 @@ impl RpcHandler for ClientHandler {
         let Ok(note) = serde_json::from_value::<SessionNotification>(params) else {
             return;
         };
-        if !self.matches_session(note.session_id.as_deref()) {
+        if !self.matches_protocol_session(note.session_id.as_ref()) {
             return;
         }
         let detail = parse_detail(&note.update);

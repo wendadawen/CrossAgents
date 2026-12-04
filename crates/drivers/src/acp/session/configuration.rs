@@ -27,7 +27,7 @@ impl AcpSession {
                     .request::<_, Value>(
                         method::SESSION_SET_MODE,
                         SetSessionModeRequest {
-                            session_id: self.session_id.clone(),
+                            session_id: self.protocol_session_id.clone(),
                             mode_id: mode_id.into(),
                         },
                     )
@@ -65,7 +65,7 @@ impl AcpSession {
                 .request::<_, Value>(
                     method::SESSION_SET_CONFIG_OPTION,
                     SetSessionConfigOptionRequest {
-                        session_id: self.session_id.clone(),
+                        session_id: self.protocol_session_id.clone(),
                         config_id: option.id.clone(),
                         value: value.value.clone(),
                     },
@@ -92,7 +92,7 @@ impl AcpSession {
                 Some(mode) if mode.id == modes.current_mode_id => {}
                 Some(mode) => {
                     let request = SetSessionModeRequest {
-                        session_id: self.session_id.clone(),
+                        session_id: self.protocol_session_id.clone(),
                         mode_id: mode.id.clone(),
                     };
                     if let Err(err) = self
@@ -138,7 +138,7 @@ impl AcpSession {
         };
         if value.value != option.current {
             let request = SetSessionConfigOptionRequest {
-                session_id: self.session_id.clone(),
+                session_id: self.protocol_session_id.clone(),
                 config_id: option.id.clone(),
                 value: value.value.clone(),
             };
@@ -198,7 +198,7 @@ impl AcpSession {
                 .request(
                     method::SESSION_SET_CONFIG_OPTION,
                     SetSessionConfigOptionRequest {
-                        session_id: self.session_id.clone(),
+                        session_id: self.protocol_session_id.clone(),
                         config_id: option.id.clone(),
                         value: value.value.clone(),
                     },

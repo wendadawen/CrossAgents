@@ -6,6 +6,21 @@ use serde_json::Value;
 
 pub(crate) const PROTOCOL_VERSION: u16 = 1;
 
+/// The vendor's opaque ACP session identifier, as carried in `sessionId`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct ProtocolSessionId(String);
+
+impl ProtocolSessionId {
+    pub(super) fn new(id: &str) -> Self {
+        Self(id.to_owned())
+    }
+
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 pub(crate) mod method {
     pub(crate) const INITIALIZE: &str = "initialize";
     pub(crate) const SESSION_NEW: &str = "session/new";
@@ -110,7 +125,7 @@ pub(crate) struct NewSessionRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ResumeSessionRequest {
-    pub session_id: String,
+    pub session_id: ProtocolSessionId,
     #[serde(flatten)]
     pub session: NewSessionRequest,
 }
@@ -132,7 +147,7 @@ pub(crate) struct SessionModeState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NewSessionResponse {
-    pub session_id: String,
+    pub session_id: ProtocolSessionId,
     #[serde(default)]
     pub modes: Option<SessionModeState>,
     /// Kept loose: see [`find_select_option`].
@@ -150,14 +165,14 @@ pub(crate) struct ResumeSessionResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SetSessionModeRequest {
-    pub session_id: String,
+    pub session_id: ProtocolSessionId,
     pub mode_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SetSessionConfigOptionRequest {
-    pub session_id: String,
+    pub session_id: ProtocolSessionId,
     pub config_id: String,
     pub value: String,
 }
@@ -179,7 +194,7 @@ pub(crate) enum ContentBlock {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PromptRequest {
-    pub session_id: String,
+    pub session_id: ProtocolSessionId,
     pub prompt: Vec<ContentBlock>,
 }
 
@@ -191,15 +206,15 @@ pub(crate) struct PromptResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CancelNotification {
-    pub session_id: String,
+pub(crate) struct SessionIdParams {
+    pub session_id: ProtocolSessionId,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SessionNotification {
     #[serde(default)]
-    pub session_id: Option<String>,
+    pub session_id: Option<ProtocolSessionId>,
     /// Parsed by `sessionUpdate` in the session handler; unknown kinds are skipped.
     pub update: Value,
 }
@@ -215,7 +230,7 @@ pub(crate) struct PermissionOption {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RequestPermissionRequest {
     #[serde(default)]
-    pub session_id: Option<String>,
+    pub session_id: Option<ProtocolSessionId>,
     #[serde(default)]
     pub tool_call: Value,
     pub options: Vec<PermissionOption>,

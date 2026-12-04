@@ -3,8 +3,8 @@ use crossagents_core::McpServerSpec;
 use super::Reloadable;
 use crate::acp::wire::{
     ClientCapabilities, EnvVariable, Implementation, InitializeRequest, InitializeResponse,
-    McpServerStdio, NewSessionRequest, NewSessionResponse, PROTOCOL_VERSION, ResumeSessionRequest,
-    ResumeSessionResponse, method,
+    McpServerStdio, NewSessionRequest, NewSessionResponse, PROTOCOL_VERSION, ProtocolSessionId,
+    ResumeSessionRequest, ResumeSessionResponse, method,
 };
 use crate::acp::{AcpLaunch, ImageTurnOptions};
 use crate::jsonrpc::{RpcError, RpcPeer};
@@ -15,7 +15,7 @@ pub(super) async fn open(
     launch: &AcpLaunch,
     mcp_servers: &[McpServerSpec],
     image: Option<&ImageTurnOptions>,
-    reloadable: Option<&Reloadable<'_>>,
+    reloadable: Option<&Reloadable>,
 ) -> Result<(InitializeResponse, NewSessionResponse), RpcError> {
     let init: InitializeResponse = peer
         .request(
@@ -43,22 +43,23 @@ pub(super) async fn open(
     if reloadable.is_some() && !init.agent_capabilities.load_session {
         return Err(RpcError::method_not_found(method::SESSION_LOAD));
     }
-    let session: NewSessionResponse = if let Some(id) = reloadable.and_then(|r| r.id) {
+    let reload_id = reloadable.and_then(|r| r.protocol_session_id.as_ref());
+    let session: NewSessionResponse = if let Some(id) = reload_id {
         let response: ResumeSessionResponse = peer
             .request(
                 method::SESSION_LOAD,
                 ResumeSessionRequest {
-                    session_id: id.into(),
+                    session_id: id.clone(),
                     session: request,
                 },
             )
             .await?;
         NewSessionResponse {
-            session_id: id.into(),
+            session_id: id.clone(),
             modes: response.modes,
             config_options: response.config_options,
         }
-    } else if let Some(id) = image.and_then(|image| image.resume.as_ref()) {
+    } else if let Some(id) = image.and_then(|image| image.resume.as_deref()) {
         if init
             .agent_capabilities
             .session_capabilities
@@ -67,6 +68,7 @@ pub(super) async fn open(
         {
             return Err(RpcError::method_not_found(method::SESSION_RESUME));
         }
+        let id = ProtocolSessionId::new(id);
         let response: ResumeSessionResponse = peer
             .request(
                 method::SESSION_RESUME,
@@ -77,7 +79,7 @@ pub(super) async fn open(
             )
             .await?;
         NewSessionResponse {
-            session_id: id.clone(),
+            session_id: id,
             modes: response.modes,
             config_options: response.config_options,
         }

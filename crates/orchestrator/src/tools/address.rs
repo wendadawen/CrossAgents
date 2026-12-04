@@ -82,10 +82,10 @@ pub(crate) fn match_address<'a>(
         };
     }
     match matching_names(raw, scope).as_slice() {
-        [agent] => AddressMatch::One(*agent),
+        [agent] => AddressMatch::One(agent),
         [] => AddressMatch::OutOfScope {
             outside: match matching_names(raw, outside).as_slice() {
-                [agent] => Some(*agent),
+                [agent] => Some(agent),
                 _ => None,
             },
         },

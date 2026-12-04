@@ -17,8 +17,8 @@ use tokio::sync::{Mutex, mpsc};
 
 use super::events::ClientHandler;
 use super::wire::{
-    CancelNotification, ContentBlock, Implementation, PROTOCOL_VERSION, PromptRequest,
-    PromptResponse, SessionMode, method,
+    ContentBlock, Implementation, PROTOCOL_VERSION, PromptRequest, PromptResponse,
+    ProtocolSessionId, SessionIdParams, SessionMode, method,
 };
 use super::{AcpOptions, ImageTurnOptions};
 use crate::jsonrpc::RpcPeer;
@@ -28,8 +28,9 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub struct AcpSession {
     peer: RpcPeer,
-    session_id: String,
-    published_id: String,
+    protocol_session_id: ProtocolSessionId,
+    /// The identity reported to the hub and persisted for driver-level resume.
+    session_identity: String,
     reloadable: bool,
     turn: Mutex<()>,
     model_options: Mutex<Vec<Value>>,
@@ -48,9 +49,9 @@ pub struct AcpSession {
 
 /// A driver that persists ACP sessions can reload the same vendor session. The
 /// hub-facing prefix distinguishes it from that driver's other session protocol.
-struct Reloadable<'a> {
-    id: Option<&'a str>,
-    prefix: &'static str,
+struct Reloadable {
+    protocol_session_id: Option<ProtocolSessionId>,
+    identity_prefix: &'static str,
 }
 
 fn emit(events: &mpsc::UnboundedSender<SessionEvent>, kind: SessionEventKind) {
@@ -73,10 +74,14 @@ impl AcpSession {
     pub(crate) async fn start_reloadable(
         opts: AcpOptions,
         permissions: Option<Arc<dyn PermissionHandler>>,
-        id: Option<&str>,
-        prefix: &'static str,
+        protocol_session_id: Option<&str>,
+        identity_prefix: &'static str,
     ) -> Result<Self, CoreError> {
-        Self::start_inner(opts, permissions, None, Some(Reloadable { id, prefix })).await
+        let reloadable = Reloadable {
+            protocol_session_id: protocol_session_id.map(ProtocolSessionId::new),
+            identity_prefix,
+        };
+        Self::start_inner(opts, permissions, None, Some(reloadable)).await
     }
 
     /// Opens the ACP side of an Antigravity conversation for an image turn.
@@ -91,7 +96,7 @@ impl AcpSession {
         opts: AcpOptions,
         permissions: Option<Arc<dyn PermissionHandler>>,
         image: Option<ImageTurnOptions>,
-        reloadable: Option<Reloadable<'_>>,
+        reloadable: Option<Reloadable>,
     ) -> Result<Self, CoreError> {
         let AcpOptions {
             launch,
@@ -124,7 +129,7 @@ impl AcpSession {
             permission,
             permissions,
             once_only: reloadable.is_some(),
-            session_id: Default::default(),
+            protocol_session_id: Default::default(),
         });
         let (peer, reader) = RpcPeer::spawn(stdout, stdin, handler.clone());
 
@@ -185,25 +190,26 @@ impl AcpSession {
             );
         }
         // One ACP process belongs to one reloadable session. Set the expected
-        // identity before accepting live updates or permission requests.
-        let _ = handler.session_id.set(session.session_id.clone());
-        let published_id = match &reloadable {
-            Some(r) => format!("{}{}", r.prefix, session.session_id),
-            None => session.session_id.clone(),
+        // protocol ID before accepting live updates or permission requests.
+        let protocol_session_id = session.session_id.clone();
+        let _ = handler.protocol_session_id.set(protocol_session_id.clone());
+        let session_identity = match &reloadable {
+            Some(r) => format!("{}{}", r.identity_prefix, protocol_session_id.as_str()),
+            None => protocol_session_id.as_str().to_owned(),
         };
 
         if image.is_none() && reloadable.is_none() {
             emit(
                 &events,
                 SessionEventKind::Started {
-                    session_id: published_id.clone(),
+                    session_id: session_identity.clone(),
                 },
             );
         }
         let this = Self {
             peer,
-            session_id: session.session_id.clone(),
-            published_id,
+            protocol_session_id,
+            session_identity,
             reloadable: reloadable.is_some(),
             turn: Mutex::new(()),
             model_options: Mutex::new(session.config_options.clone().unwrap_or_default()),
@@ -259,7 +265,7 @@ impl AcpSession {
             emit(
                 &this.events,
                 SessionEventKind::Started {
-                    session_id: this.published_id.clone(),
+                    session_id: this.session_identity.clone(),
                 },
             );
         } else {
@@ -347,7 +353,7 @@ impl AcpSession {
             .request(
                 method::SESSION_PROMPT,
                 PromptRequest {
-                    session_id: self.session_id.clone(),
+                    session_id: self.protocol_session_id.clone(),
                     prompt,
                 },
             )
@@ -371,7 +377,7 @@ impl AcpSession {
 #[async_trait]
 impl DriverSession for AcpSession {
     fn session_id(&self) -> &str {
-        &self.published_id
+        &self.session_identity
     }
 
     async fn prompt(&self, text: &str) -> Result<TurnOutcome, CoreError> {
@@ -394,8 +400,8 @@ impl DriverSession for AcpSession {
         self.peer
             .notify(
                 method::SESSION_CANCEL,
-                CancelNotification {
-                    session_id: self.session_id.clone(),
+                SessionIdParams {
+                    session_id: self.protocol_session_id.clone(),
                 },
             )
             .map_err(|e| CoreError::Agent(e.to_string()))
@@ -426,7 +432,9 @@ impl DriverSession for AcpSession {
                 Duration::from_secs(3),
                 self.peer.request::<_, Value>(
                     method::SESSION_CLOSE,
-                    serde_json::json!({ "sessionId": self.session_id }),
+                    SessionIdParams {
+                        session_id: self.protocol_session_id.clone(),
+                    },
                 ),
             )
             .await;
