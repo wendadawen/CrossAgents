@@ -10,6 +10,14 @@ const PRO_ROWS = {
   "team:w-pro-1": ["#/work/w-pro-1", "多端统一时间线与架构重构专项任务"],
 };
 const AIR_ROWS = { "agent:a-air-1": ["#/s/a-air-1", "MacBook Air 视觉稿评审"] };
+const TEAM_RAIL = 'aside.rail[aria-label="上下文"]';
+// SessionHeader's side toggle and Work's progress strip both open the team rail.
+const TEAM_PANEL_CONTROL = [
+  '.topbar button.view-toggle[aria-pressed][aria-label="上下文"]',
+  '.topbar button.view-toggle[aria-pressed][aria-label="收起上下文"]',
+  '.topbar button[aria-expanded][aria-label^="上下文 · "]',
+  '.topbar button[aria-expanded][aria-label^="收起上下文 · "]',
+].join(", ");
 
 async function verifyConversationRows(page, expected, label) {
   const matches = `(() => {
@@ -18,7 +26,7 @@ async function verifyConversationRows(page, expected, label) {
     return rows.length === Object.keys(expected).length && Object.entries(expected).every(([key, [href, title]]) => {
       const row = rows.find(row => row.dataset.rowKey === key);
       const link = row?.querySelector('a');
-      return link?.getAttribute('href') === href && link.innerText.includes(title);
+      return link?.getAttribute('href') === href && link.getClientRects().length > 0 && link.innerText.includes(title);
     });
   })()`;
   await waitUntil(page, matches, label);
@@ -267,7 +275,7 @@ export async function runDesktopTests(desktopUrl) {
     await waitUntil(page, `location.hash === '#/s/a-pro-1'
       && document.querySelector('.topbar .ca-chat-title')?.innerText === '优化 MacBook Pro 构建链路'
       && !!document.querySelector('[data-row-key="agent:a-pro-1"] [aria-current="page"]')
-      && !document.querySelector('button[aria-label^="上下文"], button[aria-label^="收起上下文"], aside[aria-label="上下文"], [data-round]')`, "Solo conversation opens independently with no team context");
+      && !document.querySelector(${JSON.stringify(`${TEAM_PANEL_CONTROL}, ${TEAM_RAIL}, [data-round]`)})`, "Solo conversation opens independently with no team context");
 
     await page.evaluate(`document.querySelector('[data-row-key="team:w-pro-1"] a').click()`);
     await waitUntil(
@@ -293,6 +301,7 @@ export async function runDesktopTests(desktopUrl) {
       const taCs = textarea ? getComputedStyle(textarea) : null;
       const barCs = bar ? getComputedStyle(bar) : null;
       const railCs = rail ? getComputedStyle(rail) : null;
+      const railParentCs = rail ? getComputedStyle(rail.parentElement) : null;
       const topRect = topbar?.getBoundingClientRect();
       const firstRect = firstBarChild?.getBoundingClientRect();
       const sendRect = sendBtn?.getBoundingClientRect();
@@ -314,6 +323,8 @@ export async function runDesktopTests(desktopUrl) {
         barRowDelta: firstRect && sendRect ? Math.abs(Math.round(firstRect.top - sendRect.top)) : 999,
         sendRightOfChips: !!(firstRect && sendRect && sendRect.left > firstRect.left),
         railPos: railCs?.position ?? null,
+        railDocked: railCs?.position === "relative" && railParentCs?.display === "flex"
+          && railParentCs?.flexDirection === "row" && railCs?.flexShrink === "0",
         railOnRightOfComposer: !!(railRect && compRect && railRect.left >= compRect.right - 20),
       };
     })()`);
@@ -341,7 +352,7 @@ export async function runDesktopTests(desktopUrl) {
     );
     if (wideTeamCheck.railPos !== null) {
       assert.ok(
-        wideTeamCheck.railPos === "absolute" || wideTeamCheck.railPos === "fixed",
+        wideTeamCheck.railDocked,
         `Wide team .rail collapsed into document flow instead of docking right: ${JSON.stringify(wideTeamCheck)}`,
       );
       assert.equal(
@@ -352,12 +363,13 @@ export async function runDesktopTests(desktopUrl) {
     }
     // The Leader's header name edits the name now. Member links carry the work's round,
     // and direct Leader links resolve by the persisted team identity.
-    await page.evaluate(`if (!document.querySelector('aside[aria-label="上下文"]')) document.querySelector('button[aria-label="上下文"], button[aria-label="收起上下文"]').click()`);
-    const memberLink = 'aside[aria-label="上下文"] a[href="#/s/a-pro-worker/round/r-pro-1"]';
-    await waitUntil(page, `!!document.querySelector(${JSON.stringify(memberLink)})`, "Team member link carries the authoritative round");
+    await waitUntil(page, `!!document.querySelector(${JSON.stringify(`${TEAM_RAIL}, ${TEAM_PANEL_CONTROL}`)})`, "Team context rail or its header control rendered");
+    await page.evaluate(`if (!document.querySelector(${JSON.stringify(TEAM_RAIL)})) document.querySelector(${JSON.stringify(TEAM_PANEL_CONTROL)}).click()`);
+    const memberLink = `${TEAM_RAIL} a[href="#/s/a-pro-worker/round/r-pro-1"]`;
+    await waitUntil(page, `document.querySelector(${JSON.stringify(`${memberLink} .truncate`)})?.innerText === 'Pro-Team-Worker'`, "Team member link carries the authoritative round");
     await page.evaluate(`document.querySelector(${JSON.stringify(memberLink)}).click()`);
     await waitUntil(page, `location.hash === '#/s/a-pro-worker/round/r-pro-1'
-      && document.querySelector('.topbar .ca-chat-title, .topbar .title')?.innerText === 'Pro-Team-Worker'
+      && document.querySelector('.topbar.ca-chat-head button.title.name-button')?.innerText === 'Pro-Team-Worker'
       && document.querySelector('.topbar [role="status"]')?.textContent === '卡住'
       && !!document.querySelector('[data-row-key="team:w-pro-1"] [aria-current="page"]')`, "Team member opens its own conversation in the same round and team");
     await page.evaluate(`history.back()`);
@@ -485,8 +497,12 @@ export async function runMobileTest(androidUrl) {
       'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
       "Narrow 390px team page rendered",
     );
-    await waitUntil(page, `document.querySelector('.topbar [role="status"]')?.textContent === '卡住'`, "Hub-projected stalled round on narrow team header");
+    await waitUntil(page, `(() => {
+      const state = document.querySelector('.topbar.ca-chat-head [role="status"]');
+      return state?.innerText === '卡住' && state.getClientRects().length > 0;
+    })()`, "Hub-projected stalled round on narrow team header");
     await waitUntil(page, `document.querySelector('[data-round="r-pro-1"]')?.innerText.includes('第 1 轮')`, "Authoritative round number in narrow team conversation");
+    await waitUntil(page, `document.querySelector(${JSON.stringify(TEAM_PANEL_CONTROL)})?.getClientRects().length > 0`, "Narrow team progress control is visible");
     await verifyExpandedTranscript(page, "rendering-team-regression");
     const narrowTeamCheck = await page.evaluate(`(() => {
       const topbar = document.querySelector(".topbar");
