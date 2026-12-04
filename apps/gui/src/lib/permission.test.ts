@@ -29,10 +29,11 @@ test("configWithPermission writes the choice into a createAgent body and 跟随 
   assert.deepEqual(configWithPermission({}, null), {});
 });
 
-test("Cursor cannot guard on Windows, and only there", () => {
-  assert.equal(cursorCannotGuard({ plugin: "cursor" }, true), true);
-  assert.equal(cursorCannotGuard({ plugin: "cursor" }, false), false);
-  assert.equal(cursorCannotGuard({ plugin: "claude" }, true), false);
+test("native Cursor cannot guard on Windows, and only there", () => {
+  assert.equal(cursorCannotGuard(true, true), true);
+  assert.equal(cursorCannotGuard(true, false), false);
+  assert.equal(cursorCannotGuard(false, true), false);
+  assert.equal(cursorCannotGuard(false, false), false);
 });
 
 test("Cursor MCP warnings distinguish explicit bypass, controlled and historical sessions", () => {

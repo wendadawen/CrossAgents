@@ -54,3 +54,20 @@ test("sheet actions share menu rows and have only section dividers", () => {
   assert.equal(menu.match(/<MenuRows /g)?.length, 2);
   assert.doesNotMatch(css, /\.item\s*\+\s*\.item|\.ca-row-menu-item\s*\+\s*\.ca-row-menu-item/);
 });
+
+test("the conversation and creation menus use the same model row presentation", () => {
+  const session = read("features/session/ModelPick.tsx");
+  const choices = read("ui/ModelChoices.tsx");
+  assert.match(session, /useModelMenuRows\(/);
+  assert.match(session, /modelRow\(\{ plugin: agent\.plugin, model: m, account \}/);
+  assert.match(choices, /modelRow\(choice,/);
+  assert.match(choices, /metadata: \{ text: choice\.model \}/);
+  assert.match(choices, /favoriteKey\(choice\.plugin, choice\.model, choice\.account\)/);
+  assert.doesNotMatch(session, /modelFavorites|modelDisplay|onToggleStar:/);
+});
+
+test("permission pickers use the shared guard rule for local and hub machines", () => {
+  const picks = read("ui/PermissionPicks.tsx");
+  assert.match(picks, /cursorCannotGuard\(cursorNative \|\| plugin === "cursor"\)/);
+  assert.match(picks, /cursorCannotGuard\(cursor, scope === "agent" \? undefined : hubInfo\.data\?\.machine\?\.os === "windows"\)/);
+});

@@ -63,7 +63,7 @@ export function permissionOf(agent: { config?: unknown }): PermissionChoice {
 }
 
 /** Whether this machine is Windows, which is where Cursor cannot ask before each action. */
-export function onWindows(): boolean {
+function onWindows(): boolean {
   const nav = typeof navigator === "undefined" ? undefined : navigator;
   if (!nav) return false;
   return /^Win/i.test(nav.platform ?? "") || /Windows/i.test(nav.userAgent ?? "");
@@ -76,9 +76,9 @@ export function onWindows(): boolean {
  */
 export const CURSOR_GUARD_REFUSED = "Cursor cannot ask before each action on Windows; set this agent's permission to 自动执行 (bypass)";
 
-/** True for a Cursor agent on this Windows machine: 「危险操作要我确认」 is not available. */
-export function cursorCannotGuard(agent: { plugin?: string }, windows = onWindows()): boolean {
-  return windows && agent.plugin === "cursor";
+/** True for Cursor on Windows, with the hub's OS supplied when the setting belongs to a work. */
+export function cursorCannotGuard(cursor: boolean, windows = onWindows()): boolean {
+  return cursor && windows;
 }
 
 
