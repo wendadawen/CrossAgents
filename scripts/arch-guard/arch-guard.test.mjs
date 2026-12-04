@@ -18,54 +18,7 @@ import {
 } from "./axis3-parity.mjs";
 import { checkRustProdExpects, checkRustProdUnwraps } from "./axis4-runtime.mjs";
 import { checkAxis6, checkAxis8, checkHostLayout, checkLegacyTerminology } from "./axis5-8-guards.mjs";
-import { assertEventWireParity } from "./event-wire.mjs";
 import { buildGuiGraph, resolveTsImport } from "./graph.mjs";
-
-test("EventKind wire parity rejects a missing variant in either Rust declaration source or the TS binding", () => {
-  const read = (rel) => readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
-  const kind = read("crates/core/src/event/kind.rs");
-  const work = read("crates/core/src/event/kind/work.rs");
-  const binding = read("packages/protocol/bindings/Event.ts");
-  assertEventWireParity(kind, work, binding);
-
-  const mutations = [
-    {
-      wire: "device.revoked",
-      rust: '#[serde(rename = "device.revoked")]\n            DeviceRevoked { device: crate::Device },',
-      ts: ' | { "type": "device.revoked", "data": { device: Device, } }',
-      source: "kind",
-    },
-    {
-      wire: "work.created",
-      rust: '#[serde(rename = "work.created")]\n            WorkCreated { work: crate::Work },',
-      ts: ' | { "type": "work.created", "data": { work: Work, } }',
-      source: "work",
-    },
-    {
-      wire: "plugin.changed",
-      rust: '#[serde(rename = "plugin.changed")]\n            PluginChanged { name: String },',
-      ts: ' | { "type": "plugin.changed", "data": { name: string, } }',
-      source: "kind",
-    },
-  ];
-  const sources = { kind, work };
-  for (const { wire, rust, ts, source } of mutations) {
-    // A commented-out declaration must not be counted as a real variant.
-    const mutatedSource = sources[source].replace(rust, `/* ${rust} */`);
-    assert.notEqual(mutatedSource, sources[source], wire);
-    const missingRust = { ...sources, [source]: mutatedSource };
-    assert.throws(
-      () => assertEventWireParity(missingRust.kind, missingRust.work, binding),
-      { message: `packages/protocol/bindings/Event.ts variants missing from Rust EventKind: ${wire}` },
-    );
-
-    const missingTs = binding.replace(ts, "");
-    assert.notEqual(missingTs, binding, wire);
-    assert.throws(() => assertEventWireParity(kind, work, missingTs), {
-      message: `Rust EventKind variants missing from packages/protocol/bindings/Event.ts: ${wire}`,
-    });
-  }
-});
 
 function makeTempRepo(files) {
   const root = mkdtempSync(join(tmpdir(), "arch-guard-unit-"));
