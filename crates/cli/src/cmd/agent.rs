@@ -94,7 +94,8 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
             let rows: Vec<Vec<String>> = list
                 .agents
                 .iter()
-                .map(|a| {
+                .map(|entry| {
+                    let a = &entry.agent;
                     vec![
                         a.name.clone(),
                         a.plugin.clone(),

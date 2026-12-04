@@ -1,12 +1,11 @@
 // Compact typed builders for `preview:mock`.
-import type { Agent } from "@bindings/Agent";
 import type { AgentStatus } from "@bindings/AgentStatus";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { Device } from "@bindings/Device";
 import type { DriverKind } from "@bindings/DriverKind";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { QuotaResponse } from "@bindings/QuotaResponse";
-import type { AgentNow, AgentRelations } from "../lib/relations";
+import type { RosterEntry } from "@bindings/RosterEntry";
 import { emptyState, type MockState } from "./mockState";
 
 export const REPO = "C:/work/shop";
@@ -36,14 +35,19 @@ export const driverOf = (plugin: string): DriverKind =>
 export const capabilitiesOf = (plugin: string): Capabilities => CAPS[driverOf(plugin)];
 
 type AgentInit = {
-  name: string; plugin: "claude" | "codex" | "codebuddy" | "cursor" | "mock"; model?: string;
+  name: string; plugin: string; model?: string;
   status?: AgentStatus; cwd?: string; home?: string;
-  createdMinutesAgo?: number; topic?: string; now?: AgentNow | null;
+  createdMinutesAgo?: number; topic?: string;
+  identity?: Pick<RosterEntry, "session_domain" | "team_work_id">;
 };
 
-export function agent(init: AgentInit): Agent & AgentRelations {
+export function agent(init: AgentInit): RosterEntry {
   return {
-    ...(init.now !== undefined ? { now: init.now } : {}),
+    ...(init.identity ?? { session_domain: "solo", team_work_id: null }),
+    last_activity_at: null,
+    unguarded: false,
+    delivery: { state: "idle", queued: 0 },
+    now: null,
     id: uid(),
     name: init.name,
     name_source: "chosen",
@@ -61,17 +65,18 @@ export function agent(init: AgentInit): Agent & AgentRelations {
   };
 }
 
-export function team() {
+export function team(workId: string) {
+  const identity = { session_domain: "team", team_work_id: workId } as const;
   return {
-    ada: agent({ name: "Ada", plugin: "claude", model: "claude-opus-4-1" }),
-    rex: agent({ name: "Rex", plugin: "codex", model: "gpt-5-codex" }),
-    mia: agent({ name: "Mia", plugin: "claude", model: "claude-sonnet-4-5" }),
-    sam: agent({ name: "Sam", plugin: "claude", model: "claude-opus-4-1" }),
+    ada: agent({ name: "Ada", identity, plugin: "claude", model: "claude-opus-4-1" }),
+    rex: agent({ name: "Rex", identity, plugin: "codex", model: "gpt-5-codex" }),
+    mia: agent({ name: "Mia", identity, plugin: "claude", model: "claude-sonnet-4-5" }),
+    sam: agent({ name: "Sam", identity, plugin: "claude", model: "claude-opus-4-1" }),
   };
 }
 
-export const clone = (of: Agent, suffix: string, status: AgentStatus, cwd: string): Agent =>
-  agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, status, cwd, createdMinutesAgo: 40 });
+export const clone = (of: RosterEntry, suffix: string, status: AgentStatus, cwd: string): RosterEntry =>
+  agent({ name: `${of.name}-${suffix}`, identity: { session_domain: of.session_domain, team_work_id: of.team_work_id }, plugin: of.plugin, model: of.model ?? undefined, status, cwd, createdMinutesAgo: 40 });
 
 export const devices = (): Device[] => [
   { id: "dev-mock", name: "工作站", level: "admin", created_at: ago(60 * 24 * 12), last_seen_at: ago(2), os: "windows" },

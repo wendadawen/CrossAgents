@@ -8,8 +8,7 @@
  */
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import { activityWord } from "../../lib/taskWord.ts";
-import type { Agent } from "@bindings/Agent";
-import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
+import type { RosterEntry } from "@bindings/RosterEntry";
 import type { Run } from "@bindings/Run";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
 import type { Task } from "@bindings/Task";
@@ -18,7 +17,7 @@ import { compareInstants, listTime } from "../../lib/listTime.ts";
 import { prettyModel } from "../../lib/models.ts";
 import { homeOf, isChat, wsKey, wsName } from "../../lib/projectView.ts";
 import { contentRows, searchTerms, type ContentRow } from "../../lib/sidebarTree.ts";
-import { conversationName } from "../../lib/workGroup.ts";
+import { chatTitleOf } from "../../lib/workGroup.ts";
 import type { WaitItem } from "../wait";
 import { applyOrder } from "./modelOrder.ts";
 
@@ -83,9 +82,9 @@ export type ConversationListView = {
 type SavedOrder = { rows: readonly string[]; groups: readonly string[] };
 
 export type ConversationListInput = {
-  agents: readonly (Agent & Pick<ListAgentsResponse["agents"][number], "session_domain" | "team_work_id" | "last_activity_at">)[];
+  agents: readonly RosterEntry[];
   works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at" | "archived_at">[];
-  /** 全部的轮和任务：用来认出执行者，和团队对话的在做 / 失败。 */
+  /** 全部的轮和任务：用于团队对话的在做 / 失败。 */
   runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[]; activity?: ExecutionActivity }[];
   /** 现在等你的事（lib 之外的 features/wait）：决定「等你」点。 */
   waits: readonly Pick<WaitItem, "kind" | "who" | "conversation">[];
@@ -136,21 +135,6 @@ export function toConversationListView(input: ConversationListInput): Conversati
     const previous = teamActivity.get(a.team_work_id);
     if (!previous || compareInstants(a.last_activity_at, previous) > 0) teamActivity.set(a.team_work_id, a.last_activity_at);
   }
-
-  const workLeads = new Set<string>(works.map((w) => w.lead));
-  const leadIds = new Set<string>(workLeads);
-  for (const { run } of runs) if (run.planner) leadIds.add(run.planner);
-  // 执行者：做过任务或评审任务、又不是哪个 Leader 的人。
-  const executorIds = new Set<string>();
-  for (const { tasks } of runs) {
-    for (const t of tasks) {
-      if (t.assignee) executorIds.add(t.assignee);
-      if (t.reviewer) executorIds.add(t.reviewer);
-    }
-  }
-  // 名字只在工作组里出现：单人对话用主题，还没主题时是「新对话」。
-  const members = new Set(agents.filter((agent) => agent.session_domain === "team").map((agent) => agent.id));
-  const isExecutor = (a: Agent) => !leadIds.has(a.id) && executorIds.has(a.id);
 
   const waitingAgents = new Set<string>();
   const waitingRoutes = new Set<string>();
@@ -207,8 +191,6 @@ export function toConversationListView(input: ConversationListInput): Conversati
   }
 
   for (const a of agents) {
-    if (workLeads.has(a.id)) continue; // 团队对话已经是一行
-    if (isExecutor(a)) continue;
     if (a.session_domain !== "solo") continue;
     const inProject = !isChat(a);
     const project = inProject ? wsName(homeOf(a)) : "";
@@ -220,7 +202,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
       kind: "agent",
       agentId: a.id,
       workId: null,
-      title: conversationName(a, members),
+      title: chatTitleOf(a),
       timeText: listTime(activityAt, nowDate),
       activityAt,
       dot: "none",

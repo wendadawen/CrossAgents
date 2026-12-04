@@ -18,14 +18,15 @@ export const DEFAULT_SCENARIO = "running";
 
 function oauthRun(status: "running" | "awaiting_approval" | "completed") {
   const state = emptyHub();
-  const { ada, rex, mia, sam } = team();
+  const workId = uid();
+  const { ada, rex, mia, sam } = team(workId);
   const plan = [
     planned("a", "OAuth 回调与校验", "实现 PKCE 回调路由", "rex"),
     planned("b", "Token 存储与刷新", "安全保存刷新令牌", "mia", ["a"]),
     planned("c", "登录页按钮与错误态", "接通后端并补齐状态提示", "rex", ["a"]),
   ];
   const r = run({ title: "OAuth 登录", request: "把邮箱登录补上 OAuth 登录，测试跑过。", planner: ada, worker: rex, team: [rex, mia, sam], status, plan, minutesAgo: 35 });
-  const work: Work = { id: uid(), title: "OAuth 登录", repo: REPO, lead: ada.id, team: [rex.id, mia.id, sam.id], team_permission: "default", created_at: ago(40), updated_at: ago(2) };
+  const work: Work = { id: workId, title: "OAuth 登录", repo: REPO, lead: ada.id, team: [rex.id, mia.id, sam.id], team_permission: "default", created_at: ago(40), updated_at: ago(2) };
   r.work_id = work.id;
   state.works = [work];
 
@@ -111,7 +112,7 @@ function modelSearchScene() {
 
 function settingsScene() {
   const state = emptyHub();
-  const { ada } = team();
+  const ada = agent({ name: "Ada", plugin: "claude", model: "claude-opus-4-1" });
   state.agents.push(ada);
   state.devices = devices();
   state.notes = [

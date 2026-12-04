@@ -182,7 +182,7 @@ pub async fn run(ctx: &Context, args: SetupArgs) -> Result<()> {
         (format!("{}-planner", account.id), planner_model),
         (format!("{}-worker", account.id), worker_model),
     ] {
-        if let Some(found) = existing.agents.iter().find(|a| a.name == name) {
+        if let Some(found) = existing.agents.iter().map(|entry| &entry.agent).find(|a| a.name == name) {
             println!("{name} already exists; keeping it");
             agents_by_name.push((found.name.clone(), found.id));
             continue;

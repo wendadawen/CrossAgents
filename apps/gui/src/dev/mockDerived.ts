@@ -1,6 +1,6 @@
 // What the mock hub derives from its state, as the real hub's `GET /v1/agents` and `/v1/info` do.
 import type { Agent } from "@bindings/Agent";
-import type { AgentRelations } from "../lib/relations";
+import type { RosterEntry } from "@bindings/RosterEntry";
 import { turnStat } from "../lib/diff";
 import { worksInCheckout } from "../lib/runMode";
 import { turnsOf } from "../lib/transcriptFold";
@@ -8,7 +8,7 @@ import type { MockState } from "./mockState";
 
 export { turnStat, turnsOf };
 
-export function relationsFor(state: MockState, agent: Agent): { now: AgentRelations["now"] } {
+export function relationsFor(state: MockState, agent: Agent): Pick<RosterEntry, "now"> {
   const x = state.executions?.[agent.id];
   if (x) { const kind = x.role === "lead" ? "lead" : x.role === "reviewer" ? "reviewing" : "working"; return { now: { kind, run_id: x.run_id, run_title: x.run_title, task_key: kind === "lead" ? null : x.task_key } }; }
   const live = new Set(["planning", "awaiting_approval", "running", "paused"]);

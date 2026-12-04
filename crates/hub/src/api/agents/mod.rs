@@ -5,10 +5,11 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::Utc;
-use crossagents_api_types::{CreateAgentRequest, ErrorCode, ListAgentsResponse};
+use crossagents_api_types::{CreateAgentRequest, ErrorCode, ListAgentsResponse, RosterEntry};
 use crossagents_core::{
-    Agent, AgentId, AgentStatus, CoreError, DriverKind, EventKind,
+    Agent, AgentId, AgentStatus, CoreError, DriverKind, EventKind, SessionDomain,
 };
+use crossagents_core::store::SessionIdentity;
 use serde::Deserialize;
 
 use super::{ApiResult, AppError, AppState};
@@ -68,10 +69,11 @@ pub(super) async fn list_agents(
     } else {
         None
     };
-    let agents = state.store().list_agents().await?;
+    let snapshots = state.store().roster_snapshot().await?;
     let mut unique: Vec<(UnusableKey, &Agent)> = Vec::new();
     let mut seen = HashSet::new();
-    for agent in &agents {
+    for snapshot in &snapshots {
+        let agent = &snapshot.agent;
         if agent.archived_at.is_some() {
             continue;
         }
@@ -81,7 +83,7 @@ pub(super) async fn list_agents(
         }
     }
     let store = state.store().as_ref();
-    let (unusable_res, relations_res, activity_res) = tokio::join!(
+    let (unusable_res, relations_res) = tokio::join!(
         futures::future::try_join_all(unique.into_iter().map(|(key, agent)| {
             let policy_ref = policy.as_ref();
             async move {
@@ -92,49 +94,39 @@ pub(super) async fn list_agents(
             }
         })),
         crossagents_orchestrator::relations::Relations::of(store),
-        store.conversation_activity(),
     );
     let unusable_map: HashMap<UnusableKey, Option<String>> = unusable_res?.into_iter().collect();
     let relations = relations_res?;
-    let activity = activity_res?;
-    let last_activity_at = agents.iter().map(|agent| activity.get(&agent.id).copied()).collect();
-    let mut domains = Vec::with_capacity(agents.len());
-    let mut team_work_ids = Vec::with_capacity(agents.len());
-    let mut unusable = Vec::with_capacity(agents.len());
-    let mut unguarded = Vec::with_capacity(agents.len());
-    let mut cursor_mcp = Vec::with_capacity(agents.len());
-    let mut now = Vec::with_capacity(agents.len());
-    let mut delivery = Vec::with_capacity(agents.len());
-    for agent in &agents {
-        domains.push(state.store().session_domain(agent.id).await?);
-        team_work_ids.push(state.store().team_work(agent.id).await?);
-        unguarded.push(crossagents_orchestrator::approval::unguarded(
-            agent,
-            policy.as_ref(),
-        ));
-        cursor_mcp.push(
-            mcp::cursor_mcp_status(&state.runtime, agent, store, policy.as_ref())
-                .await?,
-        );
-        unusable.push(if agent.archived_at.is_some() {
+    let mut agents = Vec::with_capacity(snapshots.len());
+    for snapshot in snapshots {
+        let agent = snapshot.agent;
+        let (session_domain, team_work_id) = match snapshot.identity {
+            SessionIdentity::Solo => (SessionDomain::Solo, None),
+            SessionIdentity::Team(work) => (SessionDomain::Team, work),
+        };
+        let unguarded = crossagents_orchestrator::approval::unguarded(&agent, policy.as_ref());
+        let cursor_mcp =
+            mcp::cursor_mcp_status(&state.runtime, &agent, store, policy.as_ref()).await?;
+        let unusable = if agent.archived_at.is_some() {
             None
         } else {
-            unusable_map.get(&unusable_key(agent)).cloned().flatten()
+            unusable_map.get(&unusable_key(&agent)).cloned().flatten()
+        };
+        let now = relations.now.get(&agent.id).cloned();
+        let delivery = state.runtime.delivery_state(&agent).await;
+        agents.push(RosterEntry {
+            agent,
+            session_domain,
+            team_work_id,
+            last_activity_at: snapshot.last_activity_at,
+            unusable,
+            unguarded,
+            cursor_mcp,
+            delivery,
+            now,
         });
-        now.push(relations.now.get(&agent.id).cloned());
-        delivery.push(state.runtime.delivery_state(agent).await);
     }
-    Ok(Json(ListAgentsResponse {
-        agents,
-        domains,
-        team_work_ids,
-        last_activity_at,
-        unusable,
-        unguarded,
-        cursor_mcp,
-        delivery,
-        now,
-    }))
+    Ok(Json(ListAgentsResponse { agents }))
 }
 
 #[derive(Deserialize)]

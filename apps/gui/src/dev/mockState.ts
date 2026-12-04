@@ -1,4 +1,4 @@
-import type { Agent } from "@bindings/Agent";
+import type { RosterEntry } from "@bindings/RosterEntry";
 import type { AgentCommandsResponse } from "@bindings/AgentCommandsResponse";
 import type { AgentExecution } from "@bindings/AgentExecution";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
@@ -17,7 +17,7 @@ import type { LocalHubStatus, RemoteClientSnapshot, UpdateState } from "../bridg
 import type { MockConnectionOptions } from "./mockConnection";
 
 export type MockState = {
-  agents: Agent[];
+  agents: RosterEntry[];
   agentCommands?: Record<string, AgentCommandsResponse>;
   runs: RunDetail[];
   works?: Work[];

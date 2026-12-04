@@ -630,7 +630,7 @@ async fn migration_0003_backfills_event_message_id_and_human_run_id_with_indexes
 
 #[tokio::test]
 async fn session_domain_migration_preserves_identity_and_rejects_conversion() {
-    use crossagents_core::{SessionDomain, Work, WorkId};
+    use crossagents_core::{SessionDomain, Work, WorkId, store::SessionIdentity};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("legacy.db");
     let old = pool_at_migration_one(&path).await;
@@ -660,6 +660,18 @@ async fn session_domain_migration_preserves_identity_and_rejects_conversion() {
         for id in [lead.id, mate.id] {
             assert_eq!(store.session_domain(id).await.unwrap(), SessionDomain::Team);
             assert_eq!(store.team_work(id).await.unwrap(), Some(work.id));
+        }
+        let roster = store.roster_snapshot().await.unwrap();
+        assert_eq!(roster.len(), 3);
+        for (id, identity) in [
+            (solo.id, SessionIdentity::Solo),
+            (lead.id, SessionIdentity::Team(Some(work.id))),
+            (mate.id, SessionIdentity::Team(Some(work.id))),
+        ] {
+            let entry = roster.iter().find(|entry| entry.agent.id == id).unwrap();
+            assert_eq!(entry.identity, identity);
+            assert_eq!(entry.agent, store.get_agent(id).await.unwrap());
+            assert_eq!(entry.last_activity_at, None);
         }
         assert_eq!(store.get_work(work.id).await.unwrap(), work);
         let blocked = sqlx::query("UPDATE agents SET session_domain='team' WHERE id=?")

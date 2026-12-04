@@ -51,6 +51,21 @@ pub enum SessionDomain {
     Team,
 }
 
+/// Persisted identity of a session, including a team session awaiting ownership.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionIdentity {
+    Solo,
+    Team(Option<crate::WorkId>),
+}
+
+/// The persistent part of a roster entry, read from one storage snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RosterSnapshot {
+    pub agent: Agent,
+    pub identity: SessionIdentity,
+    pub last_activity_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 #[async_trait]
 pub trait Store: Send + Sync {
     /// Latest failure proving this account cannot use this model.
@@ -136,8 +151,8 @@ pub trait Store: Send + Sync {
     }
     async fn get_agent(&self, id: AgentId) -> Result<Agent, CoreError>;
     async fn list_agents(&self) -> Result<Vec<Agent>, CoreError>;
-    /// Latest persisted conversation activity per existing agent. Agents without activity are absent.
-    async fn conversation_activity(&self) -> Result<std::collections::HashMap<AgentId, chrono::DateTime<chrono::Utc>>, CoreError>;
+    /// Permission-projected agents, their persistent identity and latest conversation activity.
+    async fn roster_snapshot(&self) -> Result<Vec<RosterSnapshot>, CoreError>;
     async fn delete_agent(&self, id: AgentId) -> Result<(), CoreError>;
     async fn update_agent_status(&self, id: AgentId, status: AgentStatus) -> Result<(), CoreError>;
     /// Renames the agent; fails with [`CoreError::Conflict`] if another has the name

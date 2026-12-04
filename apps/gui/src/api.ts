@@ -189,7 +189,7 @@ export const api = {
   },
 
   /** `executions`: also the execution sessions cloned for a task before teammates did the work themselves. */
-  listAgents: (executions = false) => request<ListAgentsResponse>("GET", executions ? "/v1/agents?executions=true" : "/v1/agents"),
+  listAgents: () => request<ListAgentsResponse>("GET", "/v1/agents"),
   createAgent: (req: CreateAgentRequest) => request<Agent>("POST", "/v1/agents", req),
   createTeamAgent: (req: CreateAgentRequest) => request<Agent>("POST", "/v1/team-agents", req),
   /** The workspace's sessions, most recently used first; availability is advisory (the hub

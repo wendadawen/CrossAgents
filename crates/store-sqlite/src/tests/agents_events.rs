@@ -192,6 +192,7 @@ async fn data_survives_reopen() {
 
 #[tokio::test]
 async fn conversation_activity_is_the_latest_persisted_event_across_reopen() {
+    use crossagents_core::store::SessionIdentity;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.db");
     let alice = agent("activity-alice");
@@ -223,17 +224,34 @@ async fn conversation_activity_is_the_latest_persisted_event_across_reopen() {
                 id: subject.id, from: AgentStatus::Stopped, to: AgentStatus::Idle,
             }).await.unwrap();
         }
-        let latest = store.conversation_activity().await.unwrap();
-        assert_eq!(latest.get(&alice.id), Some(&alice_at));
-        assert_eq!(latest.get(&member.id), Some(&member_at));
-        assert!(!latest.contains_key(&empty.id));
+        let roster = store.roster_snapshot().await.unwrap();
+        assert_eq!(roster.len(), 3);
+        for (subject, identity, activity) in [
+            (&alice, SessionIdentity::Solo, Some(alice_at)),
+            (&member, SessionIdentity::Team(None), Some(member_at)),
+            (&empty, SessionIdentity::Solo, None),
+        ] {
+            let entry = roster.iter().find(|entry| entry.agent.id == subject.id).unwrap();
+            assert_eq!(entry.agent, store.get_agent(subject.id).await.unwrap());
+            assert_eq!(entry.identity, identity);
+            assert_eq!(entry.last_activity_at, activity);
+        }
+        store.set_agent_archived(member.id, Some(Utc::now())).await.unwrap();
         store.close().await;
     }
     let store = SqliteStore::open(&path).await.unwrap();
-    let latest = store.conversation_activity().await.unwrap();
-    assert_eq!(latest.len(), 2);
-    assert_eq!(latest.get(&alice.id), Some(&alice_at));
-    assert_eq!(latest.get(&member.id), Some(&member_at));
+    let roster = store.roster_snapshot().await.unwrap();
+    assert_eq!(roster.len(), 3);
+    let alice_entry = roster.iter().find(|entry| entry.agent.id == alice.id).unwrap();
+    assert_eq!(alice_entry.last_activity_at, Some(alice_at));
+    assert_eq!(alice_entry.identity, SessionIdentity::Solo);
+    let member_entry = roster.iter().find(|entry| entry.agent.id == member.id).unwrap();
+    assert_eq!(member_entry.last_activity_at, Some(member_at));
+    assert_eq!(member_entry.identity, SessionIdentity::Team(None));
+    assert!(member_entry.agent.archived_at.is_some());
+
+    store.delete_agent(member.id).await.unwrap();
+    assert!(store.roster_snapshot().await.unwrap().iter().all(|entry| entry.agent.id != member.id));
     store.close().await;
 }
 

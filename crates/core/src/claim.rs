@@ -54,6 +54,7 @@ impl AgentClaim {
 
 /// What an agent is doing now, derived from its active claim (`GET /v1/agents` `now`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum NowKind {
     Lead,
@@ -73,6 +74,7 @@ impl From<ClaimRole> for NowKind {
 
 /// An agent's current relation to a run: leading it, or working on or reviewing a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AgentNow {
     pub kind: NowKind,
     pub run_id: RunId,
