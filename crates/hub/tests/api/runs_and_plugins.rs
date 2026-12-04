@@ -589,11 +589,15 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
     assert_eq!(p2_turns[1].message_id, msgs[1]);
 
     // 3. Lazy details are scoped to the turn, including older paginated history.
+    let instance_id = json!(instance);
+    let instance_id = instance_id.as_str().unwrap();
+    let selector = format!("target=key&session_instance_id={instance_id}");
     for (i, message_id) in msgs.iter().enumerate() {
         let tool_res: ToolCallDetailResponse = t
-            .get(&format!("/v1/agents/{}/turns/{message_id}/tools/tool-shared", agent.id))
-            .query(&[("target", "key")])
-            .query(&[("session_instance_id", instance)])
+            .get(&format!(
+                "/v1/agents/{}/turns/{message_id}/tools/tool-shared?{selector}",
+                agent.id
+            ))
             .send()
             .await
             .unwrap()
@@ -603,39 +607,71 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
         assert_eq!(tool_res.message_id, *message_id);
         assert_eq!(tool_res.tool_call_id, "tool-shared");
         assert_eq!(tool_res.lifecycle, lifecycle);
-        assert_eq!(tool_res.key.as_ref().unwrap().message_id, *message_id);
+        assert_eq!(
+            tool_res.key,
+            Some(ToolCallKey {
+                agent_id: agent.id,
+                message_id: *message_id,
+                session_instance_id: instance,
+                vendor_call_id: "tool-shared".into(),
+            })
+        );
         assert_eq!(
             tool_res.detail.as_ref().and_then(|d| d.command.as_deref()),
             Some(format!("echo {i}").as_str())
         );
     }
     let missing = t
-        .get(&format!("/v1/agents/{}/turns/{}/tools/tool-shared", agent.id, MessageId::new()))
-        .query(&[("target", "key")])
-        .query(&[("session_instance_id", instance)])
+        .get(&format!(
+            "/v1/agents/{}/turns/{}/tools/tool-shared?{selector}",
+            agent.id, MessageId::new()
+        ))
         .send()
         .await
         .unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     let other: Agent = t.create("Other").await.json().await.unwrap();
     let foreign = t
-        .get(&format!("/v1/agents/{}/turns/{}/tools/tool-shared", other.id, msgs[0]))
-        .query(&[("target", "key")])
-        .query(&[("session_instance_id", instance)])
+        .get(&format!(
+            "/v1/agents/{}/turns/{}/tools/tool-shared?{selector}",
+            other.id, msgs[0]
+        ))
         .send()
         .await
         .unwrap();
     assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
-    let detail_path = format!("/v1/agents/{}/turns/{}/tools/tool-shared", agent.id, msgs[0]);
+    let tool_path = format!("/v1/agents/{}/turns/{}/tools/tool-shared", agent.id, msgs[0]);
+    let wrong_instance = json!(SessionInstanceId::new());
+    let wrong_instance = wrong_instance.as_str().unwrap();
+    for (query, status) in [
+        (
+            format!("target=key&session_instance_id={wrong_instance}"),
+            StatusCode::NOT_FOUND,
+        ),
+        ("target=legacy".into(), StatusCode::NOT_FOUND),
+        ("target=key".into(), StatusCode::BAD_REQUEST),
+        (
+            format!("target=legacy&session_instance_id={instance_id}"),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let response = t
+            .get(&format!("{tool_path}?{query}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status, "{query}");
+    }
+    let detail_path = format!("{tool_path}?{selector}");
     let other_token = t.hub.issue_agent_token(other.id).await;
     for (token, status) in [
         (&t.hub.read_token, StatusCode::OK),
         (&other_token, StatusCode::FORBIDDEN),
     ] {
-        let response = t.client.get(t.url(&detail_path))
+        let response = t
+            .client
+            .get(t.url(&detail_path))
             .bearer_auth(token)
-            .query(&[("target", "key")])
-            .query(&[("session_instance_id", instance)])
             .send()
             .await
             .unwrap();
@@ -760,12 +796,12 @@ async fn explicit_discussion_wait_is_independent_of_the_wakeup_policy() {
 
 #[tokio::test]
 async fn run_trace_keeps_persisted_command_evidence_in_its_own_domain() {
-    use crossagents_api_types::{CommandTraceEvidence, RunTrace};
+    use crossagents_api_types::{CommandTraceEvidence, RunTrace, ToolCallDetailResponse};
     use crossagents_core::exec::{
         ExecutionOutcome, ExecutionPhase, ExecutionReceipt, NotStartedReason,
     };
     use crossagents_core::tool_lifecycle::{
-        SessionInstanceId, SuccessEvidence, ToolCallKey, ToolLifecycle, ToolOutcome,
+        SessionInstanceId, SuccessEvidence, ToolCallKey, ToolLifecycle, ToolOutcome, UnknownEvidence,
     };
     use crossagents_core::{DriverKind, EventKind, MessageId, TaskId, TaskStatus, ToolStatus};
 
@@ -856,6 +892,31 @@ async fn run_trace_keeps_persisted_command_evidence_in_its_own_domain() {
     ] {
         store.append_event(event).await.unwrap();
     }
+
+    let legacy: ToolCallDetailResponse = t
+        .get(&format!(
+            "/v1/agents/{}/turns/{message}/tools/legacy?target=legacy",
+            worker.id
+        ))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(legacy.message_id, message);
+    assert_eq!(legacy.tool_call_id, "legacy");
+    assert_eq!(legacy.key, None);
+    assert_eq!(
+        legacy.lifecycle,
+        ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Unknown {
+                evidence: UnknownEvidence::LegacyMissingEvidence,
+            },
+        }
+    );
 
     let trace: RunTrace = t
         .get(&format!("/v1/runs/{}/trace", run.id))

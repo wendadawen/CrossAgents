@@ -140,6 +140,13 @@ pub(super) struct ForwardEvents {
     pub(super) permissions: Option<Arc<dyn crossagents_core::PermissionHandler>>,
 }
 
+struct SessionScope<'a> {
+    bus: &'a EventBus,
+    runtime: &'a Weak<RuntimeInner>,
+    id: AgentId,
+    generation: u64,
+}
+
 /// Turns session events and turn control into published events, coalescing output text.
 pub(super) async fn forward_events(ctx: ForwardEvents) {
     let ForwardEvents {
@@ -160,6 +167,12 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
         mut tool_evidence,
         permissions,
     } = ctx;
+    let scope = SessionScope {
+        bus: &bus,
+        runtime: &runtime,
+        id,
+        generation,
+    };
     let mut out = Coalescer::default();
     let mut tick = tokio::time::interval(FLUSH_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -180,7 +193,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                     if let Some(witness) = witness.as_mut() { witness.observe(&event); }
                     if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                     let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
-                    if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules, &mut tool_evidence, running).await {
+                    if handle_session_event(&scope, event, &mut out, &mut rules, &mut tool_evidence, running).await {
                         if let Some(handler) = &permissions {
                             handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::Disconnected).await;
                         }
@@ -218,7 +231,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                         if let Some(witness) = witness.as_mut() { witness.observe(&event); }
                         if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                         let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
-                        if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules, &mut tool_evidence, running).await {
+                        if handle_session_event(&scope, event, &mut out, &mut rules, &mut tool_evidence, running).await {
                             if let Some(handler) = &permissions {
                                 handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::Disconnected).await;
                             }
@@ -345,32 +358,32 @@ async fn settle_tools(
 
 /// Returns `true` when the session is gone and forwarding should end.
 async fn handle_session_event(
-    bus: &Arc<EventBus>,
-    id: AgentId,
+    scope: &SessionScope<'_>,
     event: SessionEvent,
     out: &mut Coalescer,
-    runtime: &Weak<RuntimeInner>,
-    generation: u64,
     rules: &mut StreamRules,
     evidence: &mut ToolEvidence,
     running: Option<MessageId>,
 ) -> bool {
+    let SessionScope {
+        bus,
+        runtime,
+        id,
+        generation,
+    } = *scope;
     let SessionEvent { kind: event, .. } = event;
-    match event {
-        SessionEventKind::Output { stream, text } => {
-            let injections = rules.on_output(&text);
-            out.push(bus, id, Stream::Output(stream), text).await;
-            if !injections.is_empty() {
-                // The output that matched goes out before the rule that answers it.
-                out.flush(bus, id).await;
-                // Handing the rule in may wait on the driver (a steer is a request, and an
-                // interrupt is not always instant), so it runs beside the pump: output keeps
-                // flowing while it does.
-                tokio::spawn(inject(runtime.clone(), id, generation, injections));
-            }
-            return false;
+    if let SessionEventKind::Output { stream, text } = event {
+        let injections = rules.on_output(&text);
+        out.push(bus, id, Stream::Output(stream), text).await;
+        if !injections.is_empty() {
+            // The output that matched goes out before the rule that answers it.
+            out.flush(bus, id).await;
+            // Handing the rule in may wait on the driver (a steer is a request, and an
+            // interrupt is not always instant), so it runs beside the pump: output keeps
+            // flowing while it does.
+            tokio::spawn(inject(runtime.clone(), id, generation, injections));
         }
-        _ => {}
+        return false;
     }
     out.flush(bus, id).await;
     let matched = match evidence.observe(bus, running, &event).await {
@@ -577,12 +590,14 @@ mod tests {
         });
         assert!(
             !handle_session_event(
-                &bus,
-                id,
+                &SessionScope {
+                    bus: &bus,
+                    runtime: &Weak::new(),
+                    id,
+                    generation: 0,
+                },
                 call.into(),
                 &mut coalescer,
-                &Weak::new(),
-                0,
                 &mut rules,
                 &mut evidence,
                 Some(message_id),

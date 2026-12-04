@@ -150,6 +150,7 @@ async fn send(client: &Client, hub: &RunningHub, agent: &Agent, text: &str) -> M
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             if transcript(client, hub, agent, false)
+                .await
                 .turns()
                 .any(|turn| turn.message_id == response.message_id && turn.completed_at.is_some())
             {
@@ -202,14 +203,17 @@ async fn assert_projections(
     assert!(
         matches!(slim_call, TranscriptItem::ToolCall { key: slim_key, lifecycle: slim_lifecycle, .. } if slim_key == key && slim_lifecycle == lifecycle)
     );
+    let instance = json!(key.as_ref().unwrap().session_instance_id);
+    let instance = instance.as_str().unwrap();
     let lazy: ToolCallDetailResponse = client
         .get(url(
             hub,
-            &format!("/v1/agents/{}/turns/{message}/tools/reused", agent.id),
+            &format!(
+                "/v1/agents/{}/turns/{message}/tools/reused?target=key&session_instance_id={instance}",
+                agent.id
+            ),
         ))
         .bearer_auth(&hub.token)
-        .query(&[("target", "key")])
-        .query(&[("session_instance_id", key.as_ref().unwrap().session_instance_id)])
         .send()
         .await
         .unwrap()
