@@ -639,6 +639,38 @@ jobs:
         run: |
           mkdir -p e2e-logs
           CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=mobile-resume 2>&1 | tee e2e-logs/mobile-resume.log
+      - name: Real-Hub setting-row
+        id: setting-row
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=setting-row 2>&1 | tee e2e-logs/setting-row.log
+      - name: Real-Hub notification-identity
+        id: notification-identity
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=notification-identity 2>&1 | tee e2e-logs/notification-identity.log
+      - name: Real-Hub composer-desktop
+        id: composer-desktop
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}
+        env:
+          REAL_HUB_VISUAL_DIR: ${{ github.workspace }}/e2e-visuals
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=composer-desktop 2>&1 | tee e2e-logs/composer-desktop.log
+      - name: Real-Hub composer-mobile
+        id: composer-mobile
+        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}
+        env:
+          REAL_HUB_VISUAL_DIR: ${{ github.workspace }}/e2e-visuals
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          CROSSAGENTS_BIN=./target/debug/crossagents npm --prefix apps/gui run test:e2e:real-hub -- --scenario=composer-mobile 2>&1 | tee e2e-logs/composer-mobile.log
       - name: Real-Hub browser-isolation
         id: browser-isolation
         if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}
@@ -654,7 +686,7 @@ jobs:
           node --input-type=module <<'JS'
           import { appendFileSync } from "node:fs";
           const steps = JSON.parse(process.env.STEPS);
-          const required = ["http-routes", "command-log", "pdf", "sse-revocation", "wide", "narrow", "web", "mismatch", "mobile-resume", "browser-isolation"];
+          const required = ["http-routes", "command-log", "pdf", "sse-revocation", "wide", "narrow", "web", "mismatch", "mobile-resume", "setting-row", "notification-identity", "composer-desktop", "composer-mobile", "browser-isolation"];
           for (const id of required) {
             const outcome = steps[id]?.outcome;
             const state = outcome === "success" ? "PASS" : outcome === "failure" ? "FAIL" : "BLOCKED";
@@ -670,6 +702,14 @@ jobs:
         with:
           name: real-hub-e2e-logs
           path: e2e-logs
+          if-no-files-found: ignore
+
+      - name: Upload composer viewport screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: real-hub-composer-visuals
+          path: e2e-visuals/*.png
           if-no-files-found: ignore
 
   ci-gate:

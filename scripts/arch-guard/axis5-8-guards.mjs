@@ -455,7 +455,8 @@ function checkRequiredCiLanes(ci) {
   ], "Real-Hub mock agent binary");
   const realScenarios = {
     "http-routes": null, "command-log": null, pdf: null, "sse-revocation": null,
-    wide: "gui", narrow: "gui", web: "web", mismatch: "gui", "mobile-resume": null, "browser-isolation": "gui",
+    wide: "gui", narrow: "gui", web: "web", mismatch: "gui", "mobile-resume": null,
+    "setting-row": "gui", "notification-identity": "gui", "composer-desktop": "gui", "composer-mobile": "gui", "browser-isolation": "gui",
   };
   for (const [job, scenarios] of Object.entries({ "multi-host-e2e": { desktop: "desktop", android: "android" }, "real-hub-e2e": realScenarios })) {
     for (const [id, bundle] of Object.entries(scenarios)) {
@@ -468,7 +469,11 @@ function checkRequiredCiLanes(ci) {
         ? "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs"
         : `npm --prefix apps/gui run test:e2e${real ? ":real-hub" : ""} -- --scenario=${id}`;
       const cmd = `${real ? "CROSSAGENTS_BIN=./target/debug/crossagents " : ""}${runner} 2>&1 | tee e2e-logs/${id}.log`;
-      requireLines(byId(job, id), [`if: ${condition}`, "shell: bash", cmd], `${job} scenario ${id}`);
+      const step = byId(job, id);
+      requireLines(step, [`if: ${condition}`, "shell: bash", cmd], `${job} scenario ${id}`);
+      if (id.startsWith("composer-")) {
+        requireLines(step, ["REAL_HUB_VISUAL_DIR: ${{ github.workspace }}/e2e-visuals"], `${id} visual output`);
+      }
     }
     const summary = jobs.get(job)?.steps.find(step => step.startsWith("name: Report required E2E scenarios\n"));
     requireLines(summary, [
@@ -479,6 +484,11 @@ function checkRequiredCiLanes(ci) {
     const logs = jobs.get(job)?.steps.find(step => step.startsWith("name: Upload scenario logs\n"));
     requireLines(logs, ["if: always()", "uses: actions/upload-artifact@v7", "path: e2e-logs"], `${job} diagnostics`);
   }
+
+  const visuals = jobs.get("real-hub-e2e")?.steps.find(step => step.startsWith("name: Upload composer viewport screenshots\n"));
+  requireLines(visuals, [
+    "if: always()", "uses: actions/upload-artifact@v7", "name: real-hub-composer-visuals", "path: e2e-visuals/*.png",
+  ], "Real-Hub composer visual artifacts");
 
   const gate = jobs.get("ci-gate");
   requireLines(gate?.header, [`needs: [${requiredJobs.join(", ")}]`, "if: always()"], "CI gate");
