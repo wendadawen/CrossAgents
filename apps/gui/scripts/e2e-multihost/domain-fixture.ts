@@ -80,7 +80,7 @@ export function proDomain(capabilities: Capabilities, now = new Date().toISOStri
   const run: Run = {
     origin_chat_id: null, work_id: work.id, continuation: null,
     id: "r-pro-1", title: work.title, request: "完成多端同步引擎与团队顶栏统一优化",
-    planner: lead.id, status: "running",
+    planner: lead.id, status: "running", pending_since: null,
     config: {
       worker: worker.id, reviewer: null, auto_approve: false, max_attempts: 3, team: work.team,
       policy: {
