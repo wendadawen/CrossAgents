@@ -539,10 +539,15 @@ async fn work_roster_is_checked_when_a_new_claim_is_inserted() {
     let member = super::agent("Rex");
     let spare = super::agent("Spare");
     let other_lead = super::agent("Other lead");
-    let namesake = super::agent("Rex");
-    for a in [&lead, &member, &spare, &other_lead, &namesake] {
+    let outsider = super::agent("Other Rex");
+    for a in [&lead, &member, &spare, &other_lead, &outsider] {
         store.insert_team_agent(a).await.unwrap();
     }
+    // Team agent names are globally unique; a duplicate name cannot create an identity.
+    assert!(matches!(
+        store.insert_team_agent(&super::agent("Rex")).await,
+        Err(CoreError::Conflict(_))
+    ));
     let now = Utc::now();
     let mut work = Work {
         id: WorkId::new(),
@@ -559,7 +564,7 @@ async fn work_roster_is_checked_when_a_new_claim_is_inserted() {
     store.insert_work(&Work {
         id: WorkId::new(),
         lead: other_lead.id,
-        team: vec![namesake.id],
+        team: vec![outsider.id],
         ..work.clone()
     }).await.unwrap();
     let mut run = finished_run();
@@ -583,7 +588,7 @@ async fn work_roster_is_checked_when_a_new_claim_is_inserted() {
     assert_eq!(reopened.claim_of(member.id).await.unwrap(), Some(active));
     assert!(reopened.release_agent(member.id, run.id).await.unwrap());
     for role in [ClaimRole::Worker, ClaimRole::Reviewer] {
-        for id in [member.id, namesake.id] {
+        for id in [member.id, outsider.id] {
             let claim = AgentClaim::new(id, run.id, Some(TaskId::new()), role, false);
             assert!(matches!(reopened.claim_agent(&claim).await, Err(CoreError::Conflict(_))));
             assert_eq!(reopened.claim_of(id).await.unwrap(), None);

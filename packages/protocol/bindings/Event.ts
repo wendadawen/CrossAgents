@@ -22,7 +22,6 @@ import type { ExecutionOutcome } from "./ExecutionOutcome";
 import type { ExitCause } from "./ExitCause";
 import type { Handoff } from "./Handoff";
 import type { HumanItem } from "./HumanItem";
-import type { JsonValue } from "./serde_json/JsonValue";
 import type { Landing } from "./Landing";
 import type { McpExecutionKey } from "./McpExecutionKey";
 import type { McpRequestKey } from "./McpRequestKey";
@@ -51,6 +50,7 @@ import type { ToolLifecycle } from "./ToolLifecycle";
 import type { ToolOrphanReason } from "./ToolOrphanReason";
 import type { ToolStatus } from "./ToolStatus";
 import type { Work } from "./Work";
+import type { JsonValue } from "./serde_json/JsonValue";
 
 export type Event = { 
 /**
