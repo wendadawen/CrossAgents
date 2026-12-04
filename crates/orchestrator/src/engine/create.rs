@@ -38,6 +38,30 @@ impl Orchestrator {
                 return Err(CoreError::Conflict("new work groups require unused team sessions".into()));
             }
         }
+        // A new UI supplies a single explicit group choice. Old requests omitted it;
+        // only unanimous staged settings are evidence of their original choice.
+        let team_permission = if let Some(permission) = new.team_permission {
+            for id in &members {
+                let agent = self.store.get_agent(*id).await?;
+                crate::approval::validate_team_permission(&agent, permission)?;
+            }
+            Some(permission)
+        } else {
+            let mut choices = Vec::new();
+            for id in &members {
+                let agent = self.store.get_agent(*id).await?;
+                choices.push(agent.config.get("permission").cloned());
+            }
+            match choices.first() {
+                Some(first) if choices.iter().all(|choice| choice == first) => match first {
+                    Some(value) => serde_json::from_value::<crossagents_core::PermissionPolicy>(value.clone())
+                        .ok().map(|policy| Some(policy).into()),
+                    None => Some(crossagents_core::driver::TeamPermission::Default),
+                },
+                None => Some(crossagents_core::driver::TeamPermission::Default),
+                _ => None,
+            }
+        };
         let now = Utc::now();
         let work = crossagents_core::Work {
             id: crossagents_core::WorkId::new(),
@@ -45,6 +69,7 @@ impl Orchestrator {
             repo: new.repo.clone().unwrap_or_else(|| planner.home().to_path_buf()),
             lead: planner.id,
             team: members,
+            team_permission,
             created_at: now,
             updated_at: now,
             archived_at: None,

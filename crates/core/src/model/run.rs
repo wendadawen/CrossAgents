@@ -253,6 +253,10 @@ pub struct Work {
     /// The group's team, in order: what every round starts with and what a conversation's
     /// recruits join. The default worker and rounds' own settings stay in `run.config`.
     pub team: Vec<AgentId>,
+    /// The person's shared worker policy. None means a legacy or initially mixed roster
+    /// has no recorded common selection. A chosen Default follows the run policy.
+    #[serde(default)]
+    pub team_permission: Option<crate::driver::TeamPermission>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// Set while the work group is archived; restoring clears it.

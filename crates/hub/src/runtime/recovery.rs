@@ -203,6 +203,13 @@ impl Runtime {
             Some(setup) => setup.permissions(agent).await,
             None => (None, None),
         };
+        let effective = permission.unwrap_or_else(|| permission_of(agent));
+        let worker_permission = self.worker_permission(agent, effective).await?;
+        if worker_permission.is_some() && worker_permission != self.store().worker_session_permission(agent.id).await? {
+            // A surviving process may have been launched before a policy change. It is
+            // released and subsequently reopened; the new Hub must never assume its policy.
+            return Ok(false);
+        }
         let (account, context_windows) = match &self.inner.setup {
             Some(setup) => setup.context_windows(agent).await,
             None => (None, HashMap::new()),
@@ -213,7 +220,7 @@ impl Runtime {
         let spec = SessionSpec {
             agent: agent.clone(),
             mcp_servers: Vec::new(),
-            permission: permission.unwrap_or_else(|| permission_of(agent)),
+            permission: effective,
             permissions,
             command: command_of(agent),
             instructions: None,
@@ -239,6 +246,7 @@ impl Runtime {
                 control_rx,
                 generation,
                 credential,
+                worker_permission,
             },
             diff_dir,
             running,

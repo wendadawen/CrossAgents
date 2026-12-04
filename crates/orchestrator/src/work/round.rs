@@ -199,6 +199,7 @@ impl Orchestrator {
             repo,
             lead,
             team: Vec::new(),
+            team_permission: None,
             created_at: now,
             updated_at: now,
             archived_at: None,
@@ -258,6 +259,7 @@ impl Orchestrator {
             NewRun {
                 request,
                 title,
+                team_permission: None,
                 planner: work.lead,
                 config,
                 repo: Some(work.repo),

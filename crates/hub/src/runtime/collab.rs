@@ -243,12 +243,11 @@ impl SessionSetup for CollabSetup {
             orchestrator: self.orchestrator.clone(),
             agent: agent.clone(),
         });
-        // Before the orchestrator exists (sessions taken over at startup) the policy cannot
-        // be told yet; the guard itself checks once it asks.
-        let Some(orchestrator) = self.orchestrator.get() else {
-            return (None, Some(guard));
-        };
-        let permission = orchestrator.effective_permission(agent, None).await;
+        // During recovery the orchestrator is still being constructed, but the persisted
+        // group and run policy are already available.
+        let permission = crossagents_orchestrator::approval::effective_permission_from_store(
+            self.accounts.store().as_ref(), agent,
+        ).await;
         let handler = (permission == crossagents_core::PermissionPolicy::Guard)
             .then_some(guard as Arc<dyn crossagents_core::PermissionHandler>);
         (Some(permission), handler)
@@ -773,6 +772,7 @@ mod tests {
             repo: team.cwd.clone(),
             lead: team.id,
             team: vec![],
+            team_permission: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
             archived_at: None,

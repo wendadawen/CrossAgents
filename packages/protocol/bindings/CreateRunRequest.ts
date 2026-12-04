@@ -2,6 +2,7 @@
 import type { AttachmentUpload } from "./AttachmentUpload";
 import type { LeadPlace } from "./LeadPlace";
 import type { RunPolicy } from "./RunPolicy";
+import type { TeamPermission } from "./TeamPermission";
 
 /**
  * Starts a run. Agents are given by name or id.
@@ -20,6 +21,10 @@ worker?: string, reviewer: string | null, auto_approve: boolean, max_attempts: n
  * default worker.
  */
 team: Array<string> | null, 
+/**
+ * The person's shared worker permission for the new work group.
+ */
+team_permission?: TeamPermission, 
 /**
  * How much the run may do without a person; the hub's defaults when omitted.
  * `auto_approve: true` still means `plan_approval: auto`.

@@ -278,3 +278,33 @@ fn turn_diff_stat_counts_files_and_lines() {
             .is_empty()
     );
 }
+
+#[test]
+fn work_permission_requires_an_explicit_choice() {
+    use crate::UpdateWorkPermissionRequest;
+    use crossagents_core::PermissionPolicy;
+    let guard: UpdateWorkPermissionRequest = serde_json::from_value(serde_json::json!({"permission":"guard"})).unwrap();
+    assert_eq!(guard.permission, Some(PermissionPolicy::Guard));
+    let default: UpdateWorkPermissionRequest = serde_json::from_value(serde_json::json!({"permission":null})).unwrap();
+    assert!(default.permission.is_none());
+    for value in [serde_json::json!({}), serde_json::json!({"permission":"invalid"})] {
+        assert!(serde_json::from_value::<UpdateWorkPermissionRequest>(value).is_err());
+    }
+}
+
+#[test]
+fn create_work_distinguishes_default_from_omitted_team_permission() {
+    use crate::CreateRunRequest;
+    use crossagents_core::driver::TeamPermission;
+    use serde_json::json;
+    let base = json!({"request":"test", "planner":"lead"});
+    let omitted: CreateRunRequest = serde_json::from_value(base.clone()).unwrap();
+    assert!(omitted.team_permission.is_none());
+    assert!(serde_json::to_value(omitted).unwrap().get("team_permission").is_none());
+    for (word, expected) in [("default", TeamPermission::Default), ("bypass", TeamPermission::Bypass)] {
+        let mut body = base.clone();
+        body["team_permission"] = json!(word);
+        let request: CreateRunRequest = serde_json::from_value(body).unwrap();
+        assert_eq!(request.team_permission, Some(expected));
+    }
+}

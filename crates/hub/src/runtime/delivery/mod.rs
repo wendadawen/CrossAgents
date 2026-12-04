@@ -14,7 +14,7 @@ use crossagents_core::{
 use super::inbox::{Delivery, Inbox};
 use super::lifecycle::Live;
 use super::stream::{ForwardEvents, forward_events, run_turns};
-use super::{Channels, Runtime, publish, set_status};
+use super::{Channels, Runtime, TurnSession, publish, set_status};
 use crate::runtime::stream_rules::{self, StreamRules};
 
 impl Runtime {
@@ -214,6 +214,7 @@ impl Runtime {
             control_rx,
             generation,
             credential,
+            worker_permission,
         } = channels;
         // The stream rules of the agent's workspace, read as its session starts.
         let (rules, witness) = match self.store().get_agent(id).await {
@@ -274,7 +275,13 @@ impl Runtime {
             set_status(&self.inner.bus, id, AgentStatus::Idle).await;
         }
         tokio::spawn(run_turns(
-            session,
+            TurnSession {
+                runtime: Arc::downgrade(&self.inner),
+                id,
+                generation,
+                worker_permission,
+                session,
+            },
             inbox.clone(),
             control_tx,
             diff_dir,

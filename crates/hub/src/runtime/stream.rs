@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crossagents_core::{
     Agent, AgentId, AgentStatus, DiffSource, DriverSession, EventBus, EventKind, MessageId, Prompt,
@@ -13,12 +13,13 @@ use super::inbox::Inbox;
 use super::notices::NoticeState;
 use super::stream_coalesce::{Coalescer, FLUSH_INTERVAL, Stream};
 use super::stream_inject::inject;
-use super::{Control, LiveMap, announce_inbox, publish, set_status};
+use super::{Control, LiveMap, Runtime, RuntimeInner, TurnSession, announce_inbox, publish, set_status};
+use crossagents_core::driver::WorkerSessionPermission;
 
 /// Runs one prompt at a time from the inbox. With `diff_dir` (drivers without
 /// `structured_diff`), snapshots that directory around each turn to tell what it changed.
 pub(super) async fn run_turns(
-    session: Arc<dyn DriverSession>,
+    live: TurnSession,
     inbox: Arc<Inbox>,
     control: mpsc::UnboundedSender<Control>,
     diff_dir: Option<PathBuf>,
@@ -26,6 +27,7 @@ pub(super) async fn run_turns(
     notices: Arc<NoticeState>,
     store: Arc<dyn Store>,
 ) {
+    let TurnSession { runtime, id, generation, worker_permission, session } = live;
     // The turn a previous hub started goes on in the process taken over; it ends first.
     if let Some(message_id) = adopted {
         let result = match session.adopted_turn().await {
@@ -41,7 +43,7 @@ pub(super) async fn run_turns(
             return;
         }
     }
-    while let Some((message_id, prompt)) = next_turn(&inbox, &notices).await {
+    while let Some((message_id, prompt)) = next_turn(&runtime, id, generation, worker_permission, &inbox, &notices).await {
         // Before the turn is announced: an interrupt that follows the announcement must find
         // the prompt already running.
         let base = match &diff_dir {
@@ -95,8 +97,27 @@ async fn report_turn(
 
 /// The next inbox message, marking its notice versions in flight in the same critical
 /// section as the pop so a flush cannot queue them a second time.
-async fn next_turn(inbox: &Inbox, notices: &NoticeState) -> Option<(MessageId, Prompt)> {
+async fn next_turn(
+    runtime: &Weak<RuntimeInner>,
+    id: AgentId,
+    generation: u64,
+    worker_permission: Option<WorkerSessionPermission>,
+    inbox: &Inbox,
+    notices: &NoticeState,
+) -> Option<(MessageId, Prompt)> {
     loop {
+        {
+            let runtime = Runtime { inner: runtime.upgrade()? };
+            match runtime.refresh_team_permission(id, generation, worker_permission).await {
+                Ok(true) => return None,
+                Ok(false) => {},
+                Err(err) => {
+                    tracing::warn!(agent = %id, error = %err, "cannot verify worker permission before turn");
+                    let _ = runtime.stop(id).await;
+                    return None;
+                }
+            }
+        }
         enum Step {
             Closed,
             Wait,

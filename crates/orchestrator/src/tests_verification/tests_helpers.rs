@@ -353,6 +353,7 @@ impl Fixture {
             repo: run.repo.clone(),
             lead: run.planner,
             team: run.config.team.clone(),
+            team_permission: None,
             created_at: run.created_at,
             updated_at: run.updated_at,
             archived_at: None,

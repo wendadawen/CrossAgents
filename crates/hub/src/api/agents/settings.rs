@@ -22,6 +22,17 @@ pub(in crate::api) async fn agent_settings(
     Json(req): Json<AgentSettingsRequest>,
 ) -> ApiResult<Json<Agent>> {
     let mut agent = super::super::agent_by_key(&state, &key).await?;
+    if req.permission.is_some()
+        && let Some(work_id) = state.store().team_work(agent.id).await?
+    {
+        let work = state.store().get_work(work_id).await?;
+        if work.lead != agent.id && (work.team.contains(&agent.id) || state.store()
+            .claim_of(agent.id).await?.is_some_and(|claim| claim.role != crossagents_core::ClaimRole::Lead)) {
+            return Err(crossagents_core::CoreError::Conflict(
+                "worker permission follows its work group".into(),
+            ).into());
+        }
+    }
     if !agent.config.is_object() {
         agent.config = serde_json::json!({});
     }
@@ -92,7 +103,7 @@ pub(in crate::api) async fn agent_settings(
         .store()
         .update_agent_config(agent.id, &agent.config)
         .await?;
-    agent.updated_at = Utc::now();
+    let agent = state.store().get_agent(agent.id).await?;
     let needs_restart = (agent.config.get("setting_sources").cloned() != before
         || agent.config.get("allow_hooks").cloned() != hooks_before
         || agent.config.get("permission").cloned() != permission_before
@@ -244,7 +255,7 @@ pub(in crate::api) async fn archive_agent(
     if let Some(work_id) = state.store().team_work(id).await? {
         let work = state.store().get_work(work_id).await?;
         if work.lead == id {
-            let work = state.store().archive_work(work_id, req.archived.then(Utc::now)).await?;
+            let work = state.orchestrator.set_work_archived(work_id, req.archived.then(Utc::now)).await?;
             state.bus.publish(EventKind::WorkUpdated { work }).await?;
         } else if work.archived_at.is_some() && !req.archived {
             return Err(crossagents_core::CoreError::Conflict("restore the work group first".into()).into());
