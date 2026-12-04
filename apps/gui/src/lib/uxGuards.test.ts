@@ -28,6 +28,7 @@ test("workspace display never derives a name from the execution directory", () =
   const workspace = readGui("features/files/useScopeWorkspace.ts");
   const notes = readGui("features/session/ConversationNotes.tsx");
   const terminal = readGui("shell/terminal.tsx");
+  const workspaceData = readGui("state/workspace.ts");
 
   assert.match(pane, /useScopeWorkspaceName\(scope\)/);
   assert.match(pane, /workspaceName=\{workspaceName \?\?/);
@@ -40,7 +41,9 @@ test("workspace display never derives a name from the execution directory", () =
   assert.match(workspace, /scopeWorkspacePath\(scope, agent, detail\.data\?\.run\)/);
   assert.doesNotMatch(notes, /agent\.cwd/);
   assert.match(notes, /wsName\(projectPath\)/);
-  assert.match(terminal, /api\.filesTree\(\{ kind: "run", run: target\.run \}\)/);
+  assert.match(terminal, /await getRunWorkspaceRoot\(target\.run\)/);
+  assert.doesNotMatch(terminal, /api\.filesTree\(/);
+  assert.match(workspaceData, /return \(await api\.filesTree\(\{ kind: "run", run \}\)\)\.root/);
   assert.match(terminal, /createTerminal\(\{ cwd, project: target\.project,/);
   assert.doesNotMatch(terminal, /cwd\s*=\s*repo/);
 });
