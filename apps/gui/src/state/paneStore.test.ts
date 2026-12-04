@@ -77,17 +77,21 @@ test("paneStore isolates viewer, floating tab, and web tabs per host and purges 
 });
 
 test("restoring a dock drops removed task and changes panes but keeps current tools and owned browser tabs", () => {
+  // This layout predates the mandatory, route-scoped team tab.
   storage.set("crossagents.panes@host-b", JSON.stringify({
-    right: { tabs: ["task", "changes", "files", "graph", "web:tab-b", "toString"], active: "task", open: true },
+    right: { tabs: ["task", "changes", "files", "graph", "web:tab-b", "web:missing", "web:unowned", "toString"], active: "task", open: true },
     bottom: { tabs: ["changes", "term:term-b", "background"], active: "changes", open: true },
-    web: { "web:tab-b": { url: "https://b.example", owner: "agent-b" } },
+    web: { "web:tab-b": { url: "https://b.example", owner: "agent-b" }, "web:unowned": { url: "https://unowned.example" } },
   }));
   notifyHostScopeChange("host-b", ["host-a", "host-b"]);
   assert.deepEqual(paneStore.getState().docks, {
-    right: { tabs: ["files", "graph", "web:tab-b"], active: null, open: true },
+    right: { tabs: ["team", "files", "graph", "web:tab-b"], active: null, open: true },
     bottom: { tabs: ["term:term-b", "background"], active: null, open: true },
   });
   assert.equal(webOwner("web:tab-b"), "agent-b");
+  assert.equal(webUrl("web:tab-b"), "https://b.example");
+  assert.equal(webUrl("web:missing"), undefined);
+  assert.equal(webUrl("web:unowned"), undefined);
 });
 
 

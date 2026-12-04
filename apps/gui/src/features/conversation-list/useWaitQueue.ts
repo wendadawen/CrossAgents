@@ -20,7 +20,7 @@ function useNow(ms: number): number {
 }
 
 export function useWaitQueue<
-  TItem extends { id: string; since: string; doneWord: string },
+  TItem extends { id: string; since: string | null; doneWord: string },
   TEntry,
 >(helpers: {
   toWaitItems: (input: {
@@ -31,7 +31,7 @@ export function useWaitQueue<
     now: number;
   }) => TItem[];
   doneWordFor: (item: TItem, text: string) => string;
-  waitResult: (item: { doneWord: string; since: string }, now: number) => string;
+  waitResult: (item: { doneWord: string; since: string | null }, now: number) => string;
   toEntry: (item: TItem, state: { busy?: boolean; error?: string; result?: string }) => TEntry;
 }) {
   const { toWaitItems, doneWordFor, waitResult, toEntry } = helpers;

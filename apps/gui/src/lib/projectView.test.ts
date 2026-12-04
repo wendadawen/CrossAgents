@@ -58,7 +58,8 @@ test("project identity stays at home while the session works in a round or task 
     assert.deepEqual([...projectMembers([member], []).keys()], [home.toLowerCase()]);
   }
   assert.equal(projectPathOf(agent("solo", "/Users/dev/.crossagents/chats/solo")), undefined);
-  assert.equal(homeOf({ ...agent("unknown", ""), cwd: "/Users/dev/.crossagents/worktrees/a9b4dc52/integration" }), "");
+  const unknownHome: Agent = { ...agent("unknown", ""), cwd: "/Users/dev/.crossagents/worktrees/a9b4dc52/integration" };
+  assert.equal(homeOf(unknownHome), "");
   assert.equal(wsName(projectPathOf(agent("real", "C:\\projects\\integration"))!), "integration");
   assert.equal(wsName("/Users/dev/CrossAgents/"), "CrossAgents");
   assert.equal(wsName("C:\\work\\repo\\"), "repo");

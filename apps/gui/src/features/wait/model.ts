@@ -5,7 +5,7 @@
  * 这一份输出。纯函数：不 import React 和数据层运行时，now 作参数。出错、通知不进「等你」
  * （失败只是列表行的红点）。
  */
-import type { Agent } from "@bindings/Agent";
+import type { RosterEntry } from "@bindings/RosterEntry";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
@@ -58,7 +58,7 @@ export type WaitInput = {
   items: readonly HumanItem[];
   runs: readonly WaitRun[];
   /** 提问的人和对话标题要用到的 agent（含已归档的也无妨）。 */
-  agents: readonly (Pick<Agent, "id" | "name" | "topic">)[];
+  agents: readonly Pick<RosterEntry, "id" | "name" | "topic">[];
   works: readonly Pick<Work, "id" | "title" | "lead">[];
   now: number;
 };
@@ -66,7 +66,7 @@ export type WaitInput = {
 const path = (...parts: string[]) => "#/" + parts.map(encodeURIComponent).join("/");
 
 const agentName = (agent: { id: string; name: string } | undefined, id: string) => agent?.name || id;
-const conversationTitle = (agent: Pick<Agent, "name" | "topic"> | undefined, fallback: string) => agent?.topic?.trim() || agent?.name || fallback;
+const conversationTitle = (agent: Pick<RosterEntry, "name" | "topic"> | undefined, fallback: string) => agent?.topic?.trim() || agent?.name || fallback;
 
 /** 权限请求的正文是「{谁} 想要执行（{原因}）：\n{命令}」，取命令。 */
 function commandOf(text: string): string | undefined {

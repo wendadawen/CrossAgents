@@ -46,7 +46,6 @@ import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
 import type { ListPluginsResponse } from "@bindings/ListPluginsResponse";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { ModelSelection } from "@bindings/ModelSelection";
-import type { MessageId } from "@bindings/MessageId";
 import type { ToolCallDetailResponse } from "@bindings/ToolCallDetailResponse";
 import type { ToolDetailTarget } from "@bindings/ToolDetailTarget";
 import type { ListRunsResponse } from "@bindings/ListRunsResponse";
