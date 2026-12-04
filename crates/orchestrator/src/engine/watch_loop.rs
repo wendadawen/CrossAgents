@@ -29,7 +29,7 @@ impl Orchestrator {
             .iter()
             .filter(|t| t.status == TaskStatus::Cancelled)
             .count();
-        let checks_failed = run.checks.iter().any(|check| !check.passed);
+        let checks_failed = run.checks.iter().any(|check| !check.passed());
         let status = if failed > 0 || checks_failed {
             RunStatus::Failed
         } else if !changed && cancelled > 0 && cancelled == tasks.len() {

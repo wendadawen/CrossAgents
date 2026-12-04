@@ -139,7 +139,15 @@ async fn the_planner_accepts_what_workers_report() {
         .seen
         .iter()
         .filter_map(|e| match &e.kind {
-            EventKind::TaskChecked { key, passed, .. } => Some((key.clone(), *passed)),
+            EventKind::TaskChecked {
+                key,
+                expected_commands,
+                checks,
+                ..
+            } => Some((
+                key.clone(),
+                crossagents_core::CheckResult::matches_commands(checks, expected_commands),
+            )),
             _ => None,
         })
         .collect();

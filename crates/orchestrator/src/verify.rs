@@ -10,6 +10,7 @@ use crossagents_core::exec;
 use crossagents_core::process;
 #[cfg(windows)]
 use crossagents_core::process::NoWindow;
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::workspace::{process_env, worktree_run_env};
@@ -104,11 +105,9 @@ fn shell(command: &str) -> Command {
 fn explain(code: Option<i32>, output: String) -> String {
     let note = match code {
         Some(9009) => {
-            "the program was not found (exit 9009): it is not installed or not on PATH; on Windows, `python` may be only the Microsoft Store placeholder"
+            "exit 9009 can indicate a program missing from PATH; on Windows, `python` may be only the Microsoft Store placeholder"
         }
-        Some(127) if output.is_empty() => {
-            "the program was not found (exit 127): it is not installed or not on PATH"
-        }
+        Some(127) if output.is_empty() => "exit 127 can indicate a program not found on PATH",
         _ if output.is_empty() => "the command printed nothing",
         _ => return output,
     };
@@ -119,22 +118,101 @@ fn explain(code: Option<i32>, output: String) -> String {
     }
 }
 
-/// Waits for a command's whole tree to end, and ends what is left of it after
-/// [`exec::LEFTOVER_GRACE`] (or at `deadline`, whichever comes first): the build directory
-/// is let go only then. Before, what was left ran until the
-/// check's own deadline, so a lingering `VCTIP.EXE` held every check for its full timeout.
-async fn end_tree(tree: &mut process::Tree, deadline: tokio::time::Instant) {
+/// Capture the streams and observe the root independently: a descendant can hold an
+/// output pipe open long after the root has exited.
+async fn observe_command(
+    mut child: tokio::process::Child,
+    mut tree: process::Tree,
+    timeout: Duration,
+    max_output: usize,
+) -> (exec::ExecutionOutcome, String) {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let pid = tree.pid();
+    let mut stdout = child.stdout.take().expect("check stdout is piped");
+    let mut stderr = child.stderr.take().expect("check stderr is piped");
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut status = None;
+    let read = tokio::time::timeout_at(deadline, async {
+        let (_, stdout, stderr) = tokio::join!(
+            async { status = Some(child.wait().await) },
+            stdout.read_to_end(&mut out),
+            stderr.read_to_end(&mut err),
+        );
+        stdout.and(stderr)
+    })
+    .await;
+    let root = status
+        .as_ref()
+        .and_then(|s| s.as_ref().ok())
+        .map(|s| exec::RootExit::from(*s));
     let grace = deadline
         .saturating_duration_since(tokio::time::Instant::now())
         .min(exec::LEFTOVER_GRACE);
-    match exec::end_tree(tree, grace).await {
+    let ((outcome, ended), diagnostic) = if read.is_err() && root.is_none() {
+        (
+            exec::stop_observed(&mut child, &mut tree, exec::StopReason::TimedOut).await,
+            Some(format!("timed out after {}s", timeout.as_secs())),
+        )
+    } else {
+        let (completion, diagnostic) = match (read, status) {
+            (Err(_), _) => (
+                exec::Completion::TimedOut {
+                    phase: exec::ExecutionPhase::Drain,
+                },
+                Some(format!(
+                    "timed out after {}s collecting output",
+                    timeout.as_secs()
+                )),
+            ),
+            (Ok(_), Some(Err(error))) => (
+                exec::Completion::Unknown {
+                    phase: exec::ExecutionPhase::Running,
+                    reason: exec::UnknownReason::WaitFailure,
+                },
+                Some(format!("failed to wait for command: {error}")),
+            ),
+            (Ok(Err(error)), _) => (
+                exec::Completion::Unknown {
+                    phase: exec::ExecutionPhase::Drain,
+                    reason: exec::UnknownReason::OutputFailure,
+                },
+                Some(format!("failed to collect command output: {error}")),
+            ),
+            (Ok(Ok(_)), _) => (exec::Completion::Finished, None),
+        };
+        (
+            exec::finish_observed(
+                pid,
+                root.unwrap_or(exec::RootExit::Unknown),
+                completion,
+                &mut tree,
+                grace,
+            )
+            .await,
+            diagnostic,
+        )
+    };
+    let mut output = diagnostic.unwrap_or_else(|| {
+        let mut text = String::from_utf8_lossy(&out).into_owned();
+        text.push_str(&String::from_utf8_lossy(&err));
+        if outcome.passed() {
+            tail(text.trim(), max_output)
+        } else {
+            explain(outcome.exit_code(), failure_output(text.trim(), max_output))
+        }
+    });
+    match ended {
         Ok(0) => {}
         Ok(left) => tracing::info!(left, "ended what a check left running after it finished"),
         Err(error) => {
             tracing::warn!(%error, "cannot wait for a check's processes to end");
             tree.kill();
+            let _ = child.start_kill();
+            output.push_str(&format!("\nprocess-tree cleanup unconfirmed: {error}"));
         }
     }
+    (outcome, output)
 }
 
 /// What in a tool's output names a failure, across the usual test runners and compilers
@@ -278,12 +356,18 @@ impl Verifier for ShellVerifier {
         let config = match config {
             Ok(Ok(config)) => config,
             bad => {
-                return vec![CheckResult {
-                    command: commands[0].clone(),
-                    exit_code: None,
-                    passed: false,
-                    output: format!("cannot resolve project execution environment: {bad:?}"),
-                }];
+                let reason = match &bad {
+                    Err(error) if error.is_cancelled() => exec::NotStartedReason::Cancelled,
+                    _ => exec::NotStartedReason::ResolutionFailure,
+                };
+                return vec![CheckResult::new(
+                    commands[0].clone(),
+                    exec::ExecutionReceipt::new(exec::ExecutionOutcome::not_started(
+                        exec::ExecutionPhase::Resolve,
+                        reason,
+                    )),
+                    format!("cannot resolve project execution environment: {bad:?}"),
+                )];
             }
         };
         let project_env = config
@@ -311,7 +395,7 @@ impl Verifier for ShellVerifier {
             .await
             {
                 Ok(held) => Some(held),
-                Err(error) => return vec![without_lock(&request, error)],
+                Err(error) => return vec![without_lock(commands[0], error)],
             },
             _ => None,
         };
@@ -336,58 +420,22 @@ impl Verifier for ShellVerifier {
             // fails: killing the shell alone left what it started still writing to the
             // worktree.
             let started = match held.as_mut() {
-                Some(held) => exec::spawn(held, &mut cmd),
-                None => process::spawn_tree(&mut cmd),
+                Some(held) => exec::spawn_observed(held, &mut cmd),
+                None => process::spawn_tree_observed(&mut cmd),
             };
-            let result = match started {
-                Err(e) => CheckResult {
-                    command: command.clone(),
-                    exit_code: None,
-                    passed: false,
-                    output: format!("cannot start: {e}"),
-                },
-                Ok((child, mut tree)) => {
-                    let deadline = tokio::time::Instant::now() + timeout;
-                    let result =
-                        match tokio::time::timeout_at(deadline, child.wait_with_output()).await {
-                            Err(_) => CheckResult {
-                                command: command.clone(),
-                                exit_code: None,
-                                passed: false,
-                                output: format!("timed out after {}s", timeout.as_secs()),
-                            },
-                            Ok(Err(e)) => CheckResult {
-                                command: command.clone(),
-                                exit_code: None,
-                                passed: false,
-                                output: format!("failed to run: {e}"),
-                            },
-                            Ok(Ok(out)) => {
-                                let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-                                text.push_str(&String::from_utf8_lossy(&out.stderr));
-                                let code = out.status.code();
-                                let output = if out.status.success() {
-                                    tail(text.trim(), self.max_output)
-                                } else {
-                                    explain(code, failure_output(text.trim(), self.max_output))
-                                };
-                                CheckResult {
-                                    command: command.clone(),
-                                    exit_code: code,
-                                    passed: out.status.success(),
-                                    output,
-                                }
-                            }
-                        };
-                    // The command's own process is done; what it started runs on. The lock
-                    // goes only once the whole tree is gone, so the next
-                    // command in the group and whoever gets the build directory next do not
-                    // find a compiler of this check still writing there.
-                    end_tree(&mut tree, deadline).await;
-                    result
-                }
+            let (outcome, output) = match started {
+                Err(error) => (
+                    exec::ExecutionOutcome::from_spawn_failure(&error),
+                    format!("cannot start: {error}"),
+                ),
+                Ok((child, tree)) => observe_command(child, tree, timeout, self.max_output).await,
             };
-            let passed = result.passed;
+            let result = CheckResult::new(
+                command.clone(),
+                exec::ExecutionReceipt::new(outcome),
+                output,
+            );
+            let passed = result.passed();
             results.push(result);
             if !passed {
                 break;
@@ -414,26 +462,20 @@ fn resources_in(env: &crate::project::RunEnv) -> Vec<exec::Resource> {
 
 /// The group could not get the checkout's resources, so no command ran. A timeout says who
 /// held them: waiting for another build is not a failure of the change being checked.
-fn without_lock(request: &exec::Request, error: exec::ExecError) -> CheckResult {
-    let (exit_code, output) = match error {
-        error @ exec::ExecError::Timeout { .. } => (
-            Some(exec::EXIT_TEMPFAIL),
-            format!(
-                "none of the checks ran: {error}. This is not a problem in the change; wait for \
-                 it to finish, then run the checks again."
-            ),
+fn without_lock(command: &str, error: exec::ExecError) -> CheckResult {
+    let outcome = exec::ExecutionOutcome::from_acquire_error(&error);
+    let output = match error {
+        error @ exec::ExecError::Timeout { .. } => format!(
+            "none of the checks ran: {error}. This is not a problem in the change; wait for \
+             it to finish, then run the checks again."
         ),
-        error => (
-            None,
-            format!("cannot take the checkout's resources: {error}"),
-        ),
+        error => format!("cannot take the checkout's resources: {error}"),
     };
-    CheckResult {
-        command: request.command.clone(),
-        exit_code,
-        passed: false,
+    CheckResult::new(
+        command.to_owned(),
+        exec::ExecutionReceipt::new(outcome),
         output,
-    }
+    )
 }
 
 /// One command in `dir` with its own time limit, holding the resources declared by a run worktree.
@@ -444,16 +486,38 @@ pub(crate) async fn run_command(
     verifier: &ShellVerifier,
 ) -> CheckResult {
     let mut results = verifier.check(dir, &[command.to_owned()]).await;
-    results.pop().unwrap_or(CheckResult {
-        command: command.to_owned(),
-        exit_code: None,
-        passed: false,
-        output: "empty command".into(),
-    })
+    results
+        .pop()
+        .unwrap_or_else(|| invalid_command(command.to_owned(), "empty command".into()))
+}
+
+pub(crate) fn invalid_command(command: String, output: String) -> CheckResult {
+    CheckResult::new(
+        command,
+        exec::ExecutionReceipt::new(exec::ExecutionOutcome::not_started(
+            exec::ExecutionPhase::Resolve,
+            exec::NotStartedReason::InvalidRequest,
+        )),
+        output,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn test_check(command: String, code: i32, output: String) -> CheckResult {
+    CheckResult::new(
+        command,
+        exec::ExecutionReceipt::new(exec::ExecutionOutcome::Started {
+            pid: None,
+            root: exec::RootExit::Exited { code },
+            tree: exec::TreeDisposition::Empty,
+            completion: exec::Completion::Finished,
+        }),
+        output,
+    )
 }
 
 pub(crate) fn all_passed(results: &[CheckResult]) -> bool {
-    !results.is_empty() && results.iter().all(|r| r.passed)
+    !results.is_empty() && results.iter().all(|r| r.passed())
 }
 
 #[cfg(test)]
@@ -475,7 +539,7 @@ mod tests {
             .check(dir.path(), &["exit 3".into(), "echo never".into()])
             .await;
         assert_eq!(bad.len(), 1);
-        assert_eq!(bad[0].exit_code, Some(3));
+        assert_eq!(bad[0].exit_code(), Some(3));
         assert!(!all_passed(&bad));
     }
 
@@ -547,7 +611,14 @@ mod tests {
             ..ShellVerifier::default()
         };
         let output = verifier.check(&dir, &["echo ran > ran.txt".into()]).await;
-        assert!(!output[0].passed, "{output:?}");
+        assert!(!output[0].passed(), "{output:?}");
+        assert!(matches!(
+            output[0].outcome,
+            exec::ExecutionOutcome::NotStarted {
+                phase: exec::ExecutionPhase::Resolve,
+                reason: exec::NotStartedReason::ResolutionFailure,
+            }
+        ));
         assert!(output[0].output.contains("crossagents.toml"));
         assert!(!dir.join("ran.txt").exists());
     }
@@ -565,8 +636,44 @@ mod tests {
             "sleep 5"
         };
         let res = verifier.check(Path::new("."), &[sleep.into()]).await;
-        assert!(!res[0].passed);
+        assert!(!res[0].passed());
+        assert!(matches!(
+            res[0].outcome,
+            exec::ExecutionOutcome::Started {
+                completion: exec::Completion::TimedOut {
+                    phase: exec::ExecutionPhase::Running
+                },
+                ..
+            }
+        ));
         assert!(res[0].output.contains("timed out"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn output_drain_timeout_retains_the_observed_root_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let verifier = ShellVerifier {
+            timeout: Duration::from_millis(500),
+            ..ShellVerifier::default()
+        };
+        let res = verifier
+            .check(dir.path(), &["sleep 10 & exit 0".into()])
+            .await;
+        assert!(!res[0].passed(), "{res:?}");
+        assert_eq!(res[0].exit_code(), Some(0));
+        assert!(
+            matches!(
+                res[0].outcome,
+                exec::ExecutionOutcome::Started {
+                    completion: exec::Completion::TimedOut {
+                        phase: exec::ExecutionPhase::Drain
+                    },
+                    ..
+                }
+            ),
+            "{res:?}"
+        );
     }
 
     #[tokio::test]
@@ -601,8 +708,8 @@ mod tests {
                 &[r#"powershell -NoProfile -Command "exit 7""#.into()],
             )
             .await;
-        assert_eq!(exit[0].exit_code, Some(7), "{exit:?}");
-        assert!(!exit[0].passed);
+        assert_eq!(exit[0].exit_code(), Some(7), "{exit:?}");
+        assert!(!exit[0].passed());
 
         let echo = verifier
             .check(Path::new("."), &[r#"echo "C:\Program Files\a b""#.into()])
@@ -670,7 +777,7 @@ mod tests {
 
     #[test]
     fn a_missing_program_is_named() {
-        assert!(explain(Some(9009), String::new()).contains("not found"));
+        assert!(explain(Some(9009), String::new()).contains("can indicate"));
         assert!(explain(Some(127), String::new()).contains("not found"));
         assert_eq!(
             explain(Some(1), String::new()),
@@ -746,7 +853,7 @@ mod tests {
 
         drop(held);
         let out = check.await.unwrap();
-        assert!(out[0].passed, "{out:?}");
+        assert!(out[0].passed(), "{out:?}");
         assert!(dir.join("ran.txt").exists(), "the check never ran");
     }
 
@@ -759,17 +866,38 @@ mod tests {
 
         let short = ShellVerifier {
             timeout: Duration::from_millis(300),
-            ..verifier
+            ..verifier.clone()
         };
         let out = short.check(&dir, &["echo ran > ran.txt".into()]).await;
-        assert!(!out[0].passed);
-        // Not the command failing: the CLI's "could not get the lock" code.
-        assert_eq!(out[0].exit_code, Some(exec::EXIT_TEMPFAIL), "{out:?}");
+        assert!(!out[0].passed());
+        assert_eq!(out[0].exit_code(), None, "{out:?}");
+        assert_eq!(
+            out[0].outcome,
+            exec::ExecutionOutcome::NotStarted {
+                phase: exec::ExecutionPhase::Acquire,
+                reason: exec::NotStartedReason::LockTimeout,
+            }
+        );
         assert!(out[0].output.contains("waiting for build"), "{out:?}");
         assert!(out[0].output.contains("cargo test --workspace"), "{out:?}");
         assert!(out[0].output.contains("not a problem"), "{out:?}");
         assert!(!dir.join("ran.txt").exists(), "the check ran anyway");
         drop(held);
+
+        let out = verifier
+            .check(&dir, &["echo ran > ran.txt && exit 75".into()])
+            .await;
+        assert!(!out[0].passed());
+        assert_eq!(out[0].exit_code(), Some(75));
+        assert!(matches!(
+            out[0].outcome,
+            exec::ExecutionOutcome::Started {
+                root: exec::RootExit::Exited { code: 75 },
+                completion: exec::Completion::Finished,
+                ..
+            }
+        ));
+        assert!(dir.join("ran.txt").exists(), "the real child never ran");
     }
 
     #[tokio::test]
@@ -788,8 +916,8 @@ mod tests {
             async move { first.check(&dir_one, &[command_one]).await },
             async move { second.check(&dir_two, &[command_two]).await },
         );
-        assert!(one[0].passed, "{one:?}");
-        assert!(two[0].passed, "{two:?}");
+        assert!(one[0].passed(), "{one:?}");
+        assert!(two[0].passed(), "{two:?}");
 
         let log = std::fs::read_to_string(dir.join("log.txt")).unwrap();
         let lines: Vec<&str> = log.lines().map(str::trim).collect();
@@ -805,6 +933,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_check_group_holds_the_resource_across_its_commands() {
+        let home = tempfile::tempdir().unwrap();
+        let (dir, _build, verifier) = worktree(&home, "integration");
+        let first = if cfg!(windows) {
+            r#"echo first>log.txt && powershell -NoProfile -Command "Start-Sleep -Milliseconds 1200""#
+        } else {
+            "echo first > log.txt && sleep 1.2"
+        };
+        let group_verifier = verifier.clone();
+        let group_dir = dir.clone();
+        let group = tokio::spawn(async move {
+            group_verifier
+                .check(&group_dir, &[first.into(), "echo second >> log.txt".into()])
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while !dir.join("log.txt").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let contender = verifier
+            .check(&dir, &["echo other >> log.txt".into()])
+            .await;
+        let group = group.await.unwrap();
+        assert!(
+            all_passed(&group) && all_passed(&contender),
+            "{group:?} {contender:?}"
+        );
+        assert_ne!(group[0].execution_id, group[1].execution_id);
+        let log = std::fs::read_to_string(dir.join("log.txt")).unwrap();
+        assert_eq!(
+            log.lines().map(str::trim).collect::<Vec<_>>(),
+            ["first", "second", "other"]
+        );
+    }
+
+    #[tokio::test]
     async fn another_worktree_s_build_directory_does_not_hold_a_check_up() {
         let home = tempfile::tempdir().unwrap();
         let (_one_dir, one_build, _one) = worktree(&home, "integration");
@@ -814,7 +981,7 @@ mod tests {
 
         let started = std::time::Instant::now();
         let out = two.check(&two_dir, &["echo ok".into()]).await;
-        assert!(out[0].passed, "{out:?}");
+        assert!(out[0].passed(), "{out:?}");
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "another worktree's lock held it up for {:?}",

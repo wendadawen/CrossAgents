@@ -394,12 +394,16 @@ async fn rerun_selects_only_matching_checks_and_reports_failure() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("crossagents.toml"),
         "[run]\nchecks = [{ command = 'exit 1', paths = ['src'] }, { command = 'exit 0', paths = ['other'] }]\n").unwrap();
-    let report = rerun(dir.path(), &["src/a.rs".into()], &crate::verify::ShellVerifier::default())
-        .await
-        .unwrap();
+    let report = rerun(
+        dir.path(),
+        &["src/a.rs".into()],
+        &crate::verify::ShellVerifier::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(report.results.len(), 1);
     assert_eq!(report.results[0].command, "exit 1");
-    assert!(!report.results[0].passed);
+    assert!(!report.results[0].passed());
     assert!(report.error.is_none());
 }
 #[tokio::test]
@@ -501,12 +505,7 @@ impl crate::verify::Verifier for RecordingVerifier {
         crate::engine::lock_unpoisoned(&self.seen).push(commands.to_vec());
         commands
             .iter()
-            .map(|c| crossagents_core::CheckResult {
-                command: c.clone(),
-                exit_code: Some(0),
-                passed: true,
-                output: "mocked".into(),
-            })
+            .map(|c| crate::verify::test_check(c.clone(), 0, "mocked".into()))
             .collect()
     }
 }
@@ -543,7 +542,7 @@ async fn apply_with_uses_supplied_verifier_for_own_changes_rerun() {
         panic!("{outcome:?}");
     };
     let report = rerun.expect("rerun expected for own_changes");
-    assert!(report.results.iter().all(|r| r.passed));
+    assert!(report.results.iter().all(|r| r.passed()));
     assert_eq!(
         *crate::engine::lock_unpoisoned(&verifier.seen),
         vec![vec!["false".to_owned()]]

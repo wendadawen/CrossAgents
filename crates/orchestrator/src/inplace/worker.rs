@@ -544,7 +544,9 @@ pub(crate) enum InplaceCleanup {
 /// result, not in the person's directory.
 fn checks_word(run: &Run) -> &'static str {
     match run.checks_state {
-        Some(crossagents_core::ChecksState::Ran) if run.checks.iter().all(|check| check.passed) => {
+        Some(crossagents_core::ChecksState::Ran)
+            if run.checks.iter().all(|check| check.passed()) =>
+        {
             "integration_passed"
         }
         Some(crossagents_core::ChecksState::Ran) => "integration_failed",
@@ -565,7 +567,7 @@ fn rerun_note(files: &[String], rerun: Option<&apply::ApplyRerun>) -> String {
         Some(report) if report.results.is_empty() => {
             format!("{prefix}没有匹配的检查，未执行复跑。")
         }
-        Some(report) if report.results.iter().all(|check| check.passed) => {
+        Some(report) if report.results.iter().all(|check| check.passed()) => {
             format!("{prefix}原目录复跑检查通过。")
         }
         Some(_) => format!("{prefix}原目录复跑检查失败；详见复跑结果。"),
@@ -629,12 +631,11 @@ mod apply_note_tests {
         let files = vec!["src/a.rs".to_owned()];
         for (passed, expected) in [(true, "通过"), (false, "失败")] {
             let report = apply::ApplyRerun {
-                results: vec![crossagents_core::CheckResult {
-                    command: "check".into(),
-                    exit_code: Some(if passed { 0 } else { 1 }),
-                    passed,
-                    output: String::new(),
-                }],
+                results: vec![crate::verify::test_check(
+                    "check".into(),
+                    if passed { 0 } else { 1 },
+                    String::new(),
+                )],
                 error: None,
             };
             let note = rerun_note(&files, Some(&report));

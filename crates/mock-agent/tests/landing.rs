@@ -277,7 +277,7 @@ async fn verified_task(
         .await
         .unwrap()
         .remove(0);
-    assert!(task.report.checks.iter().all(|check| check.passed));
+    assert!(task.report.checks.iter().all(|check| check.passed()));
     assert!(task.report.receipt.is_some(), "{task:?}");
     (run, task)
 }
@@ -317,7 +317,7 @@ async fn changing_the_contract_invalidates_the_report_even_on_the_same_commit() 
     .await;
     let failed = t.hub.bus.store().get_task(initial.id).await.unwrap();
     assert_eq!(failed.report.verified_sha, initial.report.verified_sha);
-    assert!(failed.report.checks.iter().any(|check| !check.passed));
+    assert!(failed.report.checks.iter().any(|check| !check.passed()));
     assert!(
         o.call_tool(&lead, "task_accept", json!({ "task": "a" }))
             .await
@@ -350,7 +350,7 @@ async fn changing_the_contract_invalidates_the_report_even_on_the_same_commit() 
     let renewed = t.hub.bus.store().get_task(initial.id).await.unwrap();
     assert_eq!(renewed.report.verified_sha, initial.report.verified_sha);
     assert_eq!(renewed.report.checks.len(), 2);
-    assert!(renewed.report.checks.iter().all(|check| check.passed));
+    assert!(renewed.report.checks.iter().all(|check| check.passed()));
     assert_eq!(renewed.report.receipt.as_ref().unwrap().spec, spec);
     let accepted = o
         .call_tool(&lead, "task_accept", json!({ "task": "a" }))
@@ -584,6 +584,6 @@ async fn an_inflight_shell_result_cannot_revalidate_an_edited_contract() {
     let current = t.hub.bus.store().get_task(task.id).await.unwrap();
     assert_eq!(current.report.checks.len(), 1);
     assert_eq!(current.report.checks[0].command, spec.acceptance[0]);
-    assert!(current.report.checks[0].passed);
+    assert!(current.report.checks[0].passed());
     assert_eq!(current.report.receipt.as_ref().unwrap().spec, spec);
 }

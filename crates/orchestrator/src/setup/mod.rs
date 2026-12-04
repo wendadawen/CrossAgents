@@ -136,7 +136,8 @@ impl Prepared {
     /// why none could run. `None` when everything the project asked for happened: a worktree
     /// that is ready says nothing.
     pub(crate) fn note(&self) -> Option<String> {
-        let failed: Vec<&SetupOutcome> = self.results.iter().filter(|o| !o.result.passed).collect();
+        let failed: Vec<&SetupOutcome> =
+            self.results.iter().filter(|o| !o.result.passed()).collect();
         if self.error.is_none() && failed.is_empty() {
             return None;
         }
@@ -151,14 +152,10 @@ impl Prepared {
             if !out.is_empty() {
                 out.push('\n');
             }
-            let code = outcome
-                .result
-                .exit_code
-                .map_or_else(|| "no exit code".to_owned(), |c| format!("exit {c}"));
+            let status = outcome.result.outcome.description();
             let _ = write!(
                 out,
-                "setup: the hub ran `{}` in {} in this worktree before handing it over; it \
-                 failed ({code}): {}",
+                "setup: `{}` in {} in this worktree before handover ({status}): {}",
                 outcome.command,
                 outcome.dir.display(),
                 excerpt(&outcome.result.output)
@@ -170,7 +167,7 @@ impl Prepared {
     /// Whether any command failed or none could be read.
     #[cfg(test)]
     pub(crate) fn failed(&self) -> bool {
-        self.error.is_some() || self.results.iter().any(|o| !o.result.passed)
+        self.error.is_some() || self.results.iter().any(|o| !o.result.passed())
     }
 }
 
@@ -234,14 +231,12 @@ pub(crate) async fn prepare(
         let result = if dir.is_dir() {
             crate::verify::run_command(&dir, &command.command, &verifier).await
         } else {
-            CheckResult {
-                command: command.command.clone(),
-                exit_code: None,
-                passed: false,
-                output: format!("there is no {} in the worktree", command.dir.display()),
-            }
+            crate::verify::invalid_command(
+                command.command.clone(),
+                format!("there is no {} in the worktree", command.dir.display()),
+            )
         };
-        if !result.passed {
+        if !result.passed() {
             tracing::warn!(
                 worktree = %checkout.display(),
                 command = %command.command,
@@ -380,13 +375,13 @@ setup = [
         let prepared = prepare(&checkout, &root, &home.path().join("locks"), &[]).await;
         // The one whose paths are not there never ran; the others did, in order.
         assert!(prepared.results.len() == 2, "{:?}", prepared.results);
-        assert!(prepared.results[0].result.passed);
+        assert!(prepared.results[0].result.passed());
         assert!(
             checkout.join("prepared.txt").exists(),
             "the first never ran"
         );
-        assert!(!prepared.results[1].result.passed);
-        assert_eq!(prepared.results[1].result.exit_code, Some(3));
+        assert!(!prepared.results[1].result.passed());
+        assert_eq!(prepared.results[1].result.exit_code(), Some(3));
         assert!(
             !checkout.join("skipped.txt").exists(),
             "a filtered command ran"
@@ -462,7 +457,7 @@ setup = [
 
         let prepared = waiting.await.unwrap();
         let result = &prepared.results[0].result;
-        assert!(result.passed, "{result:?}");
+        assert!(result.passed(), "{result:?}");
         // The command got the same resources at the same path as a check there.
         let text = std::fs::read_to_string(checkout.join("resources.txt")).unwrap();
         let resources: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
@@ -512,7 +507,7 @@ setup = [
         std::fs::create_dir_all(checkout.join("apps/gui")).unwrap();
         std::fs::write(checkout.join("apps/gui/package.json"), "{}").unwrap();
         let prepared = prepare(&checkout, &root, &home.path().join("locks"), &[]).await;
-        assert!(prepared.results[0].result.passed);
+        assert!(prepared.results[0].result.passed());
         assert_eq!(prepared.note(), None);
         assert!(!prepared.failed());
     }

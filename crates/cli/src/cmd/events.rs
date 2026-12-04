@@ -185,13 +185,13 @@ pub fn summary(kind: &EventKind) -> String {
         EventKind::TaskCommand {
             key,
             command,
-            exit_code,
+            outcome,
             duration_ms,
             ..
         } => format!(
             "#{key} $ {} -> {} ({duration_ms}ms)",
             one_line(command),
-            exit_code.map_or("none".into(), |c| c.to_string())
+            outcome.description()
         ),
         EventKind::RunLanded { id, landing } => format!(
             "{} {} by {} -> {}",
@@ -437,13 +437,17 @@ pub fn summary(kind: &EventKind) -> String {
         EventKind::TaskChecked {
             run_id,
             key,
-            passed,
+            expected_commands,
             checks,
             ..
         } => format!(
             "{}/{key} {} ({} check(s))",
             short_tail(run_id),
-            if *passed { "passed" } else { "FAILED" },
+            if crossagents_core::CheckResult::matches_commands(checks, expected_commands) {
+                "passed"
+            } else {
+                "DID NOT PASS"
+            },
             checks.len()
         ),
         EventKind::CliInstallStarted {

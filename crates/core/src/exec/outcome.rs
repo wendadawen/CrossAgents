@@ -17,6 +17,8 @@ pub enum ExecutionPhase {
     Spawn,
     Running,
     Drain,
+    /// Historical evidence cannot establish the phase.
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +26,7 @@ pub enum ExecutionPhase {
 #[serde(rename_all = "snake_case")]
 pub enum NotStartedReason {
     InvalidRequest,
+    ResolutionFailure,
     /// The OS reported a missing path for launching the program (which can also be
     /// its interpreter or working directory). No command exit was observed.
     MissingProgram,
@@ -42,6 +45,7 @@ pub enum UnknownReason {
     SpawnSupervision,
     PublishFailure,
     WaitFailure,
+    OutputFailure,
     ExitStatusUnknown,
     TreeFailure,
     EvidenceUnavailable,
@@ -125,6 +129,16 @@ pub enum ExecutionOutcome {
     },
 }
 
+impl Default for ExecutionOutcome {
+    fn default() -> Self {
+        Self::Unknown {
+            phase: ExecutionPhase::Unknown,
+            reason: UnknownReason::EvidenceUnavailable,
+            pid: None,
+        }
+    }
+}
+
 impl ExecutionOutcome {
     pub fn not_started(phase: ExecutionPhase, reason: NotStartedReason) -> Self {
         Self::NotStarted { phase, reason }
@@ -191,6 +205,57 @@ impl ExecutionOutcome {
                 ..
             }
         )
+    }
+
+    /// Human-readable projection of the evidence. Incomplete execution can still have a
+    /// real root exit, so show that observation alongside its completion and cleanup state.
+    pub fn description(&self) -> String {
+        match self {
+            Self::NotStarted { reason, .. } => match reason {
+                NotStartedReason::InvalidRequest => "did not start (invalid request)",
+                NotStartedReason::ResolutionFailure => {
+                    "did not start (execution environment resolution failed)"
+                }
+                NotStartedReason::MissingProgram => "did not start (missing launch path)",
+                NotStartedReason::LockTimeout => "did not start (resource lock timeout)",
+                NotStartedReason::Cancelled => "cancelled before starting",
+                NotStartedReason::ResourceIo => "did not start (resource I/O failure)",
+                NotStartedReason::Nesting => "did not start (invalid resource nesting)",
+                NotStartedReason::SpawnFailure => "did not start (spawn failure)",
+                NotStartedReason::SupervisionFailure => "did not start (supervision failure)",
+            }
+            .to_owned(),
+            Self::Unknown { .. } => "execution outcome unknown".to_owned(),
+            Self::Started {
+                root,
+                tree,
+                completion,
+                ..
+            } => {
+                let observed = match root {
+                    RootExit::Exited { code } => format!("exited {code}"),
+                    RootExit::Signalled { signal } => format!("signalled {signal}"),
+                    RootExit::Unknown => "root exit unknown".to_owned(),
+                };
+                let status = match completion {
+                    Completion::Finished => None,
+                    Completion::TimedOut {
+                        phase: ExecutionPhase::Drain,
+                    } => Some("timed out while draining"),
+                    Completion::TimedOut { .. } => Some("timed out"),
+                    Completion::Cancelled { .. } => Some("cancelled"),
+                    Completion::Unknown { .. } => Some("completion unknown"),
+                };
+                let mut description = match status {
+                    Some(status) => format!("{status}, {observed}"),
+                    None => observed,
+                };
+                if matches!(tree, TreeDisposition::Unknown | TreeDisposition::Inherited) {
+                    description.push_str(", process-tree cleanup unconfirmed");
+                }
+                description
+            }
+        }
     }
 }
 

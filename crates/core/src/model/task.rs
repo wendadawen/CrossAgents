@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::exec::{ExecutionId, ExecutionOutcome, ExecutionReceipt};
 use crate::handoff::Handoff;
 use crate::ids::{AgentId, MessageId, RunId, TaskId};
 use crate::state::TaskStatus;
@@ -102,13 +103,139 @@ fn yes() -> bool {
 
 /// The result of one acceptance command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(into = "CheckResultWire")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(as = "CheckResultWire"))]
 pub struct CheckResult {
     pub command: String,
-    pub exit_code: Option<i32>,
-    pub passed: bool,
+    #[serde(default)]
+    pub execution_id: Option<ExecutionId>,
+    #[serde(default)]
+    pub outcome: ExecutionOutcome,
     /// Combined stdout and stderr, truncated.
     pub output: String,
+}
+
+impl CheckResult {
+    pub fn new(command: String, receipt: ExecutionReceipt, output: String) -> Self {
+        Self {
+            command,
+            execution_id: Some(receipt.id),
+            outcome: receipt.outcome,
+            output,
+        }
+    }
+
+    pub fn passed(&self) -> bool {
+        self.outcome.passed()
+    }
+
+    pub fn exit_code(&self) -> Option<i32> {
+        self.outcome.exit_code()
+    }
+
+    /// Every effective acceptance command ran and succeeded, in declaration order.
+    pub fn matches_commands(checks: &[Self], commands: &[String]) -> bool {
+        !commands.is_empty()
+            && checks.len() == commands.len()
+            && checks
+                .iter()
+                .zip(commands)
+                .all(|(check, command)| check.passed() && &check.command == command)
+    }
+}
+
+/// The result of one acceptance command.
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+struct CheckResultWire {
+    command: String,
+    execution_id: Option<ExecutionId>,
+    outcome: ExecutionOutcome,
+    exit_code: Option<i32>,
+    passed: bool,
+    /// Combined stdout and stderr, truncated.
+    output: String,
+}
+
+impl From<CheckResult> for CheckResultWire {
+    fn from(result: CheckResult) -> Self {
+        Self {
+            exit_code: result.exit_code(),
+            passed: result.passed(),
+            command: result.command,
+            execution_id: result.execution_id,
+            outcome: result.outcome,
+            output: result.output,
+        }
+    }
+}
+
+#[cfg(test)]
+mod check_result_tests {
+    use super::*;
+    use crate::exec::{Completion, ExecutionPhase, RootExit, TreeDisposition, UnknownReason};
+
+    #[test]
+    fn historical_check_is_unknown_even_if_it_claimed_to_pass() {
+        let old = serde_json::json!({
+            "command": "check", "exit_code": 0, "passed": true, "output": "ok",
+        });
+        let result: CheckResult = serde_json::from_value(old).unwrap();
+        assert_eq!(result.execution_id, None);
+        assert_eq!(result.exit_code(), None);
+        assert!(!result.passed());
+        assert!(matches!(
+            result.outcome,
+            ExecutionOutcome::Unknown {
+                reason: UnknownReason::EvidenceUnavailable,
+                ..
+            }
+        ));
+        let wire = serde_json::to_value(&result).unwrap();
+        assert_eq!(wire["exit_code"], serde_json::Value::Null);
+        assert_eq!(wire["passed"], false);
+        assert_eq!(wire["outcome"]["kind"], "unknown");
+    }
+
+    #[test]
+    fn contradictory_projection_cannot_override_execution_evidence() {
+        let receipt = ExecutionReceipt::new(ExecutionOutcome::Started {
+            pid: Some(42),
+            root: RootExit::Exited { code: 0 },
+            tree: TreeDisposition::Unknown,
+            completion: Completion::Unknown {
+                phase: ExecutionPhase::Drain,
+                reason: UnknownReason::TreeFailure,
+            },
+        });
+        let result = CheckResult::new("check".into(), receipt, String::new());
+        let mut wire = serde_json::to_value(&result).unwrap();
+        assert_eq!(wire["exit_code"], 0);
+        assert_eq!(wire["passed"], false);
+        wire["passed"] = true.into();
+        wire["exit_code"] = 75.into();
+        assert_eq!(serde_json::from_value::<CheckResult>(wire).unwrap(), result);
+    }
+
+    #[test]
+    fn a_cancelled_execution_retains_its_root_exit_without_passing() {
+        let receipt = ExecutionReceipt::new(ExecutionOutcome::Started {
+            pid: Some(42),
+            root: RootExit::Exited { code: 0 },
+            tree: TreeDisposition::Terminated,
+            completion: Completion::Cancelled {
+                phase: ExecutionPhase::Running,
+            },
+        });
+        let result = CheckResult::new("check".into(), receipt, String::new());
+        assert_eq!(result.exit_code(), Some(0));
+        assert!(!result.passed());
+        assert!(result.outcome.description().contains("cancelled"));
+        assert_eq!(
+            serde_json::from_value::<CheckResult>(serde_json::to_value(&result).unwrap(),).unwrap(),
+            result
+        );
+    }
 }
 
 fn deserialize_result<'de, D: serde::Deserializer<'de>>(

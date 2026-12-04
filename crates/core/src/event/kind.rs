@@ -508,7 +508,7 @@ pub enum EventKind {
         run_id: RunId,
         handoff: crate::handoff::Handoff,
     },
-    /// A command ran in the task's worktree (`workspace_run`), on behalf of `by`.
+    /// An attempt to run a command in the task's worktree (`workspace_run`), on behalf of `by`.
     #[serde(rename = "task.command")]
     TaskCommand {
         run_id: RunId,
@@ -516,17 +516,23 @@ pub enum EventKind {
         key: String,
         by: AgentId,
         command: String,
-        exit_code: Option<i32>,
+        #[serde(default)]
+        execution_id: Option<crate::exec::ExecutionId>,
+        #[serde(default)]
+        outcome: crate::exec::ExecutionOutcome,
         #[cfg_attr(feature = "ts", ts(type = "number"))]
         duration_ms: u64,
     },
-    /// Acceptance commands ran.
+    /// Acceptance check attempt, including checks that did not start.
     #[serde(rename = "task.checked")]
     TaskChecked {
         run_id: RunId,
         id: TaskId,
         key: String,
-        passed: bool,
+        /// The complete effective command list. Empty for historical events without
+        /// coverage evidence, which cannot establish that the group passed.
+        #[serde(default)]
+        expected_commands: Vec<String>,
         checks: Vec<CheckResult>,
     },
     /// A CLI install or upgrade started (`action`: `install` or `upgrade`), with the exact

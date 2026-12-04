@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crossagents_core::{
-    Agent, AgentId, CoreError, EventKind, FindingAnswer, Run, Task, TaskId, TaskRunOutcome,
-    TaskStatus,
+    Agent, AgentId, CheckResult, CoreError, EventKind, FindingAnswer, Run, Task, TaskId,
+    TaskRunOutcome, TaskStatus,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -251,7 +251,7 @@ impl Orchestrator {
                     && !committed
                     && same_receipt
                     && &passed.sha == sha
-                    && super::checks_match(&passed.checks, &commands) =>
+                    && CheckResult::matches_commands(&passed.checks, &commands) =>
             {
                 Some(passed.checks.clone())
             }
@@ -298,7 +298,7 @@ impl Orchestrator {
             task.record_verification_receipt(sha, plan.declared.clone(), reviewer);
         }
         if let Some(sha) = sha.clone()
-            && super::checks_match(&checks, &plan.declared)
+            && CheckResult::matches_commands(&checks, &plan.declared)
         {
             task.report.passed_on = Some(crossagents_core::PassedChecks {
                 sha,
@@ -307,8 +307,8 @@ impl Orchestrator {
         }
         task.report.verified_sha = sha;
         if !unchecked
-            && checks.iter().all(|c| c.passed)
-            && !super::checks_match(&checks, &plan.declared)
+            && checks.iter().all(|c| c.passed())
+            && !CheckResult::matches_commands(&checks, &plan.declared)
         {
             task.report.failure = Some("not all acceptance commands ran".into());
         }
@@ -327,7 +327,7 @@ impl Orchestrator {
                 run_id: run.id,
                 id,
                 key: task.key.clone(),
-                passed: super::checks_match(&checks, &plan.declared),
+                expected_commands: plan.declared.clone(),
                 checks,
             })
             .await;
@@ -448,7 +448,7 @@ impl Orchestrator {
                 .report
                 .checks
                 .iter()
-                .filter(|c| !c.passed)
+                .filter(|c| !c.passed())
                 .map(|c| c.command.clone())
                 .collect();
             if failed.is_empty() {
@@ -469,7 +469,7 @@ impl Orchestrator {
                                 .report
                                 .checks
                                 .iter()
-                                .any(|check| &check.command == *command && check.passed)
+                                .any(|check| &check.command == *command && check.passed())
                         })
                         .cloned()
                         .collect()

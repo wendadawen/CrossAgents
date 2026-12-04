@@ -477,7 +477,7 @@ fn print_task_report(task: &Task) {
     for check in &task.report.checks {
         println!(
             "check {} $ {}\n{}",
-            if check.passed { "ok  " } else { "FAIL" },
+            check.outcome.description(),
             check.command,
             check.output.trim()
         );
@@ -534,10 +534,20 @@ fn print_trace(ctx: &Context, trace: &RunTrace) -> Result<()> {
         let failed = l
             .commands
             .iter()
-            .filter(|c| c.exit_code.is_some_and(|x| x != 0))
+            .filter(|c| c.checker && !c.outcome.passed())
+            .count();
+        let unknown = l
+            .commands
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command.outcome,
+                    crossagents_core::exec::ExecutionOutcome::Unknown { .. }
+                )
+            })
             .count();
         format!(
-            "{} turn(s), {} command(s) ({failed} failed), {}",
+            "{} turn(s), {} command(s) ({failed} checks did not pass, {unknown} execution outcomes unknown), {}",
             l.turns.len(),
             l.commands.len(),
             spent(&l.spent)
@@ -581,12 +591,12 @@ fn print_trace(ctx: &Context, trace: &RunTrace) -> Result<()> {
             .lane
             .commands
             .iter()
-            .filter(|c| c.exit_code.is_some_and(|x| x != 0))
+            .filter(|c| c.checker && !c.outcome.passed())
         {
             println!(
-                "  ✗ {} (exit {}) {}",
+                "  ✗ {} ({}) {}",
                 c.command,
-                c.exit_code.unwrap_or_default(),
+                c.outcome.description(),
                 local_time(c.at)
             );
         }

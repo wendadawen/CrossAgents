@@ -271,8 +271,12 @@ fn tail(text: &str, chars: usize) -> String {
 /// output, which says what went wrong.
 pub(crate) fn checks_note(checks: &[crossagents_core::CheckResult]) -> String {
     let mut out = String::from("The checks did not pass. Fix what they show, then report again.\n");
-    for check in checks.iter().filter(|c| !c.passed) {
-        out.push_str(&format!("\n$ {}\n", check.command.trim()));
+    for check in checks.iter().filter(|c| !c.passed()) {
+        out.push_str(&format!(
+            "\n$ {} ({})\n",
+            check.command.trim(),
+            check.outcome.description()
+        ));
         let shown = tail(&check.output, 2000);
         if !shown.is_empty() {
             out.push_str(&shown);

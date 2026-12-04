@@ -4,8 +4,10 @@
 
 use std::collections::HashMap;
 
+use crossagents_core::exec::ExecutionOutcome;
 use crossagents_core::{
-    AgentId, AgentStatus, Event, EventKind, HumanItem, HumanItemKind, RunId, StopReason, TaskId,
+    AgentId, AgentStatus, CheckResult, Event, EventKind, HumanItem, HumanItemKind, RunId,
+    StopReason, TaskId,
 };
 
 use crate::{
@@ -42,7 +44,7 @@ pub struct Tracer {
     tasks: HashMap<TaskId, usize>,
     sessions: HashMap<AgentId, Session>,
     /// Commands still waiting for their details: tool call id → (lane, index).
-    commands: HashMap<String, (Lane, usize)>,
+    commands: HashMap<(AgentId, String), (Lane, usize)>,
 }
 
 impl Tracer {
@@ -156,12 +158,12 @@ impl Tracer {
                 run_id,
                 id,
                 key,
-                passed,
+                expected_commands,
                 checks,
             } if *run_id == self.run => {
                 self.task_mut(*id, key).checks.push(CheckTrace {
                     at: event.ts,
-                    passed: *passed,
+                    passed: CheckResult::matches_commands(checks, expected_commands),
                     checks: checks.clone(),
                 });
             }
@@ -171,14 +173,16 @@ impl Tracer {
                 key,
                 by,
                 command,
-                exit_code,
+                execution_id,
+                outcome,
                 duration_ms,
             } if *run_id == self.run => {
                 self.task_mut(*id, key);
                 self.lane_mut(Lane::Task(*id)).commands.push(CommandTrace {
                     agent: *by,
                     command: command.clone(),
-                    exit_code: *exit_code,
+                    execution_id: *execution_id,
+                    outcome: *outcome,
                     duration_ms: Some(*duration_ms),
                     at: event.ts,
                     checker: true,
@@ -228,6 +232,7 @@ impl Tracer {
         };
         match &event.kind {
             EventKind::AgentTurnStarted { message_id, .. } => {
+                self.commands.retain(|(owner, _), _| *owner != agent);
                 self.lane_mut(lane).turns.push(TurnTrace {
                     agent,
                     message_id: *message_id,
@@ -274,32 +279,31 @@ impl Tracer {
                 commands.push(CommandTrace {
                     agent,
                     command: title.clone(),
-                    exit_code: None,
+                    execution_id: None,
+                    outcome: ExecutionOutcome::default(),
                     duration_ms: None,
                     at: event.ts,
                     checker: false,
                     output_tail: None,
                 });
                 let index = commands.len() - 1;
-                self.commands.insert(tool_call_id.clone(), (lane, index));
+                self.commands
+                    .insert((agent, tool_call_id.clone()), (lane, index));
             }
             EventKind::AgentToolDetail {
                 tool_call_id,
                 detail,
                 ..
             } => {
-                let Some(&(lane, index)) = self.commands.get(tool_call_id) else {
+                let Some(&(lane, index)) = self.commands.get(&(agent, tool_call_id.clone())) else {
                     return;
                 };
                 let command = &mut self.lane_mut(lane).commands[index];
                 if let Some(text) = &detail.command {
                     command.command = text.clone();
                 }
-                command.exit_code = detail.exit_code.or(command.exit_code);
                 command.duration_ms = detail.duration_ms.or(command.duration_ms);
-                if detail.exit_code.is_some_and(|c| c != 0)
-                    && let Some(output) = &detail.output
-                {
+                if let Some(output) = &detail.output {
                     command.output_tail = Some(tail(output));
                 }
             }
@@ -385,40 +389,35 @@ impl Tracer {
 /// The earliest failed check, failed command, or failed turn, in words.
 fn first_failure(task: &TaskTrace) -> Option<String> {
     let checks = task.checks.iter().filter(|c| !c.passed).map(|c| {
-        let failed = c.checks.iter().find(|r| !r.passed);
+        let failed = c.checks.iter().find(|r| !r.passed());
         let what = failed.map_or("a check".to_owned(), |r| {
-            format!("`{}` (exit {})", r.command, exit(r.exit_code))
+            format!("`{}` ({})", r.command, r.outcome.description())
         });
-        (c.at, format!("acceptance check failed: {what}"))
+        (c.at, format!("acceptance check did not pass: {what}"))
     });
     let commands = task
         .lane
         .commands
         .iter()
-        .filter(|c| c.exit_code.is_some_and(|code| code != 0))
-        .map(|c| {
-            (
-                c.at,
-                format!("`{}` exited {}", c.command, exit(c.exit_code)),
-            )
+        .filter(|c| c.checker && !c.outcome.passed())
+        .map(|c| (c.at, format!("`{}` {}", c.command, c.outcome.description())));
+    let turns = task
+        .lane
+        .turns
+        .iter()
+        .filter_map(|t| match (&t.error, t.stop_reason) {
+            (Some(error), _) => Some((t.started_at, format!("a turn failed: {error}"))),
+            (None, Some(reason @ (StopReason::Error | StopReason::Interrupted))) => Some((
+                t.started_at,
+                format!("a turn ended {reason:?}").to_lowercase(),
+            )),
+            _ => None,
         });
-    let turns = task.lane.turns.iter().filter_map(|t| match (&t.error, t.stop_reason) {
-        (Some(error), _) => Some((t.started_at, format!("a turn failed: {error}"))),
-        (None, Some(reason @ (StopReason::Error | StopReason::Interrupted))) => Some((
-            t.started_at,
-            format!("a turn ended {reason:?}").to_lowercase(),
-        )),
-        _ => None,
-    });
     checks
         .chain(commands)
         .chain(turns)
         .min_by_key(|(at, _)| *at)
         .map(|(_, what)| what)
-}
-
-fn exit(code: Option<i32>) -> String {
-    code.map_or("?".into(), |c| c.to_string())
 }
 
 fn tail(text: &str) -> String {
@@ -464,9 +463,11 @@ pub fn read_log(dir: &std::path::Path) -> std::io::Result<Vec<Event>> {
 mod tests {
     use super::*;
     use chrono::{Duration, Utc};
+    use crossagents_core::exec::{
+        Completion, ExecutionPhase, ExecutionReceipt, NotStartedReason, RootExit, TreeDisposition,
+    };
     use crossagents_core::{
-        CheckResult, EVENT_SCHEMA_VERSION, MessageId, TaskStatus, TokenUsage, ToolDetail,
-        ToolStatus,
+        EVENT_SCHEMA_VERSION, MessageId, TaskStatus, TokenUsage, ToolDetail, ToolStatus,
     };
 
     struct Script {
@@ -552,13 +553,17 @@ mod tests {
             run_id: run,
             id: task,
             key: "a".into(),
-            passed: false,
-            checks: vec![CheckResult {
-                command: "cargo test".into(),
-                exit_code: Some(101),
-                passed: false,
-                output: String::new(),
-            }],
+            expected_commands: vec!["cargo test".into()],
+            checks: vec![CheckResult::new(
+                "cargo test".into(),
+                ExecutionReceipt::new(ExecutionOutcome::Started {
+                    pid: None,
+                    root: RootExit::Exited { code: 101 },
+                    tree: TreeDisposition::Empty,
+                    completion: Completion::Finished,
+                }),
+                String::new(),
+            )],
         });
 
         s.push(EventKind::TaskHandedOff {
@@ -604,17 +609,121 @@ mod tests {
         assert_eq!(a.lane.turns[0].stop_reason, Some(StopReason::EndTurn));
         let cmd = &a.lane.commands[0];
         assert_eq!(
-            (cmd.command.as_str(), cmd.exit_code),
-            ("cargo test -p auth", Some(101))
+            (cmd.command.as_str(), cmd.exit_code()),
+            ("cargo test -p auth", None)
         );
+        assert_eq!(cmd.outcome, ExecutionOutcome::default());
         assert!(cmd.output_tail.as_deref().unwrap().contains("FAILED"));
         assert_eq!(a.lane.spent.tokens, 3000);
         assert!((trace.spent.cost_usd - 0.30).abs() < 1e-9);
-        // The command failed before the check did.
+        // The historical vendor detail does not establish a local execution outcome.
         assert_eq!(
             a.first_failure.as_deref(),
-            Some("`cargo test -p auth` exited 101")
+            Some("acceptance check did not pass: `cargo test` (exited 101)")
         );
+    }
+
+    #[test]
+    fn command_trace_retains_receipts_and_does_not_infer_legacy_exits() {
+        let (run, task, by) = (RunId::new(), TaskId::new(), AgentId::new());
+        let mut s = Script {
+            events: Vec::new(),
+            at: Utc::now(),
+        };
+        let receipts = [
+            ExecutionReceipt::new(ExecutionOutcome::NotStarted {
+                phase: ExecutionPhase::Acquire,
+                reason: NotStartedReason::LockTimeout,
+            }),
+            ExecutionReceipt::new(ExecutionOutcome::Started {
+                pid: None,
+                root: RootExit::Exited { code: 75 },
+                tree: TreeDisposition::Empty,
+                completion: Completion::Finished,
+            }),
+        ];
+        for receipt in &receipts {
+            s.push(EventKind::TaskCommand {
+                run_id: run,
+                id: task,
+                key: "a".into(),
+                by,
+                command: "check".into(),
+                execution_id: Some(receipt.id),
+                outcome: receipt.outcome,
+                duration_ms: 50,
+            });
+        }
+        let mut old = serde_json::to_value(s.events.last().unwrap()).unwrap();
+        let data = old["data"].as_object_mut().unwrap();
+        data.remove("execution_id");
+        data.remove("outcome");
+        data.insert("exit_code".into(), 75.into());
+        s.events.push(serde_json::from_value(old).unwrap());
+        let mut tracer = Tracer::new(run);
+        for event in &s.events {
+            tracer.push(event);
+        }
+        let trace = tracer.finish();
+        let commands = &trace.tasks[0].lane.commands;
+        for (command, receipt) in commands.iter().zip(&receipts) {
+            assert_eq!(command.execution_id, Some(receipt.id));
+            assert_eq!(command.outcome, receipt.outcome);
+        }
+        assert_eq!(commands[0].exit_code(), None);
+        assert_eq!(commands[1].exit_code(), Some(75));
+        assert_eq!(commands[2].execution_id, None);
+        assert_eq!(commands[2].outcome, ExecutionOutcome::default());
+        assert_eq!(commands[2].exit_code(), None);
+    }
+
+    #[test]
+    fn check_trace_requires_actual_outcomes_and_full_command_coverage() {
+        let (run, task) = (RunId::new(), TaskId::new());
+        let mut s = Script {
+            events: Vec::new(),
+            at: Utc::now(),
+        };
+        let check = CheckResult::new(
+            "one".into(),
+            ExecutionReceipt::new(ExecutionOutcome::Started {
+                pid: None,
+                root: RootExit::Exited { code: 0 },
+                tree: TreeDisposition::Empty,
+                completion: Completion::Finished,
+            }),
+            String::new(),
+        );
+        for expected_commands in [vec!["one".into()], vec!["one".into(), "two".into()]] {
+            s.push(EventKind::TaskChecked {
+                run_id: run,
+                id: task,
+                key: "a".into(),
+                expected_commands,
+                checks: vec![check.clone()],
+            });
+        }
+        let mut old = serde_json::to_value(&s.events[0]).unwrap();
+        let data = old["data"].as_object_mut().unwrap();
+        data.remove("expected_commands");
+        data.insert("passed".into(), true.into());
+        data.insert(
+            "checks".into(),
+            serde_json::json!([{
+                "command": "one", "passed": true, "exit_code": 0, "output": ""
+            }]),
+        );
+        s.events.push(serde_json::from_value(old).unwrap());
+        let mut tracer = Tracer::new(run);
+        for event in &s.events {
+            tracer.push(event);
+        }
+        let trace = tracer.finish();
+        let checks = &trace.tasks[0].checks;
+        assert!(checks[0].passed);
+        assert!(!checks[1].passed);
+        assert!(!checks[2].passed);
+        assert_eq!(checks[2].checks[0].outcome, ExecutionOutcome::default());
     }
 
     /// Every dispatch says which accounts were weighed, best first, and why (§2.8): the
