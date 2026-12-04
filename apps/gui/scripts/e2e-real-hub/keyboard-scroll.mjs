@@ -139,24 +139,49 @@ async function type(page, value) {
 
 async function wheel(page, deltaY) {
   const point = await page.evaluate(`(() => {
-    const box = document.querySelector(".convo").getBoundingClientRect();
-    return [box.left + box.width / 2, box.top + box.height / 2];
+    const el = document.querySelector(".convo");
+    const box = el.getBoundingClientRect();
+    const x = Math.round(box.left + 6), y = Math.round(box.top + box.height / 2);
+    const hit = document.elementFromPoint(x, y);
+    return { x, y, hit: !!hit && hit.closest(".convo") === el };
   })()`);
+  assert.ok(point.hit, `wheel must hit the conversation scrollport: ${JSON.stringify(point)}`);
   await beginGesture(page);
-  await page.mouseWheel(...point, 0, deltaY);
-  await endGesture(page);
+  await page.mouseWheel(point.x, point.y, 0, deltaY);
+  await endGesture(page, "wheel");
 }
 
 async function beginGesture(page) {
   await page.evaluate(`(() => {
     const probe = window.__keyboardScrollProbe;
+    probe.gestureCleanup?.abort();
+    const cleanup = new AbortController();
+    probe.gestureCleanup = cleanup;
+    probe.gestureEvents = [{ type: "start", ...probe.read() }];
     probe.scrollEnded = false;
-    document.querySelector(".convo").addEventListener("scrollend", () => { probe.scrollEnded = true; }, { once: true });
+    const el = document.querySelector(".convo");
+    for (const type of ["wheel", "touchstart", "touchmove", "touchend", "touchcancel", "scroll", "scrollend"]) {
+      el.addEventListener(type, event => {
+        if ((type === "scroll" || type === "scrollend") && event.target !== el) return;
+        probe.gestureEvents.push({ type, trusted: event.isTrusted, deltaY: event.deltaY, ...probe.read() });
+        if (type === "scrollend") probe.scrollEnded = true;
+      }, { capture: true, passive: true, signal: cleanup.signal });
+    }
   })()`);
 }
 
-async function endGesture(page) {
-  await waitUntil(page, "window.__keyboardScrollProbe.scrollEnded", "user scroll gesture completed", 5_000);
+async function endGesture(page, inputType) {
+  try {
+    const completed = inputType
+      ? `window.__keyboardScrollProbe.gestureEvents.some((event, index, events) => event.type === ${JSON.stringify(inputType)} && event.trusted && events.slice(index + 1).some(next => next.type === 'scrollend'))`
+      : "window.__keyboardScrollProbe.scrollEnded";
+    await waitUntil(page, completed, "user scroll gesture completed", 5_000);
+  } catch (error) {
+    const state = await page.evaluate("({ current: window.__keyboardScrollProbe.read(), gesture: window.__keyboardScrollProbe.gestureEvents })");
+    throw new Error(`${error.message}\nGesture: ${JSON.stringify(state)}`, { cause: error });
+  } finally {
+    await page.evaluate("window.__keyboardScrollProbe.gestureCleanup.abort()");
+  }
 }
 
 async function scrollKey(page, key, windowsVirtualKeyCode) {
@@ -213,8 +238,15 @@ async function dragThumb(page, toBottom) {
 
 const assertBrowsing = (page, label) => waitUntil(page,
   "(() => { const s = window.__keyboardScrollProbe.read(); return !s.following && s.max - s.top > 150; })()", label, 5_000);
-const assertFollowing = (page, label) => waitUntil(page,
-  "(() => { const s = window.__keyboardScrollProbe.read(); return s.following && Math.abs(s.max - s.top) <= 1; })()", label, 5_000);
+async function assertFollowing(page, label) {
+  try {
+    await waitUntil(page,
+      "(() => { const s = window.__keyboardScrollProbe.read(); return s.following && Math.abs(s.max - s.top) <= 1; })()", label, 5_000);
+  } catch (error) {
+    const state = await page.evaluate("({ current: window.__keyboardScrollProbe.read(), gesture: window.__keyboardScrollProbe.gestureEvents })");
+    throw new Error(`${error.message}\nGesture: ${JSON.stringify(state)}`, { cause: error });
+  }
+}
 
 async function focus(page) {
   await page.evaluate(`document.querySelector(${JSON.stringify(inputSelector)}).focus()`);

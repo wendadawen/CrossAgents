@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type TouchEvent, type UIEvent, type WheelEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type TouchEvent, type UIEvent } from "react";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { SegmentMark } from "../../lib/segments";
 import { entryAt, entryKey } from "../../lib/transcriptFold";
@@ -364,11 +364,22 @@ export function useConversationScroll({
     beginInput(delta < 0 ? "up" : "down");
   }
 
-  function onWheel(e: WheelEvent<HTMLDivElement>) {
+  const onWheel = useEffectEvent((e: WheelEvent) => {
     if (!e.defaultPrevented && !e.ctrlKey && !e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
       verticalInput(e.target, e.deltaY);
     }
-  }
+  });
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // React delegates wheel events through a passive listener. The compositor can scroll
+    // before that listener records the input, losing the movement that resumes following.
+    // Listen on the scrollport before the native default action, without canceling it.
+    const wheel = (event: WheelEvent) => onWheel(event);
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [agentId]);
 
   function onTouchStart(e: TouchEvent<HTMLDivElement>) {
     const touch = e.touches.length === 1 ? e.touches[0] : undefined;
@@ -443,7 +454,9 @@ export function useConversationScroll({
   }, []);
 
   function onScrollEnd() {
-    if (scrollbarPointer.current === null && touchPoint.current === null) anchor.current.endInput();
+    if (scrollbarPointer.current !== null || touchPoint.current !== null) return;
+    if (ref.current) observeScroll(ref.current);
+    anchor.current.endInput();
   }
 
   function observeScroll(el: HTMLDivElement) {
@@ -477,5 +490,5 @@ export function useConversationScroll({
   }
 
   return { ref, innerRef, entries, first, visible, fetching, loadEarlier, jumpTo,
-    onScroll, onScrollEnd, onPointerDown, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown };
+    onScroll, onScrollEnd, onPointerDown, onTouchStart, onTouchMove, onTouchEnd, onKeyDown };
 }

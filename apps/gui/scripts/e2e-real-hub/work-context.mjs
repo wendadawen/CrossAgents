@@ -305,12 +305,16 @@ export async function verifyWorkContext(page, fixture, solo, narrow, consoleErro
   await page.evaluate(`${teamTab}.click()`);
   await waitUntil(page, `${teamTab}?.getAttribute('aria-selected') === 'true'`, "Team tab stays in the shared row", 10_000, consoleErrors);
   await page.evaluate(`document.querySelector('.frame-panel button[aria-label="收起工具列"]').click()`);
-  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.frame-panel .tool-column')`, "Shared tool switch closes the whole panel", 10_000, consoleErrors);
-  const shortcut = `window.dispatchEvent(new KeyboardEvent('keydown', {key: 'i', ctrlKey: true, bubbles: true, cancelable: true}))`;
-  await page.evaluate(shortcut);
-  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'true' && ${teamTab}?.getAttribute('aria-selected') === 'true'`, "Ctrl+I opens the same team panel", 10_000, consoleErrors);
-  await page.evaluate(shortcut);
-  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.frame-panel .tool-column')`, "Ctrl+I closes the same panel", 10_000, consoleErrors);
+  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.frame-panel .tool-column') && history.state?.crossagentsOverlay !== location.hash`, "Shared tool switch closes the whole panel", 10_000, consoleErrors);
+  const shortcut = async () => {
+    const key = { key: "i", code: "KeyI", windowsVirtualKeyCode: 73, modifiers: 2 };
+    await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  };
+  await shortcut();
+  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'true' && ${teamTab}?.getAttribute('aria-selected') === 'true'${narrow ? " && document.querySelector('.frame-panel')?.contains(document.activeElement)" : ""}`, "Ctrl+I opens the same team panel", 10_000, consoleErrors);
+  await shortcut();
+  await waitUntil(page, `${tools}?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.frame-panel .tool-column') && history.state?.crossagentsOverlay !== location.hash`, "Ctrl+I closes the same panel", 10_000, consoleErrors);
   await page.evaluate(`location.hash = ${JSON.stringify(`#/s/${member.id}/round/${first.id}`)}; location.hash = ${JSON.stringify(`#/s/${solo.id}`)}`);
   await waitUntil(page, `document.querySelector('.ca-chat-title')?.innerText === ${JSON.stringify(solo.topic || "新对话")} && !!document.querySelector('.topbar .ctx-pop-topbar button[aria-haspopup="dialog"]')`, "Solo keeps context usage after rapid navigation", 10_000, consoleErrors);
   await page.evaluate(`${tools}.click()`);

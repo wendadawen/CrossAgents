@@ -444,7 +444,9 @@ test("session prose supports KaTeX math blocks/inline and smooth streaming witho
   assert.match(streamTsx, /ref=\{innerRef\}/);
   assert.match(streamTsx, /onScroll=\{onScroll\}/);
   assert.match(streamTsx, /onScrollEnd=\{onScrollEnd\}/);
-  assert.match(streamTsx, /onWheel=\{onWheel\}/);
+  assert.match(scrollOwner, /el\.addEventListener\("wheel", wheel, \{ passive: false \}\)/);
+  assert.match(scrollOwner, /el\.removeEventListener\("wheel", wheel\)/);
+  assert.doesNotMatch(streamTsx, /onWheel=|addEventListener\("wheel"/);
   assert.match(streamTsx, /onTouchMove=\{onTouchMove\}/);
   assert.match(streamTsx, /onKeyDown=\{onKeyDown\}/);
   assert.match(streamTsx, /onPointerDownCapture=\{onPointerDown\}/);
