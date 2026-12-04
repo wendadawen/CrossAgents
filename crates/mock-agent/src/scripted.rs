@@ -162,11 +162,14 @@ impl Scripted {
     /// the transcript. A prompt without directives that carries a `task_id:` line repeats
     /// the session's last directives (for retries).
     pub async fn run(&self, text: &str, model: &str) -> Vec<String> {
-        // A review's directives name the commit the brief gives them (`{reviewed_sha}`).
+        // Fill review-specific placeholders only from an actual review brief. The
+        // JSON placeholder for the attempt is quoted in a plan and becomes an integer here.
         let filled;
-        let text = match script::reviewed_sha(text) {
-            Some(sha) => {
-                filled = text.replace("{reviewed_sha}", &sha);
+        let text = match script::review_context(text) {
+            Some((sha, attempt)) => {
+                filled = text
+                    .replace("{reviewed_sha}", &sha)
+                    .replace("\"{review_attempt}\"", &attempt.to_string());
                 filled.as_str()
             }
             None => text,

@@ -345,8 +345,9 @@ pub(crate) struct Submission {
     /// Unnumbered: the hub numbers them.
     pub findings: Vec<ReviewFinding>,
     pub verdict: Option<ReviewVerdict>,
-    /// The commit the reviewer read, when it says so.
+    /// The commit and review round named in the reviewer's brief.
     pub reviewed_sha: Option<String>,
+    pub review_attempt: u32,
 }
 
 /// Why a review that is not open is refused: it came in already, or belongs to someone else.

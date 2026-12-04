@@ -30,14 +30,19 @@ impl Directive {
     }
 }
 
-/// The commit a review brief names (`reviewed_sha:` line), which `{reviewed_sha}` in a
-/// directive stands for.
-pub fn reviewed_sha(text: &str) -> Option<String> {
-    text.lines().find_map(|line| {
+/// The commit and round named in a review brief.
+pub fn review_context(text: &str) -> Option<(String, u32)> {
+    let sha = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("reviewed_sha:").map(str::trim))?;
+    let attempt = text.lines().find_map(|line| {
         line.trim()
-            .strip_prefix("reviewed_sha:")
-            .map(|v| v.trim().to_owned())
-    })
+            .strip_prefix("review_attempt:")?
+            .trim()
+            .parse()
+            .ok()
+    })?;
+    Some((sha.to_owned(), attempt))
 }
 
 /// Values of `task_id:` and `attempt:` lines in a prompt.
@@ -48,7 +53,10 @@ pub fn context(text: &str) -> (Option<String>, u32) {
         let line = line.trim();
         if let Some(v) = line.strip_prefix("task_id:") {
             task_id = Some(v.trim().to_owned());
-        } else if let Some(v) = line.strip_prefix("attempt:") {
+        } else if let Some(v) = line
+            .strip_prefix("attempt:")
+            .or_else(|| line.strip_prefix("review_attempt:"))
+        {
             attempt = v.trim().parse().unwrap_or(1);
         }
     }

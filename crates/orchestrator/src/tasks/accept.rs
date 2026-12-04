@@ -104,6 +104,11 @@ impl Orchestrator {
             focus,
             from,
         } = req;
+        let attempt = task
+            .report
+            .review_attempt
+            .checked_add(1)
+            .ok_or_else(|| CoreError::Conflict("review attempt counter exhausted".into()))?;
         let cwd = Self::worktree(task)?;
         let ws = self.ws_for(run);
         let sha = ws.head(&cwd).await?;
@@ -147,7 +152,7 @@ impl Orchestrator {
         })
         .await;
         task.report.reviewed_sha = task.report.verified_sha.clone();
-        task.report.review_attempt += 1;
+        task.report.review_attempt = attempt;
         task.report.review = None;
         task.report.verdict = None;
         self.transition(task, TaskStatus::Reviewing).await?;
@@ -160,7 +165,7 @@ impl Orchestrator {
     }
 
     /// The brief of a review round of `task`: the commit it reads (`reviewed_sha`),
-    /// the round (`attempt`), the last round's findings with the worker's answers,
+    /// the round (`review_attempt`), the last round's findings with the worker's answers,
     /// and the task with its facts. Sent when the round opens, and again after a hub restart.
     pub(crate) async fn review_message(
         &self,
@@ -174,7 +179,7 @@ impl Orchestrator {
         let before = crate::review::previous_round(&task.report);
         let sha = task.report.reviewed_sha.clone().unwrap_or_default();
         format!(
-            "{focus}Review branch {} against {} (your working directory has it checked out).\nreviewed_sha: {sha}\nattempt: {}\n\n{}{}\n\n{}",
+            "Review branch {} against {} (your working directory has it checked out).\nreviewed_sha: {sha}\nreview_attempt: {}\n\n{focus}{}{}\n\n{}",
             task.branch.as_deref().unwrap_or("?"),
             run.branch,
             task.report.review_attempt,
@@ -569,6 +574,9 @@ impl Orchestrator {
         task.progress = None;
         task.report = TaskReport {
             failure: a.reason.clone(),
+            // Requeue keeps the task ID, so a previously issued review attempt must never
+            // become valid again even if a new checkout happens to have the same SHA.
+            review_attempt: task.report.review_attempt,
             ..TaskReport::default()
         };
         let to = if a.requeue {

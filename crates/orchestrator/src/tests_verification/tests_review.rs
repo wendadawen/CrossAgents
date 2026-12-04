@@ -11,6 +11,7 @@ async fn in_review(f: &Fixture, reviewer: &Agent, round: u32, commit: &str) {
     task.report.verified_sha = Some(commit.into());
     task.report.reviewed_sha = Some(commit.into());
     task.report.review_attempt = round;
+    task.record_verification_receipt(commit.into(), task.spec.acceptance.clone(), None);
     f.store.update_task(&task).await.unwrap();
 }
 
@@ -32,6 +33,7 @@ async fn a_verdict_that_names_no_commit_is_refused_and_changes_nothing() {
                 findings: Vec::new(),
                 verdict: None,
                 reviewed_sha: None,
+                review_attempt: 1,
             },
         )
         .await
@@ -65,6 +67,7 @@ async fn a_late_verdict_for_an_earlier_commit_is_refused_in_the_next_round() {
                 findings: Vec::new(),
                 verdict: None,
                 reviewed_sha: Some("old".into()),
+                review_attempt: 2,
             },
         )
         .await
@@ -73,6 +76,36 @@ async fn a_late_verdict_for_an_earlier_commit_is_refused_in_the_next_round() {
     let after = f.task().await;
     assert_eq!(after.status, TaskStatus::Reviewing);
     assert!(after.report.review.is_none(), "{after:?}");
+}
+
+#[tokio::test]
+async fn a_late_verdict_for_the_same_commit_cannot_land_on_the_next_round() {
+    use crate::review::Submission;
+    let f = Fixture::new(&[]).await;
+    let reviewer = agent("critic", f._home.path());
+    in_review(&f, &reviewer, 2, "same").await;
+    let before = f.task().await;
+    let err = f
+        .orchestrator
+        .review(
+            &reviewer,
+            f.task.id,
+            Submission {
+                approve: true,
+                notes: "stale".into(),
+                findings: Vec::new(),
+                verdict: None,
+                reviewed_sha: Some("same".into()),
+                review_attempt: 1,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("review attempt 1 is stale"),
+        "{err}"
+    );
+    assert_eq!(f.task().await, before);
 }
 
 #[tokio::test]
@@ -88,6 +121,7 @@ async fn a_verdict_on_the_short_form_of_the_round_commit_lands_and_other_commits
         findings: Vec::new(),
         verdict: None,
         reviewed_sha: Some(sha.into()),
+        review_attempt: 1,
     };
 
     // Another commit, one that only shares a few leading characters, and a short prefix that
@@ -272,6 +306,7 @@ async fn ask_for_a_change(f: &Fixture, reviewer: &Agent, commit: &str) -> Result
                 findings: vec![finding.into_finding()],
                 verdict: None,
                 reviewed_sha: Some(commit.into()),
+                review_attempt: 1,
             },
         )
         .await

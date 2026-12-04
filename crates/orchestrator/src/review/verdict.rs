@@ -29,8 +29,15 @@ impl Orchestrator {
         if task.status != TaskStatus::Reviewing || task.reviewer != Some(caller.id) {
             return Err(CoreError::Conflict(not_open(&task)));
         }
-        // Every verdict says which commit it read: the round's brief names it. Without that a
-        // verdict could land on a later round's commit, so it is refused and nothing changes.
+        // A commit alone cannot distinguish two reviews of the same code under different
+        // contracts. The verdict must identify the open round and its commit.
+        if submission.review_attempt == 0 || submission.review_attempt != task.report.review_attempt
+        {
+            return Err(CoreError::Conflict(format!(
+                "review attempt {} is stale: #{} is in review_attempt {}. Submit the reviewed_sha and review_attempt from the current review brief; nothing changed.",
+                submission.review_attempt, task.key, task.report.review_attempt
+            )));
+        }
         let current = task.report.reviewed_sha.clone().unwrap_or_default();
         let Some(sha) = submission
             .reviewed_sha
@@ -48,6 +55,15 @@ impl Orchestrator {
                 "your review is of commit {}, but review round {} of #{} is of {}: the task changed since, so this review is stale and nothing changed. Review the commit the brief names.",
                 sha, task.report.review_attempt, task.key, current
             )));
+        }
+        if run.versioned()
+            && (task.report.verified_sha.as_deref() != Some(current.as_str())
+                || task.report.interrupted
+                || !task.receipt_matches(&current, task.reviewer_template.or(run.config.reviewer)))
+        {
+            return Err(CoreError::Conflict(
+                "the review's verification receipt is stale; nothing changed".into(),
+            ));
         }
         let mut findings = submission.findings;
         let previous = task.report.findings.clone();
@@ -234,8 +250,12 @@ impl Orchestrator {
 
 fn verdict_reminder(task: &Task) -> String {
     format!(
-        "Your turn reviewing {} ended without a verdict, and the review is still yours. Give it with the tool now: call review_submit once (approve, verdict, findings and reviewed_sha). Do not wait for a background command or a Monitor notification: a notification cannot wake a turn that has ended. Run what you need in the foreground, within this turn. If this turn also ends without a verdict, the task's lead is told.",
-        brief::task_ref(task)
+        "Your turn reviewing {} ended without a verdict, and the review is still yours. Give it with the tool now: call review_submit once (approve, verdict, findings, reviewed_sha and review_attempt). Do not wait for a background command or a Monitor notification: a notification cannot wake a turn that has ended. Run what you need in the foreground, within this turn. If this turn also ends without a verdict, the task's lead is told.
+reviewed_sha: {}
+review_attempt: {}",
+        brief::task_ref(task),
+        task.report.reviewed_sha.as_deref().unwrap_or_default(),
+        task.report.review_attempt
     )
 }
 
