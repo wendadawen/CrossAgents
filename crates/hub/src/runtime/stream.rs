@@ -13,8 +13,12 @@ use super::inbox::Inbox;
 use super::notices::NoticeState;
 use super::stream_coalesce::{Coalescer, FLUSH_INTERVAL, Stream};
 use super::stream_inject::inject;
-use super::{Control, LiveMap, Runtime, RuntimeInner, TurnSession, announce_inbox, publish, set_status};
-use crossagents_core::driver::WorkerSessionPermission;
+use super::tool_evidence::ToolEvidence;
+use super::{
+    Control, LiveMap, Runtime, RuntimeInner, TurnSession, announce_inbox, publish, set_status,
+};
+use crossagents_core::driver::{DriverToolEvent, WorkerSessionPermission};
+use crossagents_core::tool_lifecycle::UnknownEvidence;
 
 /// Runs one prompt at a time from the inbox. With `diff_dir` (drivers without
 /// `structured_diff`), snapshots that directory around each turn to tell what it changed.
@@ -281,6 +285,7 @@ pub(super) struct ForwardEvents {
     pub(super) witness: Option<crate::plugins::cli_runs::Witness>,
     pub(super) account: Option<String>,
     pub(super) adopted: Option<MessageId>,
+    pub(super) tool_evidence: ToolEvidence,
 }
 
 /// Turns session events and turn control into published events, coalescing output text.
@@ -300,6 +305,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
         mut witness,
         account,
         adopted,
+        mut tool_evidence,
     } = ctx;
     let mut out = Coalescer::default();
     let mut tick = tokio::time::interval(FLUSH_INTERVAL);
@@ -321,7 +327,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                     if let Some(witness) = witness.as_mut() { witness.observe(&event); }
                     if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                     let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
-                    if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules).await {
+                    if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules, &mut tool_evidence, running).await {
                         if let Some(message_id) = running.take() {
                             learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                             publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
@@ -336,7 +342,11 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                         return;
                     }
                 }
-                None => events_open = false,
+                None => {
+                    events_open = false;
+                    out.flush(&bus, id).await;
+                    settle_tools(&bus, &mut tool_evidence, None, UnknownEvidence::EventStreamLost).await;
+                },
             },
             ctl = control.recv() => {
                 // Everything the session emitted before this point is already queued (except on TurnStarted).
@@ -349,7 +359,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                         if let Some(witness) = witness.as_mut() { witness.observe(&event); }
                         if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                         let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
-                        if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules).await {
+                        if handle_session_event(&bus, id, event, &mut out, &runtime, generation, &mut rules, &mut tool_evidence, running).await {
                             if let Some(message_id) = running.take() {
                                 learn_model_result(&bus, turn_agent.as_ref(), reason, turn_error.as_deref()).await;
                                 publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: reason }).await;
@@ -378,6 +388,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                     }
                     Some(Control::Compacted) => rules.compacted(),
                     Some(Control::TurnFinished(message_id, result, diff, done)) => {
+                        settle_tools(&bus, &mut tool_evidence, Some(message_id), UnknownEvidence::TurnEndedWithoutCompletion).await;
                         if running == Some(message_id) {
                             running = None;
                         }
@@ -434,6 +445,7 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
                         let _ = done.send(());
                     }
                     Some(Control::Stopped) | None => {
+                        settle_tools(&bus, &mut tool_evidence, None, UnknownEvidence::SessionEndedWithoutCompletion).await;
                         if let Some(message_id) = running.take() {
                             publish(&bus, EventKind::AgentTurnCompleted { id, message_id, stop_reason: StopReason::Cancelled }).await;
                         }
@@ -447,6 +459,17 @@ pub(super) async fn forward_events(ctx: ForwardEvents) {
     }
 }
 
+async fn settle_tools(
+    bus: &EventBus,
+    evidence: &mut ToolEvidence,
+    turn: Option<MessageId>,
+    reason: UnknownEvidence,
+) {
+    if let Err(error) = evidence.close(bus, turn, reason).await {
+        tracing::error!(%error, "cannot persist incomplete tool settlement");
+    }
+}
+
 /// Returns `true` when the session is gone and forwarding should end.
 async fn handle_session_event(
     bus: &Arc<EventBus>,
@@ -456,6 +479,8 @@ async fn handle_session_event(
     runtime: &Weak<RuntimeInner>,
     generation: u64,
     rules: &mut StreamRules,
+    evidence: &mut ToolEvidence,
+    running: Option<MessageId>,
 ) -> bool {
     let SessionEvent { kind: event, .. } = event;
     match event {
@@ -472,60 +497,44 @@ async fn handle_session_event(
             }
             return false;
         }
-        SessionEventKind::ToolOutput { tool_call_id, text } => {
-            out.push(bus, id, Stream::Tool(tool_call_id), text).await;
-            return false;
-        }
         _ => {}
     }
     out.flush(bus, id).await;
-    // What a tool call says, for the stream rules: its name and kind, then its arguments.
-    let tool_text = match &event {
-        SessionEventKind::ToolCall { title, kind, .. } => {
-            Some(format!("{} {title}", kind.as_deref().unwrap_or_default()))
+    let matched = match evidence.observe(bus, running, &event).await {
+        Ok(matched) => matched,
+        Err(error) => {
+            tracing::error!(agent = %id, %error, "cannot persist tool observation");
+            settle_tools(bus, evidence, None, UnknownEvidence::EventStreamLost).await;
+            false
         }
-        SessionEventKind::ToolDetail { detail, .. } => Some(format!(
-            "{} {}",
-            detail.command.as_deref().unwrap_or_default(),
-            detail.arguments.as_deref().unwrap_or_default()
-        )),
-        _ => None,
     };
+    if let SessionEventKind::ToolObserved { observation } = &event {
+        if matched {
+            let tool_text = match &observation.event {
+                DriverToolEvent::Started { title, kind, .. } => {
+                    Some(format!("{} {title}", kind.as_deref().unwrap_or_default()))
+                }
+                DriverToolEvent::DetailSnapshot { detail } => Some(format!(
+                    "{} {}",
+                    detail.command.as_deref().unwrap_or_default(),
+                    detail.arguments.as_deref().unwrap_or_default()
+                )),
+                _ => None,
+            };
+            if let Some(text) = tool_text {
+                let injections = rules.on_tool(&text);
+                if !injections.is_empty() {
+                    tokio::spawn(inject(runtime.clone(), id, generation, injections));
+                }
+            }
+        }
+        return false;
+    }
     let kind = match event {
-        SessionEventKind::Output { .. } | SessionEventKind::ToolOutput { .. } => unreachable!(),
+        SessionEventKind::Output { .. } | SessionEventKind::ToolObserved { .. } => unreachable!(),
         SessionEventKind::Started { session_id } => {
             EventKind::AgentSessionStarted { id, session_id }
         }
-        SessionEventKind::ToolCall {
-            tool_call_id,
-            title,
-            kind,
-            status,
-        } => EventKind::AgentToolCall {
-            id,
-            tool_call_id,
-            title,
-            kind,
-            status,
-        },
-        SessionEventKind::ToolCallUpdated {
-            tool_call_id,
-            title,
-            status,
-        } => EventKind::AgentToolCallUpdated {
-            id,
-            tool_call_id,
-            title,
-            status,
-        },
-        SessionEventKind::ToolDetail {
-            tool_call_id,
-            detail,
-        } => EventKind::AgentToolDetail {
-            id,
-            tool_call_id,
-            detail,
-        },
         SessionEventKind::Usage {
             used,
             size,
@@ -564,7 +573,10 @@ async fn handle_session_event(
             EventKind::AgentCompacted { id }
         }
         // Turn boundaries come from control messages.
-        SessionEventKind::TurnStarted { .. } | SessionEventKind::TurnCompleted { .. } => {
+        SessionEventKind::ToolScopeStarted { .. }
+        | SessionEventKind::ApprovalDelivered { .. }
+        | SessionEventKind::TurnStarted { .. }
+        | SessionEventKind::TurnCompleted { .. } => {
             return false;
         }
         SessionEventKind::Exited {
@@ -572,6 +584,13 @@ async fn handle_session_event(
             cause,
             code,
         } => {
+            settle_tools(
+                bus,
+                evidence,
+                None,
+                UnknownEvidence::SessionEndedWithoutCompletion,
+            )
+            .await;
             // The process died on its own: forget the session if it is still ours, and take
             // back what was waiting for it (it would never run).
             let gone = if let Some(inner) = runtime.upgrade() {
@@ -615,12 +634,6 @@ async fn handle_session_event(
         }
     };
     publish(bus, kind).await;
-    if let Some(text) = tool_text {
-        let injections = rules.on_tool(&text);
-        if !injections.is_empty() {
-            tokio::spawn(inject(runtime.clone(), id, generation, injections));
-        }
-    }
     false
 }
 
@@ -644,13 +657,56 @@ mod tests {
             output: Some(output),
             ..ToolDetail::default()
         };
+        use crossagents_core::driver::{DriverToolIdentity, DriverTurnRef};
+        use crossagents_core::tool_lifecycle::ToolLifecycle;
+        let message_id = MessageId::new();
+        let mut evidence =
+            ToolEvidence::open(&bus, id, super::super::tool_evidence::SessionOrigin::Opened)
+                .await
+                .unwrap();
+        evidence
+            .observe(
+                &bus,
+                None,
+                &SessionEventKind::Started {
+                    session_id: "fixture".into(),
+                },
+            )
+            .await
+            .unwrap();
+        evidence
+            .observe(
+                &bus,
+                Some(message_id),
+                &SessionEventKind::TurnStarted { turn_id: None },
+            )
+            .await
+            .unwrap();
+        let identity = DriverToolIdentity {
+            session_id: Some("fixture".into()),
+            turn: DriverTurnRef::SerialPrompt,
+            request_id: None,
+            call_id: Some("command".into()),
+        };
+        evidence
+            .observe(
+                &bus,
+                Some(message_id),
+                &identity.observe(DriverToolEvent::Started {
+                    title: "command".into(),
+                    kind: Some("execute".into()),
+                    lifecycle: ToolLifecycle::Running,
+                }),
+            )
+            .await
+            .unwrap();
+        let before = bus.store().latest_event_seq().await.unwrap();
         let mut live = bus.subscribe();
         let mut coalescer = Coalescer::default();
         let mut rules = StreamRules::default();
-        let call = SessionEventKind::ToolDetail {
-            tool_call_id: "command".into(),
+        let call = identity.observe(DriverToolEvent::DetailSnapshot {
             detail: detail.clone(),
-        };
+        });
         assert!(
             !handle_session_event(
                 &bus,
@@ -660,15 +716,23 @@ mod tests {
                 &Weak::new(),
                 0,
                 &mut rules,
+                &mut evidence,
+                Some(message_id),
             )
             .await
         );
         let event = live.recv().await.unwrap();
-        let EventKind::AgentToolDetail { detail: published, .. } = &event.kind else {
+        let EventKind::AgentToolObserved {
+            detail_snapshot: Some(published),
+            key,
+            ..
+        } = &event.kind
+        else {
             panic!("expected tool detail");
         };
         assert!(published == &detail, "driver detail lost output bytes");
-        let persisted = bus.store().events_since(0, 10).await.unwrap();
+        assert_eq!(key.message_id, message_id);
+        let persisted = bus.store().events_since(before, 10).await.unwrap();
         assert_eq!(persisted, vec![event]);
     }
 }

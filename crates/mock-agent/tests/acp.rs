@@ -5,9 +5,11 @@ mod common;
 use std::time::Duration;
 
 use common::{MOCK_AGENT, wait_limit};
+use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use crossagents_core::{
     CoreError, Driver, DriverSession, OutputStream, PermissionPolicy, SessionEvent,
-    SessionEventKind, StopReason, ToolStatus,
+    SessionEventKind, StopReason,
 };
 use crossagents_drivers::acp::{AcpDriver, AcpLaunch, AcpOptions, AcpSession};
 use tokio::sync::mpsc;
@@ -122,15 +124,41 @@ async fn permissions_follow_policy() {
     assert!(text.starts_with("permission=yes"), "{text}");
     assert!(others.iter().any(|e| matches!(
         e,
-        SessionEventKind::ToolCall { kind: Some(kind), title, status: ToolStatus::Pending, .. }
+        SessionEventKind::ToolObserved { observation: DriverToolObservation { event: DriverToolEvent::Started { kind: Some(kind), title, lifecycle: ToolLifecycle::Pending }, .. } }
             if kind == "edit" && title == "Edit .github/workflows/ci.yml"
     )));
     assert!(others.iter().any(|e| matches!(
         e,
-        SessionEventKind::ToolCallUpdated {
-            status: Some(ToolStatus::Completed),
-            ..
+        SessionEventKind::ToolObserved {
+            observation: DriverToolObservation {
+                event: DriverToolEvent::Updated {
+                    lifecycle: Some(ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Succeeded { .. }
+                    }),
+                    ..
+                },
+                ..
+            }
         }
+    )));
+    let identity = others
+        .iter()
+        .find_map(|event| match event {
+            SessionEventKind::ToolObserved {
+                observation:
+                    DriverToolObservation {
+                        identity,
+                        event: DriverToolEvent::Started { .. },
+                    },
+            } => Some(identity),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(identity.session_id.as_deref(), Some(session.session_id()));
+    assert_eq!(identity.turn, DriverTurnRef::SerialPrompt);
+    assert!(identity.request_id.is_some() && identity.call_id.is_some());
+    assert!(others.iter().any(|event| matches!(event,
+        SessionEventKind::ToolObserved { observation: DriverToolObservation { identity: actual, event: DriverToolEvent::Updated { lifecycle: Some(ToolLifecycle::Terminal { outcome: ToolOutcome::Succeeded { .. } }), .. } } } if actual == identity
     )));
     session.shutdown().await;
 
@@ -140,9 +168,16 @@ async fn permissions_follow_policy() {
     assert!(text.starts_with("permission=no"), "{text}");
     assert!(others.iter().any(|e| matches!(
         e,
-        SessionEventKind::ToolCallUpdated {
-            status: Some(ToolStatus::Failed),
-            ..
+        SessionEventKind::ToolObserved {
+            observation: DriverToolObservation {
+                event: DriverToolEvent::Updated {
+                    lifecycle: Some(ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Failed { .. }
+                    }),
+                    ..
+                },
+                ..
+            }
         }
     )));
     session.shutdown().await;

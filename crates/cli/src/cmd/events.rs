@@ -235,6 +235,45 @@ pub fn summary(kind: &EventKind) -> String {
         EventKind::AgentOutput { id, stream, text } => {
             format!("{} [{}] {}", short(id), enum_name(stream), one_line(text))
         }
+        EventKind::AgentToolSession {
+            id,
+            session_instance_id,
+            ..
+        } => format!("{} tool session {session_instance_id:?}", short(id)),
+        EventKind::AgentToolTurn { id, message_id, .. } => {
+            format!("{} tool turn {}", short(id), short(message_id))
+        }
+        EventKind::AgentToolObserved {
+            id,
+            key,
+            title,
+            lifecycle,
+            output_delta,
+            ..
+        } => format!(
+            "{} {} {} {}",
+            short(id),
+            key.vendor_call_id,
+            lifecycle
+                .map(|state| format!("{state:?}"))
+                .unwrap_or_default(),
+            title
+                .as_deref()
+                .or(output_delta.as_deref())
+                .map(one_line)
+                .unwrap_or_default(),
+        ),
+        EventKind::AgentToolOrphan {
+            id,
+            reason,
+            vendor_call_id,
+            ..
+        } => format!(
+            "{} orphan {} ({})",
+            short(id),
+            vendor_call_id.as_deref().unwrap_or_default(),
+            enum_name(reason)
+        ),
         EventKind::AgentToolCall {
             id, title, status, ..
         } => format!("{} {} ({})", short(id), title, enum_name(status)),

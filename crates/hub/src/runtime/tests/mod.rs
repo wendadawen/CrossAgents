@@ -510,10 +510,11 @@ async fn busy_agent(
                 worker_permission: None,
             },
             None,
-            None,
+            crate::runtime::tool_evidence::SessionOrigin::Opened,
             false,
         )
-        .await;
+        .await
+        .unwrap();
     inbox.push(
         (
             MessageId::new(),

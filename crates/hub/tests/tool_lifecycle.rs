@@ -1,0 +1,373 @@
+//! Real vendor JSON-RPC subprocesses, Hub HTTP, SQLite and transcript projections.
+
+use std::time::Duration;
+
+use crossagents_api_types::{
+    SendMessageResponse, ToolCallDetailResponse, Transcript, TranscriptItem,
+};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
+use crossagents_core::{Agent, DriverKind, EventKind, MessageId};
+use crossagents_hub::{HubConfig, Paths, RunningHub};
+use reqwest::Client;
+use serde_json::json;
+
+const FIXTURE: &str = r#"
+import json, sys, subprocess
+
+def send(message):
+    print(json.dumps(message), flush=True)
+
+def update(**values):
+    send({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'fixture-session','update':values}})
+
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get('method')
+    if method == 'initialize':
+        result = {'protocolVersion':1,'agentCapabilities':{'loadSession':True}}
+    elif method in ['session/new','session/load']:
+        result = {'sessionId':'fixture-session'}
+    elif method == 'session/prompt':
+        text = ' '.join(p.get('text','') for p in request['params']['prompt'])
+        update(sessionUpdate='tool_call_update', toolCallId='orphan', status='completed')
+        update(sessionUpdate='tool_call', toolCallId='reused', title='fixture command', kind='execute', status='in_progress')
+        update(sessionUpdate='tool_call', toolCallId='reused', title='fixture command', kind='execute', status='in_progress')
+        if 'disconnect' in text:
+            sys.exit(0)
+        word = 'second' if 'second' in text else 'first'
+        process = subprocess.run([sys.executable, '-c', 'print(' + repr(word) + ')'], capture_output=True, text=True, check=True)
+        content = [{'type':'content','content':{'type':'text','text':process.stdout}}]
+        update(sessionUpdate='tool_call_update', toolCallId='reused', content=content)
+        update(sessionUpdate='tool_call_update', toolCallId='reused', status='completed', content=content)
+        update(sessionUpdate='tool_call_update', toolCallId='reused', status='in_progress')
+        result = {'stopReason':'end_turn'}
+    else:
+        continue
+    send({'jsonrpc':'2.0','id':request['id'],'result':result})
+"#;
+
+const CODEX_FIXTURE: &str = r#"
+import json, sys, subprocess
+if '--version' in sys.argv:
+    print('codex 0.100.0')
+    sys.exit(0)
+
+def send(message):
+    print(json.dumps(message), flush=True)
+
+def note(method, **params):
+    send({'jsonrpc':'2.0','method':method,'params':dict(threadId='fixture-thread', **params)})
+
+def answer(request, result):
+    send({'jsonrpc':'2.0','id':request['id'],'result':result})
+
+def item(turn, status, output=None, code=None, call='reused', method='item/completed'):
+    value = dict(id=call, type='commandExecution', command='echo fixture', status=status)
+    if output is not None: value['aggregatedOutput'] = output
+    if code is not None: value['exitCode'] = code
+    note(method, turnId=turn, item=value)
+
+first_result = None
+counter = 0
+for line in sys.stdin:
+    request = json.loads(line)
+    if 'id' not in request: continue
+    method = request.get('method')
+    if method == 'initialize':
+        answer(request, {'userAgent':'fixture-codex'})
+    elif method in ['thread/start','thread/resume']:
+        answer(request, {'thread':{'id':'fixture-thread','turns':[]}})
+    elif method == 'turn/start':
+        counter += 1
+        turn = 'turn-' + str(counter)
+        answer(request, {'turn':{'id':turn,'status':'inProgress'}})
+        note('turn/started', turn={'id':turn,'status':'inProgress'})
+        item(turn, 'inProgress', method='item/started')
+        item(turn, 'inProgress', method='item/started')
+        word, code = ('first',7) if counter == 1 else ('second',0)
+        result = subprocess.run([sys.executable,'-c','print(' + repr(word) + '); raise SystemExit(' + str(code) + ')'], text=True, capture_output=True)
+        note('item/commandExecution/outputDelta', turnId=turn, itemId='reused', delta=result.stdout)
+        if counter == 1:
+            first_result = result
+        else:
+            item('turn-1', 'failed', first_result.stdout, first_result.returncode)
+            item('turn-1', 'inProgress', method='item/started')
+            note('turn/completed', turn={'id':'turn-1','status':'completed'})
+            item('unknown', 'completed', 'orphan', 0)
+            item(turn, 'completed', result.stdout, result.returncode)
+        note('turn/completed', turn={'id':turn,'status':'completed'})
+    else:
+        answer(request, {})
+"#;
+
+fn config(paths: Paths) -> HubConfig {
+    let mut config = HubConfig::new(paths, 0);
+    config.plugins.insert(
+        "tool-fixture".into(),
+        crossagents_plugins::PluginConfig {
+            driver: Some(DriverKind::AcpGeneric),
+            command: vec!["python3".into(), "-u".into(), "-c".into(), FIXTURE.into()],
+            ..Default::default()
+        },
+    );
+    config
+}
+
+fn url(hub: &RunningHub, path: &str) -> String {
+    format!("http://{}{path}", hub.addr)
+}
+
+async fn transcript(client: &Client, hub: &RunningHub, agent: &Agent, slim: bool) -> Transcript {
+    client
+        .get(url(
+            hub,
+            &format!("/v1/agents/{}/transcript?slim={slim}", agent.id),
+        ))
+        .bearer_auth(&hub.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+async fn send(client: &Client, hub: &RunningHub, agent: &Agent, text: &str) -> MessageId {
+    let response: SendMessageResponse = client
+        .post(url(hub, &format!("/v1/agents/{}/messages", agent.id)))
+        .bearer_auth(&hub.token)
+        .json(&json!({"text":text}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if transcript(client, hub, agent, false)
+                .turns()
+                .any(|turn| turn.message_id == response.message_id && turn.completed_at.is_some())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("fixture turn did not finish");
+    response.message_id
+}
+
+async fn assert_projections(
+    client: &Client,
+    hub: &RunningHub,
+    agent: &Agent,
+    message: MessageId,
+) -> ToolCallDetailResponse {
+    let full = transcript(client, hub, agent, false).await;
+    let slim = transcript(client, hub, agent, true).await;
+    let turn = full
+        .turns()
+        .find(|turn| turn.message_id == message)
+        .unwrap();
+    let slim_turn = slim
+        .turns()
+        .find(|turn| turn.message_id == message)
+        .unwrap();
+    let calls = turn
+        .items
+        .iter()
+        .filter(|item| matches!(item, TranscriptItem::ToolCall { .. }))
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), 1, "duplicate starts or orphan created a card");
+    let TranscriptItem::ToolCall {
+        key,
+        lifecycle,
+        output,
+        ..
+    } = calls[0]
+    else {
+        unreachable!()
+    };
+    let slim_call = slim_turn
+        .items
+        .iter()
+        .find(|item| matches!(item, TranscriptItem::ToolCall { .. }))
+        .unwrap();
+    assert!(
+        matches!(slim_call, TranscriptItem::ToolCall { key: slim_key, lifecycle: slim_lifecycle, .. } if slim_key == key && slim_lifecycle == lifecycle)
+    );
+    let lazy: ToolCallDetailResponse = client
+        .get(url(
+            hub,
+            &format!("/v1/agents/{}/turns/{message}/tools/reused", agent.id),
+        ))
+        .bearer_auth(&hub.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(&lazy.key, key);
+    assert_eq!(&lazy.lifecycle, lifecycle);
+    assert_eq!(&lazy.output, output);
+    lazy
+}
+
+#[tokio::test]
+async fn durable_reused_calls_orphans_disconnect_and_reopen() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::new(home.path());
+    let hub = crossagents_hub::start(config(paths.clone())).await.unwrap();
+    let client = Client::new();
+    let agent: Agent = client
+        .post(url(&hub, "/v1/agents"))
+        .bearer_auth(&hub.token)
+        .json(&json!({"name":"fixture","plugin":"tool-fixture","cwd":home.path()}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let first = send(&client, &hub, &agent, "first").await;
+    let second = send(&client, &hub, &agent, "second").await;
+    let before = assert_projections(&client, &hub, &agent, first).await;
+    let second_detail = assert_projections(&client, &hub, &agent, second).await;
+    assert_success(&before, "first\n");
+    assert_success(&second_detail, "second\n");
+    assert_ne!(before.key, second_detail.key);
+    assert_eq!(
+        before.key.as_ref().unwrap().session_instance_id,
+        second_detail.key.as_ref().unwrap().session_instance_id
+    );
+
+    let disconnected = send(&client, &hub, &agent, "disconnect").await;
+    let disconnected_detail = assert_projections(&client, &hub, &agent, disconnected).await;
+    assert!(matches!(
+        disconnected_detail.lifecycle,
+        ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Unknown { .. }
+        }
+    ));
+    let evidence = hub
+        .bus
+        .store()
+        .agent_events(agent.id, 0, 500)
+        .await
+        .unwrap();
+    assert!(evidence.iter().any(|event| matches!(&event.kind, EventKind::AgentToolOrphan { vendor_call_id: Some(id), .. } if id == "orphan")));
+    hub.shutdown();
+    hub.wait().await.unwrap();
+
+    let hub = crossagents_hub::start(config(paths)).await.unwrap();
+    assert_eq!(
+        assert_projections(&client, &hub, &agent, first).await,
+        before
+    );
+    assert_eq!(
+        assert_projections(&client, &hub, &agent, disconnected).await,
+        disconnected_detail
+    );
+    let fresh = send(&client, &hub, &agent, "second").await;
+    let fresh_detail = assert_projections(&client, &hub, &agent, fresh).await;
+    assert_success(&fresh_detail, "second\n");
+    assert_ne!(
+        fresh_detail.key.unwrap().session_instance_id,
+        before.key.unwrap().session_instance_id
+    );
+    hub.shutdown();
+    hub.wait().await.unwrap();
+}
+
+fn assert_success(detail: &ToolCallDetailResponse, output: &str) {
+    assert!(matches!(
+        detail.lifecycle,
+        ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Succeeded { .. }
+        }
+    ));
+    assert_eq!(detail.output.as_deref(), Some(output));
+}
+
+#[tokio::test]
+async fn actual_codex_wire_late_old_terminal_does_not_settle_reused_item_in_new_turn() {
+    use crossagents_core::tool_lifecycle::{FailureEvidence, UnknownEvidence};
+    let home = tempfile::tempdir().unwrap();
+    let mut config = HubConfig::new(Paths::new(home.path()), 0);
+    config.plugins.insert(
+        "codex-evidence-fixture".into(),
+        crossagents_plugins::PluginConfig {
+            driver: Some(DriverKind::CodexNative),
+            native_command: vec![
+                "python3".into(),
+                "-u".into(),
+                "-c".into(),
+                CODEX_FIXTURE.into(),
+            ],
+            ..Default::default()
+        },
+    );
+    let hub = crossagents_hub::start(config).await.unwrap();
+    let client = Client::new();
+    let agent: Agent = client
+        .post(url(&hub, "/v1/agents"))
+        .bearer_auth(&hub.token)
+        .json(&json!({"name":"codex-fixture","plugin":"codex-evidence-fixture","cwd":home.path()}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let first = send(&client, &hub, &agent, "first").await;
+    let before = assert_projections(&client, &hub, &agent, first).await;
+    assert_eq!(
+        before.lifecycle,
+        ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Unknown {
+                evidence: UnknownEvidence::TurnEndedWithoutCompletion
+            }
+        }
+    );
+    assert_eq!(before.output.as_deref(), Some("first\n"));
+    let second = send(&client, &hub, &agent, "second").await;
+    let after = assert_projections(&client, &hub, &agent, first).await;
+    let current = assert_projections(&client, &hub, &agent, second).await;
+    assert_eq!(before.key, after.key);
+    assert_ne!(after.key, current.key);
+    assert_eq!(
+        after.lifecycle,
+        ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Failed {
+                evidence: FailureEvidence::VendorExit {
+                    driver: DriverKind::CodexNative,
+                    code: std::num::NonZeroI32::new(7).unwrap()
+                }
+            }
+        }
+    );
+    assert_eq!(after.output.as_deref(), Some("first\n"));
+    assert_success(&current, "second\n");
+    let events = hub
+        .bus
+        .store()
+        .agent_events(agent.id, 0, 500)
+        .await
+        .unwrap();
+    assert!(events.iter().any(|event| matches!(&event.kind, EventKind::AgentToolOrphan { vendor_turn_id: Some(turn), .. } if turn == "unknown")));
+    hub.shutdown();
+    hub.wait().await.unwrap();
+}

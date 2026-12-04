@@ -10,7 +10,8 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Duration, Utc};
-use crossagents_core::{AgentId, Event, EventKind, OutputStream, ToolStatus};
+use crossagents_core::tool_lifecycle::{ToolCallKey, ToolLifecycle};
+use crossagents_core::{AgentId, Event, EventKind, MessageId, OutputStream};
 
 /// Activity for current turns only. Kept in memory; after a restart nothing is known.
 #[derive(Debug, Default)]
@@ -29,7 +30,8 @@ struct TurnActivity {
     last: DateTime<Utc>,
     kind: &'static str,
     files: HashSet<String>,
-    calls: HashMap<String, &'static str>,
+    calls: HashMap<ToolCallKey, &'static str>,
+    message_id: Option<MessageId>,
 }
 
 impl TurnActivity {
@@ -40,6 +42,7 @@ impl TurnActivity {
             kind: "thinking",
             files: HashSet::new(),
             calls: HashMap::new(),
+            message_id: None,
         }
     }
 }
@@ -47,14 +50,27 @@ impl TurnActivity {
 impl AgentActivity {
     pub(crate) fn push(&mut self, event: &Event) {
         match &event.kind {
-            EventKind::AgentTurnCompleted { id, .. } | EventKind::AgentExited { id, .. } => {
+            EventKind::AgentTurnCompleted { id, message_id, .. } => {
+                if self.by_agent.get(id).is_some_and(|turn| {
+                    turn.message_id.is_none_or(|current| current == *message_id)
+                }) {
+                    self.by_agent.remove(id);
+                }
+            }
+            EventKind::AgentExited { id, .. } => {
                 self.by_agent.remove(id);
             }
-            EventKind::AgentTurnStarted { id, .. } => {
+            EventKind::AgentTurnStarted { id, message_id }
+            | EventKind::AgentAdopted {
+                id,
+                message_id: Some(message_id),
+            } => {
                 self.by_agent.retain(|_, turn| {
                     event.ts - turn.last < Duration::hours(ACTIVITY_STALE_AFTER_HOURS)
                 });
-                self.by_agent.insert(*id, TurnActivity::new(event.ts));
+                let mut turn = TurnActivity::new(event.ts);
+                turn.message_id = Some(*message_id);
+                self.by_agent.insert(*id, turn);
             }
             EventKind::AgentOutput { id, stream, .. } => {
                 let turn = self
@@ -67,55 +83,34 @@ impl AgentActivity {
                     OutputStream::Text => "replying",
                 };
             }
-            EventKind::AgentToolCall {
+            EventKind::AgentToolObserved {
                 id,
-                tool_call_id,
+                key,
+                started,
                 kind,
+                detail_snapshot,
                 ..
             } => {
-                let turn = self
+                let Some(turn) = self
                     .by_agent
-                    .entry(*id)
-                    .or_insert_with(|| TurnActivity::new(event.ts));
-                let kind = match kind.as_deref() {
-                    Some("execute") => "run_command",
-                    Some("edit" | "delete" | "move") => "edit_files",
-                    Some("read") => "read_files",
-                    Some("search" | "fetch") => "search",
-                    Some("think") => "thinking",
-                    _ => "tool_call",
+                    .get_mut(id)
+                    .filter(|turn| turn.message_id == Some(key.message_id))
+                else {
+                    return;
                 };
-                turn.calls.insert(tool_call_id.clone(), kind);
-                turn.last = event.ts;
-                turn.kind = kind;
-            }
-            EventKind::AgentToolDetail {
-                id,
-                tool_call_id,
-                detail,
-            } => {
-                if let Some(turn) = self.by_agent.get_mut(id)
-                    && let Some(kind) = turn.calls.get(tool_call_id).copied()
-                {
+                if *started {
+                    let kind = tool_activity(kind.as_deref());
+                    turn.calls.entry(key.clone()).or_insert(kind);
+                }
+                if let Some(kind) = turn.calls.get(key).copied() {
                     turn.last = event.ts;
                     turn.kind = kind;
-                    if kind == "edit_files" {
+                    if kind == "edit_files"
+                        && let Some(detail) = detail_snapshot
+                    {
                         turn.files
                             .extend(detail.changes.iter().map(|change| change.path.clone()));
                     }
-                }
-            }
-            EventKind::AgentToolOutput {
-                id, tool_call_id, ..
-            }
-            | EventKind::AgentToolCallUpdated {
-                id, tool_call_id, ..
-            } => {
-                if let Some(turn) = self.by_agent.get_mut(id)
-                    && let Some(kind) = turn.calls.get(tool_call_id).copied()
-                {
-                    turn.last = event.ts;
-                    turn.kind = kind;
                 }
             }
             _ => {}
@@ -137,10 +132,21 @@ impl AgentActivity {
     }
 }
 
+fn tool_activity(kind: Option<&str>) -> &'static str {
+    match kind {
+        Some("execute") => "run_command",
+        Some("edit" | "delete" | "move") => "edit_files",
+        Some("read") => "read_files",
+        Some("search" | "fetch") => "search",
+        Some("think") => "thinking",
+        _ => "tool_call",
+    }
+}
+
 /// A command still going.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Running {
-    pub(crate) tool_call_id: String,
+    key: ToolCallKey,
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) command: String,
     #[cfg_attr(not(test), allow(dead_code))]
@@ -163,67 +169,64 @@ impl RunningCommands {
     pub(crate) fn push(&mut self, event: &Event) {
         self.activity.push(event);
         match &event.kind {
-            EventKind::AgentToolCall {
+            EventKind::AgentToolObserved {
                 id,
-                tool_call_id,
-                title,
+                key,
+                started,
                 kind,
-                status,
-            } if kind.as_deref() == Some("execute") => {
-                let commands = self.by_agent.entry(*id).or_default();
-                commands.retain(|c| &c.tool_call_id != tool_call_id);
-                if matches!(status, ToolStatus::Pending | ToolStatus::InProgress) {
-                    commands.push(Running {
-                        tool_call_id: tool_call_id.clone(),
-                        command: title.clone(),
-                        since: event.ts,
-                    });
-                }
-            }
-            EventKind::AgentToolCallUpdated {
-                id,
-                tool_call_id,
                 title,
-                status,
+                lifecycle,
+                detail_snapshot,
+                ..
             } => {
-                if matches!(status, Some(ToolStatus::Completed | ToolStatus::Failed)) {
-                    self.end(*id, tool_call_id);
-                } else if let Some(title) = title {
-                    self.rename(*id, tool_call_id, title);
+                if matches!(lifecycle, Some(ToolLifecycle::Terminal { .. })) {
+                    if let Some(commands) = self.by_agent.get_mut(id) {
+                        commands.retain(|command| &command.key != key);
+                    }
+                    return;
+                }
+                if *started
+                    && kind.as_deref() == Some("execute")
+                    && matches!(
+                        lifecycle,
+                        Some(ToolLifecycle::Pending | ToolLifecycle::Running)
+                    )
+                    && self
+                        .activity
+                        .by_agent
+                        .get(id)
+                        .is_some_and(|turn| turn.message_id == Some(key.message_id))
+                {
+                    let commands = self.by_agent.entry(*id).or_default();
+                    if !commands.iter().any(|command| &command.key == key) {
+                        commands.push(Running {
+                            key: key.clone(),
+                            command: title.clone().unwrap_or_default(),
+                            since: event.ts,
+                        });
+                    }
+                }
+                if let Some(command) = self
+                    .by_agent
+                    .get_mut(id)
+                    .and_then(|commands| commands.iter_mut().find(|command| &command.key == key))
+                    && let Some(name) = detail_snapshot
+                        .as_ref()
+                        .and_then(|d| d.command.as_ref())
+                        .or(title.as_ref())
+                {
+                    command.command.clone_from(name);
                 }
             }
-            EventKind::AgentToolDetail {
-                id,
-                tool_call_id,
-                detail,
-            } => {
-                if detail.exit_code.is_some() {
-                    self.end(*id, tool_call_id);
-                } else if let Some(command) = &detail.command {
-                    self.rename(*id, tool_call_id, command);
+            EventKind::AgentTurnCompleted { id, message_id, .. } => {
+                if let Some(commands) = self.by_agent.get_mut(id) {
+                    commands.retain(|command| command.key.message_id != *message_id);
                 }
             }
-            // A turn's end, or its process's, ends what it ran.
-            EventKind::AgentTurnCompleted { id, .. } | EventKind::AgentExited { id, .. } => {
+            EventKind::AgentExited { id, .. } => {
                 self.by_agent.remove(id);
             }
             _ => {}
-        }
-    }
-
-    fn end(&mut self, agent: AgentId, tool_call_id: &str) {
-        if let Some(commands) = self.by_agent.get_mut(&agent) {
-            commands.retain(|c| c.tool_call_id != tool_call_id);
-        }
-    }
-
-    fn rename(&mut self, agent: AgentId, tool_call_id: &str, command: &str) {
-        if let Some(c) = self
-            .by_agent
-            .get_mut(&agent)
-            .and_then(|cs| cs.iter_mut().find(|c| c.tool_call_id == tool_call_id))
-        {
-            c.command = command.to_owned();
         }
     }
 
@@ -320,26 +323,59 @@ mod tests {
         assert!(!activity.by_agent.contains_key(&agent));
     }
 
+    fn tool_event(
+        key: &ToolCallKey,
+        title: Option<&str>,
+        kind: Option<&str>,
+        lifecycle: Option<ToolLifecycle>,
+        detail_snapshot: Option<ToolDetail>,
+    ) -> EventKind {
+        EventKind::AgentToolObserved {
+            id: key.agent_id,
+            key: key.clone(),
+            started: kind.is_some(),
+            title: title.map(str::to_owned),
+            kind: kind.map(str::to_owned),
+            lifecycle,
+            output_delta: None,
+            detail_snapshot,
+        }
+    }
+
     #[test]
     fn long_silent_tool_preserves_turn_and_file_count() {
         let agent = AgentId::new();
         let now = Utc::now();
         let mut activity = AgentActivity::default();
-        let mut call = event(EventKind::AgentToolCall {
+        let message_id = MessageId::new();
+        let key = ToolCallKey {
+            agent_id: agent,
+            message_id,
+            session_instance_id: crossagents_core::tool_lifecycle::SessionInstanceId::new(),
+            vendor_call_id: "edit".into(),
+        };
+        let mut start = event(EventKind::AgentTurnStarted {
             id: agent,
-            tool_call_id: "edit".into(),
-            title: "edit".into(),
-            kind: Some("edit".into()),
-            status: ToolStatus::InProgress,
+            message_id,
         });
-        call.ts = now - Duration::hours(3);
+        start.ts = now - Duration::hours(3);
+        activity.push(&start);
+        let mut call = event(tool_event(
+            &key,
+            Some("edit"),
+            Some("edit"),
+            Some(ToolLifecycle::Running),
+            None,
+        ));
+        call.ts = start.ts;
         activity.push(&call);
-        let mut update = event(EventKind::AgentToolCallUpdated {
-            id: agent,
-            tool_call_id: "edit".into(),
-            title: None,
-            status: Some(ToolStatus::InProgress),
-        });
+        let mut update = event(tool_event(
+            &key,
+            None,
+            None,
+            Some(ToolLifecycle::Running),
+            None,
+        ));
         update.ts = now;
         activity.push(&update);
         let state = activity.of(agent, now).unwrap();
@@ -348,62 +384,117 @@ mod tests {
     }
 
     #[test]
-    fn a_command_runs_from_its_call_to_its_exit() {
+    fn a_command_runs_from_its_call_to_its_typed_terminal() {
+        use crossagents_core::DriverKind;
+        use crossagents_core::tool_lifecycle::{
+            FailureEvidence, SessionInstanceId, SuccessEvidence, ToolOutcome,
+        };
         let agent = AgentId::new();
+        let message_id = MessageId::new();
+        let session_instance_id = SessionInstanceId::new();
+        let key = |call: &str| ToolCallKey {
+            agent_id: agent,
+            session_instance_id,
+            message_id,
+            vendor_call_id: call.into(),
+        };
         let mut running = RunningCommands::default();
-        running.push(&event(EventKind::AgentToolCall {
+        running.push(&event(EventKind::AgentTurnStarted {
             id: agent,
-            tool_call_id: "c1".into(),
-            title: "cargo".into(),
-            kind: Some("execute".into()),
-            status: ToolStatus::InProgress,
+            message_id,
         }));
-        // Reads and edits are not commands.
-        running.push(&event(EventKind::AgentToolCall {
-            id: agent,
-            tool_call_id: "r1".into(),
-            title: "read".into(),
-            kind: Some("read".into()),
-            status: ToolStatus::InProgress,
-        }));
-        running.push(&event(EventKind::AgentToolDetail {
-            id: agent,
-            tool_call_id: "c1".into(),
-            detail: ToolDetail {
+        running.push(&event(tool_event(
+            &key("c1"),
+            Some("cargo"),
+            Some("execute"),
+            Some(ToolLifecycle::Running),
+            None,
+        )));
+        running.push(&event(tool_event(
+            &key("r1"),
+            Some("read"),
+            Some("read"),
+            Some(ToolLifecycle::Running),
+            None,
+        )));
+        running.push(&event(tool_event(
+            &key("c1"),
+            None,
+            None,
+            None,
+            Some(ToolDetail {
                 command: Some("cargo test --workspace".into()),
                 ..ToolDetail::default()
-            },
-        }));
+            }),
+        )));
         let now = Utc::now();
         let seen = running.of(agent, now);
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].command, "cargo test --workspace");
-        // Long gone without an end: no longer holds anything up.
         assert!(running.of(agent, now + Duration::hours(3)).is_empty());
-        running.push(&event(EventKind::AgentToolDetail {
-            id: agent,
-            tool_call_id: "c1".into(),
-            detail: ToolDetail {
+        running.push(&event(tool_event(
+            &key("c1"),
+            None,
+            None,
+            None,
+            Some(ToolDetail {
                 exit_code: Some(0),
                 ..ToolDetail::default()
-            },
-        }));
+            }),
+        )));
+        assert_eq!(
+            running.of(agent, now).len(),
+            1,
+            "display detail cannot settle a call"
+        );
+        running.push(&event(tool_event(
+            &key("c1"),
+            None,
+            None,
+            Some(ToolLifecycle::Terminal {
+                outcome: ToolOutcome::Succeeded {
+                    evidence: SuccessEvidence::VendorCompleted {
+                        driver: DriverKind::CodexNative,
+                    },
+                },
+            }),
+            None,
+        )));
         assert!(running.of(agent, now).is_empty());
-        // The end of the turn ends whatever was still listed.
-        running.push(&event(EventKind::AgentToolCall {
-            id: agent,
-            tool_call_id: "c2".into(),
-            title: "npm test".into(),
-            kind: Some("execute".into()),
-            status: ToolStatus::Pending,
-        }));
+        running.push(&event(tool_event(
+            &key("c2"),
+            Some("npm test"),
+            Some("execute"),
+            Some(ToolLifecycle::Pending),
+            None,
+        )));
         assert_eq!(running.of(agent, now).len(), 1);
-        running.push(&event(EventKind::AgentToolCallUpdated {
-            id: agent,
-            tool_call_id: "c2".into(),
-            title: None,
-            status: Some(ToolStatus::Failed),
-        }));
+        let old_key = ToolCallKey {
+            message_id: MessageId::new(),
+            ..key("c2")
+        };
+        let failure = ToolLifecycle::Terminal {
+            outcome: ToolOutcome::Failed {
+                evidence: FailureEvidence::VendorFailed {
+                    driver: DriverKind::CodexNative,
+                },
+            },
+        };
+        running.push(&event(tool_event(
+            &old_key,
+            None,
+            None,
+            Some(failure),
+            None,
+        )));
+        assert_eq!(running.of(agent, now).len(), 1);
+        running.push(&event(tool_event(
+            &key("c2"),
+            None,
+            None,
+            Some(failure),
+            None,
+        )));
         assert!(running.of(agent, now).is_empty());
     }
 

@@ -21,6 +21,7 @@ mod stream;
 mod stream_coalesce;
 mod stream_inject;
 mod stream_rules;
+mod tool_evidence;
 pub(crate) mod transcript;
 
 #[cfg(test)]

@@ -524,10 +524,10 @@ impl Runtime {
                 worker_permission,
             },
             diff_dir,
-            None,
+            super::tool_evidence::SessionOrigin::Opened,
             resolved.driver.capabilities().steer,
         )
-        .await;
+        .await?;
         Ok(())
     }
 

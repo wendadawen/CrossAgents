@@ -33,11 +33,15 @@ import type { RoundSource } from "./RoundSource";
 import type { Run } from "./Run";
 import type { RunId } from "./RunId";
 import type { RunStatus } from "./RunStatus";
+import type { SessionInstanceId } from "./SessionInstanceId";
 import type { StopReason } from "./StopReason";
 import type { TaskId } from "./TaskId";
 import type { TaskStatus } from "./TaskStatus";
 import type { TokenUsage } from "./TokenUsage";
+import type { ToolCallKey } from "./ToolCallKey";
 import type { ToolDetail } from "./ToolDetail";
+import type { ToolLifecycle } from "./ToolLifecycle";
+import type { ToolOrphanReason } from "./ToolOrphanReason";
 import type { ToolStatus } from "./ToolStatus";
 import type { Work } from "./Work";
 import type { JsonValue } from "./serde_json/JsonValue";
@@ -91,7 +95,7 @@ parent_message_id?: MessageId, text: string,
 /**
  * Who sent it; absent for a person.
  */
-from?: MessageSource, attachments?: Array<Attachment>, } } | { "type": "agent.steer_read", "data": { id: AgentId, message_id: MessageId, } } | { "type": "agent.turn_started", "data": { id: AgentId, message_id: MessageId, } } | { "type": "agent.output", "data": { id: AgentId, stream: OutputStream, text: string, } } | { "type": "agent.tool_call", "data": { id: AgentId, tool_call_id: string, title: string, kind: string | null, status: ToolStatus, } } | { "type": "agent.tool_call_updated", "data": { id: AgentId, tool_call_id: string, title: string | null, status: ToolStatus | null, } } | { "type": "agent.tool_output", "data": { id: AgentId, tool_call_id: string, text: string, } } | { "type": "agent.tool_detail", "data": { id: AgentId, tool_call_id: string, detail: ToolDetail, } } | { "type": "agent.turn_diff", "data": { id: AgentId, diff: string, 
+from?: MessageSource, attachments?: Array<Attachment>, } } | { "type": "agent.steer_read", "data": { id: AgentId, message_id: MessageId, } } | { "type": "agent.turn_started", "data": { id: AgentId, message_id: MessageId, } } | { "type": "agent.output", "data": { id: AgentId, stream: OutputStream, text: string, } } | { "type": "agent.tool_call", "data": { id: AgentId, tool_call_id: string, title: string, kind: string | null, status: ToolStatus, } } | { "type": "agent.tool_call_updated", "data": { id: AgentId, tool_call_id: string, title: string | null, status: ToolStatus | null, } } | { "type": "agent.tool_output", "data": { id: AgentId, tool_call_id: string, text: string, } } | { "type": "agent.tool_detail", "data": { id: AgentId, tool_call_id: string, detail: ToolDetail, } } | { "type": "agent.tool_session", "data": { id: AgentId, session_instance_id: SessionInstanceId, vendor_session_id: string | null, message_id: MessageId | null, } } | { "type": "agent.tool_turn", "data": { id: AgentId, session_instance_id: SessionInstanceId, message_id: MessageId, vendor_turn_id: string | null, } } | { "type": "agent.tool_observed", "data": { id: AgentId, key: ToolCallKey, started: boolean, title: string | null, kind: string | null, lifecycle: ToolLifecycle | null, output_delta: string | null, detail_snapshot: ToolDetail | null, } } | { "type": "agent.tool_orphan", "data": { id: AgentId, session_instance_id: SessionInstanceId, vendor_session_id: string | null, vendor_turn_id: string | null, vendor_call_id: string | null, vendor_request_id: string | null, reason: ToolOrphanReason, lifecycle: ToolLifecycle | null, } } | { "type": "agent.turn_diff", "data": { id: AgentId, diff: string, 
 /**
  * The turn it belongs to; absent for the running turn, else the last one that
  * started.

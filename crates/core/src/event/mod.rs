@@ -9,7 +9,7 @@ pub use kind::EventKind;
 pub use types::{
     AccountCandidate, BrowserAgent, CarriedNotice, DeliveryState, DeliveryStatus, DiffSource,
     EVENT_SCHEMA_VERSION, Envelope, Event, EventSink, MessageSource, QueuedReason, RoundNotice,
-    RoundSource,
+    RoundSource, ToolOrphanReason,
 };
 
 #[cfg(test)]

@@ -61,6 +61,13 @@ impl CodexSession {
         spec: &SessionSpec,
         turn_running: bool,
     ) -> Self {
+        let _ = spec.events.send(
+            SessionEventKind::ToolScopeStarted {
+                session_id: thread_id.clone(),
+                turn_scoped: false,
+            }
+            .into(),
+        );
         let (tx, rx) = oneshot::channel();
         let waiter = turn_running.then_some(tx);
         let session = Self::new(server, thread_id, spec, waiter);
