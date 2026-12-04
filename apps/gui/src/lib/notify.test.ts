@@ -1,79 +1,81 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noticeName, noticeText, noticeWho, type NoticeRun } from "./notify.ts";
+import type { RosterEntry } from "@bindings/RosterEntry";
+import { resolveTurnNotice, type NoticeAgent, type NoticeWork } from "./notify.ts";
 
-const task = (key: string, assignee: string | null, status = "passed", updated_at = "2026-11-30T01:00:00Z") => ({
-  key,
-  assignee,
-  reviewer: null,
-  status,
-  updated_at,
-});
-const run = (planner: string, status: string, created_at: string, tasks: NoticeRun["tasks"] = []): NoticeRun => ({
-  run: { planner, status, created_at },
-  tasks,
-});
-
-test("the planner of a round is its Leader; its latest round says whether the round is done", () => {
-  const runs = [run("lead", "completed", "2026-11-29T00:00:00Z"), run("lead", "running", "2026-11-30T00:00:00Z")];
-  assert.deepEqual(noticeWho("lead", { name: "Ada", role: "worker" }, runs), { kind: "leader", roundDone: false });
-  assert.deepEqual(noticeWho("lead", { name: "Ada", role: "worker" }, [runs[0]]), { kind: "leader", roundDone: true });
-  // An agent made to plan, with no round in sight yet, is still a Leader.
-  assert.deepEqual(noticeWho("p", { name: "P", role: "planner" }, []), { kind: "leader", roundDone: false });
+type FixtureAgent = NoticeAgent & Pick<RosterEntry, "now" | "topic">;
+const solo: FixtureAgent = { id: "solo", name: "chat-model", topic: " 写周报 ", session_domain: "solo", team_work_id: null, now: null };
+const member: FixtureAgent = { id: "member", name: "Lyra", topic: "A member transcript", session_domain: "team", team_work_id: "work", now: null };
+const lead: FixtureAgent = { ...member, id: "lead", name: "Maya" };
+const work: NoticeWork = { id: "work", title: "CrossAgents 发布", lead: lead.id };
+const lookup = (agent?: FixtureAgent, team?: NoticeWork) => ({
+  agent: async () => agent,
+  work: async (id: string) => team?.id === id ? team : undefined,
 });
 
-test("a session a task went to is a teammate on that task, the live one first", () => {
-  const runs = [
-    run("lead", "running", "2026-11-30T00:00:00Z", [
-      task("old", "w1", "passed", "2026-11-30T03:00:00Z"),
-      task("now", "w1", "running", "2026-11-30T02:00:00Z"),
-      task("other", "w2"),
-    ]),
-  ];
-  assert.deepEqual(noticeWho("w1", { name: "W1", role: "worker" }, runs), { kind: "teammate", task: "now" });
-  assert.deepEqual(noticeWho("w2", { name: "W2", role: "worker" }, runs), { kind: "teammate", task: "other" });
-  // Without a live one, the task it touched last.
-  const ended = [run("lead", "completed", "2026-11-30T00:00:00Z", [task("a", "w1", "passed", "2026-11-30T01:00:00Z"), task("b", "w1", "failed", "2026-11-30T02:00:00Z")])];
-  assert.deepEqual(noticeWho("w1", { name: "W1", role: "worker" }, ended), { kind: "teammate", task: "b" });
-  // A reviewer is a teammate even when its task is out of sight.
-  assert.deepEqual(noticeWho("r", { name: "R", role: "reviewer" }, []), { kind: "teammate" });
+test("only the owning Work's Leader produces a turn-completion notice", async () => {
+  assert.deepEqual(await resolveTurnNotice(lead.id, "end_turn", lookup(lead, work)), {
+    title: "CrossAgents 发布 · Maya", body: "回复完了", agentId: lead.id, workId: work.id,
+  });
+  assert.equal(await resolveTurnNotice(member.id, "end_turn", lookup(member, work)), undefined);
+  assert.equal(await resolveTurnNotice(solo.id, "end_turn", lookup(solo)), undefined);
 });
 
-test("a name is the agent's own; one not loaded yet goes by its id's start", () => {
-  // Anyone else goes by their own name; an agent not loaded yet by its id's start.
-  assert.equal(noticeName({ name: "Ada" }, "a1"), "Ada");
-  assert.equal(noticeName(undefined, "0123456789"), "01234567");
-});
-
-test("anyone else is a one-person chat", () => {
-  assert.deepEqual(noticeWho("chat", { name: "聊天", role: "worker" }, [run("lead", "running", "2026-11-30T00:00:00Z", [task("x", "w1")])]), { kind: "solo" });
-  assert.deepEqual(noticeWho("chat", undefined, []), { kind: "solo" });
-});
-
-test("a teammate is its own name; a one-person chat is its topic, else 新对话", () => {
-  const lyra = { name: "Lyra", role: "worker" };
-  const runs = [run("lead", "running", "2026-11-30T00:00:00Z", [task("gui", "lyra", "running")])];
-  const who = noticeWho("lyra", lyra, runs);
-  assert.equal(noticeName(lyra, "lyra", who), "Lyra");
-  assert.deepEqual(noticeText(noticeName(lyra, "lyra", who), who, "end_turn"), { title: "队员 · Lyra", body: "#gui 跑完了" });
-  const solo = { kind: "solo" } as const;
-  assert.equal(noticeName({ name: "chat-sonnet-4-5", topic: " 写周报 " }, "c", solo), "写周报");
-  assert.equal(noticeName({ name: "chat-sonnet-4-5", topic: null }, "c", solo), "新对话");
-  assert.equal(noticeName(undefined, "c", solo), "新对话");
-});
-
-test("the notice names who finished and how", () => {
-  assert.deepEqual(noticeText("Yara", { kind: "leader", roundDone: true }, "end_turn"), { title: "Leader · Yara", body: "当前任务已完成" });
-  assert.deepEqual(noticeText("Yara", { kind: "leader", roundDone: false }, "end_turn"), { title: "Leader · Yara", body: "回复完了" });
-  assert.deepEqual(noticeText("Orion", { kind: "teammate", task: "auth" }, "end_turn"), { title: "队员 · Orion", body: "#auth 跑完了" });
-  assert.deepEqual(noticeText("Orion", { kind: "teammate" }, "max_tokens"), { title: "队员 · Orion", body: "跑完了" });
-  assert.deepEqual(noticeText("聊天", { kind: "solo" }, "end_turn"), { title: "聊天", body: "回复完了" });
-});
-
-test("a turn in trouble asks the person to look; one they cancelled says nothing", () => {
-  for (const reason of ["error", "interrupted", "refusal"]) {
-    assert.equal(noticeText("Yara", { kind: "leader", roundDone: true }, reason)?.body, "出错了，需要你看一下");
-    assert.equal(noticeText("Orion", { kind: "teammate", task: "a" }, reason)?.title, "队员 · Orion");
+test("running worker, reviewer, and other run leads are not the owning Work Leader", async () => {
+  for (const kind of ["working", "reviewing", "lead"] as const) {
+    const now = { kind, run_id: "active", run_title: "Private run", task_key: "private-task" };
+    const agent = { ...member, now };
+    assert.equal(await resolveTurnNotice(agent.id, "end_turn", lookup(agent, work)), undefined);
+    // Current Work leadership is authoritative even when the agent has another role or no claim.
+    assert.deepEqual(await resolveTurnNotice(lead.id, "end_turn", lookup({ ...lead, now }, work)), {
+      title: "CrossAgents 发布 · Maya", body: "回复完了", agentId: lead.id, workId: work.id,
+    });
   }
-  assert.equal(noticeText("Yara", { kind: "solo" }, "cancelled"), undefined);
+});
+
+test("staged, missing, mismatched or unconfirmed Leader identities never send notices", async () => {
+  const staged = { ...lead, team_work_id: null };
+  for (const source of [lookup(staged, work), lookup(lead), lookup(lead, { ...work, id: "other" }), lookup(lead, { ...work, lead: member.id }), lookup(member, work), lookup()]) {
+    assert.equal(await resolveTurnNotice(lead.id, "end_turn", source), undefined);
+  }
+});
+
+test("identity lookup waits for both real roster and owning Work before sending a Leader notice", async () => {
+  let releaseAgent!: (value: FixtureAgent) => void;
+  let releaseWork!: (value: NoticeWork) => void;
+  const pendingAgent = new Promise<FixtureAgent>(resolve => { releaseAgent = resolve; });
+  const pendingWork = new Promise<NoticeWork>(resolve => { releaseWork = resolve; });
+  let workId: string | undefined;
+  let sent = false;
+  const notice = resolveTurnNotice(lead.id, "end_turn", {
+    agent: () => pendingAgent,
+    work: id => { workId = id; return pendingWork; },
+  }).then(value => { sent = true; return value; });
+  await Promise.resolve();
+  assert.equal(sent, false);
+  assert.equal(workId, undefined);
+  releaseAgent(lead);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(sent, false);
+  releaseWork(work);
+  assert.equal((await notice)?.title, "CrossAgents 发布 · Maya");
+  assert.equal(workId, work.id);
+});
+
+test("failed identity reads never send an unconfirmed Leader notice", async () => {
+  const fail = async () => { throw new Error("Not available"); };
+  assert.equal(await resolveTurnNotice(lead.id, "error", { agent: fail, work: fail }), undefined);
+  assert.equal(await resolveTurnNotice(lead.id, "refusal", { agent: async () => lead, work: fail }), undefined);
+});
+
+test("stop reasons preserve actual Leader outcomes; non-Leaders and cancellation remain silent", async () => {
+  const source = lookup(lead, work);
+  for (const [reason, body] of [["end_turn", "回复完了"], ["error", "出错了，需要你看一下"], ["interrupted", "回复已中断"], ["refusal", "回复被拒绝"], ["max_tokens", "已达到回复长度上限"], ["max_turn_requests", "已达到本轮请求上限"]] as const) {
+    assert.equal((await resolveTurnNotice(lead.id, reason, source))?.body, body);
+    assert.equal(await resolveTurnNotice(member.id, reason, lookup(member, work)), undefined);
+    assert.equal(await resolveTurnNotice(solo.id, reason, lookup(solo)), undefined);
+  }
+  const unexpectedLookup = async () => assert.fail("cancelled turns need no lookup or notice");
+  assert.equal(await resolveTurnNotice(lead.id, "cancelled", { agent: unexpectedLookup, work: unexpectedLookup }), undefined);
 });
