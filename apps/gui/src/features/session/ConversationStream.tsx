@@ -60,7 +60,8 @@ export function ConversationStream({
   onWithdraw: (messageId: string) => Promise<unknown>;
   children?: ReactNode;
 }) {
-  const { ref, innerRef, entries, first, visible, fetching, loadEarlier, jumpTo, cancelNavigation, onScroll } =
+  const { ref, innerRef, entries, first, visible, fetching, loadEarlier, jumpTo,
+    onScroll, onScrollEnd, onPointerDown, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown } =
     useConversationScroll({ agentId: agent.id, rawEntries, hasMore, fetchEarlier, focusMessageId, focusSegment, segments });
   const outerScope = useFileScope();
   const fileScope = useMemo(() => outerScope ?? { kind: "agent" as const, agent: agent.id }, [outerScope, agent.id]);
@@ -78,15 +79,21 @@ export function ConversationStream({
   const shownNotes = floorAt ? notes.filter((note) => note.at >= floorAt) : notes;
 
   return (
-    <div className={sl.convoWrap} data-convo-wrap="" onPointerDownCapture={cancelNavigation}
-      onWheelCapture={cancelNavigation} onKeyDownCapture={cancelNavigation}>
+    <div className={sl.convoWrap} data-convo-wrap="" onPointerDownCapture={onPointerDown}>
       <div
         className={`convo ${sl.convo}`}
         role="log"
+        tabIndex={0}
         aria-busy={fetching === "loading"}
         ref={ref}
-        onScrollEnd={cancelNavigation}
+        onScrollEnd={onScrollEnd}
         onScroll={onScroll}
+        onWheel={onWheel}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
+        onKeyDown={onKeyDown}
       >
         <div className={sl.convoInner} ref={innerRef}>
           {top}
