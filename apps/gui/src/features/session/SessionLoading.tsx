@@ -1,6 +1,6 @@
-import type { Agent } from "@bindings/Agent";
+import type { RosterEntry } from "@bindings/RosterEntry";
 import { ErrorBox } from "../../ui";
-import { conversationName } from "../../lib/workGroup";
+import { agentSessionTitle, sessionTitleText } from "../../lib/sessionTitle";
 import { navigate, replaceNavigate } from "../../state/router";
 import { NarrowBackButton } from "../../shell/BackButton";
 import type { HeaderExtras } from "./types";
@@ -11,14 +11,12 @@ export function SessionLoading({
   name,
   error,
   agents,
-  members,
   head,
   onReload,
 }: {
   name: string;
   error?: string;
-  agents?: Agent[];
-  members: ReadonlySet<string>;
+  agents?: RosterEntry[];
   head?: HeaderExtras;
   onReload: () => void;
 }) {
@@ -26,7 +24,7 @@ export function SessionLoading({
   const cachedAgent = agents?.find((a) => a.id === name);
   const title = gone
     ? "对话不存在"
-    : head?.loadingTitle ?? (cachedAgent ? conversationName(cachedAgent, members) : error ? "加载失败" : "加载中…");
+    : head?.loadingTitle ?? (cachedAgent ? sessionTitleText(agentSessionTitle(cachedAgent)) : error ? "加载失败" : "加载中…");
   return (
     <section className="pane">
       <div className="topbar">
