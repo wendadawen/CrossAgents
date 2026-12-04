@@ -38,6 +38,7 @@ impl EventKind {
             AgentToolCallUpdated => "agent.tool_call_updated",
             AgentToolOutput => "agent.tool_output",
             AgentToolDetail => "agent.tool_detail",
+            AgentToolObserved => "agent.tool_observed",
             AgentTurnDiff => "agent.turn_diff",
             AgentPermission => "agent.permission",
             AgentCompacted => "agent.compacted",
@@ -71,6 +72,9 @@ impl EventKind {
             Self::RunDeleted { .. } => "run.deleted",
             Self::WatchTriggered { .. } => "watch.triggered",
             Self::NoticeRecorded { .. } => "notice.recorded",
+            Self::AgentToolSession { .. } => "agent.tool_session",
+            Self::AgentToolTurn { .. } => "agent.tool_turn",
+            Self::AgentToolOrphan { .. } => "agent.tool_orphan",
             Self::AgentRateLimits { .. } => "agent.rate_limits",
             Self::AgentWarning { .. } => "agent.warning",
             Self::NoticeCarried { .. } => "notice.carried",
@@ -205,6 +209,10 @@ impl EventKind {
             | Self::AgentToolCallUpdated { id, .. }
             | Self::AgentToolOutput { id, .. }
             | Self::AgentToolDetail { id, .. }
+            | Self::AgentToolObserved { id, .. }
+            | Self::AgentToolOrphan { id, .. }
+            | Self::AgentToolSession { id, .. }
+            | Self::AgentToolTurn { id, .. }
             | Self::AgentTurnDiff { id, .. }
             | Self::AgentPermission { id, .. }
             | Self::AgentRateLimits { id, .. }

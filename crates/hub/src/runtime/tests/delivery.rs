@@ -670,10 +670,11 @@ async fn a_pending_steer_ack_pins_the_driver_prompt_and_keeps_its_parent() {
                 worker_permission: None,
             },
             None,
-            None,
+            crate::runtime::tool_evidence::SessionOrigin::Opened,
             true,
         )
-        .await;
+        .await
+        .unwrap();
     let mut observed = runtime.inner.bus.subscribe();
     let first = runtime
         .send(agent.id, "first".into(), MessageSource::Human)

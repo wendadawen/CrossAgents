@@ -17,6 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
+use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use crossagents_core::{
     Agent, AgentId, AgentStatus, Driver, DriverSession, OutputStream, PermissionDecision,
     PermissionPolicy, SessionEvent, SessionEventKind, SessionSpec, StopReason, TurnOutcome,
@@ -171,7 +173,7 @@ async fn smoke_permission_request_allowed() {
     let dir = tempfile::tempdir().unwrap();
     let (spec, mut rx) = spec(dir.path(), PermissionPolicy::Guard, json!({}));
     let session = driver().open(spec).await.unwrap();
-    let (_, _, events) = turn(
+    let (turn_outcome, _, events) = turn(
         &*session,
         &mut rx,
         "Run the shell command `echo smoke > made.txt` in the current directory, then reply DONE.",
@@ -197,6 +199,37 @@ async fn smoke_permission_request_allowed() {
         String::from_utf8_lossy(&bytes).contains("smoke"),
         "{events:?}"
     );
+    let expected_turn = turn_outcome.turn_id.expect("real Codex turn id");
+    let identity = events
+        .iter()
+        .find_map(|event| match event {
+            SessionEventKind::ToolObserved {
+                observation:
+                    DriverToolObservation {
+                        identity,
+                        event:
+                            DriverToolEvent::Started {
+                                title,
+                                kind: Some(kind),
+                                ..
+                            },
+                    },
+            } if kind == "execute" && title.contains("made.txt") => Some(identity),
+            _ => None,
+        })
+        .expect("Codex command observation");
+    assert_eq!(identity.session_id.as_deref(), Some(session.session_id()));
+    assert_eq!(
+        identity.turn,
+        DriverTurnRef::Vendor {
+            turn_id: expected_turn
+        }
+    );
+    assert!(identity.call_id.is_some());
+    assert!(events.iter().any(|event| matches!(event,
+        SessionEventKind::ToolObserved { observation: DriverToolObservation { identity: actual, event: DriverToolEvent::Updated { lifecycle: Some(ToolLifecycle::Terminal { outcome: ToolOutcome::Succeeded { .. } }), .. } } }
+            if actual == identity
+    )), "{events:?}");
     session.shutdown().await;
 }
 

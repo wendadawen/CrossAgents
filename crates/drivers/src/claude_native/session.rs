@@ -104,6 +104,13 @@ impl ClaudeSession {
         } = launched;
         let process = Arc::new(process);
         let shared = Shared::new(session_id, stdin, &spec, flavor, &process);
+        shared.emit(
+            SessionEventKind::ToolScopeStarted {
+                session_id: shared.session_id.clone(),
+                turn_scoped: false,
+            },
+            None,
+        );
         let adopted = turn_running.then(|| {
             let (tx, rx) = oneshot::channel();
             crate::lock_unpoisoned(&shared.turn).waiter = Some(tx);
@@ -147,7 +154,10 @@ impl ClaudeSession {
         let mut args = extra.to_vec();
         args.extend(wire::args(&launch, &start, flavor));
         let mut env = vec![
-            ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".to_owned(), "1".to_owned()),
+            (
+                "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".to_owned(),
+                "1".to_owned(),
+            ),
             // Names the origin in Claude Code transcripts.
             ("CLAUDE_CODE_ENTRYPOINT".to_owned(), ENTRYPOINT.to_owned()),
         ];
@@ -372,8 +382,7 @@ impl DriverSession for ClaudeSession {
             .take(40)
             .collect();
         let content = wire::user_content(prompt).await;
-        let message =
-            wire::user_message(&self.shared.session_id, &message_id.to_string(), content);
+        let message = wire::user_message(&self.shared.session_id, &message_id.to_string(), content);
         let permit = self.shared.reserve_write().await?;
         let done = {
             let _gate = crate::lock_unpoisoned(&self.shared.writer_gate);

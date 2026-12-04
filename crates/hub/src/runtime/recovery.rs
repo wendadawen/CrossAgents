@@ -123,6 +123,9 @@ impl Runtime {
                     }
                 }
             }
+            if since.is_some() {
+                super::tool_evidence::ToolEvidence::recover_lost(&self.inner.bus, agent.id).await?;
+            }
             set_status(&self.inner.bus, agent.id, AgentStatus::Stopped).await;
             if let Some(message_id) = running {
                 publish(
@@ -364,10 +367,10 @@ impl Runtime {
                 worker_permission,
             },
             diff_dir,
-            running,
+            super::tool_evidence::SessionOrigin::Adopted { running },
             resolved.driver.capabilities().steer,
         )
-        .await;
+        .await?;
         let status = if running.is_some() {
             AgentStatus::Running
         } else {

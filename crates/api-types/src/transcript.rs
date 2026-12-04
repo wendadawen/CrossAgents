@@ -5,8 +5,10 @@ use ts_rs::TS;
 use crossagents_core::{
     Agent, Capabilities, ClaimRole, DeliveryStatus, DiffSource, DriverKind, Handoff, MessageId,
     MessageSource, OutputStream, QueuedReason, RunId, RunStatus, StopReason, TaskId, TaskStatus,
-    ToolStatus, WorkId,
+    WorkId,
 };
+
+use crossagents_core::tool_lifecycle::{ToolCallKey, ToolLifecycle};
 
 /// A session's conversation, rebuilt from its events as a single chronological timeline.
 /// `GET /v1/agents/{key}/transcript`.
@@ -454,6 +456,9 @@ pub struct TurnDiffResponse {
 pub struct ToolCallDetailResponse {
     pub message_id: crossagents_core::MessageId,
     pub tool_call_id: String,
+    /// Absent for historical events that did not persist a canonical identity.
+    pub key: Option<ToolCallKey>,
+    pub lifecycle: ToolLifecycle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub output: Option<String>,
@@ -474,7 +479,9 @@ pub enum TranscriptItem {
         tool_call_id: String,
         title: String,
         kind: Option<String>,
-        status: ToolStatus,
+        /// Absent for historical events that did not persist a canonical identity.
+        key: Option<ToolCallKey>,
+        lifecycle: ToolLifecycle,
         /// Live output while it runs (e.g. a command's stdout).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]

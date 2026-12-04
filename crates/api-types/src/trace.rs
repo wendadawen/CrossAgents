@@ -2,11 +2,15 @@
 //! for the API, or from `logs/events-*.jsonl` with no hub running. Workers are removed when
 //! their task ends; their events stay, and so does this.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crossagents_core::exec::ExecutionOutcome;
+use crossagents_core::tool_lifecycle::{
+    LifecycleRecord, MergeResult, ToolCallKey, ToolLifecycle, ToolOutcome, UnknownEvidence,
+};
 use crossagents_core::{
-    AgentId, AgentStatus, Event, EventKind, HumanItem, HumanItemKind, RunId, StopReason, TaskId,
+    AgentId, AgentStatus, Event, EventKind, HumanItem, HumanItemKind, MessageId, RunId, StopReason,
+    TaskId,
 };
 
 use crate::{
@@ -43,7 +47,10 @@ pub struct Tracer {
     tasks: HashMap<TaskId, usize>,
     sessions: HashMap<AgentId, Session>,
     /// Commands still waiting for their details: tool call id → (lane, index).
-    commands: HashMap<(AgentId, String), (Lane, usize)>,
+    commands: HashMap<(AgentId, String), Option<(Lane, usize)>>,
+    legacy_seen: HashSet<(AgentId, String)>,
+    keyed_commands: HashMap<ToolCallKey, (Lane, usize)>,
+    turn_lanes: HashMap<MessageId, Lane>,
 }
 
 impl Tracer {
@@ -58,6 +65,9 @@ impl Tracer {
             tasks: HashMap::new(),
             sessions: HashMap::new(),
             commands: HashMap::new(),
+            legacy_seen: HashSet::new(),
+            keyed_commands: HashMap::new(),
+            turn_lanes: HashMap::new(),
         }
     }
 
@@ -180,6 +190,8 @@ impl Tracer {
                 self.lane_mut(Lane::Task(*id)).commands.push(CommandTrace {
                     agent: *by,
                     command: command.clone(),
+                    tool_call_key: None,
+                    tool_lifecycle: None,
                     execution_id: *execution_id,
                     outcome: *outcome,
                     duration_ms: Some(*duration_ms),
@@ -222,16 +234,94 @@ impl Tracer {
         self.lanes.get(&item.from).copied().unwrap_or(Lane::Lead)
     }
 
+    fn push_tool_observation(&mut self, event: &Event) {
+        let EventKind::AgentToolObserved {
+            id,
+            key,
+            started,
+            title,
+            kind,
+            lifecycle,
+            output_delta,
+            detail_snapshot,
+        } = &event.kind
+        else {
+            return;
+        };
+        if key.agent_id != *id {
+            return;
+        }
+        if *started && kind.as_deref() == Some("execute") && !self.keyed_commands.contains_key(key)
+        {
+            let Some(&lane) = self.turn_lanes.get(&key.message_id) else {
+                return;
+            };
+            let Some(lifecycle) = lifecycle else {
+                return;
+            };
+            let commands = &mut self.lane_mut(lane).commands;
+            commands.push(CommandTrace {
+                agent: *id,
+                command: title.clone().unwrap_or_default(),
+                tool_call_key: Some(key.clone()),
+                tool_lifecycle: Some(*lifecycle),
+                execution_id: None,
+                outcome: ExecutionOutcome::default(),
+                duration_ms: None,
+                at: event.ts,
+                checker: false,
+                output_tail: None,
+            });
+            let index = commands.len() - 1;
+            self.keyed_commands.insert(key.clone(), (lane, index));
+        }
+        let Some(&(lane, index)) = self.keyed_commands.get(key) else {
+            return;
+        };
+        let command = &mut self.lane_mut(lane).commands[index];
+        if let Some(lifecycle) = lifecycle
+            && let Some(previous) = command.tool_lifecycle
+        {
+            let mut record = LifecycleRecord::new(key.clone(), previous);
+            if matches!(
+                record.observe(key, *lifecycle),
+                MergeResult::Stale | MergeResult::Conflict
+            ) {
+                return;
+            }
+            command.tool_lifecycle = Some(*record.lifecycle());
+        }
+        if let Some(detail) = detail_snapshot {
+            if let Some(text) = &detail.command {
+                command.command.clone_from(text);
+            }
+            command.duration_ms = detail.duration_ms.or(command.duration_ms);
+            if let Some(output) = &detail.output {
+                command.output_tail = Some(tail(output));
+            }
+        }
+        if let Some(delta) = output_delta {
+            let mut output = command.output_tail.take().unwrap_or_default();
+            output.push_str(delta);
+            command.output_tail = Some(tail(&output));
+        }
+    }
+
     fn push_agent(&mut self, event: &Event) {
         let Some(agent) = event.kind.agent_id() else {
             return;
         };
+        if matches!(event.kind, EventKind::AgentToolObserved { .. }) {
+            self.push_tool_observation(event);
+            return;
+        }
         let Some(&lane) = self.lanes.get(&agent) else {
             return;
         };
         match &event.kind {
             EventKind::AgentTurnStarted { message_id, .. } => {
                 self.commands.retain(|(owner, _), _| *owner != agent);
+                self.turn_lanes.insert(*message_id, lane);
                 self.lane_mut(lane).turns.push(TurnTrace {
                     agent,
                     message_id: *message_id,
@@ -274,10 +364,19 @@ impl Tracer {
                 kind,
                 ..
             } if kind.as_deref() == Some("execute") => {
+                if self.commands.contains_key(&(agent, tool_call_id.clone())) {
+                    return;
+                }
                 let commands = &mut self.lane_mut(lane).commands;
                 commands.push(CommandTrace {
                     agent,
                     command: title.clone(),
+                    tool_call_key: None,
+                    tool_lifecycle: Some(ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Unknown {
+                            evidence: UnknownEvidence::LegacyMissingEvidence,
+                        },
+                    }),
                     execution_id: None,
                     outcome: ExecutionOutcome::default(),
                     duration_ms: None,
@@ -286,15 +385,20 @@ impl Tracer {
                     output_tail: None,
                 });
                 let index = commands.len() - 1;
-                self.commands
-                    .insert((agent, tool_call_id.clone()), (lane, index));
+                let identity = (agent, tool_call_id.clone());
+                let address = self
+                    .legacy_seen
+                    .insert(identity.clone())
+                    .then_some((lane, index));
+                self.commands.insert(identity, address);
             }
             EventKind::AgentToolDetail {
                 tool_call_id,
                 detail,
                 ..
             } => {
-                let Some(&(lane, index)) = self.commands.get(&(agent, tool_call_id.clone())) else {
+                let Some(&Some((lane, index))) = self.commands.get(&(agent, tool_call_id.clone()))
+                else {
                     return;
                 };
                 let command = &mut self.lane_mut(lane).commands[index];

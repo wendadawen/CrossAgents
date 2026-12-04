@@ -23,10 +23,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
+use crossagents_core::driver::{DriverToolEvent, DriverToolObservation};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
 use crossagents_core::{
     Agent, AgentId, AgentStatus, Driver, DriverSession, McpServerSpec, OutputStream,
     PermissionDecision, PermissionHandler, PermissionPolicy, PermissionRequest, SessionEvent,
-    SessionEventKind, SessionSpec, StopReason, ToolStatus, TurnOutcome,
+    SessionEventKind, SessionSpec, StopReason, TurnOutcome,
 };
 use crossagents_drivers::cursor_native::CursorNativeDriver;
 use crossagents_drivers::locate::Cli;
@@ -288,9 +290,16 @@ async fn smoke_acp_mcp_permission_and_rotated_session_credentials() {
         assert!(
             events.iter().any(|event| matches!(
                 event,
-                SessionEventKind::ToolCallUpdated {
-                    status: Some(ToolStatus::Completed),
-                    ..
+                SessionEventKind::ToolObserved {
+                    observation: DriverToolObservation {
+                        event: DriverToolEvent::Updated {
+                            lifecycle: Some(ToolLifecycle::Terminal {
+                                outcome: ToolOutcome::Succeeded { .. }
+                            }),
+                            ..
+                        },
+                        ..
+                    }
                 }
             )),
             "no completed MCP tool: {events:?}"
@@ -331,29 +340,35 @@ async fn smoke_shell_tool_call_lifecycle() {
         &mut rx,
         &format!("Run exactly these two terminal commands in separate calls: `{ok}` then `{failing}`. Do not modify files. Reply done."),
     ).await;
-    for (command, status, code, output) in [
-        (ok, ToolStatus::Completed, 0, Some("cursor-event-fixture")),
-        (failing, ToolStatus::Failed, exit_code, error_output),
+    for (command, code, output) in [
+        (ok, 0, Some("cursor-event-fixture")),
+        (failing, exit_code, error_output),
     ] {
         let (id, title) = events
             .iter()
             .find_map(|event| match event {
-                SessionEventKind::ToolCall {
-                    tool_call_id,
-                    title,
-                    kind: Some(kind),
-                    status: ToolStatus::InProgress,
-                } if kind == "execute" && title.contains(command) => Some((tool_call_id, title)),
+                SessionEventKind::ToolObserved {
+                    observation:
+                        DriverToolObservation {
+                            identity,
+                            event:
+                                DriverToolEvent::Started {
+                                    title,
+                                    kind: Some(kind),
+                                    lifecycle: ToolLifecycle::Running,
+                                },
+                        },
+                } if kind == "execute" && title.contains(command) => Some((identity, title)),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("missing tool start for {command}: {events:?}"));
         assert!(events.iter().any(|event| matches!(event,
-            SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(updated), status: Some(actual) }
-            if tool_call_id == id && updated == title && *actual == status
+            SessionEventKind::ToolObserved { observation: DriverToolObservation { identity, event: DriverToolEvent::Updated { title: Some(updated), lifecycle: Some(ToolLifecycle::Terminal { outcome }) } } }
+            if identity == id && updated == title && (if code == 0 { matches!(outcome, ToolOutcome::Succeeded { .. }) } else { matches!(outcome, ToolOutcome::Failed { .. }) })
         )), "missing matching completion for {command}: {events:?}");
         assert!(events.iter().any(|event| matches!(event,
-            SessionEventKind::ToolDetail { tool_call_id, detail }
-            if tool_call_id == id && detail.exit_code == Some(code)
+            SessionEventKind::ToolObserved { observation: DriverToolObservation { identity, event: DriverToolEvent::DetailSnapshot { detail } } }
+            if identity == id && detail.exit_code == Some(code)
                 && output.is_none_or(|expected| detail.output.as_deref().is_some_and(|actual| actual.contains(expected)))
         )), "missing matching result for {command}: {events:?}");
     }
@@ -381,9 +396,13 @@ async fn smoke_interrupt_kills_process() {
     let started = tokio::time::timeout(TURN_TIMEOUT, async {
         while let Some(event) = rx.recv().await {
             match event.kind {
-                SessionEventKind::ToolDetail { detail, .. }
-                    if detail.command.as_deref().is_some_and(|a| a.contains("120")) =>
-                {
+                SessionEventKind::ToolObserved {
+                    observation:
+                        DriverToolObservation {
+                            event: DriverToolEvent::DetailSnapshot { detail },
+                            ..
+                        },
+                } if detail.command.as_deref().is_some_and(|a| a.contains("120")) => {
                     return true;
                 }
                 SessionEventKind::TurnCompleted { .. } => return false,

@@ -247,6 +247,7 @@ impl TaskLedger {
             }
             EventKind::AgentTurnStarted { id, .. }
             | EventKind::AgentOutput { id, .. }
+            | EventKind::AgentToolObserved { id, .. }
             | EventKind::AgentToolCall { id, .. }
             | EventKind::AgentToolCallUpdated { id, .. }
             | EventKind::AgentToolOutput { id, .. }

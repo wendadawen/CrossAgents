@@ -4,9 +4,10 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use crossagents_api_types::{
-    AgentExit, MessageReceipt, TimelineEntry, TimelineNoticeLevel, TranscriptItem, TranscriptTurn, TranscriptUsage,
-    TurnDiffStat,
+    AgentExit, MessageReceipt, TimelineEntry, TimelineNoticeLevel, ToolCallDetailResponse,
+    TranscriptItem, TranscriptTurn, TranscriptUsage, TurnDiffStat,
 };
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome, UnknownEvidence};
 use crossagents_core::{AgentId, Event, EventKind, MessageId};
 
 mod cache;
@@ -16,7 +17,7 @@ mod tool_calls;
 
 pub(crate) use cache::{FoldCache, FoldSlot};
 pub(crate) use timeline::apply_round_places;
-use tool_calls::{find_tool_call_mut, merge_tool_call, merge_tool_detail};
+use tool_calls::{append_tool_output, find_tool_call_mut, merge_tool_call, merge_tool_detail};
 
 /// Folds an agent's events, oldest first, into a single chronological timeline.
 #[derive(Debug, Default)]
@@ -24,6 +25,7 @@ pub(crate) struct Fold {
     pub entries: Vec<TimelineEntry>,
     pub messages: HashMap<MessageId, MessageReceipt>,
     execution_indices: HashMap<MessageId, usize>,
+    legacy_call_turn: HashMap<String, MessageId>,
     pub usage: Option<TranscriptUsage>,
     pub last_seq: u64,
     /// Each turn's latest unified diff; the transcript carries only its stat.
@@ -53,24 +55,34 @@ impl Fold {
         self.entries.iter().filter_map(TimelineEntry::as_turn)
     }
 
-    /// The full `(output, detail)` of a single tool call in the addressed turn.
+    /// Full tool payload and the same identity and lifecycle used by the transcript page.
     pub(crate) fn tool_call(
         &self,
         message_id: MessageId,
         target_id: &str,
-    ) -> Option<(Option<String>, Option<Box<crossagents_core::ToolDetail>>)> {
-        self.turns()
-            .rev()
-            .find(|turn| turn.message_id == message_id)?
+    ) -> Option<ToolCallDetailResponse> {
+        let index = *self.execution_indices.get(&message_id)?;
+        self.entries
+            .get(index)?
+            .as_turn()?
             .items
             .iter()
             .find_map(|item| match item {
                 TranscriptItem::ToolCall {
                     tool_call_id,
+                    key,
+                    lifecycle,
                     output,
                     detail,
                     ..
-                } if tool_call_id == target_id => Some((output.clone(), detail.clone())),
+                } if tool_call_id == target_id => Some(ToolCallDetailResponse {
+                    message_id,
+                    tool_call_id: tool_call_id.clone(),
+                    key: key.clone(),
+                    lifecycle: *lifecycle,
+                    output: output.clone(),
+                    detail: detail.clone(),
+                }),
                 _ => None,
             })
     }
@@ -118,7 +130,10 @@ impl Fold {
     }
 
     pub(crate) fn push(&mut self, event: &Event) {
-        self.last_seq = self.last_seq.max(event.seq);
+        if event.seq <= self.last_seq {
+            return;
+        }
+        self.last_seq = event.seq;
         if self.lifecycle.push(event, &mut self.entries) {
             return;
         }
@@ -253,51 +268,86 @@ impl Fold {
                     }
                 }
             }
+            EventKind::AgentToolObserved {
+                key,
+                started,
+                title,
+                kind,
+                lifecycle,
+                output_delta,
+                detail_snapshot,
+                ..
+            } => {
+                if !self.lifecycle.matches_agent(key.agent_id) {
+                    return;
+                }
+                let Some(turn) = self.turn_mut(key.message_id) else {
+                    return;
+                };
+                if let Some(item) = find_tool_call_mut(turn, key) {
+                    merge_tool_call(item, key, title.as_deref(), kind.as_deref(), *lifecycle);
+                    if let Some(text) = output_delta {
+                        append_tool_output(item, text);
+                    }
+                    if let Some(detail) = detail_snapshot {
+                        merge_tool_detail(item, detail);
+                    }
+                } else if *started && let Some(lifecycle) = lifecycle {
+                    turn.items.push(TranscriptItem::ToolCall {
+                        key: Some(key.clone()),
+                        tool_call_id: key.vendor_call_id.clone(),
+                        title: title.clone().unwrap_or_default(),
+                        kind: kind.clone(),
+                        lifecycle: *lifecycle,
+                        output: None,
+                        detail: None,
+                        has_detail: None,
+                    });
+                } else {
+                    return;
+                }
+                advance_output_at(turn, event.ts);
+            }
+            // Historical events lack a session/turn key and structured outcome. Keep the
+            // original card at its recorded turn, with an explicitly unknown result.
             EventKind::AgentToolCall {
                 tool_call_id,
                 title,
                 kind,
-                status,
                 ..
             } => {
-                if let Some(turn) = self.active_turn_mut() {
-                    advance_output_at(turn, event.ts);
-                    if let Some(item) = find_tool_call_mut(turn, tool_call_id) {
-                        merge_tool_call(item, Some(title), kind.as_deref(), Some(*status));
-                    } else {
-                        turn.items.push(TranscriptItem::ToolCall {
-                            tool_call_id: tool_call_id.clone(),
-                            title: title.clone(),
-                            kind: kind.clone(),
-                            status: *status,
-                            output: None,
-                            detail: None,
-                            has_detail: None,
-                        });
-                    }
+                let Some(message_id) = self.current else {
+                    return;
+                };
+                self.legacy_call_turn
+                    .entry(tool_call_id.clone())
+                    .or_insert(message_id);
+                let Some(turn) = self.turn_mut(message_id) else {
+                    return;
+                };
+                if !turn.items.iter().any(|item| matches!(item, TranscriptItem::ToolCall { key: None, tool_call_id: id, .. } if id == tool_call_id)) {
+                    turn.items.push(TranscriptItem::ToolCall {
+                        key: None, tool_call_id: tool_call_id.clone(), title: title.clone(), kind: kind.clone(),
+                        lifecycle: ToolLifecycle::Terminal { outcome: ToolOutcome::Unknown { evidence: UnknownEvidence::LegacyMissingEvidence } },
+                        output: None, detail: None, has_detail: None,
+                    });
                 }
+                advance_output_at(turn, event.ts);
             }
             EventKind::AgentToolOutput {
                 tool_call_id, text, ..
             } => {
-                self.update_call(tool_call_id, event.ts, |item| {
-                    if let TranscriptItem::ToolCall { output, .. } = item {
-                        output.get_or_insert_with(String::new).push_str(text);
-                    }
+                self.update_legacy_call(tool_call_id, event.ts, |item| {
+                    append_tool_output(item, text)
                 });
             }
             EventKind::AgentToolDetail {
                 tool_call_id,
-                detail: new,
+                detail,
                 ..
             } => {
-                self.update_call(tool_call_id, event.ts, |item| {
-                    if let TranscriptItem::ToolCall { title, detail, .. } = item {
-                        if let Some(command) = &new.command {
-                            title.clone_from(command);
-                        }
-                        merge_tool_detail(detail.get_or_insert_with(Default::default), new);
-                    }
+                self.update_legacy_call(tool_call_id, event.ts, |item| {
+                    merge_tool_detail(item, detail)
                 });
             }
             EventKind::AgentTurnDiff {
@@ -393,14 +443,21 @@ impl Fold {
                     });
                 }
             }
+            // Missing lifecycle evidence cannot settle a historical call. Only its display
+            // title may be updated within its original, unambiguous active turn.
             EventKind::AgentToolCallUpdated {
                 tool_call_id,
-                title: new_title,
-                status: new_status,
+                title: Some(new_title),
                 ..
             } => {
-                self.update_call(tool_call_id, event.ts, |item| {
-                    merge_tool_call(item, new_title.as_deref(), None, *new_status);
+                self.update_legacy_call(tool_call_id, event.ts, |item| {
+                    if let TranscriptItem::ToolCall { title, detail, .. } = item
+                        && detail
+                            .as_ref()
+                            .is_none_or(|detail| detail.command.is_none())
+                    {
+                        title.clone_from(new_title);
+                    }
                 });
             }
             EventKind::AgentSteered {
@@ -518,20 +575,28 @@ impl Fold {
         }
     }
 
-    /// Updates a tool call by id and advances its turn's `last_output_at`. Updates usually
-    /// land in the current turn, so search back from the newest.
-    fn update_call(
+    fn update_legacy_call(
         &mut self,
-        tool_call_id: &str,
+        id: &str,
         at: DateTime<Utc>,
         apply: impl FnOnce(&mut TranscriptItem),
     ) {
-        for turn in self.entries.iter_mut().rev().filter_map(TimelineEntry::as_turn_mut) {
-            if let Some(item) = find_tool_call_mut(turn, tool_call_id) {
-                apply(item);
-                advance_output_at(turn, at);
-                return;
-            }
+        // Old events are display-only. Reused ids and observations after a turn ended
+        // are ambiguous, so leave them in the durable log without assigning them.
+        let Some(message_id) = self.current else {
+            return;
+        };
+        if self.legacy_call_turn.get(id) != Some(&message_id) {
+            return;
+        }
+        if let Some(turn) = self.turn_mut(message_id)
+            && let Some(item) = turn.items.iter_mut().find(|item| {
+                matches!(item,
+                TranscriptItem::ToolCall { key: None, tool_call_id, .. } if tool_call_id == id)
+            })
+        {
+            apply(item);
+            advance_output_at(turn, at);
         }
     }
 

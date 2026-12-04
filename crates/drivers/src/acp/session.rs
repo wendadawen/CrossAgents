@@ -244,7 +244,15 @@ impl AcpSession {
             .await
             .map_err(|_| CoreError::Agent("Antigravity ACP configuration timed out".into()));
             match configured {
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => {
+                    emit(
+                        &this.events,
+                        SessionEventKind::ToolScopeStarted {
+                            session_id: this.protocol_session_id.as_str().to_owned(),
+                            turn_scoped: true,
+                        },
+                    );
+                }
                 Ok(Err(err)) | Err(err) => {
                     this.shutdown().await;
                     return Err(err);
@@ -265,6 +273,13 @@ impl AcpSession {
                     return Err(err);
                 }
             }
+            emit(
+                &this.events,
+                SessionEventKind::ToolScopeStarted {
+                    session_id: this.protocol_session_id.as_str().to_owned(),
+                    turn_scoped: false,
+                },
+            );
             emit(
                 &this.events,
                 SessionEventKind::Started {
