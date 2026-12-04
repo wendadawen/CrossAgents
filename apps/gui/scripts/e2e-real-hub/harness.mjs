@@ -22,6 +22,48 @@ const exeName = process.platform === "win32" ? "crossagents.exe" : "crossagents"
 export const noSandbox = Boolean(process.env.CA_SHOT_NO_SANDBOX || process.env.CI);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Tag real browser requests before the app starts. The loopback proxy consumes this
+// header locally; the Hub and the production bundle never see fixture identity.
+export async function trackEventDocuments(page) {
+  await page.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      if (window !== window.top) return;
+      const documentId = crypto.randomUUID();
+      window.__REAL_HUB_DOCUMENT_ID__ = documentId;
+      const fetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        if (url.origin !== location.origin || !["/v1/events", "/v1/agents"].includes(url.pathname)) return fetch(input, init);
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+        headers.set("x-real-hub-document-id", documentId);
+        return fetch(input, { ...init, headers });
+      };
+    })();`,
+  });
+}
+
+export async function eventDocument(page) {
+  const id = await page.evaluate("window.__REAL_HUB_DOCUMENT_ID__");
+  assert.ok(id, "Chrome document must have a fixture identity");
+  return id;
+}
+
+export async function waitForEventWire(proxy, predicate, label) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const value = predicate();
+    if (value) return value;
+    await sleep(40);
+  }
+  assert.fail(`${label}; SSE: ${JSON.stringify(proxy.eventStreams.map(({ events, ...stream }) => ({ ...stream, recent: events.slice(-5) })))}`);
+}
+
+export function activeDocumentStream(proxy, documentId) {
+  const active = proxy.eventStreams.filter(stream => stream.documentId === documentId && stream.state !== "closed");
+  assert.ok(active.length <= 1, `Duplicate SSE for document ${documentId}: ${JSON.stringify(active.map(({ events, ...stream }) => stream))}`);
+  return active.find(stream => stream.state === "open");
+}
+
 export const TEAM_RAIL = 'aside.rail[aria-label="上下文"]';
 // SessionHeader's side toggle and the narrow team ProgressStrip both open this rail.
 // The adjacent ContextUsageButton is a separate dialog with its own aria-expanded.
@@ -364,14 +406,21 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
     const rawUrl = req.url || "/";
     if (rawUrl === "/v1" || rawUrl.startsWith("/v1/") || rawUrl.startsWith("/v1?")) {
       const path = rawUrl.split("?")[0];
+      const documentId = req.headers["x-real-hub-document-id"];
       const roster = req.method === "GET" && path === "/v1/agents";
-      if (roster) rosterGate?.requests.add(req);
+      if (roster && rosterGate?.documentId === documentId) rosterGate?.requests.add(req);
       const headers = web ? {} : { authorization: `Bearer ${hubToken}` };
       if (web && typeof req.headers.authorization === "string") headers.authorization = req.headers.authorization;
       for (const name of ["content-type", "accept", "last-event-id", "x-crossagents-client-os"]) {
         const value = req.headers[name];
         if (typeof value === "string") headers[name] = value;
       }
+
+      const stream = path === "/v1/events" ? {
+        id: eventStreams.length + 1, documentId, referer: req.headers.referer,
+        url: rawUrl, lastEventId: headers["last-event-id"], state: "pending", events: [],
+      } : undefined;
+      if (stream) eventStreams.push(stream);
 
       const upstreamReq = httpRequest(
         {
@@ -383,6 +432,10 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
           agent: false,
         },
         (upstreamRes) => {
+          if (res.destroyed) {
+            upstreamRes.destroy();
+            return;
+          }
           const outHeaders = {
             "content-type": upstreamRes.headers["content-type"] || "application/octet-stream",
             "cache-control": "no-cache",
@@ -405,7 +458,7 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
             upstreamRes.on("error", () => res.destroy());
             return;
           }
-          if (roster && rosterGate) {
+          if (roster && rosterGate && documentId === rosterGate.documentId) {
             const gate = rosterGate;
             gate.requests.add(req);
             const chunks = [];
@@ -424,9 +477,8 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
           }
           res.writeHead(upstreamRes.statusCode ?? 502, outHeaders);
           res.flushHeaders();
-          if (path === "/v1/events" && upstreamRes.statusCode === 200 && outHeaders["content-type"].startsWith("text/event-stream")) {
-            const stream = { url: rawUrl, lastEventId: headers["last-event-id"], open: true, events: [] };
-            eventStreams.push(stream);
+          if (stream && upstreamRes.statusCode === 200 && outHeaders["content-type"].startsWith("text/event-stream")) {
+            stream.state = "open";
             const decoder = new StringDecoder("utf8");
             let buffer = "";
             upstreamRes.on("data", chunk => {
@@ -442,17 +494,17 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
                 }
               }
             });
-            res.on("close", () => { stream.open = false; });
           }
           upstreamRes.pipe(res);
           upstreamRes.on("error", () => res.destroy());
         },
       );
 
-      const entry = { req, res, upstreamReq };
+      const entry = { stream, res, upstreamReq };
       activeProxies.add(entry);
       const cleanup = () => activeProxies.delete(entry);
       res.on("close", () => {
+        if (stream) stream.state = "closed";
         cleanup();
         if (!upstreamReq.destroyed) upstreamReq.destroy();
       });
@@ -498,11 +550,12 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
   return {
     url: `http://127.0.0.1:${port}`,
     eventStreams,
-    holdAgentRoster() {
+    holdAgentRoster(documentId) {
+      assert.ok(documentId, "Roster gate must target a browser document");
       assert.ok(!rosterGate, "Only one roster gate may be active");
       let release;
       const gate = rosterGate = {
-        requests: new Set(), responses: [],
+        documentId, requests: new Set(), responses: [],
         released: new Promise(resolve => { release = resolve; }),
       };
       return {
@@ -514,15 +567,11 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
         },
       };
     },
-    disconnectEventStreams() {
-      let disconnected = 0;
-      for (const entry of activeProxies) {
-        if (entry.req.url?.split("?")[0] !== "/v1/events") continue;
-        disconnected++;
-        entry.upstreamReq.destroy();
-        entry.res.destroy();
-      }
-      return disconnected;
+    disconnectEventStream(stream) {
+      const entry = [...activeProxies].find(entry => entry.stream === stream);
+      assert.ok(entry && stream.state === "open", `SSE #${stream.id} must still be connected`);
+      entry.res.destroy();
+      entry.upstreamReq.destroy();
     },
     close: async () => {
       for (const entry of [...activeProxies]) {
