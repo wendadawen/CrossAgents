@@ -191,6 +191,23 @@ jobs:
         with:
           node-version: 24
 
+      - uses: actions/setup-python@v6
+        id: native-python
+        with:
+          python-version: "3.12"
+
+      # The Hub protocol fixtures launch Python directly as python3, including on Windows.
+      - name: Provide Windows python3 executable
+        id: native-windows-python3
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $python3 = Join-Path $env:pythonLocation 'python3.exe'
+          if (!(Test-Path $python3)) {
+            Copy-Item (Join-Path $env:pythonLocation 'python.exe') $python3
+          }
+          python3 --version
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -272,6 +289,22 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources
+      - name: Native mock-agent continuation wait tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test continuation_wait --locked
+      - name: Native mock-agent review workspace tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test review_workspace --locked
+      - name: Native mock-agent tool lifecycle and runtime host adoption tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test tool_lifecycle --locked
+      - name: Native Hub ACP and Codex protocol fixture tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-hub --test tool_lifecycle --locked
 
   gui:
     name: GUI Typecheck, Unit & Remote Tests

@@ -115,4 +115,5 @@ export async function verifyToolEvidence(page, fixture, errors) {
     const matching = await page.evaluate(`Array.from(document.querySelectorAll('.ca-proc-list')).some(list => Array.from(list.querySelectorAll('[class*="onelineMain"]')).some(row => row.textContent.includes(${JSON.stringify(title)}) && row.textContent.includes(${JSON.stringify(label)})))`);
     assert.ok(matching, `${title}: expected ${label}`);
   }
+  console.log("[PASS] Real-Hub tool evidence — persisted outcomes, reused call identities, lazy detail isolation and orphan isolation");
 }

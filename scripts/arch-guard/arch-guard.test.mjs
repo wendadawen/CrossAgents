@@ -448,6 +448,13 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       ["native lock kill race removed", "run: cargo test -p crossagents-core --test lock_kill_race --locked", "run: echo skipped"],
       ["native Node setup skipped", "id: native-node\n        with:", "id: native-node\n        if: false\n        with:"],
       ["native collaboration test removed", "run: cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources", "run: echo skipped"],
+      ["native continuation wait tests removed", "run: cargo test -p crossagents-mock-agent --test continuation_wait --locked", "run: echo skipped"],
+      ["native review workspace tests skipped on Windows", "if: ${{ !cancelled() }}\n        shell: bash\n        run: cargo test -p crossagents-mock-agent --test review_workspace --locked", "if: ${{ !cancelled() && runner.os != 'Windows' }}\n        shell: bash\n        run: cargo test -p crossagents-mock-agent --test review_workspace --locked"],
+      ["native runtime host adoption tests removed", "run: cargo test -p crossagents-mock-agent --test tool_lifecycle --locked", "run: echo skipped"],
+      ["native Hub tool lifecycle tests narrowed", "run: cargo test -p crossagents-hub --test tool_lifecycle --locked", "run: cargo test -p crossagents-hub --test tool_lifecycle --locked durable_reused_calls_orphans_disconnect_and_reopen"],
+      ["native Hub protocol Python setup skipped", "id: native-python\n        with:", "id: native-python\n        if: false\n        with:"],
+      ["native Windows python3 executable missing", "Copy-Item (Join-Path $env:pythonLocation 'python.exe') $python3", "Write-Output skipped"],
+      ["native tool tests merged into one failing shell", "run: cargo test -p crossagents-mock-agent --test tool_lifecycle --locked\n      - name: Native Hub ACP and Codex protocol fixture tests\n        if: ${{ !cancelled() }}\n        shell: bash\n        run: cargo test -p crossagents-hub --test tool_lifecycle --locked", "run: |\n          cargo test -p crossagents-mock-agent --test tool_lifecycle --locked\n          cargo test -p crossagents-hub --test tool_lifecycle --locked"],
       ["session-domain guard missing", " scripts/session-domain-guard.test.mjs", ""],
       ["unit failure blocks bundle creation", "  bundles:\n", "  bundles:\n    needs: gui\n"],
       ["failed build masks unrelated Real-Hub tests", "    needs: bundles\n    if: ${{ !cancelled() }}", "    needs: bundles"],
@@ -681,6 +688,69 @@ test("Axis8 requires the real shared detail fixture and regression in every brow
     }
     rmSync(join(root, detail));
     assert.ok(checkAxis8(root).failures.includes(`Baseline test pyramid: required test file missing '${detail}'`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 requires the real tool evidence fixture and regression in every browser entry", () => {
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const web = "apps/gui/scripts/e2e-real-hub/web-tests.mjs";
+  const tool = "apps/gui/scripts/e2e-real-hub/tool-evidence.mjs";
+  const files = Object.fromEntries([chrome, web, tool].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Tool evidence E2E:"));
+  const fixture = "const toolFixture = await createToolEvidenceFixture(hub, agent.cwd);";
+  const importLine = 'import { createToolEvidenceFixture, verifyToolEvidence } from "./tool-evidence.mjs";';
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [file, entry, browser, errors] of [
+      [chrome, "runWideChromeDom", "page", "consoleErrors"],
+      [chrome, "runNarrowChromeDom", "phone", "mobileErrors"],
+      [web, "verifyWebClient", "page", "consoleErrors"],
+    ]) {
+      const call = `await verifyToolEvidence(${browser}, toolFixture, ${errors});`;
+      const source = files[file];
+      const entryStart = source.indexOf(`export async function ${entry}(`);
+      assert.ok(entryStart >= 0, `missing browser entry ${entry}`);
+      for (const [before, after] of [
+        [fixture, ""],
+        [fixture, `// ${fixture}`],
+        [fixture, fixture.replace("await ", "")],
+        [fixture, fixture.replace("hub, agent.cwd", "hub, undefined")],
+        [fixture, fixture.replace("hub, agent.cwd", "mockHub, agent.cwd")],
+        [fixture, "const toolFixture = {};"],
+        [fixture, `${fixture}\n  ${fixture}`],
+        [call, ""],
+        [call, `/* ${call} */`],
+        [call, call.replace("await ", "")],
+        [call, call.replace("toolFixture", "detailFixture")],
+        [call, call.replace(browser, "otherPage")],
+        [call, call.replace(errors, "[]")],
+        [call, `${call}\n      ${call}`],
+      ]) {
+        const offset = source.indexOf(before, entryStart);
+        assert.ok(offset >= 0, `missing regression line in ${entry}: ${before}`);
+        writeFileSync(join(root, file), source.slice(0, offset) + after + source.slice(offset + before.length));
+        assert.ok(failures().some(failure => failure.includes(entry)), `Axis8 missed ${entry}: ${after}`);
+      }
+      writeFileSync(join(root, file), source);
+    }
+    for (const file of [chrome, web]) {
+      assert.ok(files[file].includes(importLine));
+      for (const replacement of [
+        `// ${importLine}`,
+        importLine.replace("./tool-evidence.mjs", "./fake-tool.mjs"),
+        importLine.replace("createToolEvidenceFixture, ", ""),
+        importLine.replace(", verifyToolEvidence", ""),
+      ]) {
+        writeFileSync(join(root, file), files[file].replace(importLine, replacement));
+        assert.deepEqual(failures(), [`Tool evidence E2E: ${file.split("/").at(-1)} must import createToolEvidenceFixture and verifyToolEvidence`]);
+      }
+      writeFileSync(join(root, file), files[file]);
+    }
+    rmSync(join(root, tool));
+    assert.ok(checkAxis8(root).failures.includes(`Baseline test pyramid: required test file missing '${tool}'`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
