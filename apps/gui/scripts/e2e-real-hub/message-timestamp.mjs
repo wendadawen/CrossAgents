@@ -75,9 +75,18 @@ export async function createMessageTimestampFixture(hub, cwd) {
   start(notice, 24);
   finish(notice, 23);
   events.push(["agent.warning", { message: "Timestamp system warning" }, at(22)]);
+  const queuedEmpty = input("Empty queued result", 21, { queued: true, queued_reason: "turn_running" });
+  start(queuedEmpty, 20.8);
+  finish(queuedEmpty, 20.5);
 
   const withdrawn = input("Withdrawn input", 20, { queued: true });
   events.push(["agent.input_withdrawn", { message_id: withdrawn.message_id }, at(19)]);
+  const unknown = randomUUID(), refused = randomUUID();
+  events.push(
+    ["agent.input_refused", { message_id: unknown, text: "Unknown delivery fixture", reason: "outcome_unknown", from: { kind: "human" } }, at(18)],
+    ["agent.input_refused", { message_id: refused, text: "Refused delivery fixture", reason: "steer_write_failed", from: { kind: "notice" } }, at(17)],
+  );
+  fixture.refused = [unknown, refused];
   const pending = input("Queued input", 15, { queued: true });
   const running = input("Streaming input", 12);
   start(running, 11);
@@ -97,15 +106,20 @@ export async function createMessageTimestampFixture(hub, cwd) {
   }
   const transcript = await hubRequest(hub.port, "GET", `/v1/agents/${id}/transcript`, { token: hub.token });
   assert.equal(transcript.status, 200, transcript.text);
-  const turns = transcript.json().entries.filter(entry => entry.kind === "turn");
+  const snapshot = transcript.json();
+  const turns = snapshot.entries.filter(entry => entry.kind === "turn");
   for (const row of fixture.cases) {
+    const receipt = snapshot.messages.find(message => message.message_id === row.message_id);
     const turn = turns.find(entry => entry.message_id === row.message_id);
-    assert.ok(turn, row.name);
-    assert.equal(Date.parse(turn.sent_at), Date.parse(row.sent), row.name);
-    if (row.completed) assert.equal(Date.parse(turn.completed_at), Date.parse(row.completed), row.name);
-    else assert.equal(turn.completed_at, null, row.name);
-    row.sent = turn.sent_at;
-    row.completed = turn.completed_at;
+    assert.ok(receipt, row.name);
+    assert.equal(Date.parse(receipt.accepted_at), Date.parse(row.sent), row.name);
+    if (row.completed) {
+      assert.ok(turn, row.name);
+      assert.equal(Date.parse(turn.completed_at), Date.parse(row.completed), row.name);
+    } else assert.equal(turn?.completed_at ?? null, null, row.name);
+    assert.equal(receipt.execution_seq, turn?.seq ?? null, row.name);
+    row.sent = receipt.accepted_at;
+    row.completed = turn?.completed_at ?? null;
   }
   fixture.expected = [
     { ...reply, stamps: ["sent", "completed"] },
@@ -114,6 +128,7 @@ export async function createMessageTimestampFixture(hub, cwd) {
     { ...error, stamps: ["sent", "completed"] },
     { ...answer, stamps: ["sent"] },
     { ...notice, stamps: [] },
+    { ...queuedEmpty, stamps: ["sent", "completed"] },
     { ...withdrawn, stamps: ["sent"] },
     { ...pending, stamps: ["sent"] },
     { ...running, stamps: ["sent"] },
@@ -134,34 +149,42 @@ export async function verifyMessageTimestamps(page, fixture, width, errors = [])
         " " + pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
     };
     const rows = expected.map(({ message_id }) => {
-      const row = document.querySelector('[data-turn="' + message_id + '"]');
-      if (!row) return null;
-      const bounds = row.getBoundingClientRect();
-      const times = [...row.querySelectorAll('time[data-message-time]')].map(time => {
+      const receipt = document.querySelector('[data-receipt="' + message_id + '"]');
+      const turn = document.querySelector('[data-turn="' + message_id + '"]');
+      if (!receipt && !turn) return null;
+      const rows = [receipt, turn].filter(Boolean);
+      const times = rows.flatMap(row => [...row.querySelectorAll('time[data-message-time]')].map(time => {
+        const bounds = row.getBoundingClientRect();
         const rect = time.getBoundingClientRect();
+        const bubble = receipt?.querySelector('.bubble');
         return {
           kind: time.dataset.messageTime, at: time.dateTime, label: time.textContent,
           title: time.title, expectedTitle: localTime(time.dateTime), accessible: time.getAttribute('aria-label'),
           visible: rect.width > 0 && rect.height > 0 && getComputedStyle(time).visibility === "visible",
           fits: rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && rect.right <= innerWidth + 1,
-          belowBubble: !row.querySelector('.bubble') || rect.top >= row.querySelector('.bubble').getBoundingClientRect().bottom - 1,
+          belowBubble: !bubble || rect.top >= bubble.getBoundingClientRect().bottom - 1,
           inCopyRow: !!time.closest('.copy-row'),
         };
-      });
+      }));
       return {
-        times, text: row.innerText, bubbles: row.querySelectorAll('.bubble').length,
-        fragments: row.querySelectorAll('.agent-text').length,
-        finalActions: [...row.querySelectorAll('.agent-text')].at(-1)?.querySelectorAll('.copy-row button').length ?? 0,
-        replyTimeInFinalFragment: !![...row.querySelectorAll('.agent-text')].at(-1)?.querySelector('time[data-message-time=completed]'),
-        attachmentBelow: row.querySelector('[title="timestamp.txt"]')?.getBoundingClientRect().bottom <=
-          row.querySelector('time[data-message-time=sent]')?.getBoundingClientRect().top,
-        queuedActions: [...row.querySelectorAll('button')].map(button => button.textContent.trim()),
+        times, text: rows.map(row => row.innerText).join(' '),
+        bubbles: rows.reduce((count, row) => count + row.querySelectorAll('.bubble').length, 0),
+        fragments: turn?.querySelectorAll('.agent-text').length ?? 0,
+        finalActions: turn && [...turn.querySelectorAll('.agent-text')].at(-1)?.querySelectorAll('.copy-row button').length || 0,
+        replyTimeInFinalFragment: !!turn && !![...turn.querySelectorAll('.agent-text')].at(-1)?.querySelector('time[data-message-time=completed]'),
+        attachmentBelow: receipt?.querySelector('[title="timestamp.txt"]')?.getBoundingClientRect().bottom <=
+          receipt?.querySelector('time[data-message-time=sent]')?.getBoundingClientRect().top,
+        queuedActions: receipt ? [...receipt.querySelectorAll('button')].map(button => button.textContent.trim()) : [],
       };
     });
     return {
       width: innerWidth, rows,
       fits: document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth
         && [...document.querySelectorAll(".convo")].every(el => el.scrollWidth <= el.clientWidth + 1),
+      refusals: ${JSON.stringify(fixture.refused)}.map(id => {
+        const el = document.querySelector('[data-refused="' + id + '"]');
+        return el && { text: el.innerText, kinds: [...el.querySelectorAll('time[data-message-time]')].map(time => time.dataset.messageTime) };
+      }),
       warning: [...document.querySelectorAll('[data-timeline-notice]')].find(el => el.textContent.includes("Timestamp system warning"))?.querySelectorAll('time[data-message-time]').length,
     };
   })()`);
@@ -179,7 +202,7 @@ export async function verifyMessageTimestamps(page, fixture, width, errors = [])
       assert.ok(time.accessible?.includes(time.title) && time.visible && time.fits && time.belowBubble, context);
     }
   }
-  const [reply, attachment, process, error, answer, , withdrawn, pending, running] = state.rows;
+  const [reply, attachment, process, error, answer, , queuedEmpty, withdrawn, pending, running] = state.rows;
   assert.equal(reply.fragments, 2, context);
   assert.deepEqual(reply.times.map(time => time.label), ["3 小时前", "2 小时前"], context);
   assert.ok(reply.replyTimeInFinalFragment && reply.finalActions >= 2 && reply.times[1].inCopyRow, context);
@@ -188,10 +211,16 @@ export async function verifyMessageTimestamps(page, fixture, width, errors = [])
   assert.ok(process.text.includes("过程") || process.text.includes("读"), context);
   assert.ok(error.text.includes("本次请求失败"), context);
   assert.ok(answer.text.includes("你的回答：Yes"), context);
+  assert.ok(queuedEmpty.text.includes("已处理"), context);
   assert.ok(withdrawn.text.includes("已撤回"), context);
-  assert.ok(pending.queuedActions.includes("立即发送") && pending.queuedActions.includes("撤回"), context);
+  // This static timestamp fixture is not in the live Inbox. Real pending controls are asserted
+  // on the actual admitted queue in queue-lifecycle.mjs.
+  assert.ok(!pending.queuedActions.includes("立即发送") && !pending.queuedActions.includes("撤回"), context);
   assert.ok(running.text.includes("Still streaming"), context);
   assert.match(running.times[0].label, /^(12|13) 分钟前$/, context);
   assert.equal(state.warning, 0, context);
+  assert.ok(state.refusals[0]?.text.includes("投递结果未知") && !state.refusals[0].text.includes("投递被拒绝"), context);
+  assert.ok(state.refusals[1]?.text.includes("投递被拒绝") && state.refusals[1].text.includes("系统通知"), context);
+  assert.deepEqual(state.refusals.map(row => row?.kinds), [["reported"], ["reported"]], context);
   console.log(`[PASS] Real-Hub message timestamps — ${width}px, authoritative input/completion, fragments, attachments, queue, notices and streaming`);
 }

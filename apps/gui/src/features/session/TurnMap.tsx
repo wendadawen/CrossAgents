@@ -21,8 +21,8 @@ export function TurnMap({ scroller, entries, onJump }: { scroller: RefObject<HTM
       // The last message whose top has passed near the top of the view; at the end, the last.
       const line = el.getBoundingClientRect().top + Math.min(120, el.clientHeight / 4);
       let at: number | undefined;
-      for (const node of el.querySelectorAll<HTMLElement>("[data-turn]")) {
-        const index = positions.get(node.dataset.turn ?? "");
+      for (const node of el.querySelectorAll<HTMLElement>("[data-receipt][data-entry]")) {
+        const index = positions.get(node.dataset.entry ?? "");
         if (index === undefined) continue;
         if (at === undefined || node.getBoundingClientRect().top <= line) at = index;
       }

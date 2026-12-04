@@ -2,12 +2,11 @@ import { createContext, useContext, useEffect, useRef, useState, type CSSPropert
 import { createPortal } from "react-dom";
 import { Copy, Quote } from "lucide-react";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { TranscriptTurn } from "@bindings/TranscriptTurn";
+import type { MessageReceipt } from "@bindings/MessageReceipt";
 import { CopyButton } from "../../ui";
 import { Prose } from "../../ui/Prose";
 import { full as time } from "../../lib/time";
 import { FOLD_INPUT, foldText, KICKOFF_SEPARATOR } from "../../lib/messageText";
-import { typedByPerson } from "../../lib/conversation";
 import { writeClipboard } from "../../lib/clipboard";
 import { usePlatform } from "../../platform";
 import { useLongPress } from "../../lib/useLongPress";
@@ -16,12 +15,6 @@ import { AdaptiveSheet } from "../../ui/AdaptiveSheet";
 import { getVisualViewportBox } from "../../ui/floating";
 import { MessageTimestamp } from "./MessageTimestamp";
 import styles from "./SessionMessage.module.css";
-
-/**
- * A person's own words, or a message recorded before senders were: a bubble. Their answer to a
- * question is drawn as the question and the answer instead (lib/conversation.ts).
- */
-export const fromPerson = (turn: TranscriptTurn) => typedByPerson(turn.from);
 
 /** Inserts selected assistant text as a markdown quote into the session composer. */
 export const CiteContext = createContext<((text: string) => void) | undefined>(undefined);
@@ -86,7 +79,7 @@ function useMessageSheet(title: string, text: string) {
   return { press, sheet };
 }
 
-export function Bubble({ turn, tree }: { turn: TranscriptTurn; tree: RunDetail[] }) {
+export function Bubble({ turn, tree }: { turn: MessageReceipt; tree: RunDetail[] }) {
   const [open, setOpen] = useState(false);
   // Still the raw input: the fold below is what gets cut, never this.
   const request = tree.find(({ run }) => turn.input.startsWith(run.request.trim() + KICKOFF_SEPARATOR))?.run.request.trim();
@@ -96,7 +89,7 @@ export function Bubble({ turn, tree }: { turn: TranscriptTurn; tree: RunDetail[]
   const shown = long && !open ? foldText(turn.input) : visible;
   const { press, sheet } = useMessageSheet("这条消息", turn.input);
   return (
-    <div className={`bubble ${styles.bubbleMd}`} title={time(turn.sent_at)} {...press}>
+    <div className={`bubble ${styles.bubbleMd}`} title={time(turn.accepted_at)} {...press}>
       {sheet}
       <div className="bubble-text">
         <Prose text={shown} />

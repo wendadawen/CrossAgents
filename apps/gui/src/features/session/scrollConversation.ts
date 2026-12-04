@@ -1,6 +1,5 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type TouchEvent, type UIEvent, type WheelEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type TouchEvent, type UIEvent, type WheelEvent } from "react";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
-import { inConversation } from "../../lib/conversation";
 import type { SegmentMark } from "../../lib/segments";
 import { entryAt, entryKey } from "../../lib/transcriptFold";
 import { HISTORY_PAGE, sessionScroll } from "./model";
@@ -10,17 +9,16 @@ import sl from "./StreamLayout.module.css";
 type SavedScroll = NonNullable<ReturnType<typeof sessionScroll.load>>;
 
 const findEntry = (element: HTMLElement, id: string) =>
-  element.querySelector<HTMLElement>(`[data-entry="${CSS.escape(id)}"]`) ??
-  element.querySelector<HTMLElement>(`[data-turn="${CSS.escape(id)}"]`);
+  element.querySelector<HTMLElement>(`[data-entry="${CSS.escape(id)}"]`);
 
 function captureScroll(el: HTMLDivElement, stick: boolean): SavedScroll {
   if (stick) return { scrollTop: el.scrollTop, stick: true };
   const containerTop = el.getBoundingClientRect().top;
-  const nodes = el.querySelectorAll<HTMLElement>("[data-turn], [data-entry]");
+  const nodes = el.querySelectorAll<HTMLElement>("[data-entry]");
   for (const node of nodes) {
     const rect = node.getBoundingClientRect();
-    if (rect.bottom > containerTop) {
-      const anchorId = node.dataset.turn ?? node.dataset.entry;
+    if (rect.height > 0 && rect.bottom > containerTop) {
+      const anchorId = node.dataset.entry;
       if (anchorId) {
         return { scrollTop: el.scrollTop, stick: false, anchorId, anchorOffset: rect.top - containerTop };
       }
@@ -58,10 +56,7 @@ export function useConversationScroll({
   const scrollbarPointer = useRef<{ id: number; y: number } | null>(null);
   const touchPoint = useRef<{ x: number; y: number } | null>(null);
   const saveScrollRaf = useRef<number | null>(null);
-  const entries = useMemo(
-    () => rawEntries.filter((entry) => entry.kind !== "turn" || inConversation(entry)),
-    [rawEntries],
-  );
+  const entries = rawEntries;
   const [firstId, setFirstId] = useState<string>();
   const pendingScroll = useRef<{ id: string; offset?: number }>(null);
   const remembered = firstId ? entries.findIndex((entry) => entryKey(entry) === firstId) : -1;
@@ -132,7 +127,7 @@ export function useConversationScroll({
         if (activeAgentRef.current !== reqAgentId) return;
         fetchingRef.current = false;
         setFetching("idle");
-        const shown = older.find((e) => e.kind !== "turn" || inConversation(e));
+        const shown = older[0];
         const el = ref.current;
         const target = el && findEntry(el, id);
         if (!shown || !el || !target) return;
@@ -148,6 +143,7 @@ export function useConversationScroll({
     );
   }
 
+  const [requestedJump, setRequestedJump] = useState<string>();
   function jumpTo(id: string, behavior: "auto" | "smooth" = "smooth") {
     const el = ref.current;
     if (!el) return;
@@ -163,16 +159,34 @@ export function useConversationScroll({
       return;
     }
     const index = entries.findIndex((entry) => entryKey(entry) === id);
-    if (index < 0) return;
+    if (index < 0) {
+      if (hasMore && fetchEarlier) {
+        setRequestedJump(id);
+        void fetchEarlier(true).catch(() => setRequestedJump(undefined));
+      }
+      return;
+    }
     pendingScroll.current = { id };
     setFirstId(entryKey(entries[Math.max(0, index - 10)]));
   }
+
+  useEffect(() => {
+    if (!requestedJump) return;
+    if (entries.some((entry) => entryKey(entry) === requestedJump)) {
+      jumpTo(requestedJump, "auto");
+      setRequestedJump(undefined);
+    } else if (!hasMore) {
+      setRequestedJump(undefined);
+    }
+  }, [requestedJump, entries, hasMore]);
 
   const jumpedRef = useRef<string | undefined>(undefined);
   const askedAllFor = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!focusMessageId || jumpedRef.current === focusMessageId) return;
-    if (!entries.some((e) => e.kind === "turn" && e.message_id === focusMessageId)) {
+    const entry = entries.find((e) => e.kind === "turn" && e.message_id === focusMessageId)
+      ?? entries.find((e) => (e.kind === "receipt" || e.kind === "input_refused" || e.kind === "unattached_steer") && e.message_id === focusMessageId);
+    if (!entry) {
       if (hasMore && fetchEarlier && askedAllFor.current !== focusMessageId) {
         askedAllFor.current = focusMessageId;
         void fetchEarlier(true).catch(() => {});
@@ -180,7 +194,7 @@ export function useConversationScroll({
       return;
     }
     jumpedRef.current = focusMessageId;
-    jumpTo(focusMessageId, "auto");
+    jumpTo(entryKey(entry), "auto");
   }, [focusMessageId, entries]);
 
   const segmentDone = useRef<string | undefined>(undefined);
@@ -230,6 +244,7 @@ export function useConversationScroll({
       fetchingRef.current = false;
       setFetching("idle");
       setFirstId(undefined);
+      setRequestedJump(undefined);
       jumpedRef.current = undefined;
       askedAllFor.current = undefined;
       segmentDone.current = undefined;

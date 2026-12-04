@@ -23,12 +23,10 @@ import { awaitsLanding, headWord, linesOf, runWord, terminalRunNote } from "./ru
 import type { Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
-function makeTurn(partial: Partial<TranscriptTurn> & { message_id: string; sent_at: string }): TranscriptTurn {
+function makeTurn(partial: Partial<TranscriptTurn> & { message_id: string }): TranscriptTurn {
   return {
     seq: 1,
-    input: "hi",
-    from: null,
-    started_at: null,
+    started_at: "2026-12-01T10:00:00Z",
     completed_at: null,
     stop_reason: null,
     items: [],
@@ -104,9 +102,9 @@ function makeAgent(partial: Partial<Agent> = {}): Agent {
 
 test("byTime interleaves notes before matching or later timeline entries in timestamp order", () => {
   const entries = [
-    { kind: "turn" as const, ...makeTurn({ seq: 1, message_id: "m1", sent_at: "2026-12-01T10:00:00Z" }) },
+    { kind: "turn" as const, ...makeTurn({ seq: 1, message_id: "m1", started_at: "2026-12-01T10:00:00Z" }) },
     { kind: "notice" as const, id: "n1", seq: 2, at: "2026-12-01T10:02:00Z", level: "warning" as const, message: "warn" },
-    { kind: "turn" as const, ...makeTurn({ seq: 3, message_id: "m2", sent_at: "2026-12-01T10:05:00Z" }) },
+    { kind: "turn" as const, ...makeTurn({ seq: 3, message_id: "m2", started_at: "2026-12-01T10:05:00Z" }) },
   ];
   const notes: Note[] = [
     { at: "2026-12-01T10:06:00Z", id: "r2", n: 2, title: "Round 2", status: "running", round_id: "r2" },
@@ -115,15 +113,24 @@ test("byTime interleaves notes before matching or later timeline entries in time
   ];
   const merged = byTime(entries, notes);
   assert.deepEqual(
-    merged.map((x) => ("kind" in x ? (x.kind === "turn" ? x.message_id : x.id) : "round_id" in x ? x.round_id : x.id)),
+    merged.map((x) => ("kind" in x ? ("message_id" in x ? x.message_id : x.id) : "round_id" in x ? x.round_id : x.id)),
     ["r0", "m1", "n1", "r1", "m2", "r2"],
   );
+});
+
+test("byTime keeps the receipt and its execution at independent persisted seq positions", () => {
+  const entries = [
+    { kind: "receipt" as const, seq: 1, at: "2026-12-01T10:00:00Z", message_id: "old" },
+    { kind: "receipt" as const, seq: 2, at: "2026-12-01T10:01:00Z", message_id: "new" },
+    { kind: "turn" as const, ...makeTurn({ seq: 3, message_id: "new", started_at: "2026-12-01T10:02:00Z" }) },
+    { kind: "turn" as const, ...makeTurn({ seq: 4, message_id: "old", started_at: "2026-12-01T09:59:00Z" }) },
+  ];
+  assert.deepEqual(byTime(entries, []), entries, "execution order is persisted seq, even when event clocks disagree");
 });
 
 test("moderationTurn detects refusal on latest started turn and clears after normal turn", () => {
   const modTurn = makeTurn({
     message_id: "m1",
-    sent_at: "2026-12-01T10:00:00Z",
     started_at: "2026-12-01T10:00:01Z",
     items: [{ type: "error", message: "content moderation blocked this request" }],
   });
@@ -131,7 +138,6 @@ test("moderationTurn detects refusal on latest started turn and clears after nor
 
   const okLater = makeTurn({
     message_id: "m2",
-    sent_at: "2026-12-01T10:01:00Z",
     started_at: "2026-12-01T10:01:01Z",
     items: [{ type: "output", text: "ok", stream: "text" }],
   });
@@ -148,15 +154,15 @@ test("selectWorkingTask prefers running over reviewing and newer updated_at", ()
 });
 
 test("turnStopNote returns null on end_turn and danger metadata on failure stops", () => {
-  assert.equal(turnStopNote(makeTurn({ message_id: "m1", sent_at: "2026-12-01T10:00:00Z", stop_reason: "end_turn" })), null);
+  assert.equal(turnStopNote(makeTurn({ message_id: "m1", started_at: "2026-12-01T10:00:00Z", stop_reason: "end_turn" })), null);
   const cancelled = turnStopNote(
-    makeTurn({ message_id: "m2", sent_at: "2026-12-01T10:00:00Z", started_at: "2026-12-01T10:00:01Z", completed_at: "2026-12-01T10:00:05Z", stop_reason: "cancelled" }),
+    makeTurn({ message_id: "m2", started_at: "2026-12-01T10:00:01Z", completed_at: "2026-12-01T10:00:05Z", stop_reason: "cancelled" }),
   );
   assert.equal(cancelled?.text, "本次请求已中断");
   assert.equal(cancelled?.danger, false);
 
   const errored = turnStopNote(
-    makeTurn({ message_id: "m3", sent_at: "2026-12-01T10:00:00Z", stop_reason: "interrupted" }),
+    makeTurn({ message_id: "m3", started_at: "2026-12-01T10:00:00Z", stop_reason: "interrupted" }),
   );
   assert.equal(errored?.danger, true);
 });
@@ -181,7 +187,7 @@ test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => 
 });
 
 test("a failed request and the round's activity are independent", () => {
-  assert.equal(turnStopNote(makeTurn({ message_id: "failed", sent_at: "2026-12-01T10:00:00Z", stop_reason: "error" }))?.text, "本次请求失败");
+  assert.equal(turnStopNote(makeTurn({ message_id: "failed", started_at: "2026-12-01T10:00:00Z", stop_reason: "error" }))?.text, "本次请求失败");
   const run = makeRun({ status: "running" });
   assert.equal(runWord(run, "stalled").word, "卡住");
   assert.equal(headWord(run, "stalled")?.word, "卡住");

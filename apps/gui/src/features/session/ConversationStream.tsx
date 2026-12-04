@@ -2,9 +2,11 @@ import { useMemo, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
 import type { RunDetail } from "@bindings/RunDetail";
+import type { Transcript } from "@bindings/Transcript";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { SegmentMark } from "../../lib/segments";
-import { entryAt } from "../../lib/transcriptFold";
+import { entryAt, entryKey, receiptOf } from "../../lib/transcriptFold";
+import { isPerson } from "../../lib/conversation";
 import type { WorkDecision } from "../../lib/workNotes";
 import { AgentImageContext, FileScopeProvider, useFileScope } from "../../ui/Prose";
 import { ScrollThumb } from "../../shell/scrollthumb";
@@ -23,7 +25,7 @@ import sl from "./StreamLayout.module.css";
  */
 export function ConversationStream({
   agent,
-  entries: rawEntries,
+  transcript,
   handoffs,
   works = [],
   agents,
@@ -42,7 +44,7 @@ export function ConversationStream({
   children,
 }: {
   agent: Agent;
-  entries: TimelineEntry[];
+  transcript: Transcript;
   hasMore?: boolean;
   olderCount?: number;
   fetchEarlier?: (all?: boolean) => Promise<TimelineEntry[]>;
@@ -60,15 +62,20 @@ export function ConversationStream({
   onWithdraw: (messageId: string) => Promise<unknown>;
   children?: ReactNode;
 }) {
+  const rawEntries = transcript.entries;
+  const active = transcript.active_turn;
+  const streamEntries = useMemo<TimelineEntry[]>(() => active && !rawEntries.some((entry) => entry.seq === active.seq)
+    ? [...rawEntries, { kind: "turn" as const, ...active }].sort((a, b) => a.seq - b.seq) : rawEntries, [active, rawEntries]);
   const { ref, innerRef, entries, first, visible, fetching, loadEarlier, jumpTo,
     onScroll, onScrollEnd, onPointerDown, onWheel, onTouchStart, onTouchMove, onTouchEnd, onKeyDown } =
-    useConversationScroll({ agentId: agent.id, rawEntries, hasMore, fetchEarlier, focusMessageId, focusSegment, segments });
+    useConversationScroll({ agentId: agent.id, rawEntries: streamEntries, hasMore, fetchEarlier, focusMessageId, focusSegment, segments });
   const outerScope = useFileScope();
   const fileScope = useMemo(() => outerScope ?? { kind: "agent" as const, agent: agent.id }, [outerScope, agent.id]);
-  const turns = useMemo(() => entries.filter((e) => e.kind === "turn"), [entries]);
-  const asked = turns.filter((turn) => !turn.from);
-  const mapKey = asked.map((t) => t.message_id).join(",");
-  const mapEntries = useMemo<MapEntry[]>(() => asked.map((t) => ({ id: t.message_id, text: t.input })), [mapKey]);
+  const mapEntries = useMemo<MapEntry[]>(() => entries.flatMap((entry) => {
+    if (entry.kind !== "receipt") return [];
+    const receipt = receiptOf(transcript, entry.message_id);
+    return receipt && isPerson(receipt.from) ? [{ id: entryKey(entry), text: receipt.input }] : [];
+  }), [entries, transcript]);
   const notes = useMemo(
     () => mergeStreamNotes(entries, handoffs, works, rounds, segments),
     [entries, handoffs, works, rounds, segments],
@@ -111,7 +118,7 @@ export function ConversationStream({
                   : `加载更早的消息（还有 ${first + olderCount} 条）`}
             </button>
           )}
-          {turns.length === 0 && !top && <ConversationEmpty agent={agent} members={members} />}
+          {entries.length === 0 && !top && <ConversationEmpty agent={agent} members={members} />}
           <FileScopeProvider value={fileScope}>
             <AgentImageContext.Provider value={agent.id}>
               <CwdContext.Provider value={agent.cwd}>
@@ -120,6 +127,8 @@ export function ConversationStream({
                     key={conversationItemKey(item)}
                     item={item}
                     attempts={attempts}
+                    transcript={transcript}
+                    onJump={jumpTo}
                     agent={agent}
                     agents={agents}
                     tree={tree}

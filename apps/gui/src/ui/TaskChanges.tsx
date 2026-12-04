@@ -1,7 +1,8 @@
 import { type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Task } from "@bindings/Task";
-import type { TimelineEntry } from "@bindings/TimelineEntry";
+import type { Transcript } from "@bindings/Transcript";
+import { turnsOf } from "../lib/transcriptFold";
 import { ChangeStat } from "./DiffView";
 import { sumStats } from "../lib/diff";
 import { clock } from "../lib/time";
@@ -15,21 +16,21 @@ import rw from "./RunWidgets.module.css";
 export function TaskChanges({
   task,
   agents,
-  entries,
+  transcript,
   title,
 }: {
   task: Task;
   agents: Agent[];
-  entries?: TimelineEntry[];
+  transcript?: Transcript;
   title: (children: ReactNode) => ReactNode;
 }) {
   const worker = task.assignee ? agents.find((a) => a.id === task.assignee) : undefined;
   const own = (task.runs ?? []).filter((r) => r.agent === worker?.id);
   const from = own[0]?.started_at;
   const to = own.length && own[own.length - 1].ended_at ? own[own.length - 1].ended_at! : undefined;
-  const inSegment = (sent: string) => (!from || sent >= from) && (!to || sent <= to);
-  const turns = (entries ?? [])
-    .filter((e): e is Extract<typeof e, { kind: "turn" }> => e.kind === "turn" && !!e.started_at && inSegment(e.sent_at))
+  const inSegment = (started: string) => (!from || started >= from) && (!to || started <= to);
+  const turns = turnsOf(transcript)
+    .filter((turn) => inSegment(turn.started_at))
     .map((turn, i) => ({ turn, n: i + 1 }));
   const changed = turns.filter((x) => x.turn.diff);
   const diffStat = task.report.diff_stat;

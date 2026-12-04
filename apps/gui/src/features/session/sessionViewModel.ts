@@ -1,10 +1,9 @@
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { Transcript } from "@bindings/Transcript";
-import { inNextUp } from "../../lib/conversation.ts";
 import { planWaitsForPerson } from "../../lib/policy.ts";
 import { segmentsOf } from "../../lib/segments.ts";
-import { latestErrorOf, turnsOf } from "../../lib/transcriptFold.ts";
+import { latestErrorOf, pendingReceipts, turnsOf } from "../../lib/transcriptFold.ts";
 import type { LiveTurn } from "./liveTurnModel";
 import { taskWord } from "../../lib/taskWord.ts";
 import { isRunActive } from "../../lib/taskState.ts";
@@ -38,10 +37,10 @@ export function deriveSessionViewState({
     const task = detail?.tasks.find((task) => task.id === segment.id);
     return task && detail ? { ...segment, word: taskWord(task, detail.tasks, detail.task_activity?.[task.id]) } : segment;
   });
-  const queued = turns.filter(inNextUp);
+  const queued = pendingReceipts(transcript);
   const poisoned = moderationTurn(turns, agent.status, latestErr?.message);
   const recruits = teamIds.flatMap((id) => everyone.filter((a) => a.id === id && !a.archived_at));
-  const runningTurn = turns.findLast((turn) => !!turn.started_at && !turn.completed_at);
+  const runningTurn = turns.findLast((turn) => !turn.completed_at);
   const workingTask = selectWorkingTask(tasks);
   const live: LiveTurn | undefined = runningTurn
     ? {

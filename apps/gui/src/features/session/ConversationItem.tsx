@@ -2,6 +2,7 @@ import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
 import type { RunDetail } from "@bindings/RunDetail";
 import { activityWord, taskWord } from "../../lib/taskWord";
+import type { Transcript } from "@bindings/Transcript";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import { HandoffLine } from "../../ui/Handoff";
 import type { SegmentMark } from "../../lib/segments";
@@ -13,7 +14,13 @@ import {
   WorkNote,
   type RoundMark,
 } from "./ConversationNotes";
-import { TurnRow } from "./TurnRow";
+import { ReceiptRow, TurnRow } from "./TurnRow";
+import { entryKey, receiptOf } from "../../lib/transcriptFold";
+import { reasonText } from "../../lib/delivery";
+import { isPerson } from "../../lib/conversation";
+import { queueSourceLabel } from "../../lib/queueSource";
+import { MessageTimestamp } from "./MessageTimestamp";
+import { SteerItem } from "./SessionSteer";
 import { TimelineNoticeRow } from "./TimelineNotice";
 import type { NoticeEntry } from "./TimelineNoticeModel";
 import type { Note } from "./types";
@@ -48,13 +55,15 @@ export function conversationItemKey(item: ConversationStreamEntry): string {
   if ("segment_id" in item) return item.segment_id;
   if ("task_key" in item) return item.id;
   if (!("kind" in item)) return item.id;
-  return item.kind === "turn" ? item.message_id : item.id;
+  return entryKey(item);
 }
 
 /** Renders a single entry or run/segment divider row inside `ConversationStream`. */
 export function ConversationItem({
   item,
   attempts,
+  transcript,
+  onJump,
   agent,
   agents,
   tree,
@@ -64,6 +73,8 @@ export function ConversationItem({
 }: {
   item: ConversationStreamEntry;
   attempts?: readonly NoticeEntry[];
+  transcript: Transcript;
+  onJump: (id: string) => void;
   agent: Agent;
   agents: Agent[];
   tree: RunDetail[];
@@ -75,37 +86,44 @@ export function ConversationItem({
   if ("segment_id" in item) return <SegmentDivider segment={item} />;
   if ("task_key" in item) return <HandoffLine handoff={item} agents={agents} />;
   if (!("kind" in item)) return <WorkNote work={item} runs={tree} />;
+  if (item.kind === "receipt") {
+    const receipt = receiptOf(transcript, item.message_id);
+    return receipt ? <ReceiptRow receipt={receipt} pending={transcript.pending.includes(item.message_id)} agent={agent} tree={tree} onJump={onJump} onSendNow={onSendNow} onWithdraw={onWithdraw} /> : null;
+  }
   if (item.kind === "turn") {
+    return <TurnRow turn={item} receipt={receiptOf(transcript, item.message_id)} agent={agent} agents={agents} tree={tree} onJump={onJump} />;
+  }
+  if (item.kind === "input_refused") {
+    const unknown = item.reason === "outcome_unknown";
+    const source = isPerson(item.from) ? undefined : item.from?.kind === "notice" ? "系统通知" : item.from?.kind === "orchestrator" ? "编排" : queueSourceLabel(item.from, agents);
     return (
-      <TurnRow
-        turn={item}
-        agent={agent}
-        agents={agents}
-        tree={tree}
-        onSendNow={onSendNow}
-        onWithdraw={onWithdraw}
-      />
+      <div className="turn" data-entry={entryKey(item)} data-refused={item.message_id}>
+        <div className="turn-note">{source && `${source} · `}{unknown ? "投递结果未知" : "投递被拒绝"} · {reasonText(item.reason)}</div>
+        {item.text && <div className="small">{item.text}</div>}
+        <MessageTimestamp at={item.at} kind="reported" />
+      </div>
     );
   }
+  if (item.kind === "unattached_steer") return <div className="turn" data-entry={entryKey(item)}><SteerItem item={item} agents={agents} /></div>;
   if (item.kind === "notice") {
     return (
-      <div data-entry={item.id}>
+      <div data-entry={entryKey(item)}>
         {/* Keep every original scroll anchor when adjacent errors share one card. */}
-        {attempts?.slice(1).map(attempt => <div key={attempt.id} data-entry={attempt.id} aria-hidden="true" />)}
+        {attempts?.slice(1).map(attempt => <div key={entryKey(attempt)} data-entry={entryKey(attempt)} aria-hidden="true" />)}
         <TimelineNoticeRow notice={item} attempts={attempts} />
       </div>
     );
   }
   if (item.kind === "model_switch") {
     return (
-      <div data-entry={item.id}>
+      <div data-entry={entryKey(item)}>
         <SwitchNote change={item} />
       </div>
     );
   }
   if (item.kind === "handoff") {
     return (
-      <div data-entry={item.id}>
+      <div data-entry={entryKey(item)}>
         <HandoffLine handoff={item.handoff} agents={agents} />
       </div>
     );
@@ -114,14 +132,14 @@ export function ConversationItem({
     const mark = rounds?.find((round) => round.id === item.run_id);
     const detail = tree.find((entry) => entry.run.id === item.run_id);
     return (
-      <div data-entry={item.id}>
+      <div data-entry={entryKey(item)}>
         <RoundDivider round={{ id: item.run_id, n: item.round, title: item.title, status: mark?.status ?? detail?.run.status ?? "running", activity: mark?.activity ?? detail?.activity, at: item.at, edge: "start" }} />
       </div>
     );
   }
   if (item.kind === "round_ended") {
     return (
-      <div data-entry={item.id}>
+      <div data-entry={entryKey(item)}>
         <RoundDivider round={{ id: item.run_id, n: item.round, title: item.title, status: item.status, at: item.at, edge: "end" }} />
       </div>
     );
@@ -132,7 +150,7 @@ export function ConversationItem({
     const task = detail?.tasks.find((task) => task.id === item.task_id);
     const word = task && detail ? taskWord(task, detail.tasks, detail.task_activity?.[task.id]) : activityWord(undefined);
     return (
-      <div data-entry={item.id}>
+      <div data-entry={entryKey(item)}>
         <SegmentDivider
           segment={{
             id: item.task_id,
@@ -151,7 +169,7 @@ export function ConversationItem({
   const role = item.role === "reviewer" ? "reviewer" : "worker";
   const ok = item.status === "merged" || item.status === "passed";
   return (
-    <div data-entry={item.id}>
+    <div data-entry={entryKey(item)}>
       <SegmentDivider
         segment={{
           id: item.task_id,

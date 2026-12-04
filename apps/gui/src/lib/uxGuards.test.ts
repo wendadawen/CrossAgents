@@ -611,3 +611,22 @@ test("Round 4 UX/domain guards: ban window.confirm, Run.in_place, and unguarded 
     }
   }
 });
+
+
+test("conversation presentation uses the canonical receipt, pending snapshot and persisted seq anchors", () => {
+  const row = readGui("features/session/TurnRow.tsx");
+  const item = readGui("features/session/ConversationItem.tsx");
+  const view = readGui("features/session/sessionViewModel.ts");
+  const queue = readGui("features/session/QueuePanel.tsx");
+  const scroll = readGui("features/session/scrollConversation.ts");
+  const data = readGui("features/session/useSessionData.ts");
+  assert.match(row, /data-receipt=\{receipt\.message_id\}/);
+  assert.match(row, /data-turn=\{turn\.message_id\}/);
+  assert.match(row, /data-entry=\{String\(turn\.seq\)\}/);
+  assert.match(item, /receiptOf\(transcript, item\.message_id\)/);
+  assert.match(view, /pendingReceipts\(transcript\)/);
+  assert.match(queue, /data-queue-count=\{delivery\.queued\}/);
+  assert.match(scroll, /node\.dataset\.entry/);
+  assert.match(data, /useOutbox\(agentId, transcript\)/);
+  assert.doesNotMatch(row, /turn\.(input|sent_at|from|withdrawn|queued_reason)/);
+});

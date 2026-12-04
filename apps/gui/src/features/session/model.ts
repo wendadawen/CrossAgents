@@ -34,7 +34,7 @@ export function moderationTurn(
   status: Agent["status"],
   error?: string,
 ): TranscriptTurn | undefined {
-  const last = turns.filter((turn) => !!turn.started_at).at(-1);
+  const last = turns.at(-1);
   if (!last) return undefined;
   const fromItems = last.items.some((item) => item.type === "error" && isModerationError(item.message));
   return fromItems || (status === "error" && isModerationError(error)) ? last : undefined;
@@ -77,7 +77,7 @@ export function byTime(entries: readonly TimelineEntry[], notes: Note[]): (Timel
 export function turnStopNote(turn: TranscriptTurn): { text: string; danger: boolean; title: string } | null {
   const reason = turn.stop_reason && turn.stop_reason !== "end_turn" ? turn.stop_reason : null;
   if (!reason) return null;
-  const start = turn.started_at ?? turn.sent_at;
+  const start = turn.started_at;
   return {
     text: STOP_TEXT[reason] ?? reason,
     danger: reason === "error" || reason === "interrupted",

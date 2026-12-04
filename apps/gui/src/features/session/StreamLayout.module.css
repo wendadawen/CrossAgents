@@ -176,3 +176,6 @@
   .turnMap { display: none; }
   .convo { scrollbar-width: auto; overflow-x: hidden; }
 }
+
+/* An input or an empty immediate execution still has its persisted scroll anchor. */
+.silentEntry { height: 0; flex: none; margin-block-end: calc(-1 * var(--space-4)); overflow: hidden; }
