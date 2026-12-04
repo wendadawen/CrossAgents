@@ -132,28 +132,195 @@ test("Guard 3: all 5 plugin providers use ProxyAwareTtlCache and implement forge
   }
 });
 
-test("Guard 4: Rust EventKind and packages/protocol/bindings/Event.ts share exact bidirectional wire event types", () => {
-  const eventRs = readRepo("crates/core/src/event/kind.rs");
-  const start = eventRs.indexOf("pub enum EventKind");
-  const end = eventRs.indexOf("\n}\n", start);
-  assert.ok(start !== -1 && end > start, "cannot locate pub enum EventKind");
-  const enumBlock = eventRs.slice(start, end);
-  const rsTypes = new Set(
-    [...enumBlock.matchAll(/#\[serde\(rename\s*=\s*"([^"]+)"\)\]/g)].map((m) => m[1]),
-  );
+// Tokenize declaration syntax, keeping quoted strings atomic and skipping comments.
+function eventSourceTokens(source: string): string[] {
+  const lexer = /\/\/[^\r\n]*|\/\*|"(?:\\[\s\S]|[^"\\])*"|[A-Za-z_]\w*|::|=>|[^\s]/g;
+  const tokens: string[] = [];
+  for (let match = lexer.exec(source); match; match = lexer.exec(source)) {
+    const token = match[0];
+    if (token.startsWith("//")) continue;
+    if (token === "/*") {
+      // Rust block comments can nest.
+      const comment = /\/\*|\*\//g;
+      comment.lastIndex = lexer.lastIndex;
+      let depth = 1;
+      while (depth > 0) {
+        const next = comment.exec(source);
+        assert.ok(next, "Unclosed block comment in event declaration");
+        depth += next[0] === "/*" ? 1 : -1;
+      }
+      lexer.lastIndex = comment.lastIndex;
+      continue;
+    }
+    tokens.push(token);
+  }
+  return tokens;
+}
 
-  const eventTs = readRepo("packages/protocol/bindings/Event.ts");
-  const tsTypes = new Set(
-    [...eventTs.matchAll(/"type":\s*"([^"]+)"/g)].map((m) => m[1]),
-  );
+const eventDelimiters = new Map([["{", "}"], ["(", ")"], ["[", "]"]]);
 
-  const onlyInRust = [...rsTypes].filter((t) => !tsTypes.has(t));
-  const onlyInTs = [...tsTypes].filter((t) => !rsTypes.has(t));
-  assert.deepEqual(onlyInRust, [], "Rust EventKind variants missing from packages/protocol/bindings/Event.ts");
-  assert.deepEqual(onlyInTs, [], "packages/protocol/bindings/Event.ts variants missing from Rust EventKind");
+function eventBlockEnd(tokens: string[], start: number): number {
+  const open = tokens[start];
+  const close = eventDelimiters.get(open);
+  assert.ok(close, `Invalid event declaration delimiter ${open}`);
+  let depth = 0;
+  for (let i = start; i < tokens.length; i++) {
+    if (tokens[i] === open) depth++;
+    if (tokens[i] === close) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  assert.fail(`Unclosed event declaration delimiter ${open}`);
+}
+
+function eventHeaderEnd(tokens: string[], header: string, atStart = false): number {
+  const prefix = eventSourceTokens(header);
+  for (let i = 0; i < tokens.length; i++) {
+    if (prefix.every((token, offset) => tokens[i + offset] === token)) return i + prefix.length - 1;
+    if (atStart) break;
+    if (eventDelimiters.has(tokens[i])) i = eventBlockEnd(tokens, i);
+  }
+  assert.fail(`Cannot locate ${header}`);
+}
+
+function takeEventBlock(tokens: string[], header: string, atStart = false) {
+  const start = eventHeaderEnd(tokens, header, atStart);
+  const end = eventBlockEnd(tokens, start);
+  return { body: tokens.slice(start + 1, end), rest: tokens.slice(end + 1) };
+}
+
+function splitEventVariants(tokens: string[], separator: string): string[][] {
+  const variants: string[][] = [];
+  let start = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    if (eventDelimiters.has(tokens[i])) {
+      i = eventBlockEnd(tokens, i);
+    } else if (tokens[i] === separator) {
+      variants.push(tokens.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (start < tokens.length || separator !== ",") variants.push(tokens.slice(start));
+  return variants;
+}
+
+function rustEventTypes(kindSource: string, workSource: string): string[] {
+  const kind = eventSourceTokens(kindSource);
+  const work = eventSourceTokens(workSource);
+
+  // Follow the actual invocation and its private macro's single expansion arm.
+  // A different composition must update this guard before it can pass.
+  eventHeaderEnd(kind, "mod work;");
+  const invocation = takeEventBlock(kind, "work::with_work_events! {");
+  const event = takeEventBlock(invocation.body, "pub enum EventKind {");
+  assert.deepEqual(event.rest, []);
+  const before = takeEventBlock(event.body, "before {", true);
+  const after = takeEventBlock(before.rest, "after {", true);
+  assert.deepEqual(after.rest, []);
+
+  const macro = takeEventBlock(work, "macro_rules! with_work_events {");
+  const matcher = takeEventBlock(macro.body, "(", true);
+  assert.deepEqual(matcher.body, eventSourceTokens("$(#[$attr:meta])* $vis:vis enum $name:ident { before { $($before:tt)* } after { $($after:tt)* } }"));
+  const expansion = takeEventBlock(matcher.rest, "=> {", true);
+  assert.deepEqual(expansion.rest, [";"]);
+  const emitted = takeEventBlock(expansion.body, "$(#[$attr])* $vis enum $name {", true);
+  assert.deepEqual(emitted.rest, []);
+  const beforeSplice = eventSourceTokens("$($before)*");
+  const afterSplice = eventSourceTokens("$($after)*");
+  assert.deepEqual(emitted.body.slice(0, beforeSplice.length), beforeSplice);
+  assert.deepEqual(emitted.body.slice(-afterSplice.length), afterSplice);
+  const workVariants = emitted.body.slice(beforeSplice.length, -afterSplice.length);
+
+  return [before.body, workVariants, after.body].flatMap((group) =>
+    splitEventVariants(group, ",").map((variant) => {
+      // Only a top-level variant's explicit rename defines its wire discriminant.
+      const text = variant.join(" ");
+      const tag = text.match(/^# \[ serde \( rename = "([^"]+)" \) \] \w+(?: [({]|$)/);
+      assert.ok(tag, `EventKind variant without an explicit wire rename: ${text}`);
+      return tag[1];
+    }),
+  );
+}
+
+function tsEventTypes(eventSource: string): string[] {
+  const event = eventSourceTokens(eventSource);
+  const header = takeEventBlock(event, "export type Event = {");
+  const union = takeEventBlock(header.rest, "& (", true);
+  assert.deepEqual(union.rest, [";"]);
+  return splitEventVariants(union.body, "|").map((variant) => {
+    const text = variant.join(" ");
+    const tag = text.match(/^\{ "type" : "([^"]+)" [,}]/);
+    assert.ok(tag, `Event binding variant without a wire discriminant: ${text}`);
+    return tag[1];
+  });
+}
+
+function assertEventWireParity(kindSource: string, workSource: string, eventSource: string): void {
+  const rust = rustEventTypes(kindSource, workSource);
+  const ts = tsEventTypes(eventSource);
+  const rsTypes = new Set(rust);
+  const tsTypes = new Set(ts);
+  assert.equal(rsTypes.size, rust.length, "Duplicate Rust EventKind wire event type");
+  assert.equal(tsTypes.size, ts.length, "Duplicate Event binding wire event type");
+
+  const onlyInRust = [...rsTypes].filter((type) => !tsTypes.has(type));
+  const onlyInTs = [...tsTypes].filter((type) => !rsTypes.has(type));
+  assert.deepEqual(onlyInRust, [], `Rust EventKind variants missing from packages/protocol/bindings/Event.ts: ${onlyInRust.join(", ")}`);
+  assert.deepEqual(onlyInTs, [], `packages/protocol/bindings/Event.ts variants missing from Rust EventKind: ${onlyInTs.join(", ")}`);
   assert.ok(rsTypes.size >= 80);
   assert.equal(rsTypes.has("account.updated"), true);
   assert.equal(rsTypes.has("network.changed"), true);
+}
+
+test("Guard 4: Rust EventKind and packages/protocol/bindings/Event.ts share exact bidirectional wire event types", () => {
+  assertEventWireParity(
+    readRepo("crates/core/src/event/kind.rs"),
+    readRepo("crates/core/src/event/kind/work.rs"),
+    readRepo("packages/protocol/bindings/Event.ts"),
+  );
+});
+
+test("Guard 4: wire parity detects a missing variant in either Rust source and in the TS binding", () => {
+  const kind = readRepo("crates/core/src/event/kind.rs");
+  const work = readRepo("crates/core/src/event/kind/work.rs");
+  const binding = readRepo("packages/protocol/bindings/Event.ts");
+  const sources = { kind, work };
+  const mutations = [
+    {
+      wire: "device.revoked",
+      rust: '#[serde(rename = "device.revoked")]\n            DeviceRevoked { device: crate::Device },',
+      ts: ' | { "type": "device.revoked", "data": { device: Device, } }',
+      source: "kind",
+    },
+    {
+      wire: "work.created",
+      rust: '#[serde(rename = "work.created")]\n            WorkCreated { work: crate::Work },',
+      ts: ' | { "type": "work.created", "data": { work: Work, } }',
+      source: "work",
+    },
+    {
+      wire: "plugin.changed",
+      rust: '#[serde(rename = "plugin.changed")]\n            PluginChanged { name: String },',
+      ts: ' | { "type": "plugin.changed", "data": { name: string, } }',
+      source: "kind",
+    },
+  ] as const;
+  for (const { wire, rust, ts, source } of mutations) {
+    // A commented-out declaration must not be counted as a real variant.
+    const mutatedSource = sources[source].replace(rust, `/* ${rust} */`);
+    assert.notEqual(mutatedSource, sources[source], wire);
+    const missingRust = { ...sources, [source]: mutatedSource };
+    assert.throws(() => assertEventWireParity(missingRust.kind, missingRust.work, binding), {
+      message: `packages/protocol/bindings/Event.ts variants missing from Rust EventKind: ${wire}`,
+    });
+
+    const missingTs = binding.replace(ts, "");
+    assert.notEqual(missingTs, binding, wire);
+    assert.throws(() => assertEventWireParity(kind, work, missingTs), {
+      message: `Rust EventKind variants missing from packages/protocol/bindings/Event.ts: ${wire}`,
+    });
+  }
 });
 
 test("Guard 5: GUI shared stores, catalog events, and extracted modules stay intact", () => {
