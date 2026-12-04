@@ -7,8 +7,8 @@ mod common;
 use std::path::Path;
 
 use common::{call, git_repo, setup_team, task_is, until_gone};
-use common::work::{merged_run, verified_task};
-use common::git::{checked_with_identity as git_ok, remove_released_worktree, text_with_identity as git};
+use common::work::{merged_run, remove_claimed_worktree, verified_task};
+use common::git::{checked_with_identity as git_ok, text_with_identity as git};
 use crossagents_api_types::TaskStatus;
 use serde_json::{Value, json};
 
@@ -306,11 +306,7 @@ async fn a_missing_checkout_requires_actual_integration_even_with_force() {
     let tree = task.worktree.as_deref().unwrap();
     // A reported worker still holds the checkout. Stop its real process before modeling
     // an externally missing worktree (Windows keeps a live process's cwd open).
-    let claim = t.hub.bus.store().claim_of(coder).await.unwrap().unwrap();
-    t.stop_agent(coder).await;
-    assert_eq!(t.hub.bus.store().claim_of(coder).await.unwrap(), Some(claim));
-    remove_released_worktree(repo.path(), tree).await;
-    assert!(!tree.exists());
+    remove_claimed_worktree(&t, repo.path(), coder, tree).await;
     let path = format!("/v1/runs/{}", run.id);
     let key = task.id.to_string();
     let detail: Value = t.get(&path).await.json().await.unwrap();
@@ -377,11 +373,7 @@ async fn retry_after_persisting_a_forced_merge_keeps_its_actual_commit_and_reaso
     task.report.merge_base = Some(run.branch);
     task.report.forced = Some("issuer accepted the late change".into());
     t.hub.bus.store().update_task(&task).await.unwrap();
-    let claim = t.hub.bus.store().claim_of(coder).await.unwrap().unwrap();
-    t.stop_agent(coder).await;
-    assert_eq!(t.hub.bus.store().claim_of(coder).await.unwrap(), Some(claim));
-    remove_released_worktree(repo.path(), tree).await;
-    assert!(!tree.exists());
+    remove_claimed_worktree(&t, repo.path(), coder, tree).await;
     drop(w);
     let t = t.restart().await;
     let lead = t.agent(boss).await;

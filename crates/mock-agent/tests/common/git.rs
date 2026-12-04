@@ -90,3 +90,13 @@ pub async fn until_back(repo: &Path, dir: &Path, file: &str) {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
+
+/// A real Git probe must fail (for example, a detached HEAD or absent object).
+pub fn assert_failure(dir: &Path, args: &[&str]) {
+    let result = output(dir, args);
+    assert!(
+        !result.status.success(),
+        "git {args:?} unexpectedly succeeded: {}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+}
