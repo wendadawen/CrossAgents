@@ -565,7 +565,7 @@ async fn removed_workers_finish_existing_claims_but_get_no_new_assignment() {
     watch.find("removed worker stalls while still holding its claim", task_is("a", TaskStatus::Stalled)).await;
     assert_eq!(t.hub.bus.store().claim_of(removed).await.unwrap(), Some(initial_claim.clone()));
     let boss = t.agent(lead).await;
-    let refused = t.hub.orchestrator.call_tool(&boss, "task_assign", json!({
+    let refused = t.execute_tool(&boss, "task_assign", json!({
         "task":"a", "to": removed, "fresh": true
     })).await.unwrap_err();
     assert!(refused.to_string().contains("not on this run's team"), "{refused}");

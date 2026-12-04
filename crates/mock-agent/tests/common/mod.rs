@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use crossagents_api_types::{Agent, Event, EventKind, RunStatus, TaskStatus};
-use crossagents_core::{AgentId, MessageId, Run, RunId, Task, TaskId};
+use crossagents_core::{AgentId, CoreError, MessageId, Run, RunId, Task, TaskId};
 use crossagents_hub::{HubConfig, Paths, RunningHub};
 use crossagents_plugins::PluginConfig;
 use futures::StreamExt;
@@ -278,6 +278,23 @@ pub fn git_repo_with_files(files: &[(&str, &str)]) -> tempfile::TempDir {
 }
 
 impl TestHub {
+    /// Execute an in-process fixture call through the Hub's orchestrator admission,
+    /// preserving the original CoreError from either admission or execution.
+    pub async fn execute_tool(
+        &self,
+        caller: &Agent,
+        name: &str,
+        input: Value,
+    ) -> Result<Value, CoreError> {
+        let admitted = self
+            .hub
+            .orchestrator
+            .admit_tool(caller, name)
+            .await
+            .map_err(|(error, _)| error)?;
+        admitted.execute(input).await.0
+    }
+
     pub async fn start() -> Self {
         Self::start_with(|_| {}).await
     }

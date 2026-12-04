@@ -183,8 +183,7 @@ async fn run_detail_observes_the_same_current_contract_as_acceptance() {
     t.hub.bus.store().update_run(&run).await.unwrap();
     let stale: Value = t.get(&path).await.json().await.unwrap();
     assert_eq!(stale["task_verification"][key.as_str()], "stale");
-    let o = &t.hub.orchestrator;
-    let refused = o.call_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap_err();
+    let refused = t.execute_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap_err();
     assert!(refused.to_string().contains("verification receipt is missing or stale"), "{refused}");
     run.config.reviewer = None;
     t.hub.bus.store().update_run(&run).await.unwrap();
@@ -195,25 +194,25 @@ async fn run_detail_observes_the_same_current_contract_as_acceptance() {
     let stale: Value = t.get(&path).await.json().await.unwrap();
     assert_eq!(stale["task_verification"][key.as_str()], "stale");
     assert_eq!(stale["tasks"][0]["report"]["receipt"]["sha"], original.sha);
-    let refused = o.call_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap_err();
+    let refused = t.execute_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap_err();
     assert!(refused.to_string().contains("changed after its checks"), "{refused}");
 
     std::fs::write(tree.join("crossagents.toml"), "[run]\nchecks = [{ command = 'echo required', level = 'task' }]\n").unwrap();
     let stale: Value = t.get(&path).await.json().await.unwrap();
     assert_eq!(stale["task_verification"][key.as_str()], "stale");
-    let refused = o.call_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap_err();
+    let refused = t.execute_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap_err();
     let reason = refused.to_string();
     assert!(reason.contains("uncommitted changes since its checks"), "{reason}");
     assert!(reason.contains("effective acceptance commands changed"), "{reason}");
     assert_eq!(t.task(task.id).await.status, TaskStatus::Passed);
 
-    o.call_tool(&lead, "task_verify", json!({ "task": "a" })).await.unwrap();
+    t.execute_tool(&lead, "task_verify", json!({ "task": "a" })).await.unwrap();
     w.until("new checks completed", task_is("a", TaskStatus::Passed)).await;
     let verified: Value = t.get(&path).await.json().await.unwrap();
     assert_eq!(verified["task_verification"][key.as_str()], "current");
     assert_eq!(verified["tasks"][0]["report"]["receipt"]["commands"], json!(["git grep -q from -- a.txt", "echo required"]));
     assert_ne!(verified["tasks"][0]["report"]["receipt"]["sha"], original.sha);
-    let accepted = o.call_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap();
+    let accepted = t.execute_tool(&lead, "task_accept", json!({ "task": "a" })).await.unwrap();
     assert_eq!(accepted["as"], "verified");
     let merged: Value = t.get(&path).await.json().await.unwrap();
     assert_eq!(merged["task_verification"][key.as_str()], "current");
@@ -229,8 +228,7 @@ async fn changing_the_contract_invalidates_the_report_even_on_the_same_commit() 
     spec.goal = "retain the file with the specified content".into();
     spec.acceptance.push("git grep -q absent -- a.txt".into());
     spec.max_returns = Some(0);
-    let o = &t.hub.orchestrator;
-    o.call_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
+    t.execute_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
         .await
         .unwrap();
     let changed = t.task(initial.id).await;
@@ -238,11 +236,11 @@ async fn changing_the_contract_invalidates_the_report_even_on_the_same_commit() 
     assert!(changed.report.checks.is_empty());
     assert!(changed.report.verified_sha.is_none());
     assert!(
-        o.call_tool(&lead, "task_accept", json!({ "task": "a" }))
+        t.execute_tool(&lead, "task_accept", json!({ "task": "a" }))
             .await
             .is_err()
     );
-    o.call_tool(&lead, "task_verify", json!({ "task": "a" }))
+    t.execute_tool(&lead, "task_verify", json!({ "task": "a" }))
         .await
         .unwrap();
     w.until(
@@ -254,7 +252,7 @@ async fn changing_the_contract_invalidates_the_report_even_on_the_same_commit() 
     assert_eq!(failed.report.verified_sha, initial.report.verified_sha);
     assert!(failed.report.checks.iter().any(|check| !check.passed()));
     assert!(
-        o.call_tool(&lead, "task_accept", json!({ "task": "a" }))
+        t.execute_tool(&lead, "task_accept", json!({ "task": "a" }))
             .await
             .is_err()
     );
@@ -262,16 +260,16 @@ async fn changing_the_contract_invalidates_the_report_even_on_the_same_commit() 
     spec.acceptance[1] = "git grep -q run -- a.txt".into();
     spec.scope.allow.push("a.txt".into());
     spec.result_schema = Some(json!({ "type": "number" }));
-    o.call_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
+    t.execute_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
         .await
         .unwrap();
-    let err = o
-        .call_tool(&lead, "task_verify", json!({ "task": "a" }))
+    let err = t
+        .execute_tool(&lead, "task_verify", json!({ "task": "a" }))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("result_schema"), "{err}");
 
-    o.call_tool(
+    t.execute_tool(
         &worker,
         "task_complete",
         json!({
@@ -287,8 +285,8 @@ async fn changing_the_contract_invalidates_the_report_even_on_the_same_commit() 
     assert_eq!(renewed.report.checks.len(), 2);
     assert!(renewed.report.checks.iter().all(|check| check.passed()));
     assert_eq!(renewed.report.receipt.as_ref().unwrap().spec, spec);
-    let accepted = o
-        .call_tool(&lead, "task_accept", json!({ "task": "a" }))
+    let accepted = t
+        .execute_tool(&lead, "task_accept", json!({ "task": "a" }))
         .await
         .unwrap();
     assert_eq!(accepted["as"], "verified", "{accepted}");
@@ -301,7 +299,7 @@ async fn a_missing_checkout_requires_actual_integration_even_with_force() {
     let (repo, t, boss, coder, mut w) = common::work::fresh_team().await;
     let (run, task) = verified_task(&t, &mut w, boss, coder).await;
     let lead = t.agent(boss).await;
-    t.hub.orchestrator.call_tool(&lead, "task_create", json!({
+    t.execute_tool(&lead, "task_create", json!({
         "tasks": [{ "key": "b", "title": "dependent", "depends_on": ["a"], "spec": { "goal": "wait for a" } }]
     })).await.unwrap();
     let sha = task.report.verified_sha.as_deref().unwrap();
@@ -315,12 +313,11 @@ async fn a_missing_checkout_requires_actual_integration_even_with_force() {
     let key = task.id.to_string();
     let detail: Value = t.get(&path).await.json().await.unwrap();
     assert_eq!(detail["task_verification"][key.as_str()], "unknown");
-    let o = &t.hub.orchestrator;
     for args in [
         json!({ "task": "a" }),
         json!({ "task": "a", "force": true, "reason": "missing checkout" }),
     ] {
-        let err = o.call_tool(&lead, "task_accept", args).await.unwrap_err();
+        let err = t.execute_tool(&lead, "task_accept", args).await.unwrap_err();
         assert!(
             err.to_string()
                 .contains("absent from the integration branch"),
@@ -348,9 +345,7 @@ async fn a_missing_checkout_requires_actual_integration_even_with_force() {
     let t = t.restart().await;
     let lead = t.agent(boss).await;
     let accepted = t
-        .hub
-        .orchestrator
-        .call_tool(&lead, "task_accept", json!({ "task": "a" }))
+        .execute_tool(&lead, "task_accept", json!({ "task": "a" }))
         .await
         .unwrap();
     assert_eq!(accepted["as"], "verified", "{accepted}");
@@ -388,9 +383,7 @@ async fn retry_after_persisting_a_forced_merge_keeps_its_actual_commit_and_reaso
     let t = t.restart().await;
     let lead = t.agent(boss).await;
     let accepted = t
-        .hub
-        .orchestrator
-        .call_tool(&lead, "task_accept", json!({ "task": "a" }))
+        .execute_tool(&lead, "task_accept", json!({ "task": "a" }))
         .await
         .unwrap();
     assert_eq!(accepted["as"], "forced", "{accepted}");
@@ -418,14 +411,13 @@ async fn an_inflight_shell_result_cannot_revalidate_an_edited_contract() {
             "!f() { git config crossagents.gate-started yes; i=0; while ! git config --get crossagents.gate-open >/dev/null; do i=$((i+1)); test $i -lt 300 || return 1; sleep 0.1; done; }; f",
         ],
     );
-    let o = &t.hub.orchestrator;
     let mut spec = task.spec.clone();
     spec.goal = "retain the file with the specified content".into();
     spec.acceptance = vec!["git gate".into()];
-    o.call_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
+    t.execute_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
         .await
         .unwrap();
-    o.call_tool(&lead, "task_verify", json!({ "task": "a" }))
+    t.execute_tool(&lead, "task_verify", json!({ "task": "a" }))
         .await
         .unwrap();
     let deadline = tokio::time::Instant::now() + common::wait_limit();
@@ -441,11 +433,11 @@ async fn an_inflight_shell_result_cannot_revalidate_an_edited_contract() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     spec.acceptance = vec!["git grep -q run -- a.txt".into()];
-    o.call_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
+    t.execute_tool(&lead, "task_update", json!({ "task": "a", "spec": spec }))
         .await
         .unwrap();
-    let refused = o
-        .call_tool(
+    let refused = t
+        .execute_tool(
             &lead,
             "task_accept",
             json!({
@@ -465,7 +457,7 @@ async fn an_inflight_shell_result_cannot_revalidate_an_edited_contract() {
     assert!(stale.report.checks.is_empty());
     assert!(stale.report.receipt.is_none());
     assert!(stale.report.verified_sha.is_none());
-    o.call_tool(&lead, "task_verify", json!({ "task": "a" }))
+    t.execute_tool(&lead, "task_verify", json!({ "task": "a" }))
         .await
         .unwrap();
     w.until(
@@ -513,7 +505,7 @@ async fn failed_round_with_work_has_a_durable_pending_clock_and_can_land() {
     let store = t.hub.bus.store();
     let run = store.get_run(run_id).await.unwrap();
     let lead = store.get_agent(run.planner).await.unwrap();
-    let result = t.hub.orchestrator.call_tool(&lead, "run_finish", json!({"summary":"check fails"})).await;
+    let result = t.execute_tool(&lead, "run_finish", json!({"summary":"check fails"})).await;
     assert!(result.is_err());
     let current: Value = t.run_detail(&id).await;
     assert_eq!(current["run"]["delivery"]["verification"], "failed");
@@ -551,7 +543,7 @@ async fn checks_on_an_old_sha_do_not_fail_or_verify_new_round_content() {
     let store = t.hub.bus.store();
     let run = store.get_run(id.parse().unwrap()).await.unwrap();
     let lead = store.get_agent(run.planner).await.unwrap();
-    assert!(t.hub.orchestrator.call_tool(&lead, "run_finish", json!({"summary":"old check"})).await.is_err());
+    assert!(t.execute_tool(&lead, "run_finish", json!({"summary":"old check"})).await.is_err());
     let old: Value = t.run_detail(&id).await;
     assert_eq!(old["run"]["delivery"]["verification"], "failed");
     std::fs::write(lead.cwd.join("a.txt"), "allowed").unwrap();
@@ -600,7 +592,7 @@ async fn successful_checks_are_bound_to_their_input_sha_not_the_later_merge() {
     let store = t.hub.bus.store();
     let run = store.get_run(id.parse().unwrap()).await.unwrap();
     let lead = store.get_agent(run.planner).await.unwrap();
-    t.hub.orchestrator.call_tool(&lead, "run_finish", json!({"summary":"checked"})).await.unwrap();
+    t.execute_tool(&lead, "run_finish", json!({"summary":"checked"})).await.unwrap();
     let checked: Value = t.run_detail(&id).await;
     assert_eq!(checked["run"]["delivery"]["verification"], "verified");
     assert_eq!(checked["run"]["delivery"]["version"], checked["run"]["checks_commit"]);
