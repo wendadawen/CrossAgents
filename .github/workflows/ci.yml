@@ -164,6 +164,8 @@ jobs:
           cargo test -p crossagents-drivers --lib --locked cursor_native::tests::acp::
           cargo test -p crossagents-store-sqlite --lib --locked session_domain_migration_preserves_identity_and_rejects_conversion
           cargo test -p crossagents-mock-agent --test work_start --locked
+          cargo test -p crossagents-cli --test exec --locked exec_project_contract_uses_absolute_argv_and_the_declared_locks
+          cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources
 
   gui:
     name: GUI Typecheck, Unit/Remote Tests, Builds & E2E
