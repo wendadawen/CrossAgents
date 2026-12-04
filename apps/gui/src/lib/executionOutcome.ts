@@ -1,6 +1,7 @@
 import { toolPresentation } from "./toolcall.ts";
 import type { CheckResult } from "@bindings/CheckResult";
 import type { CommandTraceEvidence } from "@bindings/CommandTraceEvidence";
+import type { ToolLifecycle } from "@bindings/ToolLifecycle";
 import type { CheckTrace } from "@bindings/CheckTrace";
 import type { ExecutionOutcome } from "@bindings/ExecutionOutcome";
 import type { NotStartedReason } from "@bindings/NotStartedReason";
@@ -72,6 +73,22 @@ export function commandTraceOutcome(evidence: CommandTraceEvidence): Projection<
         : `厂商工具 · ${view.label}`;
       return result(view.state, view.label, view.tone === "running" ? "warn" : view.tone, detail);
     }
+  }
+}
+
+/** MCP has separate request and handler outcomes. Neither is a vendor or local process exit. */
+export function mcpLifecycleOutcome(lifecycle: ToolLifecycle, phase: "request" | "execution") {
+  const label = phase === "request" ? "请求" : "执行";
+  if (lifecycle.state === "pending") return result("pending", phase === "request" ? "请求待处理" : "等待执行", "warn");
+  if (lifecycle.state === "running") return result("running", `${label}中`, "warn");
+  switch (lifecycle.outcome.kind) {
+    case "succeeded": return result("succeeded", `${label}成功`, "ok");
+    case "failed": return result("failed", `${label}失败`, "danger");
+    case "refused": return result("refused", `${label}已拒绝`, "danger");
+    case "cancelled": return result("cancelled", `${label}已取消`, "warn");
+    case "unknown":
+      return result("unknown", lifecycle.outcome.evidence.source === "legacy_missing_evidence"
+        ? `历史${label}结果未知` : `${label}结果未知`, "warn");
   }
 }
 

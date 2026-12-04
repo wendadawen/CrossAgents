@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { CheckResult } from "@bindings/CheckResult";
 import type { CommandTrace } from "@bindings/CommandTrace";
 import type { Task } from "@bindings/Task";
-import { checkGroupOutcome, commandTraceOutcome, executionOutcome, verificationOutcome } from "./executionOutcome.ts";
+import { checkGroupOutcome, commandTraceOutcome, executionOutcome, mcpLifecycleOutcome, verificationOutcome } from "./executionOutcome.ts";
 
 const started = { kind: "started", pid: 42, root: { kind: "exited", code: 0 }, tree: "empty", completion: { kind: "finished" } } as const;
 const check: CheckResult = { command: "check", execution_id: "execution-1", outcome: started, output: "real output" };
@@ -13,6 +13,17 @@ const report: Task["report"] = {
   review: null, rework: [], verification: null, verified_sha: "sha", interrupted: false, unchecked: false, forced: null,
   receipt: { sha: "sha", spec, commands: ["check"], reviewer: null, reviewer_fresh: true },
 };
+
+test("MCP request and actual handler execution retain independent outcomes", () => {
+  assert.equal(mcpLifecycleOutcome({ state: "pending" }, "request").word, "请求待处理");
+  assert.equal(mcpLifecycleOutcome({ state: "running" }, "execution").word, "执行中");
+  assert.equal(mcpLifecycleOutcome({ state: "terminal", outcome: { kind: "refused", evidence: { source: "mcp_admission_denied" } } }, "request").word, "请求已拒绝");
+  assert.equal(mcpLifecycleOutcome({ state: "terminal", outcome: { kind: "failed", evidence: { source: "mcp_result", reason: "tool_failed" } } }, "execution").word, "执行失败");
+  assert.equal(mcpLifecycleOutcome({ state: "terminal", outcome: { kind: "cancelled", evidence: { source: "mcp_execution_cancelled" } } }, "execution").word, "执行已取消");
+  assert.equal(mcpLifecycleOutcome({ state: "terminal", outcome: { kind: "unknown", evidence: { source: "mcp_transport_lost" } } }, "request").kind, "unknown");
+  assert.equal(mcpLifecycleOutcome({ state: "terminal", outcome: { kind: "succeeded", evidence: { source: "mcp_result" } } }, "execution").word, "执行成功");
+  assert.equal(mcpLifecycleOutcome({ state: "terminal", outcome: { kind: "unknown", evidence: { source: "legacy_missing_evidence" } } }, "request").word, "历史请求结果未知");
+});
 
 test("command history preserves vendor lifecycle without claiming acceptance", () => {
   const vendor = { kind: "vendor_tool", key: { agent_id: "agent", session_instance_id: "instance", message_id: "turn", vendor_call_id: "call" } } as const;
