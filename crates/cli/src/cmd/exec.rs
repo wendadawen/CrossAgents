@@ -1,7 +1,7 @@
 //! `crossagents exec`: run a command under the local resource locks of this machine
 //!
 //! ```text
-//! crossagents exec [--all-resources | --resource NAME[:shared|:exclusive] …] [--timeout 10m] -- <command> …
+//! crossagents exec [--all-resources | --resource NAME[:shared|:exclusive] …] [--timeout 10m] [--receipt PATH] -- <command> …
 //! ```
 //!
 //! A named resource comes from `CROSSAGENTS_RESOURCES`, the JSON array the hub puts in every
@@ -17,14 +17,20 @@
 //!
 //! Exit codes: the command's own, `75` (`EX_TEMPFAIL`) when the lock did not come in time, and
 //! `1` for a request the outer `exec` cannot serve (a resource it does not hold, an upgrade).
+//! `--receipt` writes a typed execution result to a separate new file. The reader must own the
+//! destination and only consume a complete receipt after this invocation finishes. A receipt
+//! records execution observations and does not grant permission to execute anything.
 
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use crossagents_core::exec::{
-    Access, EXIT_TEMPFAIL, ExecError, RESOURCES_ENV, Request, Resource, run as run_under_locks,
+    Access, EXIT_TEMPFAIL, ExecError, ExecutionOutcome, ExecutionPhase, ExecutionReceipt,
+    NotStartedReason, RESOURCES_ENV, Request, Resource, run_observed,
 };
 use serde::Deserialize;
 
@@ -49,6 +55,11 @@ pub struct ExecArgs {
     )]
     pub timeout: Duration,
 
+    /// Write the execution receipt as JSON to a new file (no stdout/stderr redirection).
+    /// A missing or incomplete receipt means that the outcome was not recorded.
+    #[arg(long, value_name = "PATH")]
+    pub receipt: Option<PathBuf>,
+
     /// The command and its arguments. Everything after `--` is passed through unchanged.
     #[arg(last = true, required = true, num_args = 1.., value_name = "COMMAND")]
     pub command: Vec<String>,
@@ -56,21 +67,53 @@ pub struct ExecArgs {
 
 /// Runs the subcommand and returns the exit code the CLI should end with.
 pub async fn run_cli(args: ExecArgs) -> Result<i32> {
-    let Some(program) = args.command.first() else {
-        bail!("no command: crossagents exec [--resource NAME]… -- <command> …");
+    // Reserve the caller's destination before launching. Never replace an existing file.
+    let receipt_file = args
+        .receipt
+        .as_ref()
+        .map(|path| {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .context("cannot create execution receipt")
+        })
+        .transpose()?;
+    let (receipt, result) = execute(&args).await;
+    if let Some(mut file) = receipt_file
+        && let Err(error) = write_receipt(&mut file, &receipt)
+    {
+        // A failed delivery must not turn an observed child exit into another shell code.
+        eprintln!("error: cannot write execution receipt: {error}");
+    }
+    result
+}
+
+fn write_receipt(file: &mut File, receipt: &ExecutionReceipt) -> Result<()> {
+    serde_json::to_writer(&mut *file, receipt)?;
+    file.write_all(b"\n")?;
+    file.flush()?;
+    Ok(())
+}
+
+async fn execute(args: &ExecArgs) -> (ExecutionReceipt, Result<i32>) {
+    let (locks_dir, request) = match resolve(args) {
+        Ok(resolved) => resolved,
+        Err((reason, error)) => {
+            return (
+                ExecutionReceipt::new(ExecutionOutcome::not_started(
+                    ExecutionPhase::Resolve,
+                    reason,
+                )),
+                Err(error),
+            );
+        }
     };
-    let resources = resources(&args.resource, args.all_resources)?;
-    let locks_dir = locks_dir()?;
-
-    let mut request = Request::new(args.command.join(" "), resources);
-    request.agent = env_non_empty("CROSSAGENTS_AGENT");
-    request.run = env_non_empty("CROSSAGENTS_RUN");
-    request.timeout = args.timeout;
-
-    let mut cmd = tokio::process::Command::new(program);
+    let mut cmd = tokio::process::Command::new(&args.command[0]);
     cmd.args(&args.command[1..]);
 
-    match run_under_locks(&locks_dir, &request, &mut cmd).await {
+    let (receipt, result) = run_observed(&locks_dir, &request, &mut cmd).await;
+    let code = match result {
         Ok(status) => Ok(status.code().unwrap_or(1)),
         Err(error @ ExecError::Timeout { .. }) => {
             eprintln!("error: {error}");
@@ -81,7 +124,25 @@ pub async fn run_cli(args: ExecArgs) -> Result<i32> {
             Ok(1)
         }
         Err(error) => Err(error.into()),
+    };
+    (receipt, code)
+}
+
+fn resolve(args: &ExecArgs) -> Result<(PathBuf, Request), (NotStartedReason, anyhow::Error)> {
+    if args.command.is_empty() {
+        return Err((
+            NotStartedReason::InvalidRequest,
+            anyhow::anyhow!("no command: crossagents exec [--resource NAME]… -- <command> …"),
+        ));
     }
+    let resources = resources(&args.resource, args.all_resources)
+        .map_err(|error| (NotStartedReason::InvalidRequest, error))?;
+    let locks_dir = locks_dir().map_err(|error| (NotStartedReason::ResourceIo, error))?;
+    let mut request = Request::new(args.command.join(" "), resources);
+    request.agent = env_non_empty("CROSSAGENTS_AGENT");
+    request.run = env_non_empty("CROSSAGENTS_RUN");
+    request.timeout = args.timeout;
+    Ok((locks_dir, request))
 }
 
 #[derive(Debug, Deserialize)]

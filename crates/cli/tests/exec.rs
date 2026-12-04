@@ -9,7 +9,10 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use assert_cmd::Command as AssertCommand;
-use crossagents_core::exec::{EXECUTABLE_ENV, Executor, RESOURCES_ENV, lock_path};
+use crossagents_core::exec::{
+    Completion, EXECUTABLE_ENV, ExecutionOutcome, ExecutionPhase, ExecutionReceipt, Executor,
+    NotStartedReason, RESOURCES_ENV, RootExit, TreeDisposition, lock_path,
+};
 
 const BIN: &str = env!("CARGO_BIN_EXE_crossagents");
 
@@ -221,10 +224,22 @@ fn exec_timeout_exits_with_75() {
     );
     wait_until_held(home.path());
 
+    let receipt = home.path().join("lock-timeout.json");
+    #[cfg(windows)]
+    let command = ["cmd", "/c", "echo started>lock-timeout-marker"];
+    #[cfg(not(windows))]
+    let command = ["sh", "-c", "printf started > lock-timeout-marker"];
+    let command = command.map(str::to_owned);
+    let mut args = exec_args(&[resource], "400ms", &command);
+    args.splice(
+        1..1,
+        ["--receipt".to_owned(), receipt.display().to_string()],
+    );
     let started = Instant::now();
     let output = home
         .exec()
-        .args(exec_args(&[resource], "400ms", &exiting(0)))
+        .current_dir(home.path())
+        .args(args)
         .assert()
         .code(75)
         .get_output()
@@ -237,6 +252,14 @@ fn exec_timeout_exits_with_75() {
     let reported = stderr(&output);
     assert!(reported.contains("timed out"), "{reported}");
     assert!(reported.contains("waiting for build"), "{reported}");
+    assert!(!home.path().join("lock-timeout-marker").exists());
+    assert_eq!(
+        read_receipt(&receipt).outcome,
+        ExecutionOutcome::NotStarted {
+            phase: ExecutionPhase::Acquire,
+            reason: NotStartedReason::LockTimeout,
+        }
+    );
 }
 
 #[test]
@@ -249,7 +272,8 @@ fn exec_nested_through_npm_and_node_does_not_wait_for_itself() {
         r#"{"scripts":{"test":"node nested.cjs"}}"#,
     )
     .unwrap();
-    let inner = exec_args(
+    let receipt = home.path().join("nested.json");
+    let mut inner = exec_args(
         std::slice::from_ref(&resource),
         "500ms",
         &[
@@ -257,6 +281,10 @@ fn exec_nested_through_npm_and_node_does_not_wait_for_itself() {
             "-e".into(),
             "console.log('nested success')".into(),
         ],
+    );
+    inner.splice(
+        1..1,
+        ["--receipt".to_owned(), receipt.display().to_string()],
     );
     let script = format!(
         "const p = require('node:child_process').spawnSync({}, {}, {{stdio: 'inherit'}}); process.exit(p.status ?? 1);",
@@ -278,6 +306,15 @@ fn exec_nested_through_npm_and_node_does_not_wait_for_itself() {
         .get_output()
         .clone();
     assert!(String::from_utf8_lossy(&output.stdout).contains("nested success"));
+    assert!(matches!(
+        read_receipt(&receipt).outcome,
+        ExecutionOutcome::Started {
+            pid: Some(_),
+            root: RootExit::Exited { code: 0 },
+            tree: TreeDisposition::Inherited,
+            completion: Completion::Finished,
+        }
+    ));
 }
 
 // --- §7 item 3: shared outside, exclusive inside: an error, not a wait ----------------------
@@ -286,7 +323,12 @@ fn exec_nested_through_npm_and_node_does_not_wait_for_itself() {
 fn exec_nested_exclusive_after_shared_fails_at_once() {
     let home = Home::new();
     let build = home.build();
-    let inner = exec_args(&[format!("build={}", build.display())], "10s", &sleeper(10));
+    let receipt = home.path().join("nesting-error.json");
+    let mut inner = exec_args(&[format!("build={}", build.display())], "10s", &sleeper(10));
+    inner.splice(
+        1..1,
+        ["--receipt".to_owned(), receipt.display().to_string()],
+    );
     let mut nested = vec![BIN.to_owned()];
     nested.extend(inner);
     let outer = exec_args(
@@ -312,6 +354,13 @@ fn exec_nested_exclusive_after_shared_fails_at_once() {
     assert!(
         reported.contains("cannot be upgraded"),
         "the stderr should explain the upgrade: {reported}"
+    );
+    assert_eq!(
+        read_receipt(&receipt).outcome,
+        ExecutionOutcome::NotStarted {
+            phase: ExecutionPhase::Acquire,
+            reason: NotStartedReason::Nesting,
+        }
     );
 }
 
@@ -470,7 +519,11 @@ fn exec_project_contract_uses_absolute_argv_and_the_declared_locks() {
     // even through the original spelling of the home directory.
     let _first = Running::spawn(
         home.path(),
-        &exec_args(&[format!("different-name={}", assets.display())], "60s", &sleeper(6)),
+        &exec_args(
+            &[format!("different-name={}", assets.display())],
+            "60s",
+            &sleeper(6),
+        ),
     );
     wait_until_held(home.path());
     let mut command = AssertCommand::new(&exe);
@@ -488,15 +541,28 @@ fn exec_project_contract_uses_absolute_argv_and_the_declared_locks() {
 #[test]
 fn exec_reports_a_resource_it_cannot_find() {
     let home = Home::new();
+    let receipt = home.path().join("invalid-resource.json");
+    let mut args = exec_args(&["nope".to_owned()], "10s", &exiting(0));
+    args.splice(
+        1..1,
+        ["--receipt".to_owned(), receipt.display().to_string()],
+    );
     let output = home
         .exec()
-        .args(exec_args(&["nope".to_owned()], "10s", &exiting(0)))
+        .args(args)
         .assert()
         .failure()
         .get_output()
         .clone();
     let reported = stderr(&output);
     assert!(reported.contains("not declared"), "{reported}");
+    assert_eq!(
+        read_receipt(&receipt).outcome,
+        ExecutionOutcome::NotStarted {
+            phase: ExecutionPhase::Resolve,
+            reason: NotStartedReason::InvalidRequest,
+        }
+    );
 }
 
 // --- the command's own exit code passes through ---------------------------------------------
@@ -508,4 +574,90 @@ fn exec_passes_the_command_exit_code() {
         .args(exec_args(&[], "10s", &exiting(7)))
         .assert()
         .code(7);
+}
+
+fn read_receipt(path: &Path) -> ExecutionReceipt {
+    serde_json::from_slice(&std::fs::read(path).expect("execution receipt")).expect("typed receipt")
+}
+
+#[test]
+fn exec_receipt_distinguishes_child_75_and_preserves_streams() {
+    let home = Home::new();
+    let receipt = home.path().join("child.json");
+    let mut command = exiting(75);
+    #[cfg(windows)]
+    {
+        command[2] = "echo child-out& echo child-error 1>&2& exit 75".to_owned();
+    }
+    #[cfg(not(windows))]
+    {
+        command[2] = "echo child-out; echo child-error >&2; exit 75".to_owned();
+    }
+    let mut args = exec_args(&[], "10s", &command);
+    args.splice(
+        1..1,
+        ["--receipt".to_owned(), receipt.display().to_string()],
+    );
+    let output = home
+        .exec()
+        .args(args)
+        .assert()
+        .code(75)
+        .get_output()
+        .clone();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "child-out");
+    assert_eq!(stderr(&output).trim(), "child-error");
+    let raw = std::fs::read_to_string(&receipt).unwrap();
+    assert!(!raw.contains("child-out") && !raw.contains("child-error"));
+    assert!(matches!(
+        read_receipt(&receipt).outcome,
+        ExecutionOutcome::Started {
+            pid: Some(_),
+            root: RootExit::Exited { code: 75 },
+            tree: TreeDisposition::Empty,
+            completion: Completion::Finished,
+        }
+    ));
+}
+
+#[test]
+fn exec_receipt_records_missing_program() {
+    let home = Home::new();
+    let receipt = home.path().join("missing.json");
+    let program = home.path().join("does-not-exist");
+    let mut args = exec_args(&[], "10s", &[program.display().to_string()]);
+    args.splice(
+        1..1,
+        ["--receipt".to_owned(), receipt.display().to_string()],
+    );
+    home.exec().args(args).assert().code(1);
+    assert_eq!(
+        read_receipt(&receipt).outcome,
+        ExecutionOutcome::NotStarted {
+            phase: ExecutionPhase::Spawn,
+            reason: NotStartedReason::MissingProgram,
+        }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_receipt_preserves_signal_and_shell_exit_mapping() {
+    let home = Home::new();
+    let receipt = home.path().join("signal.json");
+    home.exec()
+        .args(["exec", "--receipt"])
+        .arg(&receipt)
+        .args(["--", "sh", "-c", "kill -TERM $$"])
+        .assert()
+        .code(1);
+    assert!(matches!(
+        read_receipt(&receipt).outcome,
+        ExecutionOutcome::Started {
+            pid: Some(_),
+            root: RootExit::Signalled { signal: 15 },
+            tree: TreeDisposition::Empty,
+            completion: Completion::Finished,
+        }
+    ));
 }

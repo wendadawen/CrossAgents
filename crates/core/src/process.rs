@@ -145,6 +145,22 @@ impl Tree {
         self.pid
     }
 
+    /// Whether this tree still has a real supervision handle or group.
+    pub(crate) fn is_supervised(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.job.is_some()
+        }
+        #[cfg(unix)]
+        {
+            self.group.is_some()
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            false
+        }
+    }
+
     /// How many processes in the tree are alive right now.
     ///
     /// Windows counts them in the job. Unix cannot count a process group, so this is `1` while
@@ -208,23 +224,69 @@ impl Tree {
     /// says when they are really gone, which [`Tree::kill`] (it lets go of the job or group)
     /// cannot.
     pub fn end(&mut self) {
-        #[cfg(windows)]
-        if let Some(job) = &self.job
-            && let Err(error) = job.terminate()
-        {
+        if let Err(error) = self.try_end() {
             tracing::warn!(%error, "cannot end the job's processes; closing it instead");
             self.kill();
+        }
+    }
+
+    /// Requests termination while retaining the handle, so callers can confirm convergence.
+    pub(crate) fn try_end(&self) -> io::Result<()> {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate()?;
         }
         #[cfg(unix)]
         if let Some(group) = self.group {
             job::kill_group(group);
         }
+        Ok(())
     }
 }
 
 impl Drop for Tree {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+/// The stage at which a process launch failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpawnStage {
+    Prepare,
+    Spawn,
+    Supervision,
+    Publish,
+}
+
+/// Whether the command was allowed to run before its launch failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpawnEvidence {
+    NotStarted,
+    Started { pid: Option<u32> },
+    Unknown { pid: Option<u32> },
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct SpawnFailure {
+    pub stage: SpawnStage,
+    pub evidence: SpawnEvidence,
+    #[source]
+    pub error: io::Error,
+}
+
+impl SpawnFailure {
+    pub(crate) fn new(stage: SpawnStage, evidence: SpawnEvidence, error: io::Error) -> Self {
+        Self {
+            stage,
+            evidence,
+            error,
+        }
+    }
+
+    fn spawn(error: io::Error) -> Self {
+        Self::new(SpawnStage::Spawn, SpawnEvidence::NotStarted, error)
     }
 }
 
@@ -236,18 +298,23 @@ impl Drop for Tree {
 /// Unix: it starts in a new process group; a child that moves to a group of its own
 /// (`setsid`, a daemon) escapes it.
 pub fn spawn_tree(cmd: &mut tokio::process::Command) -> io::Result<(tokio::process::Child, Tree)> {
+    spawn_tree_observed(cmd).map_err(|failure| failure.error)
+}
+
+/// The same process launch, with evidence retained on a launch failure.
+pub fn spawn_tree_observed(
+    cmd: &mut tokio::process::Command,
+) -> Result<(tokio::process::Child, Tree), SpawnFailure> {
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
-        let mut child = cmd.spawn()?;
+        let mut child = cmd.spawn().map_err(SpawnFailure::spawn)?;
         let Some(pid) = child.id() else {
-            return Ok((
-                child,
-                Tree {
-                    job: None,
-                    job_name: None,
-                    pid: None,
-                },
+            let _ = child.start_kill();
+            return Err(SpawnFailure::new(
+                SpawnStage::Supervision,
+                SpawnEvidence::Unknown { pid: None },
+                io::Error::other("the started process has no pid"),
             ));
         };
         let job = Job::new().and_then(|job| job.assign(pid).map(|()| job));
@@ -259,7 +326,11 @@ pub fn spawn_tree(cmd: &mut tokio::process::Command) -> io::Result<(tokio::proce
         }
         if let Err(e) = job::resume(pid) {
             let _ = child.start_kill();
-            return Err(e);
+            return Err(SpawnFailure::new(
+                SpawnStage::Supervision,
+                SpawnEvidence::Unknown { pid: Some(pid) },
+                e,
+            ));
         }
         Ok((
             child,
@@ -273,13 +344,16 @@ pub fn spawn_tree(cmd: &mut tokio::process::Command) -> io::Result<(tokio::proce
     #[cfg(unix)]
     {
         cmd.process_group(0);
-        let child = cmd.spawn()?;
+        let child = cmd.spawn().map_err(SpawnFailure::spawn)?;
         let group = child.id();
         Ok((child, Tree { group, pid: group }))
     }
     #[cfg(not(any(windows, unix)))]
     {
-        Ok((cmd.spawn()?, Tree { pid: None }))
+        Ok((
+            cmd.spawn().map_err(SpawnFailure::spawn)?,
+            Tree { pid: None },
+        ))
     }
 }
 
@@ -290,32 +364,44 @@ pub fn spawn_tree(cmd: &mut tokio::process::Command) -> io::Result<(tokio::proce
 /// would then be a claim about a process nobody can see. Here a
 /// failure to join a job (Windows) or to lead a process group (Unix) ends the process and is
 /// returned as an error. Creation flags are replaced just as in [`spawn_tree`].
-pub fn spawn_tree_strict(
+pub(crate) fn spawn_tree_strict(
     cmd: &mut tokio::process::Command,
     _id: &str,
-) -> io::Result<(tokio::process::Child, Tree)> {
+) -> Result<(tokio::process::Child, Tree), SpawnFailure> {
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
-        let mut child = cmd.spawn()?;
+        let mut child = cmd.spawn().map_err(SpawnFailure::spawn)?;
         let Some(pid) = child.id() else {
             let _ = child.start_kill();
-            return Err(io::Error::other("the started process has no pid"));
+            return Err(SpawnFailure::new(
+                SpawnStage::Supervision,
+                SpawnEvidence::Unknown { pid: None },
+                io::Error::other("the started process has no pid"),
+            ));
         };
         let name = format!("Local\\CrossAgents.Exec.{_id}");
         let job = match Job::named(&name).and_then(|job| job.assign(pid).map(|()| job)) {
             Ok(job) => job,
             Err(error) => {
                 let _ = child.start_kill();
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!("cannot put the process in a job, refusing to run it: {error}"),
+                return Err(SpawnFailure::new(
+                    SpawnStage::Supervision,
+                    SpawnEvidence::NotStarted,
+                    io::Error::new(
+                        error.kind(),
+                        format!("cannot put the process in a job, refusing to run it: {error}"),
+                    ),
                 ));
             }
         };
         if let Err(error) = job::resume(pid) {
             let _ = child.start_kill();
-            return Err(error);
+            return Err(SpawnFailure::new(
+                SpawnStage::Supervision,
+                SpawnEvidence::Unknown { pid: Some(pid) },
+                error,
+            ));
         }
         Ok((
             child,
@@ -331,10 +417,14 @@ pub fn spawn_tree_strict(
         // `process_group(0)` is a `setpgid` before `exec`: when it cannot be done the spawn
         // itself fails, so a child that comes back at all leads its own group.
         cmd.process_group(0);
-        let mut child = cmd.spawn()?;
+        let mut child = cmd.spawn().map_err(SpawnFailure::spawn)?;
         let Some(group) = child.id() else {
             let _ = child.start_kill();
-            return Err(io::Error::other("the started process has no pid"));
+            return Err(SpawnFailure::new(
+                SpawnStage::Supervision,
+                SpawnEvidence::Started { pid: None },
+                io::Error::other("the started process has no pid"),
+            ));
         };
         Ok((
             child,
@@ -346,9 +436,13 @@ pub fn spawn_tree_strict(
     }
     #[cfg(not(any(windows, unix)))]
     {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "this platform has no process trees",
+        Err(SpawnFailure::new(
+            SpawnStage::Supervision,
+            SpawnEvidence::NotStarted,
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this platform has no process trees",
+            ),
         ))
     }
 }
