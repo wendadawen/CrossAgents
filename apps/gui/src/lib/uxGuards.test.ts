@@ -401,13 +401,19 @@ test("1-on-1 chat replies omit redundant per-turn avatar and speaker name header
 test("session prose supports KaTeX math blocks/inline and smooth streaming without layout-thrash scrolling", () => {
   const proseTsx = readGui("ui/Prose.tsx");
   const streamTsx = readGui("features/session/ConversationStream.tsx");
+  const scrollOwner = readGui("features/session/scrollConversation.ts");
   const liveStatusTsx = readGui("features/session/LiveStatus.tsx");
   const hubStreamRs = readFileSync(join(repoRoot, "crates/hub/src/runtime/stream_coalesce.rs"), "utf8");
 
   assert.equal(proseTsx.includes("MathFormula"), true);
   assert.equal(proseTsx.includes("splitStableMarkdown"), true);
-  assert.match(streamTsx, /observer\.observe\(el\)/);
-  assert.match(streamTsx, /observer\.observe\(inner\)/);
+  assert.match(scrollOwner, /observer\.observe\(el\)/);
+  assert.match(scrollOwner, /observer\.observe\(inner\)/);
+  assert.match(streamTsx, /useConversationScroll\(/);
+  assert.match(streamTsx, /ref=\{ref\}/);
+  assert.match(streamTsx, /ref=\{innerRef\}/);
+  assert.match(streamTsx, /onScroll=\{onScroll\}/);
+  assert.doesNotMatch(streamTsx, /ResizeObserver|scrollTop|ScrollAnchor|sessionScroll/);
   assert.doesNotMatch(readGui("lib/autoHeight.ts"), /\.convo|scrollTop|keepScroll/);
   assert.equal(liveStatusTsx.includes("useLayoutEffect"), false);
 
@@ -521,10 +527,10 @@ test("CodePreview supports VS Code-style code folding and FileViewer floats non-
 });
 
 test("ConversationStream persists and restores scroll position across session switches", () => {
-  const streamTsx = readGui("features/session/ConversationStream.tsx");
-  assert.equal(streamTsx.includes("sessionScroll.save"), true);
-  assert.equal(streamTsx.includes("sessionScroll.load"), true);
-  assert.equal(streamTsx.includes("sessionScroll.resolveTop"), true);
+  const scrollOwner = readGui("features/session/scrollConversation.ts");
+  assert.equal(scrollOwner.includes("sessionScroll.save"), true);
+  assert.equal(scrollOwner.includes("sessionScroll.load"), true);
+  assert.equal(scrollOwner.includes("sessionScroll.resolveTop"), true);
 });
 
 test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and PlanDock allows child-focus shortcuts", () => {
