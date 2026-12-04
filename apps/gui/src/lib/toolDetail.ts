@@ -5,11 +5,12 @@ import type { AgentId } from "@bindings/AgentId";
 import type { MessageId } from "@bindings/MessageId";
 import type { ToolCallDetailResponse } from "@bindings/ToolCallDetailResponse";
 import type { ToolDetailTarget } from "@bindings/ToolDetailTarget";
-import { sameToolKey, sameToolLifecycle, toolLifecycleString, toolKeyString, toolCallNeedsDetail, type ToolCall } from "./toolcall.ts";
+import { sameToolKey, sameToolLifecycle, toolLifecycleString, toolKeyString, toolCallNeedsDetail } from "./toolcallObservation.ts";
+import type { ToolCall } from "./toolcall.ts";
 import { api, errorText } from "../api.ts";
 import { onHubReset } from "../state/hubCacheStore.ts";
 import { onHubEvent } from "../hubEvents.ts";
-export { toolCallNeedsDetail } from "./toolcall.ts";
+export { toolCallNeedsDetail } from "./toolcallObservation.ts";
 
 const toolDetailCache = new Map<string, ToolCallDetailResponse>();
 const toolDetailInflight = new Map<string, Promise<ToolCallDetailResponse>>();

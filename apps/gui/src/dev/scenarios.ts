@@ -2,8 +2,8 @@
 import type { Work } from "@bindings/Work";
 import { agent, ago, clone, devices, emptyHub, NOTES_REPO, REPO, team, uid } from "./fixtures";
 import { fileDiff, planned, run, say, task, think, tool, transcript, turn } from "./transcriptFixtures";
-import { MockBridge, type Step } from "./MockBridge";
-import type { MockState } from "./mockState";
+import type { Step } from "./MockBridge";
+import { recordDiff, type MockState } from "./mockState";
 import { calmScene, listScene } from "./listScenes.mock";
 
 export type Scenario = {
@@ -39,7 +39,7 @@ function oauthRun(status: "running" | "awaiting_approval" | "completed") {
     task(r, plan[2], { status: status === "completed" ? "merged" : "pending", template: rex, minutesAgo: 10 }),
   ];
   const t1 = turn({ input: "把邮箱登录补上 OAuth 登录，测试跑过。", minutesAgo: 35, took: 2, items: [think("拆成后端回调、Token 刷新、前端按钮三块。"), say("已提交方案，包含 3 个子任务。")], diff: diffA });
-  MockBridge.withDiff(state, t1.turn.message_id, t1.diff);
+  recordDiff(state, t1.turn.message_id, t1.diff);
   state.transcripts.set(ada.id, transcript(ada, [t1], 44_000));
   state.agents.push(ada, rex, mia, sam, rexA, miaB);
   state.runs.push({ run: r, tasks });
@@ -79,7 +79,7 @@ function soloSession(withDiagram = false) {
     items: withDiagram ? [say(body)] : [think("先看 CLI 入口文件。"), tool("Read crates/cli/src/main.rs", "read", { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "vendor_completed", driver: "claude-native" } } }), say(body)],
     diff: withDiagram ? undefined : diff,
   });
-  MockBridge.withDiff(state, t1.turn.message_id, t1.diff);
+  recordDiff(state, t1.turn.message_id, t1.diff);
   state.agents.push(nova);
   state.transcripts.set(nova.id, transcript(nova, [t1], withDiagram ? 9_000 : 38_000));
   state.agentCommands = { [nova.id]: { commands: [{ name: "review", description: "检查未提交改动", kind: "command" }], known: true } };

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hubEventBus } from "../hubEvents.ts";
-import { deliverySnapshot, noteDelivery, pulseKnown, startActivity, subscribeActivity } from "./activity.ts";
+import { pulseKnown, startActivity } from "./activity.ts";
+import { deliverySnapshot, noteDelivery } from "./activityDelivery.ts";
+import { subscribeActivity } from "./activitySubscription.ts";
 
 test("agent.removed notifies subscribers whenever per-agent state is deleted even without unread", () => {
   startActivity();

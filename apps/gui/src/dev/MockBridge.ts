@@ -1,51 +1,28 @@
 // Compact in-memory CrossAgentsBridge for `npm run preview:mock` and screenshot/browser regressions.
-import { API_VERSION, conversationActivityAgent, type HubEvent } from "../hubEvents";
+import { API_VERSION, type HubEvent } from "../hubEvents";
 import type { Account } from "@bindings/Account";
-import type { Agent } from "@bindings/Agent";
-import type { AgentSettingsRequest } from "@bindings/AgentSettingsRequest";
 import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
-import type { CreateAgentRequest } from "@bindings/CreateAgentRequest";
-import type { CursorMcpStatus } from "@bindings/CursorMcpStatus";
 import type { LandMode } from "@bindings/LandMode";
-import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import type { RosterEntry } from "@bindings/RosterEntry";
 import type { UpdateWorkPermissionRequest } from "@bindings/UpdateWorkPermissionRequest";
-import type { SendMessageRequest } from "@bindings/SendMessageRequest";
-import type { DeliveryStatus } from "@bindings/DeliveryStatus";
-import type { Transcript } from "@bindings/Transcript";
-import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { CrossAgentsBridge, HubResponse, LocalHubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import { FEATURES, operationOf } from "../lib/featureModel";
-import { compareInstants } from "../lib/listTime";
-import { configWithPermission, permissionOf, teamPermissionValue } from "../lib/permission";
-import { applyEvent } from "../state/session";
+import { teamPermissionValue } from "../lib/permission";
 import { createMockBrowser, type MockBrowser } from "./browser.mock";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
-import { capabilitiesOf, driverOf, HUB_MACHINE, uid } from "./fixtures";
-import { contextParts, transcript } from "./transcriptFixtures";
+import { HUB_MACHINE, uid } from "./fixtures";
 import { createMockConnection, type MockConnection } from "./mockConnection";
-import { activityCounts, relationsFor, turnStat, turnsOf } from "./mockDerived";
-import type { MockState } from "./mockState";
+import { activityCounts } from "./mockDerived";
+import type { MockState, Payload } from "./mockState";
+import { MockAgents } from "./mockAgents";
+import { json, notFound } from "./mockResponse";
 
-const MOCK_NAMES = ["Nova", "Iris", "Atlas", "Orion", "Vega", "Lyra", "Mira", "Sage"];
 const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const FILES_ROUTE = /^\/v1\/(?:agents\/[^/]+|runs\/[^/]+(?:\/tasks\/[^/]+)?)\/files\/(tree|content|status|search|resolve)$/;
-const json = (status: number, body?: unknown): HubResponse => ({ status, body: body === undefined ? "" : JSON.stringify(body) });
-// Single-agent responses and SSE carry the base Agent, without transient roster fields.
-function agentData({ session_domain: _domain, team_work_id: _owner, last_activity_at: _activity,
-  unusable: _unusable, unguarded: _unguarded, cursor_mcp: _cursor, delivery: _delivery, now: _now,
-  ...agent }: RosterEntry): Agent {
-  return agent;
-}
-
-const notFound = (what: string) => json(404, { error: { code: "not_found", message: `${what} not found` } });
 const encode = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-export type Payload = DistributiveOmit<HubEvent, "seq" | "id" | "ts" | "schema">;
 export type Step = { at: number; event?: Payload; act?: (s: MockState, bridge: MockBridge) => void };
 
 export class MockBridge implements CrossAgentsBridge {
@@ -53,7 +30,7 @@ export class MockBridge implements CrossAgentsBridge {
   private hubName?: string;
   private appliedRuns = new Set<string>();
   private events = new Set<(data: string) => void>();
-  private activityClocks = new Map<string, string>();
+  private readonly agents: MockAgents;
   private statuses = new Set<(status: string) => void>();
   private timers: ReturnType<typeof setTimeout>[] = [];
   private started = false;
@@ -70,6 +47,7 @@ export class MockBridge implements CrossAgentsBridge {
   private terminalListeners = new Set<(id: string, data: string) => void>();
 
   constructor(readonly state: MockState, private script: Step[] = []) {
+    this.agents = new MockAgents(state, (event) => this.emit(event), () => this.seq, (act, delay) => { this.timers.push(setTimeout(act, delay)); });
     this.connection = createMockConnection(state.connection ?? {});
     this.localHubState = state.localHub ?? {
       installed: true,
@@ -108,10 +86,6 @@ export class MockBridge implements CrossAgentsBridge {
         forceRefreshPwa: noopAsync,
       };
     }
-  }
-
-  static withDiff(s: MockState, messageId: string, diff: string | undefined) {
-    if (diff && turnStat(diff)) s.diffs.set(messageId, diff);
   }
 
   async request(method: string, path: string, body: string | null): Promise<HubResponse> {
@@ -183,17 +157,11 @@ export class MockBridge implements CrossAgentsBridge {
 
   private fold(e: HubEvent) {
     const s = this.state;
-    const active = conversationActivityAgent(e);
-    const last = active ? this.activityClocks.get(active) : undefined;
-    if (active && (!last || compareInstants(e.ts, last) > 0)) this.activityClocks.set(active, e.ts);
-    if (e.type === "agent.status_changed") { const a = s.agents.find((x) => x.id === e.data.id); if (a) a.status = e.data.to; }
-    else if (e.type === "task.status_changed") { const t = s.runs.flatMap((d) => d.tasks).find((x) => x.id === e.data.id); if (t) { t.status = e.data.to; t.updated_at = e.ts; } }
+    if (e.type === "task.status_changed") { const t = s.runs.flatMap((d) => d.tasks).find((x) => x.id === e.data.id); if (t) { t.status = e.data.to; t.updated_at = e.ts; } }
     else if (e.type === "run.status_changed") { const r = s.runs.find((d) => d.run.id === e.data.id); if (r) { r.run.status = e.data.to; r.run.updated_at = e.ts; if (e.data.from !== e.data.to) r.run.pending_since = e.data.to === "awaiting_approval" ? e.ts : null; } }
     else if (e.type === "human.asked") s.questions.push(e.data.item);
-    for (const [id, t] of s.transcripts) { const next = applyEvent(t, e); if (next !== t) s.transcripts.set(id, next); }
+    this.agents.observe(e);
   }
-
-  private agent = (key: string) => { const k = decodeURIComponent(key); return this.state.agents.find((a) => a.id === k || a.name.toLowerCase() === k.toLowerCase()); };
 
   private linkStatus() {
     const link = this.state.link;
@@ -230,57 +198,11 @@ export class MockBridge implements CrossAgentsBridge {
 
     const term = this.terminalRoute(method, p, body);
     if (term) return term;
+    const agentResponse = this.agents.route(method, url, body);
+    if (agentResponse) return agentResponse;
 
     if (method === "GET") {
       if (p === "/v1/info") return json(200, this.infoBody());
-      if (p === "/v1/agents") {
-        const response: ListAgentsResponse = { agents: s.agents.map((a) => {
-          const work = s.works?.find((w) => w.id === a.team_work_id);
-          const execution = s.executions?.[a.id];
-          const policy = work && work.lead !== a.id && (work.team.includes(a.id) || (execution && execution.role !== "lead"))
-            ? work.team_permission : null;
-          const permission = policy == null ? permissionOf(a) : policy === "default" ? null : policy;
-          const cursor_mcp: CursorMcpStatus | undefined = (a.driver ?? driverOf(a.plugin)) === "cursor-native"
-            ? (permission === "bypass" ? "acp_eligible" : permission === null ? "explicit_bypass_required" : "controlled")
-            : undefined;
-          const transcript = s.transcripts.get(a.id);
-          const activity = [...(transcript?.messages.map(m => m.accepted_at) ?? []), ...turnsOf(transcript).flatMap(t => [t.started_at, t.last_output_at, t.completed_at])];
-          const last_activity_at = [...activity, a.last_activity_at, this.activityClocks.get(a.id)]
-            .filter((ts): ts is string => !!ts).sort(compareInstants).at(-1) ?? null;
-          const config = policy == null ? a.config : configWithPermission(a.config, permission);
-          return { ...a, config, now: relationsFor(s, a).now, cursor_mcp, delivery: transcript?.delivery ?? a.delivery, last_activity_at };
-        }) };
-        return json(200, response);
-      }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)$/))) { const a = this.agent(m[1]); return a ? json(200, agentData(a)) : notFound("agent"); }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/commands$/))) { const a = this.agent(m[1]); return a ? json(200, s.agentCommands?.[a.id] ?? { commands: [], known: false, note: "这个驱动不报告自带指令" }) : notFound("agent"); }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/execution$/))) { const a = this.agent(m[1]); return a ? json(200, { execution: s.executions?.[a.id] ?? null }) : notFound("agent"); }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/resume-command$/))) { const a = this.agent(m[1]); return a ? json(200, s.resume?.[a.id] ?? { command: `claude --resume 5e55${a.id.slice(4)}`, unavailable: null, shell: "bash", cwd: a.cwd, session_id: `5e55${a.id.slice(4)}`, env: [], notes: [] }) : notFound("agent"); }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/transcript$/))) {
-        const a = this.agent(m[1]);
-        if (!a) return notFound("agent");
-        const base: Transcript = s.transcripts.get(a.id) ?? { agent: agentData(a), driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: "idle", queued: 0 }, entries: [], messages: [], pending: [], active_turn: null, early_steer_reads: [], usage: null, team: [], last_seq: 0 };
-        const work = (s.works ?? []).find((w) => w.lead === a.id);
-        const before = url.searchParams.get("before");
-        const limit = url.searchParams.get("limit");
-        const eligible = before === null ? base.entries : base.entries.filter((entry) => entry.seq < Number(before));
-        const entries = limit === null ? eligible : eligible.slice(Math.max(0, eligible.length - Number(limit)));
-        const active = base.entries.find((entry): entry is Extract<TimelineEntry, { kind: "turn" }> => entry.kind === "turn" && !entry.completed_at && !entries.some((row) => row.seq === entry.seq));
-        let active_turn: Transcript["active_turn"] = null;
-        if (active) {
-          const { kind, ...turn } = active;
-          active_turn = turn;
-        }
-        const referenced = new Set([...base.pending, ...entries.flatMap((entry) => entry.kind === "receipt" || entry.kind === "turn" ? [entry.message_id] : []), ...(active_turn ? [active_turn.message_id] : [])]);
-        return json(200, { ...base, entries, active_turn, messages: base.messages.filter((receipt) => referenced.has(receipt.message_id)),
-          total_entries: base.entries.length, has_more: eligible.length > entries.length, agent: agentData(a), work_id: work?.id, team: work?.team ?? [], last_seq: this.seq });
-      }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/turns\/([^/]+)\/diff$/))) {
-        const a = this.agent(m[1]); const mid = decodeURIComponent(m[2]);
-        const turn = a && turnsOf(s.transcripts.get(a.id)).find((t) => t.message_id === mid);
-        const diff = s.diffs.get(mid);
-        return turn?.diff && diff ? json(200, { message_id: mid, diff, stat: turn.diff }) : notFound("turn diff");
-      }
       if ((m = p.match(/^\/v1\/agents\/[^/]+\/files\/image$/))) return json(200, { path: url.searchParams.get("path") ?? "", mime: "image/png", size: 68, data: TINY_PNG });
       if ((m = p.match(/^\/v1\/agents\/[^/]+\/files\/media$/))) return json(200, { path: url.searchParams.get("path") ?? "", name: "file", mime: "text/plain", kind: "text", size: 0, offset: 0, data: "", eof: true });
       if ((m = p.match(/^\/v1\/agents\/[^/]+\/attachments\/([^/]+)$/))) { const f = s.files.get(decodeURIComponent(m[1])); return f ? json(200, { id: m[1], mime: f.mime, size: Math.floor((f.data.length * 3) / 4), data: f.data, offset: 0, eof: true }) : notFound("attachment"); }
@@ -288,7 +210,7 @@ export class MockBridge implements CrossAgentsBridge {
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/diff$/))) { const d = s.runs.find((x) => x.run.id === m![1]); return d ? json(200, { base: d.run.base_branch, head: d.run.branch, diff: s.runDiffs.get(d.run.id) ?? "", truncated: false }) : notFound("run"); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/integration$/))) return json(200, { outcome: "ok", snapshot: "base", integration: "worker", applied: this.appliedRuns.has(m[1]) ? "worker" : null });
       if ((m = p.match(/^\/v1\/(runs|agents)\/([^/]+)\/graph$/))) {
-        const id = m[1] === "runs" ? s.runs.find((x) => x.run.id === m![2])?.run.id : this.agent(m[2])?.id;
+        const id = m[1] === "runs" ? s.runs.find((x) => x.run.id === m![2])?.run.id : this.agents.agentId(m[2]);
         if (!id) return notFound(m[1]);
         return json(200, { base: "main", head: "HEAD", commits: [], truncated: false });
       }
@@ -337,35 +259,6 @@ export class MockBridge implements CrossAgentsBridge {
         this.emit({ type: "device.updated", data: { device: { ...dev } } });
         return json(200, dev);
       }
-      if (p === "/v1/agents" || p === "/v1/team-agents") {
-        const req = body as CreateAgentRequest;
-        const name = req.name || MOCK_NAMES.find((n) => !s.agents.some((a) => a.name.toLowerCase() === n.toLowerCase())) || `Nova ${s.agents.length}`;
-        const id = uid(); const cwd = req.cwd || `/Users/dev/.crossagents/chats/${id}`;
-        const now = new Date().toISOString();
-        const created: Agent = { id, ...req, name, name_source: req.name ? "chosen" : "generated", topic: req.topic ?? null, archived_at: null, home: cwd, cwd, status: "stopped", created_at: now, updated_at: now };
-        s.agents.push({
-          ...created, session_domain: p === "/v1/team-agents" ? "team" : "solo",
-          team_work_id: null, last_activity_at: null, unguarded: false,
-          delivery: { state: "idle", queued: 0 }, now: null,
-        });
-        s.transcripts.set(id, transcript(created, [], 0)); this.emit({ type: "agent.created", data: { agent: created } });
-        return json(201, created);
-      }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/messages$/))) return this.send(m[1], body as SendMessageRequest);
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/messages\/([^/]+)\/send-now$/))) {
-        const a = this.agent(m[1]); const t = a && s.transcripts.get(a.id); const message_id = decodeURIComponent(m[2]);
-        if (!a || !t?.pending.includes(message_id)) return notFound("message");
-        this.announceDelivery(a.id, t.delivery.state, [message_id, ...t.pending.filter((id) => id !== message_id)]);
-        this.interruptAndStart(a.id);
-        return json(202, { message_id, queued: true, steered: false });
-      }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/name$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.name = (body as { name: string }).name.trim(); a.name_source = "chosen"; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/topic$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.topic = (body as { topic: string | null }).topic; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/model$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); const req = body as { model: string | null; effort?: string }; a.model = req.model; if (req.effort !== undefined) a.config = { ...((a.config as Record<string, unknown>) ?? {}), ...(req.effort ? { effort: req.effort } : {}) } as Agent["config"]; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/settings$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); const req = body as AgentSettingsRequest; a.config = { ...((a.config as Record<string, unknown>) ?? {}), setting_sources: req.setting_sources } as Agent["config"]; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/archive$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.archived_at = (body as { archived: boolean }).archived ? new Date().toISOString() : null; const updated = agentData(a); this.emit({ type: "agent.updated", data: { agent: updated } }); return json(200, updated); }
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/compact$/))) return this.compact(m[1]);
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/cancel$/))) { const a = this.agent(m[1]); const live = a && turnsOf(s.transcripts.get(a.id)).find((x) => x.started_at && !x.completed_at); if (!a || !live) return json(409, { error: { code: "conflict", message: "not running" } }); this.emit({ type: "agent.turn_completed", data: { id: a.id, message_id: live.message_id, stop_reason: "cancelled" } }); this.emit({ type: "agent.status_changed", data: { id: a.id, from: "running", to: "idle" } }); this.startNext(a.id); return json(204); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/(approve|reject|cancel)$/))) { const d = s.runs.find((x) => x.run.id === m![1]); if (!d) return notFound("run"); const to = m[2] === "approve" ? "running" : m[2] === "reject" ? "planning" : "cancelled"; this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to, note: null } }); return json(200, d); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/land$/))) { const d = s.runs.find((x) => x.run.id === m![1]); if (!d) return notFound("run"); const mode = (body as { mode: LandMode }).mode; const reference = mode === "pr" ? "https://example.test/pull/1" : "7c1e9d2"; d.run.landed = { mode, by: "person", reference, at: new Date().toISOString() }; d.run.delivery = { state: mode === "pr" ? "pr_opened" : mode === "squash" ? "squashed" : "merged", reference, target: d.run.base_branch, version: null, verification: "unverified" }; d.run.pending_since = null; this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to: d.run.status, note: null } }); return json(200, d); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/apply$/))) { this.appliedRuns.add(m[1]); return json(200, { outcome: "applied", files: ["src/example.ts"], own_changes: ["src/example.ts"] }); }
@@ -413,13 +306,6 @@ export class MockBridge implements CrossAgentsBridge {
     }
 
     if (method === "DELETE") {
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/messages\/([^/]+)$/))) {
-        const a = this.agent(m[1]); const t = a && s.transcripts.get(a.id); const message_id = decodeURIComponent(m[2]);
-        if (!a || !t?.pending.includes(message_id)) return notFound("message");
-        this.emit({ type: "agent.input_withdrawn", data: { id: a.id, message_id } });
-        this.announceDelivery(a.id, t.delivery.state, t.pending.filter((id) => id !== message_id));
-        return json(204);
-      }
       if ((m = p.match(/^\/v1\/devices\/([^/]+)$/))) {
         const idx = (s.devices ?? []).findIndex((x) => x.id === decodeURIComponent(m![1]));
         if (idx < 0) return notFound("device");
@@ -448,71 +334,6 @@ export class MockBridge implements CrossAgentsBridge {
     if (method === "DELETE") { this.terminals.delete(m[1]); return { status: 204, body: "" }; }
     if (m[2] === "input") return json(200, { acked: (body as { seq: number }).seq });
     return { status: 204, body: "" };
-  }
-
-  private compact(key: string): HubResponse {
-    const a = this.agent(key); if (!a) return notFound("agent");
-    const t = this.state.transcripts.get(a.id); if (!t?.usage) return json(204);
-    const used = Math.round(t.usage.size * 0.08);
-    t.usage = { ...t.usage, used, parts: a.plugin === "claude" ? contextParts(used, t.usage.size) : t.usage.parts };
-    this.emit({ type: "agent.usage", data: { id: a.id, used, size: t.usage.size, cost_usd: t.usage.cost_usd, tokens: t.usage.tokens } });
-    return json(204);
-  }
-
-  private announceDelivery(id: string, state: DeliveryStatus["state"], pending: string[]) {
-    this.emit({ type: "agent.delivery_changed", data: { id, delivery: { state, queued: pending.length }, pending } });
-  }
-
-  private interruptAndStart(id: string) {
-    const running = turnsOf(this.state.transcripts.get(id)).find((turn) => !turn.completed_at);
-    if (running) {
-      this.emit({ type: "agent.turn_completed", data: { id, message_id: running.message_id, stop_reason: "cancelled" } });
-      this.emit({ type: "agent.status_changed", data: { id, from: "running", to: "idle" } });
-    }
-    this.startNext(id);
-  }
-
-  private startNext(id: string) {
-    const t = this.state.transcripts.get(id);
-    if (!t) return;
-    const [message_id, ...pending] = t.pending;
-    if (!message_id) { this.announceDelivery(id, "idle", []); return; }
-    const receipt = t.messages.find((m) => m.message_id === message_id);
-    if (!receipt) return;
-    this.emit({ type: "agent.status_changed", data: { id, from: t.agent.status, to: "running" } });
-    this.emit({ type: "agent.turn_started", data: { id, message_id } });
-    this.announceDelivery(id, "turn", pending);
-    this.timers.push(setTimeout(() => {
-      if (!turnsOf(this.state.transcripts.get(id)).some((turn) => turn.message_id === message_id && !turn.completed_at)) return;
-      this.emit({ type: "agent.output", data: { id, stream: "text", text: `（mock）收到：「${receipt.input.slice(0, 40)}」。` } });
-      this.emit({ type: "agent.turn_completed", data: { id, message_id, stop_reason: "end_turn" } });
-      this.emit({ type: "agent.status_changed", data: { id, from: "running", to: "idle" } });
-      this.startNext(id);
-    }, 600));
-  }
-
-  private send(key: string, req: SendMessageRequest): HubResponse {
-    const a = this.agent(key); if (!a) return notFound("agent");
-    const t = this.state.transcripts.get(a.id) ?? transcript(agentData(a), [], 0);
-    this.state.transcripts.set(a.id, t);
-    const message_id = req.client_message_id ?? uid();
-    const existing = t.messages.find((receipt) => receipt.message_id === message_id);
-    if (existing) return json(202, { message_id, queued: t.pending.includes(message_id), steered: false, queued_reason: existing.queued_reason });
-    const previousSteer = turnsOf(t).some((turn) => turn.items.some((item) => item.type === "steer" && item.message_id === message_id));
-    if (previousSteer) return json(202, { message_id, queued: false, steered: true });
-    const active = turnsOf(t).find((turn) => !turn.completed_at);
-    if (req.steer && active && t.capabilities?.steer) {
-      this.emit({ type: "agent.steered", data: { id: a.id, message_id, parent_message_id: active.message_id, text: req.text, from: { kind: "human" } } });
-      this.emit({ type: "agent.steer_read", data: { id: a.id, message_id } });
-      return json(202, { message_id, queued: false, steered: true });
-    }
-    const busy = t.delivery.state !== "idle";
-    const queued_reason = busy ? "turn_running" : undefined;
-    this.emit({ type: "agent.input", data: { id: a.id, message_id, text: req.text, queued: busy, from: { kind: "human" }, queued_reason } });
-    this.announceDelivery(a.id, busy ? t.delivery.state : "starting", req.now ? [message_id, ...t.pending] : [...t.pending, message_id]);
-    if (!busy) this.startNext(a.id);
-    else if (req.now) this.interruptAndStart(a.id);
-    return json(202, { message_id, queued: busy, steered: false, queued_reason });
   }
 
   private mockNetworkOverview(): NetworkOverview {

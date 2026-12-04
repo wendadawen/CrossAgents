@@ -13,7 +13,7 @@ import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { turnStat } from "./diff.ts";
 import { mergeUsage } from "./mergeUsage.ts";
 
-import { projectToolObservation } from "./toolcall.ts";
+import { projectToolObservation } from "./toolcallObservation.ts";
 type ApprovalEntry = Extract<TimelineEntry, { kind: "approval" }>;
 type TurnEntry = Extract<TimelineEntry, { kind: "turn" }>;
 type Carry = (n: Transcript) => Transcript;
