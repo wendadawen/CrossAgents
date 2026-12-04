@@ -461,12 +461,20 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
       ["Real-Hub mock agent binary build masked by Hub failure", "id: mock-agent-build\n        if: ${{ !cancelled() }}", "id: mock-agent-build\n        if: success()"],
       ["Browser isolation standalone runner removed", "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1", "echo skipped 2>&1"],
       ["Browser isolation routed through nonexistent shared scenario", "node apps/gui/scripts/e2e-real-hub/browser-isolation.mjs 2>&1", "npm --prefix apps/gui run test:e2e:real-hub -- --scenario=browser-isolation 2>&1"],
-      ["Browser isolation runs without mock agent", " && steps.mock-agent-build.outcome == 'success'", ""],
+      ["Browser isolation runs without mock agent", "id: browser-isolation\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}", "id: browser-isolation\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}"],
       ["Browser isolation missing from required report", ', "browser-isolation"];', "];"],
       ["SettingRow scenario replaced by another scenario", "--scenario=setting-row 2>&1", "--scenario=wide 2>&1"],
       ["Notification identity scenario masked by preceding failure", "id: notification-identity\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}", "id: notification-identity\n        if: success()"],
       ["Composer desktop scenario missing", "--scenario=composer-desktop 2>&1", "--scenario=wide 2>&1"],
       ["Composer mobile scenario missing", "--scenario=composer-mobile 2>&1", "--scenario=narrow 2>&1"],
+      ["Queue desktop scenario replaced by wide", "--scenario=queue-desktop 2>&1", "--scenario=wide 2>&1"],
+      ["Queue narrow scenario replaced by desktop", "--scenario=queue-narrow 2>&1", "--scenario=queue-desktop 2>&1"],
+      ["Queue Web scenario replaced by narrow", "--scenario=queue-web 2>&1", "--scenario=queue-narrow 2>&1"],
+      ["Queue desktop missing from required report", ', "queue-desktop"', ""],
+      ["Queue narrow missing from required report", ', "queue-narrow"', ""],
+      ["Queue Web missing from required report", ', "queue-web"', ""],
+      ["Queue narrow missing protocol fixture prerequisite", "id: queue-narrow\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}", "id: queue-narrow\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' }}"],
+      ["Queue Web uses the GUI bundle prerequisite", "id: queue-web\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-web.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}", "id: queue-web\n        if: ${{ !cancelled() && steps.hub-build.outcome == 'success' && steps.download-gui.outcome == 'success' && steps.mock-agent-build.outcome == 'success' }}"],
       ["SettingRow missing from required report", ', "setting-row"', ""],
       ["Notification identity missing from required report", ', "notification-identity"', ""],
       ["Composer desktop missing from required report", ', "composer-desktop"', ""],
@@ -491,6 +499,32 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
     }
   } finally {
     rmSync(okRoot, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 requires each queue lifecycle scenario to invoke the real regression with its own viewport and bundle", () => {
+  const runner = "apps/gui/scripts/e2e-real-hub.mjs";
+  const queue = "apps/gui/scripts/e2e-real-hub/queue-lifecycle.mjs";
+  const source = readFileSync(new URL(`../../${runner}`, import.meta.url), "utf8");
+  const root = makeTempRepo({ [runner]: source, [queue]: readFileSync(new URL(`../../${queue}`, import.meta.url), "utf8") });
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Queue lifecycle E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [before, after] of [
+      ['import { runQueueLifecycle } from "./e2e-real-hub/queue-lifecycle.mjs";', ''],
+      ['runQueueLifecycle(binPath, { width: 1280, web: false, startHub })', 'Promise.resolve()'],
+      ['runQueueLifecycle(binPath, { width: 390, web: false, startHub })', 'runQueueLifecycle(binPath, { width: 1280, web: false, startHub })'],
+      ['runQueueLifecycle(binPath, { width: 390, web: true, startHub })', 'runQueueLifecycle(binPath, { width: 390, web: false, startHub })'],
+      ['"queue-web": { bundle: "web"', '"queue-web": { bundle: "gui"'],
+      ['await scenario.runWithBinary(binPath, startHub);', '// await scenario.runWithBinary(binPath, startHub);'],
+      ['90_000);', '120_000);'],
+    ]) {
+      assert.ok(source.includes(before), `regression mutation did not match: ${before}`);
+      writeFileSync(join(root, runner), source.replace(before, after));
+      assert.ok(failures().length, `Axis8 missed: ${after}`);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

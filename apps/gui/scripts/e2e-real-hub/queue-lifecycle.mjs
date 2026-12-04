@@ -5,11 +5,11 @@ import { launchCdpBrowser } from "../cdp-browser.mjs";
 import { activeDocumentStream, eventDocument, hubRequest, noSandbox, sleep, startGuiProxyServer, startRealHub, trackEventDocuments, waitForEventWire, waitUntil } from "./harness.mjs";
 
 /** End-to-end queue admission and consumption with real Hub storage, drivers and SSE. */
-export async function runQueueLifecycle(binPath, { width = 1280, web = false } = {}) {
+export async function runQueueLifecycle(binPath, { width = 1280, web = false, startHub = startRealHub } = {}) {
   const mock = resolve(process.env.CROSSAGENTS_MOCK_AGENT || join(dirname(binPath), process.platform === "win32" ? "crossagents-mock-agent.exe" : "crossagents-mock-agent"));
   assert.ok(existsSync(mock), "CI must build crossagents-mock-agent for queue lifecycle E2E");
   const program = JSON.stringify(mock.replaceAll("\\", "/"));
-  const hub = await startRealHub(binPath, { pluginConfig: `
+  const hub = await startHub(binPath, { pluginConfig: `
 [plugins.queue-owner]
 driver = "claude-native"
 native_command = [${program}, "stream-json", "--steer-merge"]
@@ -89,8 +89,8 @@ models = ["fixture"]
           setter.call(input, value);
           input.dispatchEvent(new Event('input', { bubbles: true }));
         }
-        Array.from(document.querySelectorAll('${gate} button')).find(button => button.textContent.trim() === '连接 Hub').click();
       })()`);
+      await page.evaluate(`Array.from(document.querySelectorAll('${gate} button')).find(button => button.textContent.trim() === '连接 Hub').click()`);
       await ready(`!document.querySelector('${gate}') && !!document.querySelector('.home-composer')`, "web connected to Hub");
       await page.evaluate(`location.hash = ${JSON.stringify(route)}`);
     }
@@ -197,8 +197,10 @@ models = ["fixture"]
     await page.evaluate(`location.hash = ${JSON.stringify(`${route}/m/${history[1]}`)}`);
     await ready(`!!${receipt(human[0])}`, "old queued receipt is retained");
     await page.evaluate(`Array.from(${receipt(human[0])}.querySelectorAll('button')).find(b => b.textContent.includes('查看处理结果')).click()`);
-    await ready(`Math.abs(${execution(human[0])}.getBoundingClientRect().top - document.querySelector('.convo').getBoundingClientRect().top) < 48`, "old receipt link navigates to execution seq");
-    await page.navigate(`${proxy.url}/${route}`);
+    await ready(`!!${execution(human[0])} && Math.abs(${execution(human[0])}.getBoundingClientRect().top - document.querySelector('.convo').getBoundingClientRect().top) < 48`, "old receipt link navigates to execution seq");
+    // A hash-only navigation would not reload the document or fire Page.loadEventFired.
+    await page.navigate(`${proxy.url}/?reload=1${route}`);
+    assert.notEqual(await eventDocument(page), documentId, "fresh browser document after reload");
     await ready(`!!${execution(ids.at(-1))} && !document.querySelector('[data-queue-count]')`, "fresh snapshot after reload");
     // An actual stream rule is a system insertion, not a human bubble. Its receipt and read
     // times belong to the persisted steer, even when the read event arrives before acceptance.
