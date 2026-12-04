@@ -1,12 +1,16 @@
 //! Reusable review team, native checkout fixture, recovery and verdict helpers.
 use super::git::remove_released_worktree;
-use super::{TestHub, Watcher, add_team, call, crossagents_bin, git_repo, host::stop_hosted_hub};
+use super::{
+    MOCK_AGENT, TestHub, Watcher, add_team, call, crossagents_bin, git_repo, host::stop_hosted_hub,
+};
 use crossagents_core::{
     Agent, AgentId, AgentStatus, EventKind, MessageId, RunId, StopReason, Store, Task, TaskStatus,
 };
+use crossagents_drivers::host::{self, HostRecord};
 use crossagents_hub::HubConfig;
 use crossagents_store_sqlite::SqliteStore;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,8 +20,12 @@ use std::time::Duration;
 pub fn reviewer_fixture(config: &mut HubConfig) {
     let sessions = config.paths.home.join("review-sessions");
     std::fs::create_dir_all(&sessions).unwrap();
+    assert!(sessions.is_absolute(), "session storage must survive a cwd change");
+    assert!(Path::new(MOCK_AGENT).is_file(), "missing native fixture: {MOCK_AGENT}");
     super::native::claude_with(&["--mock-sessions", sessions.to_str().unwrap()])(config);
-    config.runtime_host = Some(vec![crossagents_bin().display().to_string(), "runtime-host".into()]);
+    let host = crossagents_bin();
+    assert!(host.is_file(), "missing runtime host: {}", host.display());
+    config.runtime_host = Some(vec![host.display().to_string(), "runtime-host".into()]);
 }
 
 #[derive(Clone, Copy)]
@@ -39,7 +47,10 @@ pub async fn team(
     let (boss, coder) = add_team(&t, repo.path()).await;
     let reviewer = if matches!(driver, ReviewerDriver::Native) {
         let response = t.post_expect("/v1/team-agents", json!({
-            "name": "critic", "plugin": "native", "model": "mock-native", "cwd": repo.path()
+            "name": "critic", "plugin": "native", "model": "mock-native", "cwd": repo.path(),
+            // This native CLI is a local protocol fixture. Its startup must not probe the
+            // Anthropic API through whatever proxy happens to be present on the CI runner.
+            "config": {"proxy": "direct"}
         }), 201).await;
         response.json::<Agent>().await.unwrap()
     } else {
@@ -76,10 +87,17 @@ pub async fn review_ready(
     contents: &str,
     after: u64,
 ) -> (Task, PathBuf) {
+    let mut hosts = BTreeMap::new();
     let ready = tokio::time::timeout(super::wait_limit(), async {
         loop {
             let task = task(t, run).await;
             let agent = t.agent(reviewer).await;
+            for record in host::records(&t.paths.runtimes()) {
+                hosts.insert(record.id.clone(), record);
+            }
+            if agent.status == AgentStatus::Error {
+                return None;
+            }
             if task.status == TaskStatus::Reviewing
                 && task.reviewer_session.is_some()
                 && let Some(path) = task.report.review_workspace.clone()
@@ -102,10 +120,16 @@ pub async fn review_ready(
                         if id == reviewer && message_id == message
                 ))) {
                     let session = task.reviewer_session.as_deref().unwrap();
-                    assert!(crossagents_drivers::host::records(&t.paths.runtimes()).iter().any(|host|
+                    assert!(host::records(&t.paths.runtimes()).iter().any(|host|
                         !host.exited && host.owner.ends_with(&format!(":{session}"))
                     ), "reviewer session {session} has no live runtime host");
-                    return (task, path);
+                    let kept = t.paths.home.join("review-sessions").join(format!("{session}.json"));
+                    let contents = std::fs::read_to_string(&kept)
+                        .unwrap_or_else(|err| panic!("native session {} was not persisted: {err}", kept.display()));
+                    let saved: serde_json::Value = serde_json::from_str(&contents).unwrap();
+                    let cwd = std::fs::canonicalize(&path).unwrap();
+                    assert_eq!(saved["cwd"].as_str(), cwd.to_str(), "native session {session}: {saved}");
+                    return Some((task, path));
                 }
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -113,17 +137,70 @@ pub async fn review_ready(
     })
     .await;
     match ready {
-        Ok(review) => review,
-        Err(_) => {
+        Ok(Some(review)) => review,
+        Ok(None) | Err(_) => {
             let task = task(t, run).await;
             let agent = t.agent(reviewer).await;
-            let events = t.hub.bus.store().agent_events(reviewer, after, 500).await.unwrap();
-            panic!(
-                "review attempt {} never completed its brief and reminder in its independent checkout; task {:?}, agent {:?} at {}, events {:?}",
-                task.report.review_attempt, task.status, agent.status, agent.cwd.display(), super::types(&events)
-            );
+            review_failure(t, &task, &agent, after, &hosts).await;
         }
     }
+}
+
+/// Report the actual persisted driver error (including its stderr tail), not just the
+/// event's type. Retain host observations across polling because an exited host's record
+/// may have been removed by the time the review claim is returned to its home checkout.
+async fn review_failure(
+    t: &TestHub,
+    task: &Task,
+    agent: &Agent,
+    after: u64,
+    hosts: &BTreeMap<String, HostRecord>,
+) -> ! {
+    let events = t.hub.bus.store().agent_events(agent.id, after, 500).await;
+    let mut hosts = hosts.clone();
+    for record in host::records(&t.paths.runtimes()) {
+        hosts.insert(record.id.clone(), record);
+    }
+    eprintln!(
+        "native reviewer {agent:#?}\nreview task {task:#?}\nstored reviewer events (including agent.error and driver stderr): {events:#?}"
+    );
+    let sessions = t.paths.home.join("review-sessions");
+    eprintln!(
+        "native CLI: {MOCK_AGENT} stream-json --mock-sessions {}\nruntime host: {} runtime-host",
+        sessions.display(), crossagents_bin().display()
+    );
+    if let Ok(entries) = std::fs::read_dir(&sessions) {
+        for entry in entries.flatten() {
+            eprintln!("persisted native session {}: {:?}", entry.path().display(), std::fs::read_to_string(entry.path()));
+        }
+    }
+    for record in hosts.values() {
+        // The loopback authentication token is irrelevant to failure diagnosis.
+        eprintln!(
+            "host {} ({}) pid {} child {:?} exited={} error={:?}",
+            record.id, record.owner, record.host_pid, record.child_pid, record.exited, record.error
+        );
+    }
+    if hosts.is_empty() {
+        eprintln!("no runtime host record was observed");
+    } else {
+        match SqliteStore::open(&t.paths.db()).await {
+            Ok(store) => {
+                for record in hosts.values() {
+                    let source = super::host::source(record);
+                    eprintln!(
+                        "host {} receipts: {:#?}\nunknown boundaries: {:#?}",
+                        record.id,
+                        store.host_delivery_receipts(&source).await,
+                        store.host_unknown_boundaries(&source).await
+                    );
+                }
+                store.close().await;
+            }
+            Err(err) => eprintln!("could not open receipt journal: {err}"),
+        }
+    }
+    panic!("review attempt {} never completed its brief and reminder in its independent checkout; task {:?}, agent {:?} at {}", task.report.review_attempt, task.status, agent.status, agent.cwd.display());
 }
 
 pub async fn send_and_finish(t: &TestHub, agent: AgentId, text: &str) -> String {
@@ -136,9 +213,10 @@ pub async fn send_and_finish(t: &TestHub, agent: AgentId, text: &str) -> String 
     let completed = w.until(&format!("fixture completed turn {message}: {text}"), |e| {
         matches!(e.kind, EventKind::AgentTurnCompleted { id, message_id, .. }
             if id == agent && message_id == message)
+            || matches!(e.kind, EventKind::AgentError { id, .. } if id == agent)
     })
     .await;
-    assert!(matches!(completed.kind, EventKind::AgentTurnCompleted { stop_reason: StopReason::EndTurn, .. }), "{completed:?}");
+    assert!(matches!(completed.kind, EventKind::AgentTurnCompleted { stop_reason: StopReason::EndTurn, .. }), "{completed:?}\nevents: {:#?}", w.seen);
     w.seen.iter().filter_map(|event| match &event.kind {
         EventKind::AgentOutput { id, text, .. } if *id == agent => Some(text.as_str()),
         _ => None,
