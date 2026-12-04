@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{TestHub};
+use common::TestHub;
 use common::host::{hosted_hub, stop_hosted_hub, wait_persisted_turn};
 use crossagents_api_types::{ToolCallDetailResponse, Transcript, TranscriptItem};
 use crossagents_core::tool_lifecycle::{ToolCallKey, ToolLifecycle, ToolOutcome};
@@ -40,15 +40,15 @@ async fn call_key(t: &TestHub, agent: &Agent, message: MessageId) -> ToolCallKey
             outcome: ToolOutcome::Succeeded { .. }
         }
     ));
+    let instance = json!(key.session_instance_id);
+    let instance = instance.as_str().unwrap();
     let lazy: ToolCallDetailResponse = t
         .client
         .get(format!(
-            "{}/v1/agents/{}/turns/{message}/tools/{}",
+            "{}/v1/agents/{}/turns/{message}/tools/{}?target=key&session_instance_id={instance}",
             t.base, agent.id, key.vendor_call_id
         ))
         .bearer_auth(&t.hub.token)
-        .query(&[("target", "key")])
-        .query(&[("session_instance_id", key.session_instance_id)])
         .send()
         .await
         .unwrap()

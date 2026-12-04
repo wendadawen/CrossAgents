@@ -34,15 +34,15 @@ impl PermissionHandler for Guard {
     }
 
     fn bind_approval_session(&self, instance: SessionInstanceId) {
-        if let Err(other) = self.instance.set(instance) {
-            if self.instance.get() != Some(&other) {
-                *self
-                    .closed
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                    Some(ApprovalCancellationReason::Disconnected);
-                tracing::error!("permission callback was reused across session instances");
-            }
+        if let Err(other) = self.instance.set(instance)
+            && self.instance.get() != Some(&other)
+        {
+            *self
+                .closed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(ApprovalCancellationReason::Disconnected);
+            tracing::error!("permission callback was reused across session instances");
         }
     }
 
@@ -125,13 +125,11 @@ impl PermissionHandler for Guard {
         }
         self.cancelled.send_replace(reason);
         if let (Some(instance), Some(orchestrator)) = (self.instance.get(), self.orchestrator.get())
-        {
-            if let Err(error) = orchestrator
+            && let Err(error) = orchestrator
                 .cancel_session_approvals(*instance, reason)
                 .await
-            {
-                tracing::warn!(%error, "cannot settle cancelled session approvals");
-            }
+        {
+            tracing::warn!(%error, "cannot settle cancelled session approvals");
         }
     }
 }

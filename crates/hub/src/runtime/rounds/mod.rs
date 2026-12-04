@@ -345,9 +345,7 @@ impl Rounds {
                 tool,
                 lifecycle,
             } => {
-                let Some(lane) = self.lanes.get_mut(&key.request.agent_id) else {
-                    return None;
-                };
+                let lane = self.lanes.get_mut(&key.request.agent_id)?;
                 if key.request.session_instance_id.is_none()
                     || key.request.session_instance_id != lane.session_instance_id
                     || lane.round.message_ids.is_empty()

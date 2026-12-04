@@ -54,7 +54,7 @@ impl ToolEvidence {
         vendor_turn_id: Option<&str>,
     ) -> Result<(), CoreError> {
         match vendor_turn_id {
-            Some(turn) if turn.is_empty() => return Ok(()),
+            Some("") => return Ok(()),
             Some(turn) if self.vendor_turns.contains_key(turn) => {
                 // A duplicate or late start for an existing vendor turn never rebinds it.
                 if self.vendor_turns.get(turn) != Some(&message_id) {
