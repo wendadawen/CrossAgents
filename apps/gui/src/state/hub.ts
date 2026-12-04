@@ -276,58 +276,89 @@ export function startEvents() {
     onEvent: hubEventBus.dispatch,
   });
   if (!startedBridge) {
-    void webEvents();
+    webEvents();
   }
 }
 
 /** Reads the SSE stream with `fetch` (EventSource drops named events it does not know). */
-async function webEvents() {
+function webEvents() {
   let last: string | undefined;
+  let documentLifetime: AbortController | undefined;
   onHubReset(() => {
     last = undefined;
   });
-  for (;;) {
-    setTransport("connecting");
-    try {
-      // Resume strictly from the SSE stream's own cursor (`last`), never from HTTP snapshot
-      // responses, so reading another agent's snapshot can never skip events on this stream.
-      const resumeFrom = last;
-      const url = resumeFrom ? `/v1/events?since=${encodeURIComponent(resumeFrom)}` : "/v1/events?live=true";
-      const response = await fetch(url, {
-        headers: resumeFrom ? { "last-event-id": resumeFrom, accept: "text/event-stream" } : { accept: "text/event-stream" },
-      });
-      if (!response.ok || !response.body) throw new Error(`hub answered ${response.status}`);
-      setTransport("connected");
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buf = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += value.replace(/\r/g, "");
-        let end;
-        while ((end = buf.indexOf("\n\n")) >= 0) {
-          const block = buf.slice(0, end);
-          buf = buf.slice(end + 2);
-          const data: string[] = [];
-          for (const line of block.split("\n")) {
-            const i = line.indexOf(":");
-            const field = i < 0 ? line : line.slice(0, i);
-            const value = i < 0 ? "" : line.slice(i + 1).replace(/^ /, "");
-            if (field === "id") {
-              last = value;
-              const seq = Number(value);
-              if (Number.isFinite(seq)) noteKnownSeq(seq);
-            } else if (field === "data") data.push(value);
+
+  const run = async (signal: AbortSignal) => {
+    while (!signal.aborted) {
+      setTransport("connecting");
+      const connection = new AbortController();
+      const abortConnection = () => connection.abort();
+      signal.addEventListener("abort", abortConnection, { once: true });
+      try {
+        // Resume strictly from the SSE stream's own cursor (`last`), never from HTTP snapshot
+        // responses, so reading another agent's snapshot can never skip events on this stream.
+        const resumeFrom = last;
+        const url = resumeFrom ? `/v1/events?since=${encodeURIComponent(resumeFrom)}` : "/v1/events?live=true";
+        const response = await fetch(url, {
+          headers: resumeFrom ? { "last-event-id": resumeFrom, accept: "text/event-stream" } : { accept: "text/event-stream" },
+          signal: connection.signal,
+        });
+        if (signal.aborted) return;
+        if (!response.ok || !response.body) throw new Error(`hub answered ${response.status}`);
+        setTransport("connected");
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (signal.aborted) return;
+          if (done) break;
+          buf += value.replace(/\r/g, "");
+          let end;
+          while ((end = buf.indexOf("\n\n")) >= 0) {
+            const block = buf.slice(0, end);
+            buf = buf.slice(end + 2);
+            const data: string[] = [];
+            for (const line of block.split("\n")) {
+              const i = line.indexOf(":");
+              const field = i < 0 ? line : line.slice(0, i);
+              const value = i < 0 ? "" : line.slice(i + 1).replace(/^ /, "");
+              if (field === "id") {
+                last = value;
+                const seq = Number(value);
+                if (Number.isFinite(seq)) noteKnownSeq(seq);
+              } else if (field === "data") data.push(value);
+            }
+            if (data.length) hubEventBus.dispatch(data.join("\n"));
           }
-          if (data.length) hubEventBus.dispatch(data.join("\n"));
         }
+        setTransport("offline: event stream ended");
+      } catch (err) {
+        if (signal.aborted) return;
+        setTransport(`offline: ${errorText(err)}`);
+      } finally {
+        signal.removeEventListener("abort", abortConnection);
+        // A reader or event handler can fail while the HTTP response is still open.
+        // Close that response before allowing the retry loop to create another one.
+        connection.abort();
       }
-      setTransport("offline: event stream ended");
-    } catch (err) {
-      setTransport(`offline: ${errorText(err)}`);
+      await new Promise((r) => setTimeout(r, 2000));
     }
-    await new Promise((r) => setTimeout(r, 2000));
-  }
+  };
+
+  const start = () => {
+    if (documentLifetime) return;
+    documentLifetime = new AbortController();
+    void run(documentLifetime.signal);
+  };
+  window.addEventListener("pagehide", () => {
+    documentLifetime?.abort();
+    documentLifetime = undefined;
+    clearRetryTimer();
+    checks++;
+  });
+  // A document restored from the back/forward cache resumes from its own last event.
+  window.addEventListener("pageshow", start);
+  start();
 }
 
 export function upsertAgentInCache(agent: Agent): void {

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { hubRequest, openTeamRail, sleep, TEAM_PANEL_CONTROL, TEAM_RAIL, waitUntil } from "./harness.mjs";
+import { activeDocumentStream, eventDocument, hubRequest, openTeamRail, TEAM_PANEL_CONTROL, TEAM_RAIL, waitForEventWire, waitUntil } from "./harness.mjs";
 import { verifyTitleEditor } from "./title-editor.mjs";
 import { verifyTeamPermission } from "./team-permission.mjs";
 
@@ -64,14 +64,12 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
   const soloRow = `document.querySelector('[data-row-key="agent:${solo.id}"]')`;
   const timeOf = row => `${row}?.querySelector('time')?.dateTime`;
   const ready = (expr, label) => waitUntil(page, expr, label, 10_000, consoleErrors);
-  const wire = async (predicate, label) => {
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      const value = predicate();
-      if (value) return value;
-      await sleep(40);
-    }
-    assert.fail(`${label}; SSE: ${JSON.stringify(proxy.eventStreams.map(({ url, open, events }) => ({ url, open, recent: events.slice(-5) })))}`);
+  const documentId = await eventDocument(page);
+  const wire = (predicate, label) => waitForEventWire(proxy, predicate, label);
+  const currentStream = () => {
+    const otherDocuments = proxy.eventStreams.filter(stream => stream.documentId !== documentId && stream.state !== "closed");
+    assert.deepEqual(otherDocuments.map(({ id, documentId, referer, state }) => ({ id, documentId, referer, state })), [], "Previous documents must not retain or reopen SSE after navigation");
+    return activeDocumentStream(proxy, documentId);
   };
   // A Work can appear from SSE before the shared roster's debounced HTTP refresh.
   // Member-route selection uses the persisted roster identity and proves it has arrived.
@@ -95,7 +93,7 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
   await ready(`Date.parse(${timeOf(teamRow)}) === ${teamBefore}`, "Team time matches its persisted member activity");
   // The plain-browser desktop harness has no native host bridge. Its host pill says 未连接
   // even when the actual same-origin SSE stream and API handshake are working.
-  const live = await wire(() => proxy.eventStreams.findLast(stream => stream.open), "Browser has an open real Hub SSE stream");
+  const live = await wire(currentStream, "Current browser document has one open real Hub SSE stream");
   const renamed = `Activity metadata ${randomUUID().slice(0, 5)}`;
   await call("POST", workPath, { title: renamed });
   await ready(`${teamRow}?.innerText.includes(${JSON.stringify(renamed)})`, "Team rename delivered by real SSE");
@@ -103,7 +101,7 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
 
   // The proxy holds the genuine roster responses, including already-started requests.
   // Restoring the title triggers a stale roster read before the live member input.
-  const liveGate = proxy.holdAgentRoster();
+  const liveGate = proxy.holdAgentRoster(documentId);
   let confirmedLiveSeq;
   try {
     await call("POST", workPath, { title });
@@ -125,8 +123,8 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
     assert.equal(delivered.agent, member.id);
     assert.equal(delivered.message, sent.message_id);
     assert.equal(Date.parse(delivered.ts), Date.parse(input.ts));
-    assert.ok(live.open, "The member input was delivered through the existing connection");
-    console.log(`[Real-Hub activity] Live SSE seq=${input.seq} ts=${delivered.ts}; cached team=${teamBefore}; held roster member=${staleMember.last_activity_at}`);
+    assert.equal(currentStream(), live, "The member input was delivered through the current document's existing connection");
+    console.log(`[Real-Hub activity] Document ${documentId} stream #${live.id} live SSE seq=${input.seq} ts=${delivered.ts}; cached team=${teamBefore}; held roster member=${staleMember.last_activity_at}`);
     await ready(`Date.parse(${timeOf(teamRow)}) >= ${Date.parse(input.ts)}`, "Member activity advances its team via real SSE while roster HTTP waits");
     confirmedLiveSeq = input.seq;
     assert.equal(await page.evaluate(`Date.parse(${timeOf(soloRow)})`), Date.parse(soloAt), "Member activity must not leak into the solo list row");
@@ -141,12 +139,14 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
   // real SQLite boundary, as the transcript fixtures do. Hub's real reconnect SSE must
   // replay them, including an older clock in a newer event sequence.
   const latest = Math.max(Date.now(), expected) + 60_000;
-  const replayGate = proxy.holdAgentRoster();
+  assert.equal(await eventDocument(page), documentId, "The page must still be the document that received live input");
+  const replayGate = proxy.holdAgentRoster(documentId);
   const replaySeqs = [];
   const replayedTitle = `Activity replay ${randomUUID().slice(0, 5)}`;
   try {
+    assert.equal(currentStream(), live, "Interrupt exactly the current document's confirmed live SSE connection");
     const cursor = live.events.at(-1).seq;
-    assert.equal(proxy.disconnectEventStreams(), 1, "Interrupt the actual browser SSE connection");
+    proxy.disconnectEventStream(live);
     const db = new DatabaseSync(join(hub.home, "state.db"));
     try {
       db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
@@ -160,16 +160,21 @@ export async function verifyConversationActivity(page, fixture, solo, proxy, con
     // The real title event follows all inserted deltas. Its rendered title is also a
     // dispatch barrier, ensuring the final, older-clock delta has been processed.
     await call("POST", workPath, { title: replayedTitle });
-    const resumed = await wire(() => proxy.eventStreams.find(stream => stream !== live && stream.open && stream.events.some(event => event.seq === replaySeqs.at(-1))), "Browser reconnect receives the persisted replay including its final delta");
+    const resumed = await wire(() => {
+      const stream = currentStream();
+      return live.state === "closed" && stream && stream !== live && stream.events.some(event => event.seq === replaySeqs.at(-1)) && stream;
+    }, "The same document reconnects and receives the persisted replay including its final delta");
     const since = Number(new URL(resumed.url, proxy.url).searchParams.get("since"));
     assert.ok(since >= confirmedLiveSeq && since <= cursor && since < replaySeqs[0], `Reconnect cursor ${since} must follow the confirmed input ${confirmedLiveSeq} and precede the replay`);
     assert.equal(resumed.lastEventId, String(since));
     assert.deepEqual(resumed.events.filter(event => replaySeqs.includes(event.seq)).map(event => [event.seq, event.type, event.agent]), replaySeqs.map(seq => [seq, "agent.output", member.id]));
     await wire(() => replayGate.responses.find(response => response.status === 200 && Date.parse(JSON.parse(response.body).agents.find(a => a.id === member.id)?.last_activity_at) === latest), "Reconnected roster HTTP is held with persisted streaming activity");
-    console.log(`[Real-Hub activity] Reconnected since=${since}; replayed seq=${replaySeqs[0]}..${replaySeqs.at(-1)}; held roster member=${new Date(latest).toISOString()}`);
+    console.log(`[Real-Hub activity] Document ${documentId} stream #${live.id} -> #${resumed.id} reconnected since=${since}; replayed seq=${replaySeqs[0]}..${replaySeqs.at(-1)}; held roster member=${new Date(latest).toISOString()}`);
     await ready(`${teamRow}?.innerText.includes(${JSON.stringify(replayedTitle)})`, "Replayed title confirms the final older-clock delta was processed");
     await ready(`Date.parse(${timeOf(teamRow)}) === ${latest}`, "Reconnected SSE replays streaming activity monotonically while roster HTTP waits");
     assert.equal(await page.evaluate(`Date.parse(${timeOf(soloRow)})`), Date.parse(soloAt), "Replayed member activity cannot change the solo clock");
+    assert.equal(await eventDocument(page), documentId, "Replay was rendered in the original activity document");
+    assert.equal(currentStream(), resumed, "The replay connection remains the document's only live SSE connection");
     assert.ok(replayGate.calls <= 2, `Streaming replay must not produce a roster request storm (${replayGate.calls} calls)`);
   } finally {
     replayGate.release();
