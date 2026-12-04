@@ -152,7 +152,7 @@ async function verifyCopy(page, fixture, origin, mobile, ready) {
     read: (await navigator.permissions.query({ name: 'clipboard-read' })).state,
     write: (await navigator.permissions.query({ name: 'clipboard-write' })).state,
     browserClipboard: !!navigator.clipboard, bridgeClipboard: typeof window.crossagents?.writeClipboard === 'function' }))()`);
-  assert.ok(permissions.secure && permissions.browserClipboard && !permissions.bridgeClipboard &&
+  assert.ok(permissions.secure && permissions.browserClipboard &&
     permissions.read === "granted" && permissions.write === "granted", `Real Chromium clipboard permissions: ${JSON.stringify(permissions)}`);
 
   await page.evaluate(`(() => {
@@ -287,8 +287,17 @@ export async function verifyDetailInteraction(page, fixture, mobile, errors = []
     await ready(`${notice} && document.body.innerText.includes(${JSON.stringify(normal)})`, "real persisted normal and refused notices");
     try {
       // Wait past the ordinary title's 400ms hover delay to also catch re-opening
-      // under the stationary cursor when the preferences DOM is replaced.
-      await ready(`performance.now() - window.__detailRouteAt >= 550 && !${tip} && !document.querySelector('[aria-modal="true"], .ca-round-menu') &&
+      // under the stationary cursor. A newly focused conversation input can have its own tip.
+      const currentTip = `(() => {
+        const tips = [...document.querySelectorAll('[role="tooltip"]')];
+        if (!tips.length) return true;
+        const active = document.activeElement;
+        return ${!mobile} && tips.length === 1 && active.matches(':focus-visible') &&
+          active.getAttribute('aria-describedby')?.split(/\\s+/).includes(tips[0].id) &&
+          tips[0].textContent === (active.getAttribute('data-tooltip') ?? active.getAttribute('title')) &&
+          tips[0].textContent !== ${JSON.stringify(nativeText)} && tips[0].textContent !== ${JSON.stringify(infoText)};
+      })()`;
+      await ready(`performance.now() - window.__detailRouteAt >= 550 && ${currentTip} && !document.querySelector('[aria-modal="true"], .ca-round-menu') &&
         history.state?.crossagentsOverlay !== location.hash && !${summary}.closest('[inert]')`, "previous tip and overlay dismissed on detail route");
       const state = await routeState(page);
       assert.equal(state.previousAnchor.connected, false, JSON.stringify(state));

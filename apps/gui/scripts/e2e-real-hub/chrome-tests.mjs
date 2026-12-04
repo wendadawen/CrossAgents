@@ -770,6 +770,7 @@ export async function runWideChromeDom(hub, initialInfo, agent) {
       await verifyCommitGraph(page, hub, consoleErrors);
       await verifyWorkspaceLabel(page, hub, consoleErrors);
       await verifyOverlayContract(page, false, consoleErrors, workContext);
+      assert.equal(await page.evaluate("typeof window.crossagents?.writeClipboard === 'function'"), false, "Desktop Chrome uses the browser clipboard directly");
       await verifyDetailInteraction(page, detailFixture, false, consoleErrors);
       await verifyToolEvidence(page, toolFixture, consoleErrors);
       await verifyApprovalEvidence(page, hub, approvalFixture, consoleErrors);
@@ -897,6 +898,7 @@ export async function runNarrowChromeDom(hub, agent) {
       await verifyCommitGraph(phone, hub, mobileErrors);
       await verifyWorkspaceLabel(phone, hub, mobileErrors);
       await verifyOverlayContract(phone, true, mobileErrors, workContext);
+      assert.equal(await phone.evaluate("typeof window.crossagents?.writeClipboard === 'function'"), false, "Narrow Chrome uses the browser clipboard directly");
       await verifyDetailInteraction(phone, detailFixture, true, mobileErrors);
       await verifyToolEvidence(phone, toolFixture, mobileErrors);
       await verifyApprovalEvidence(phone, hub, approvalFixture, mobileErrors, true);

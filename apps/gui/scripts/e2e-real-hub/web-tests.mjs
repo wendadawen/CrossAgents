@@ -52,6 +52,7 @@ export async function verifyWebClient(hub, agent) {
       await verifyCommitGraph(page, hub, consoleErrors);
       await verifyWorkspaceLabel(page, hub, consoleErrors);
       await verifyOverlayContract(page, true, consoleErrors, workContext);
+      assert.equal(await page.evaluate("typeof window.crossagents?.writeClipboard === 'function'"), true, "Web bridge delegates to the browser clipboard");
       await verifyDetailInteraction(page, detailFixture, true, consoleErrors);
       await verifyToolEvidence(page, toolFixture, consoleErrors);
       await page.evaluate(`location.hash = '#/settings/device'`);
