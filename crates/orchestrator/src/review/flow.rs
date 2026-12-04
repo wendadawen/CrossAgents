@@ -7,6 +7,7 @@ use crate::handoff::ReviewReturn;
 use crate::verify::all_passed;
 use crate::workspace::ReviewWorkspace;
 
+use super::open::OpenReview;
 use super::{Changes, checks_note, cut, finding_line};
 
 pub(crate) struct ReturnWork<'a> {
@@ -452,7 +453,7 @@ impl Orchestrator {
                 .open_review_locked(
                     run,
                     task,
-                    crate::tasks::OpenReview {
+                    OpenReview {
                         template,
                         fresh,
                         restore: false,

@@ -184,7 +184,8 @@ impl Orchestrator {
             .collect()
     }
 
-    pub async fn call_tool(
+    #[cfg(test)]
+    pub(crate) async fn call_tool(
         self: &Arc<Self>,
         caller: &Agent,
         name: &str,

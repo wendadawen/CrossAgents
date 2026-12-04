@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crossagents_core::{CoreError, LandMode};
 
-use super::git::{FALLBACK_AUTHOR, git};
+use super::git_command::{FALLBACK_AUTHOR, git, without_ai_attribution};
 use super::*;
 
 mod path_tests {
