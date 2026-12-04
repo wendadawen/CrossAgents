@@ -86,14 +86,19 @@ test("team title uses the shared title editor contract", () => {
 test("active work uses an accessible status dot and keeps task identity and other statuses", () => {
   const title = read("features/session/SessionHeaderTitle.tsx");
   const progress = read("features/session/RunSideProgress.tsx");
+  const panel = read("features/session/RunSidePanel.tsx");
   const tasks = read("features/session/RunSideTasks.tsx");
   const picker = read("features/session/WorkRoundPicker.tsx");
   for (const source of [title, progress, tasks, picker]) {
-    assert.match(source, /tone === "act" \? <Dot status="doing" label=\{[\w.]+\} \/> :/);
+    assert.match(source, /tone === "act" \? <Dot status="doing" label=\{([\w.]+)\} \/> : \1\b/);
     assert.match(source, /aria-label=\{/);
   }
   assert.match(title, /#\{task.key\}/);
-  assert.match(progress, /statusWord/);
+  assert.match(panel, /import \{ runWord \} from "\.\.\/\.\.\/lib\/runDelivery"/);
+  assert.match(panel, /const word = runWord\(run, activity\)/);
+  assert.match(panel, /<Progress\s+run=\{run\}\s+word=\{word\}/);
+  assert.match(progress, /title=\{<StateWordV3 word=\{word\} tip=\{tip\} \/>\}/);
+  assert.match(progress, /role="status" title=\{tip\} aria-label=\{word\.word\}/);
   assert.match(read("ui/Dot.tsx"), /role="img" aria-label=/);
 });
 

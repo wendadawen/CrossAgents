@@ -22,7 +22,9 @@ test("real notice content remains accessible and contained on phone and desktop"
   const server = await createServer({
     root,
     configFile: false,
-    optimizeDeps: { noDiscovery: true, include: ["react", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime", "lucide-react"] },
+    // DetailDisclosure imports AdaptiveSheet, which uses react-dom's createPortal.
+    // Both React DOM entry points need CommonJS interop when discovery is disabled.
+    optimizeDeps: { noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime", "lucide-react"] },
     server: { host: "127.0.0.1", port: 0, hmr: false },
     plugins: [{
       name: "timeline-notice-fixture",
@@ -48,7 +50,12 @@ test("real notice content remains accessible and contained on phone and desktop"
       configureServer(vite) {
         vite.middlewares.use("/fixture", (_req, res) => {
           res.setHeader("Content-Type", "text/html; charset=utf-8");
-          res.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>#root{display:flex;container:app/inline-size}</style><div id="root"></div><script type="module" src="/@id/__x00__${entry}"></script>`);
+          res.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>#root{display:flex;container:app/inline-size}</style><div id="root"></div>
+            <script type="module">
+              const reportError = error => { document.getElementById('root').dataset.fixtureError = error?.stack || String(error); };
+              window.addEventListener('error', event => reportError(event.error || event.message));
+              import('/@id/__x00__${entry}').catch(reportError);
+            </script>`);
         });
       },
     }],
@@ -69,7 +76,10 @@ test("real notice content remains accessible and contained on phone and desktop"
         await page.send("Page.bringToFront", {});
         const result = await page.evaluate(`(async () => {
           const deadline = Date.now() + 15000;
-          while (document.querySelectorAll('[data-timeline-notice]').length < 3) {
+          for (;;) {
+            const error = document.getElementById('root').dataset.fixtureError;
+            if (error) throw Error('notice fixture failed to render: ' + error);
+            if (document.querySelectorAll('[data-timeline-notice]').length >= 3) break;
             if (Date.now() > deadline) throw Error('notice fixture failed to render');
             await new Promise(resolve => setTimeout(resolve, 50));
           }
