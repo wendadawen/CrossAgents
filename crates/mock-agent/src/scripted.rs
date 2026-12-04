@@ -41,8 +41,11 @@ async fn fixture_git(cwd: &Path, args: &[&str]) -> Result<(), String> {
     let description = format!("git {args:?} in {} ({:?})", cwd.display(), git_program());
     let (mut child, mut tree) =
         spawn_tree(&mut command).map_err(|err| format!("{description}: {err}"))?;
-    let mut stdout = child.stdout.take().expect("piped Git stdout");
-    let mut stderr = child.stderr.take().expect("piped Git stderr");
+    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        tree.end();
+        let _ = child.start_kill();
+        return Err(format!("{description}: missing Git output pipes"));
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     // Include pipe drainage in the deadline: a Git descendant holding a handle open
     // must not hang the native turn after Git's own process has already exited.
