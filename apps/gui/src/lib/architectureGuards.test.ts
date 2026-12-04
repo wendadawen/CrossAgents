@@ -180,6 +180,16 @@ test("Guard 5: GUI shared stores, catalog events, and extracted modules stay int
 
   const settingRowTsx = readGui("ui/SettingRow.tsx");
   assert.equal(settingRowTsx.includes("./SettingRow.module.css"), true);
+  const checkRows = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = join(dir, entry.name);
+      if (entry.isDirectory()) checkRows(file);
+      else if (/\.(tsx?|css)$/.test(file) && !/\.test\.tsx?$/.test(file)) {
+        assert.doesNotMatch(readFileSync(file, "utf8"), /\bsetting-line\b|\bSettingLabel\b|\.setting-label\b|className="setting-label\b/, file);
+      }
+    }
+  };
+  checkRows(srcDir);
 });
 
 test("Guard 6: 8-axis CI anti-rot engine passes all structural, complexity, parity, runtime, migration, security, hygiene, and CI wiring checks", () => {

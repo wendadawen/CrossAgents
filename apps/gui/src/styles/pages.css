@@ -397,5 +397,4 @@ button kbd { font-family: var(--font-ui); font-size: var(--text-xs); border: 1px
 
   .page { overflow-x: hidden; }
   .page-inner { padding: var(--space-3) var(--space-3) calc(var(--space-5) + var(--safe-bottom)); }
-  .setting-line { padding: var(--space-3); gap: var(--space-3); }
 }

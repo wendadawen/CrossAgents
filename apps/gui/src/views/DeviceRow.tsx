@@ -5,6 +5,7 @@ import { isOnline, LEVEL_LABELS, OS_UNKNOWN_HINT } from "../lib/devices";
 import { full, when } from "../lib/time";
 import { OsIcon, osName } from "../ui/OsIcon";
 import { InfoTip } from "../ui";
+import { SettingRow } from "../ui/SettingRow";
 import { useArmed } from "../lib/useArmed";
 import settingsStyles from "./Settings.module.css";
 
@@ -40,25 +41,26 @@ export function DeviceRow({
     }
   };
   return (
-    <div className="setting-line device-row">
-      <div className="device-name">
-        <div className="setting-label">
-          <span title={device.os ? osName(device.os) : OS_UNKNOWN_HINT}>
-            <OsIcon os={device.os} size={15} />
-          </span>
-          {device.name}
-          {thisWindow && <span className="chip small accent">当前客户端</span>}
-          <span className={`chip small ${device.level === "admin" ? "accent" : ""}`}>{LEVEL_LABELS[device.level]}</span>
-        </div>
+    <SettingRow
+      className="device-row"
+      label={<>
+        <span title={device.os ? osName(device.os) : OS_UNKNOWN_HINT}>
+          <OsIcon os={device.os} size={15} />
+        </span>
+        <span>{device.name}</span>
+        {thisWindow && <span className="chip small accent">当前客户端</span>}
+        <span className={`chip small ${device.level === "admin" ? "accent" : ""}`}>{LEVEL_LABELS[device.level]}</span>
+      </>}
+      value={{ kind: "status", content: (
         <div className={settingsStyles.deviceTimes}>
-          <span className={`setting-hint ${settingsStyles.devicePresence}`} data-online={online}>
+          <span className={settingsStyles.devicePresence} data-online={online}>
             <span className={`dot ${online ? "ok" : ""}`} />
             {online ? "在线" : device.last_seen_at ? `离线 · ${when(device.last_seen_at)}` : "离线 · 从未连接"}
           </span>
           <InfoTip label={`${device.name} 时间信息`} text={timeDetails} />
         </div>
-      </div>
-      <div className={`row ${settingsStyles.deviceActions}`}>
+      ) }}
+      control={<>
         <select
           className="device-level-select"
           aria-label={`调整 ${device.name} 权限级别`}
@@ -81,7 +83,7 @@ export function DeviceRow({
         >
           {remove.armed ? "再点一次吊销" : "吊销"}
         </button>
-      </div>
-    </div>
+      </>}
+    />
   );
 }

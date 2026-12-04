@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RemoteClientBridge, RemoteClientSnapshot, RemoteRelayDiagItem } from "../../bridge";
-import { SettingLabel } from "../../ui";
+import { SettingRow } from "../../ui/SettingRow";
 import styles from "./Connection.module.css";
 import { p2pDiagView, relayHostLabel } from "./model";
 
@@ -115,41 +115,41 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
         </div>
         <div className="setting-card">
           {snap.pairing?.relay && (
-            <div className="setting-line">
-              <div>
-                <div className="setting-label">当前中继节点</div>
-                <div className="setting-hint mono">{relayHostLabel(snap.connectedRelay ?? snap.pairing.relay)}</div>
-              </div>
-              {p2pBadge && <span className={`chip small ${p2pTone}`}>{p2pBadge}</span>}
-              {p2pNote && <div className="p2p-diag-note">{p2pNote}</div>}
-            </div>
-          )}
-          <div className="setting-line">
-            <SettingLabel
-              label="中继连通性测试"
-              hint="测量公共中继服务器的 HTTPS 与 WebSocket 延迟。"
+            <SettingRow
+              label={<>
+                <span>当前中继节点</span>
+                {p2pBadge && <span className={`chip small ${p2pTone}`}>{p2pBadge}</span>}
+              </>}
+              value={{ kind: "mono", text: relayHostLabel(snap.connectedRelay ?? snap.pairing.relay) }}
             />
-            <div className="row">
-              <button
-                type="button"
-                disabled={diagBusy}
-                onClick={async () => {
-                  setDiagBusy(true);
-                  setDiagError(undefined);
-                  try {
-                    const items = await client.runRelayDiagnostics(snap.pairing?.relay);
-                    if (mountedRef.current) setDiagItems(items);
-                  } catch (err) {
-                    if (mountedRef.current) setDiagError(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    if (mountedRef.current) setDiagBusy(false);
-                  }
-                }}
-              >
-                {diagBusy ? "测速中…" : "测试中继连通性"}
-              </button>
-            </div>
-          </div>
+          )}
+          {snap.pairing?.relay && p2pNote && <div className="p2p-diag-note">{p2pNote}</div>}
+          <SettingRow
+            label="中继连通性测试"
+            descriptionTip="测量公共中继服务器的 HTTPS 与 WebSocket 延迟。"
+            control={
+              <div className="row">
+                <button
+                  type="button"
+                  disabled={diagBusy}
+                  onClick={async () => {
+                    setDiagBusy(true);
+                    setDiagError(undefined);
+                    try {
+                      const items = await client.runRelayDiagnostics(snap.pairing?.relay);
+                      if (mountedRef.current) setDiagItems(items);
+                    } catch (err) {
+                      if (mountedRef.current) setDiagError(err instanceof Error ? err.message : String(err));
+                    } finally {
+                      if (mountedRef.current) setDiagBusy(false);
+                    }
+                  }}
+                >
+                  {diagBusy ? "测速中…" : "测试中继连通性"}
+                </button>
+              </div>
+            }
+          />
           {diagError && (
             <div className="error" role="alert">
               {diagError}
@@ -177,45 +177,43 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
             <h2>后台保活</h2>
           </div>
           <div className="setting-card">
-            <div className="setting-line">
-              <SettingLabel
-                label="后台保活连接"
-                hint="切到后台时通过常驻通知保持连接不断开；关闭后切后台可能断连。"
-              />
-              <button
-                type="button"
-                role="switch"
-                aria-checked={keepAlive.enabled}
-                aria-label="后台保活连接"
-                className={`toggle${keepAlive.enabled ? " on" : ""}`}
-                onClick={() => {
-                  client.setKeepAliveEnabled?.(!keepAlive.enabled);
-                  setKeepAlive(client.getKeepAliveConfig?.());
-                }}
-              >
-                <span />
-              </button>
-            </div>
-            <div className="setting-line">
-              <SettingLabel
-                label="系统省电白名单"
-                hint="放行后台运行，小米/华为/OPPO/vivo 等系统建议开启。"
-              />
-              <div className="row">
+            <SettingRow
+              label="后台保活连接"
+              descriptionTip="切到后台时通过常驻通知保持连接不断开；关闭后切后台可能断连。"
+              control={
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={keepAlive.enabled}
+                  aria-label="后台保活连接"
+                  className={`toggle${keepAlive.enabled ? " on" : ""}`}
+                  onClick={() => {
+                    client.setKeepAliveEnabled?.(!keepAlive.enabled);
+                    setKeepAlive(client.getKeepAliveConfig?.());
+                  }}
+                >
+                  <span />
+                </button>
+              }
+            />
+            <SettingRow
+              label="系统省电白名单"
+              descriptionTip="放行后台运行，小米/华为/OPPO/vivo 等系统建议开启。"
+              value={{ kind: "status", content: (
                 <span className={`chip small ${keepAlive.ignoringBatteryOptimizations ? "ok" : ""}`}>
                   {keepAlive.ignoringBatteryOptimizations ? "已放行" : "建议开启"}
                 </span>
-                {!keepAlive.ignoringBatteryOptimizations && (
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => client.requestIgnoreBatteryOptimizations?.()}
-                  >
-                    去设置
-                  </button>
-                )}
-              </div>
-            </div>
+              ), placement: "end" }}
+              control={!keepAlive.ignoringBatteryOptimizations && (
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => client.requestIgnoreBatteryOptimizations?.()}
+                >
+                  去设置
+                </button>
+              )}
+            />
           </div>
         </section>
       )}
@@ -226,19 +224,18 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
             <h2>PWA 推送与更新</h2>
           </div>
           <div className="setting-card">
-            <div className="setting-line">
-              <SettingLabel
-                label="锁屏审批提醒（Web Push）"
-                hint="后台或锁屏时接收待办审批与完成通知，仅发送提醒不泄露隐私。"
-              />
-              <span className={`chip small ${pushEndpoint ? "ok" : ""}`}>{pushEndpoint ? "已开启" : "未开启"}</span>
-            </div>
+            <SettingRow
+              label="锁屏审批提醒（Web Push）"
+              descriptionTip="后台或锁屏时接收待办审批与完成通知，仅发送提醒不泄露隐私。"
+              value={{ kind: "status", content: <span className={`chip small ${pushEndpoint ? "ok" : ""}`}>{pushEndpoint ? "已开启" : "未开启"}</span>, placement: "end" }}
+            />
             {!pushSupport.supported ? (
               <div className="notice">{pushSupport.reason}</div>
             ) : (
-              <div className="setting-line">
-                {pushNote ? <div className="setting-hint">{pushNote}</div> : <span className="spacer" />}
-                <div className="row">
+              <SettingRow
+                label="推送操作"
+                value={pushNote ? { kind: "text", text: pushNote } : undefined}
+                control={<>
                   <button
                     type="button"
                     className={pushEndpoint ? undefined : "primary"}
@@ -252,18 +249,18 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
                       发送测试通知
                     </button>
                   )}
-                </div>
-              </div>
-            )}
-            <div className="setting-line">
-              <SettingLabel
-                label="刷新前端缓存"
-                hint="清空页面缓存并强制加载最新版本，已配对凭据保留。"
+                </>}
               />
-              <button type="button" onClick={() => void client.forceRefreshPwa()}>
-                强制更新前端
-              </button>
-            </div>
+            )}
+            <SettingRow
+              label="刷新前端缓存"
+              descriptionTip="清空页面缓存并强制加载最新版本，已配对凭据保留。"
+              control={
+                <button type="button" onClick={() => void client.forceRefreshPwa()}>
+                  强制更新前端
+                </button>
+              }
+            />
           </div>
         </section>
       )}

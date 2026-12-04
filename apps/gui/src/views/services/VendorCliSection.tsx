@@ -1,3 +1,4 @@
+import { SettingRow } from "../../ui/SettingRow";
 import { useCallback, useEffect, useState } from "react";
 import type { CliInfo } from "@bindings/CliInfo";
 import { errorText } from "../../lib/apiClient";
@@ -141,15 +142,11 @@ export function VendorCliSection({
       <ErrorBox error={plugins.error ?? askError} />
       {!plugins.data && !plugins.error ? (
         <div className="setting-card">
-          <div className="setting-line">
-            <span className="setting-hint cli-one">正在检测 CLI…</span>
-          </div>
+          <SettingRow label="正在检测 CLI…" />
         </div>
       ) : !cli || !plugin ? (
         <div className="setting-card">
-          <div className="setting-line">
-            <span className="setting-hint cli-one">这个服务不用装 CLI</span>
-          </div>
+          <SettingRow label="这个服务不用装 CLI" />
         </div>
       ) : (
         <div className="setting-card">
@@ -187,56 +184,56 @@ export function VendorCliSection({
             if (cli.docs) menu.push({ key: "docs", label: "文档", href: cli.docs });
             const canInstall = !cli.installed && !!cli.install_command;
             return (
-              <div className="setting-line cli-line" key={p.name}>
-                <div className="model-name">
-                  <div className="setting-label cli-title">
+              <div key={p.name}>
+                <SettingRow
+                  label={<>
                     <VendorMark plugin={p.name} size={16} />
-                    <span className="cli-name">{vendorLabel(p.name)}</span>
-                    {cli.installed && (
-                      <span className="cli-version">{cli.probing ? "检测中…" : (cli.version ?? "版本未知")}</span>
-                    )}
+                    <span>{vendorLabel(p.name)}</span>
                     <span className={`cli-dot ${health.tone}`} role="img" aria-label={health.word} title={[health.word, check.detail, CLI_SOURCE[cli.source ?? ""]].filter(Boolean).join("\n")} />
-                  </div>
-                </div>
-                <div className="cli-actions">
-                  {busy && !isInstalling && <span className="chip small">{installingLabel(busy)}…</span>}
-                  {canInstall && !isInstalling && (
-                    <button
-                      type="button"
-                      className="primary small"
-                      disabled={!!busy}
-                      onClick={() => {
-                        if (job?.done) dismissInstallJob(p.name);
-                        setConfirm({ plugin: p.name, action: "install", argv: cli.install_command ?? [], described_by: cli.described_by });
-                      }}
-                    >
-                      安装
-                    </button>
+                  </>}
+                  value={cli.installed ? { kind: "mono", text: cli.probing ? "检测中…" : cli.version ?? "版本未知" } : undefined}
+                  control={<>
+                    {busy && !isInstalling && <span className="chip small">{installingLabel(busy)}…</span>}
+                    {canInstall && !isInstalling && (
+                      <button
+                        type="button"
+                        className="primary small"
+                        disabled={!!busy}
+                        onClick={() => {
+                          if (job?.done) dismissInstallJob(p.name);
+                          setConfirm({ plugin: p.name, action: "install", argv: cli.install_command ?? [], described_by: cli.described_by });
+                        }}
+                      >
+                        安装
+                      </button>
+                    )}
+                    {cli.installed && !hasAccounts && cli.version && !cli.below_minimum && !isInstalling && (
+                      <button
+                        type="button"
+                        className="ghost small cli-check-btn"
+                        disabled={!!busy || selfChecking}
+                        onClick={triggerSelfCheck}
+                      >
+                        {selfChecking ? "自检中…" : "自检"}
+                      </button>
+                    )}
+                    <MoreMenu title={vendorLabel(p.name)} label={`${vendorLabel(p.name)} CLI 的更多操作`} items={menu} />
+                  </>}
+                />
+                <div className="cli-details">
+                  <SelfCheckStatus cli={cli} health={health} checking={selfChecking} check={check} />
+                  {!cli.installed && !cli.install_command && cli.install_hint && <CopyCommand command={cli.install_hint} />}
+                  {job && <InstallProgress job={job} />}
+                  {refused?.plugin === p.name && <div className="cli-done">{refused.text}</div>}
+                  {checkError?.plugin === p.name && (
+                    <div className="cli-check-result bad">
+                      <OneLine tone="danger" icon={<Icon name="info" size={13} />} title="自检失败">{checkError.text}</OneLine>
+                    </div>
                   )}
-                  {cli.installed && !hasAccounts && cli.version && !cli.below_minimum && !isInstalling && (
-                    <button
-                      type="button"
-                      className="ghost small cli-check-btn"
-                      disabled={!!busy || selfChecking}
-                      onClick={triggerSelfCheck}
-                    >
-                      {selfChecking ? "自检中…" : "自检"}
-                    </button>
+                  {job?.done?.ok && (
+                    <div className="cli-done ok">{job.action === "install" ? "装好了，可以在下面添加账号" : "升级完成"}</div>
                   )}
-                  <MoreMenu title={vendorLabel(p.name)} label={`${vendorLabel(p.name)} CLI 的更多操作`} items={menu} />
                 </div>
-                <SelfCheckStatus cli={cli} health={health} checking={selfChecking} check={check} />
-                {!cli.installed && !cli.install_command && cli.install_hint && <CopyCommand command={cli.install_hint} />}
-                {job && <InstallProgress job={job} />}
-                {refused?.plugin === p.name && <div className="cli-done">{refused.text}</div>}
-                {checkError?.plugin === p.name && (
-                  <div className="cli-check-result bad">
-                    <OneLine tone="danger" icon={<Icon name="info" size={13} />} title="自检失败">{checkError.text}</OneLine>
-                  </div>
-                )}
-                {job?.done?.ok && (
-                  <div className="cli-done ok">{job.action === "install" ? "装好了，可以在下面添加账号" : "升级完成"}</div>
-                )}
               </div>
             );
           })()}

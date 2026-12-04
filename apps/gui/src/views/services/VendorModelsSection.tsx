@@ -121,11 +121,7 @@ export function VendorModelsSection({
         </div>
         <ErrorBox error={error} />
         <div className="setting-card">
-          <div className="setting-line">
-            <span className="setting-hint">
-              {readOnly ? "该远程节点暂无可用模型。" : "暂无可用模型，请先登录账号或点击「刷新模型」"}
-            </span>
-          </div>
+          <SettingRow label={readOnly ? "该远程节点暂无可用模型。" : "暂无可用模型，请先登录账号或点击「刷新模型」"} />
         </div>
       </section>
     );
@@ -312,13 +308,10 @@ export function VendorModelsSection({
       <ErrorBox error={error} />
       {!shown.length ? (
         <div className="setting-card">
-          <div className="setting-line">
-            <span className="setting-hint" title={selectedAccount && selectedAccount.models.length === 0 ? "先确认这个账号已登录" : undefined}>
-              {selectedAccount && selectedAccount.models.length === 0
-                ? "这个账号还没有返回模型"
-                : "没有匹配的模型。"}
-            </span>
-          </div>
+          <SettingRow
+            label={selectedAccount && selectedAccount.models.length === 0 ? "这个账号还没有返回模型" : "没有匹配的模型。"}
+            descriptionTip={selectedAccount && selectedAccount.models.length === 0 ? "先确认这个账号已登录" : undefined}
+          />
         </div>
       ) : grouped ? (
         <div className="setting-card">
@@ -340,7 +333,7 @@ export function VendorModelsSection({
                   <button type="button" className={settingsStyles.modelFamilyName} aria-expanded={!folded} onClick={flip} disabled={!!needle}>
                     <Icon name={folded ? "chevronRight" : "chevron"} size={14} />
                     <FamilyMark familyKey={f.key} size={14} />
-                    <span className="setting-label">{f.label}</span>
+                    <span>{f.label}</span>
                     <span className={`chip small ${count ? "" : "muted"}`}>
                       {count} / {f.rows.length}
                     </span>
@@ -389,14 +382,12 @@ function ModelRow({
     <SettingRow
       label={
         <>
-          {label}
+          <span>{label}</span>
           {isDefault && <span className="chip small">默认</span>}
         </>
       }
-      hint={model}
-      monoHint
-    >
-      <button
+      value={{ kind: "mono", text: model }}
+      control={<button
         type="button"
         role="switch"
         aria-checked={checked}
@@ -406,7 +397,7 @@ function ModelRow({
         onClick={onToggle}
       >
         <span />
-      </button>
-    </SettingRow>
+      </button>}
+    />
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { HostSummary } from "../../state/hostTypes";
 import { OsIcon } from "../../ui/OsIcon";
 import { ErrorBox } from "../../ui";
-import styles from "./Connection.module.css";
+import { SettingRow } from "../../ui/SettingRow";
 import { canReconnectHost, hostSecondaryText, hostStatusBadge } from "./model";
 
 export type HostPoolCardProps = {
@@ -59,9 +59,7 @@ export function HostPoolCard({
 
       <div className="setting-card">
         {hosts.length === 0 ? (
-          <div className="setting-line">
-            <span className="setting-hint">尚未连接任何 Hub</span>
-          </div>
+          <SettingRow label="尚未连接任何 Hub" />
         ) : (
           hosts.map((h) => {
             const isActive = h.id === activeHostId;
@@ -71,30 +69,25 @@ export function HostPoolCard({
             const isArmed = armedId === h.id;
 
             return (
-              <div key={h.id} className="setting-line" data-host-id={h.id}>
-                <div className={styles.hostMain}>
+              <SettingRow key={h.id} data-host-id={h.id}
+                label={<>
                   <OsIcon os={h.os ?? "other"} size={16} />
-                  <div className={styles.hostIdentity}>
-                    <div className={styles.hostTitleRow}>
-                      <span className={styles.hostName}>{h.name}</span>
-                      {isActive && <span className="chip small accent">当前</span>}
-                      <span
-                        className={`chip small ${badge.toneClass}`}
-                        title={h.rttMs && h.rttMs > 0 ? `RTT ${h.rttMs}ms` : undefined}
-                      >
-                        {badge.label}
-                      </span>
-                      {h.waitingCount > 0 && (
-                        <span className="chip small warn" title={`${h.waitingCount} 项待处理`}>
-                          {h.waitingCount} 待处理
-                        </span>
-                      )}
-                    </div>
-                    {detail && <div className="setting-hint">{detail}</div>}
-                  </div>
-                </div>
-
-                <div className={styles.hostActions}>
+                  <span>{h.name}</span>
+                  {isActive && <span className="chip small accent">当前</span>}
+                  <span
+                    className={`chip small ${badge.toneClass}`}
+                    title={h.rttMs && h.rttMs > 0 ? `RTT ${h.rttMs}ms` : undefined}
+                  >
+                    {badge.label}
+                  </span>
+                  {h.waitingCount > 0 && (
+                    <span className="chip small warn" title={`${h.waitingCount} 项待处理`}>
+                      {h.waitingCount} 待处理
+                    </span>
+                  )}
+                </>}
+                value={detail ? { kind: "text", text: detail } : undefined}
+                control={<>
                   {!isActive && (
                     <button
                       type="button"
@@ -137,8 +130,8 @@ export function HostPoolCard({
                   >
                     {isArmed ? "再点一次移除" : "移除"}
                   </button>
-                </div>
-              </div>
+                </>}
+              />
             );
           })
         )}
