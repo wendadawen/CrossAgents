@@ -13,6 +13,7 @@ import { TurnFoot, WaitingTurn } from "./LiveStatus";
 import { LiveLine } from "./LiveTurn";
 import { Steps } from "./ToolSteps";
 import { TurnItem } from "./TurnItem";
+import { MessageTimestamp } from "./MessageTimestamp";
 import { ShownLive, ToolTurnContext } from "./sessionContext";
 import styles from "./Session.module.css";
 
@@ -45,6 +46,15 @@ export const TurnRow = memo(function TurnRow({
   const [shownLive, setShownLive] = useState<string | null>(null);
   const blocks = workGroups(turn.items);
   const answered = answerOf(turn.from);
+  const last = blocks.at(-1);
+  const inlineCompletion =
+    turn.completed_at &&
+    (!turn.stop_reason || turn.stop_reason === "end_turn") &&
+    last?.kind === "item" &&
+    last.item.type === "output" &&
+    last.item.text.trim().length > 0
+      ? turn.completed_at
+      : undefined;
   return (
     <div className="turn" data-turn={turn.message_id}>
       {fromPerson(turn) ? (
@@ -52,6 +62,7 @@ export const TurnRow = memo(function TurnRow({
           <PersonMessage>
             {(turn.input || !turn.attachments?.length) && <Bubble turn={turn} tree={tree} />}
             <TurnFiles agent={agent.id} files={turn.attachments ?? []} />
+            <MessageTimestamp at={turn.sent_at} kind="sent" />
           </PersonMessage>
           {!turn.started_at &&
             (turn.withdrawn ? (
@@ -61,7 +72,10 @@ export const TurnRow = memo(function TurnRow({
             ))}
         </>
       ) : answered ? (
-        <AnswerNote answer={answered} at={turn.sent_at} />
+        <>
+          <AnswerNote answer={answered} at={turn.sent_at} />
+          <MessageTimestamp at={turn.sent_at} kind="sent" />
+        </>
       ) : (
         <PeerMessage turn={turn} agents={agents} tree={tree} />
       )}
@@ -77,7 +91,12 @@ export const TurnRow = memo(function TurnRow({
                   live={running && i === blocks.length - 1 ? setShownLive : undefined}
                 />
               ) : (
-                <TurnItem key={i} item={block.item} streaming={running && i === blocks.length - 1} />
+                <TurnItem
+                  key={i}
+                  item={block.item}
+                  streaming={running && i === blocks.length - 1}
+                  completedAt={i === blocks.length - 1 ? inlineCompletion : undefined}
+                />
               ),
             )}
             {running && (
@@ -91,7 +110,7 @@ export const TurnRow = memo(function TurnRow({
           </ShownLive.Provider>
         </ToolTurnContext.Provider>
       </TurnEnded.Provider>
-      {turn.completed_at && <TurnFoot turn={turn} />}
+      {turn.completed_at && <TurnFoot turn={turn} timestampInReply={!!inlineCompletion} />}
     </div>
   );
 });

@@ -9,12 +9,16 @@ import { ActionCard } from "./ActionCard";
 import { SessionError } from "./TimelineNotice";
 import s from "./SessionModeration.module.css";
 
-export function TurnItem({ item, streaming = false }: { item: TranscriptItem; streaming?: boolean }) {
+export function TurnItem({ item, streaming = false, completedAt }: {
+  item: TranscriptItem;
+  streaming?: boolean;
+  completedAt?: string;
+}) {
   const action = actionOf(item);
   if (action && item.type === "tool_call") return <ActionCard action={action} call={item} />;
   switch (item.type) {
     case "output":
-      return <AgentText text={item.text} streaming={streaming} />;
+      return <AgentText text={item.text} streaming={streaming} completedAt={completedAt} />;
     case "error":
       if (isModerationError(item.message)) {
         return (

@@ -44,6 +44,15 @@ export function when(iso: string | Date, now: Date = new Date()): string {
   return clock(d, now);
 }
 
+/** Conversation messages stay relative for 24 hours, then use the shared local clock. */
+export function messageWhen(iso: string | Date, now: Date = new Date()): string {
+  const d = parse(iso);
+  if (!d) return String(iso);
+  const hours = (now.getTime() - d.getTime()) / 3_600_000;
+  if (hours >= 1 && hours < 24) return `${Math.floor(hours)} 小时前`;
+  return when(d, now);
+}
+
 /** "今天", "昨天", "10-21" (or with the year): headings that group a list by day. */
 export function day(iso: string | Date, now: Date = new Date()): string {
   const d = parse(iso);

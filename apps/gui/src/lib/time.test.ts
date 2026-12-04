@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clock, day, full, range, when } from "./time.ts";
+import { clock, day, full, messageWhen, range, when } from "./time.ts";
 
 // Local times, so the tests do not depend on the machine's time zone.
 const now = new Date(2026, 9, 22, 14, 30, 0); // 2026-10-22 14:30:00
@@ -20,6 +20,22 @@ test("after the hour reads as the clock", () => {
   assert.equal(when(at(2026, 10, 21, 9, 15), now), "昨天 09:15");
   assert.equal(when(at(2026, 10, 3, 9, 15), now), "10-03 09:15");
   assert.equal(when(at(2025, 12, 31, 23, 59), now), "2025-12-31 23:59");
+});
+
+test("message times stay relative for the first 24 hours", () => {
+  assert.equal(messageWhen(at(2026, 10, 22, 14, 29, 1), now), "刚刚");
+  assert.equal(messageWhen(at(2026, 10, 22, 14, 29), now), "1 分钟前");
+  assert.equal(messageWhen(at(2026, 10, 22, 14, 18), now), "12 分钟前");
+  assert.equal(messageWhen(at(2026, 10, 22, 13, 31), now), "59 分钟前");
+  assert.equal(messageWhen(at(2026, 10, 22, 13, 30), now), "1 小时前");
+  assert.equal(messageWhen(at(2026, 10, 22, 12, 30), now), "2 小时前");
+  assert.equal(messageWhen(at(2026, 10, 21, 14, 31), now), "23 小时前");
+  assert.equal(messageWhen(at(2026, 10, 21, 14, 30), now), "昨天 14:30");
+  assert.equal(messageWhen(at(2026, 10, 3, 9, 15), now), "10-03 09:15");
+  assert.equal(messageWhen(at(2025, 12, 31, 23, 59), now), "2025-12-31 23:59");
+  assert.equal(messageWhen(at(2026, 10, 22, 14, 30, 20), now), "刚刚");
+  assert.equal(messageWhen("not a time", now), "not a time");
+  assert.equal(when(at(2026, 10, 22, 12, 30), now), "12:30");
 });
 
 test("clock ignores how recent it is", () => {

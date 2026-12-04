@@ -10,6 +10,7 @@ import { goesByName } from "../../lib/workGroup";
 import { PersonMessage } from "./SessionMessage";
 import { turnStopNote } from "./model";
 import { SessionError } from "./TimelineNotice";
+import { MessageTimestamp } from "./MessageTimestamp";
 import styles from "./Session.module.css";
 
 export type OutgoingSummary = {
@@ -127,13 +128,20 @@ export function WaitingTurn({
   );
 }
 
-/** Under a finished turn only when it did not end normally: why it stopped. */
-export function TurnFoot({ turn }: { turn: TranscriptTurn }) {
+/** Why a turn stopped, and the completion time when it has a visible result. */
+export function TurnFoot({ turn, timestampInReply }: { turn: TranscriptTurn; timestampInReply: boolean }) {
   const note = turnStopNote(turn);
-  if (!note) return null;
+  const visibleResult = !!note || turn.items.some((item) =>
+    item.type !== "steer" && (item.type !== "output" || item.text.trim().length > 0),
+  );
+  const stamp = turn.completed_at && visibleResult && !timestampInReply
+    ? <MessageTimestamp at={turn.completed_at} kind="completed" />
+    : null;
+  if (!note) return stamp;
   return (
     <div className={`turn-note ${note.danger ? "danger" : ""}`} title={note.title}>
-      {note.text}
+      <span>{note.text}</span>
+      {stamp}
     </div>
   );
 }
