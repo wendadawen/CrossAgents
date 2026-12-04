@@ -86,15 +86,16 @@ impl McpProxy {
                 "This process has no CrossAgents session credentials, so Hub tools are not available.",
             ));
         };
-        let wire_id = serde_json::to_value(request_id).expect("MCP request id serializes");
+        let wire_id = serde_json::to_value(request_id).map_err(internal)?;
+        let wire_id = wire_id
+            .as_str()
+            .context("MCP request id is not a string")
+            .map_err(internal)?;
         let resp = self
             .http
             .post(format!("{url}/v1/me/tools/{name}"))
             .bearer_auth(token)
-            .header(
-                REQUEST_ID_HEADER,
-                wire_id.as_str().expect("MCP request id is a string"),
-            )
+            .header(REQUEST_ID_HEADER, wire_id)
             .json(&arguments)
             .send()
             .await;

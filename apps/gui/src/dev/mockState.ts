@@ -14,7 +14,12 @@ import type { SessionCandidate } from "@bindings/SessionCandidate";
 import type { Transcript } from "@bindings/Transcript";
 import type { Work } from "@bindings/Work";
 import type { LocalHubStatus, RemoteClientSnapshot, UpdateState } from "../bridge";
+import type { HubEvent } from "../hubEvents";
+import { turnStat } from "../lib/diff";
 import type { MockConnectionOptions } from "./mockConnection";
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type Payload = DistributiveOmit<HubEvent, "seq" | "id" | "ts" | "schema">;
 
 export type MockState = {
   agents: RosterEntry[];
@@ -56,4 +61,8 @@ export function emptyState(): MockState {
     quota: { accounts: [], providers: ["claude", "codex", "codebuddy", "cursor", "antigravity"] },
     plugins: [],
   };
+}
+
+export function recordDiff(state: MockState, messageId: string, diff: string | undefined) {
+  if (diff && turnStat(diff)) state.diffs.set(messageId, diff);
 }

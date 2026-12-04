@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat, toolState, sameToolKey, sameToolLifecycle, projectToolObservation, type Call } from "./toolcall.ts";
+import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat, toolState, type Call } from "./toolcall.ts";
+import { sameToolKey, sameToolLifecycle, projectToolObservation } from "./toolcallObservation.ts";
 import type { ToolLifecycle } from "@bindings/ToolLifecycle";
 
 const change = { path: "README.md", kind: "update", diff: "- old\n+ new" };

@@ -379,8 +379,18 @@ impl MockAppServer {
             }
         }
         if status == "completed" {
-            self.request_tool_approval(tid, uid, &text, &thread).await;
-            self.directives(tid, uid, &text, &thread).await;
+            match self.request_tool_approval(tid, uid, &text, &thread).await {
+                Ok(()) => self.directives(tid, uid, &text, &thread).await,
+                Err(message) => {
+                    let error = json!({ "message": message, "codexErrorInfo": "other", "additionalDetails": null });
+                    self.notify(
+                        "error",
+                        json!({ "threadId": tid, "turnId": uid, "willRetry": false, "error": error }),
+                    )
+                    .await;
+                    status = "failed";
+                }
+            }
         }
         if status == "completed" && text.contains("[fail]") {
             let error = json!({ "message": "mock failure", "codexErrorInfo": "other", "additionalDetails": null });

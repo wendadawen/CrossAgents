@@ -7,7 +7,9 @@ import { onConvSearch } from "../../lib/convSearch";
 import { usePinned } from "../../lib/pins";
 import { workRouteContext } from "../../lib/workGroup";
 import { sessionHref } from "../../lib/text";
-import { deliverySnapshot, subscribeActivity, useUnread } from "../../state/activity";
+import { useUnread } from "../../state/activity";
+import { deliverySnapshot } from "../../state/activityDelivery";
+import { subscribeActivity } from "../../state/activitySubscription";
 import { toConversationListView, type ConversationListInput } from "./model";
 
 /** How long the list waits after the last key before asking the hub to search the content. */
