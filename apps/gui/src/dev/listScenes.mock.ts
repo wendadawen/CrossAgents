@@ -1,5 +1,5 @@
 // Conversation list scenes (`list`, `list-calm`) for preview & narrow regression.
-import type { Agent } from "@bindings/Agent";
+import type { RosterEntry } from "@bindings/RosterEntry";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { Work } from "@bindings/Work";
 import { replacePinned } from "../lib/pins";
@@ -23,7 +23,7 @@ const human = (init: Partial<HumanItem> & Pick<HumanItem, "id" | "from" | "text"
   status: "open", answer: null, answered_at: null, action: null, created_at: ago(5), ...init,
 });
 
-function base(): { state: MockState; agents: Agent[] } {
+function base(): { state: MockState; agents: RosterEntry[] } {
   const state = emptyHub();
   const agents = [
     chat("Hana", "给周会起个名字", 20 * DAY),
@@ -40,12 +40,14 @@ function base(): { state: MockState; agents: Agent[] } {
 
 export function listScene(): Scene {
   const { state } = base();
-  const theo = inProject("Theo", "登录改成扫码配对", CROSS, 2 * DAY);
+  const workId = uid();
+  const identity = { session_domain: "team", team_work_id: workId } as const;
+  const theo = inProject("Theo", "登录改成扫码配对", CROSS, 2 * DAY, { identity });
   const mira = inProject("Mira", "升级 Tauri 到 2.3", CROSS, 6 * 60);
-  const lin = agent({ name: "Lin", plugin: "claude", model: "claude-sonnet-4-5", cwd: CROSS, createdMinutesAgo: 2 * DAY });
+  const lin = agent({ name: "Lin", identity, plugin: "claude", model: "claude-sonnet-4-5", cwd: CROSS, createdMinutesAgo: 2 * DAY });
   const linRun = clone(lin, "qr", "running", CROSS);
   state.agents.push(theo, mira, lin, linRun);
-  const work: Work = { id: uid(), title: "登录改成扫码配对", repo: CROSS, lead: theo.id, team: [lin.id], team_permission: "default", created_at: ago(2 * DAY), updated_at: ago(3) };
+  const work: Work = { id: workId, title: "登录改成扫码配对", repo: CROSS, lead: theo.id, team: [lin.id], team_permission: "default", created_at: ago(2 * DAY), updated_at: ago(3) };
   state.works = [work];
   const teamRun = run({ title: "扫码配对", request: "登录改成扫码配对", planner: theo, worker: lin, team: [lin], status: "running", plan: [planned("qr", "生成二维码", "生成配对二维码", "lin")], minutesAgo: 60 });
   teamRun.work_id = work.id;

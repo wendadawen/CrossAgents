@@ -172,8 +172,8 @@ impl Store for SqliteStore {
     async fn list_agents(&self) -> Result<Vec<Agent>, CoreError> {
         self.list_agents_impl().await
     }
-    async fn conversation_activity(&self) -> Result<HashMap<AgentId, DateTime<Utc>>, CoreError> {
-        self.conversation_activity_impl().await
+    async fn roster_snapshot(&self) -> Result<Vec<crossagents_core::store::RosterSnapshot>, CoreError> {
+        self.roster_snapshot_impl().await
     }
     async fn delete_agent(&self, id: AgentId) -> Result<(), CoreError> {
         self.delete_agent_impl(id).await

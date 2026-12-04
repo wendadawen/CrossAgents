@@ -26,7 +26,7 @@ pub(super) async fn run(ctx: &Context) -> Result<()> {
         Some(client) => client
             .get::<ListAgentsResponse>("/v1/agents")
             .await
-            .map(|list| list.agents)
+            .map(|list| list.agents.into_iter().map(|entry| entry.agent).collect::<Vec<_>>())
             .ok(),
         None => None,
     };

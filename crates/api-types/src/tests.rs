@@ -4,63 +4,13 @@ use ts_rs::TS;
 use super::*;
 
 #[test]
-fn agent_roster_preserves_optional_unusable_reason() {
-    let now = chrono::Utc::now();
-    let agent = Agent {
-        id: crossagents_core::AgentId::new(),
-        name: "Cursor".into(),
-        name_source: Default::default(),
-        plugin: "cursor".into(),
-        driver: None,
-        model: None,
-        home: Default::default(),
-        cwd: Default::default(),
-        config: serde_json::json!({}),
-        status: crossagents_core::AgentStatus::Idle,
-        created_at: now,
-        updated_at: now,
-        topic: None,
-        archived_at: None,
-    };
-    let response = ListAgentsResponse {
-        agents: vec![agent.clone(), agent],
-        domains: vec![crossagents_core::SessionDomain::Solo, crossagents_core::SessionDomain::Team],
-        team_work_ids: vec![None, None],
-        last_activity_at: vec![Some(now), None],
-        unusable: vec![Some("unavailable".into()), None],
-        unguarded: vec![true, false],
-        cursor_mcp: vec![Some(CursorMcpStatus::HeadlessHistory), None],
-        delivery: vec![crossagents_core::DeliveryStatus { state: crossagents_core::DeliveryState::Turn, queued: 2 }, Default::default()],
-        now: vec![
-            Some(crossagents_core::AgentNow {
-                kind: crossagents_core::NowKind::Reviewing,
-                run_id: crossagents_core::RunId::new(),
-                run_title: "Login".into(),
-                task_key: Some("auth".into()),
-            }),
-            None,
-        ],
-    };
-    let value = serde_json::to_value(&response).unwrap();
-    assert_eq!(value["agents"][0]["unusable"], "unavailable");
-    assert_eq!(value["agents"][0]["last_activity_at"], serde_json::to_value(now).unwrap());
-    assert!(value["agents"][1]["last_activity_at"].is_null());
-    assert_eq!(value["agents"][0]["cursor_mcp"], "headless_history");
-    assert!(value["agents"][1].get("cursor_mcp").is_none());
-    assert!(value["agents"][1].get("unusable").is_none());
-    assert_eq!(value["agents"][0]["now"]["kind"], "reviewing");
-    assert_eq!(value["agents"][0]["now"]["task_key"], "auth");
-    assert!(value["agents"][1]["now"].is_null());
-    let restored: ListAgentsResponse = serde_json::from_value(value).unwrap();
-    assert_eq!(restored, response);
-}
-
-#[test]
 fn agent_roster_wire_format_is_the_agent_plus_extras() {
-    let now = chrono::Utc::now();
-    let agent = Agent {
+    use crossagents_core::{AgentNow, DeliveryState, DeliveryStatus, NowKind, SessionDomain, WorkId};
+
+    let timestamp = Utc::now();
+    let agent = |name: &str| Agent {
         id: crossagents_core::AgentId::new(),
-        name: "Cursor".into(),
+        name: name.into(),
         name_source: Default::default(),
         plugin: "cursor".into(),
         driver: None,
@@ -69,60 +19,87 @@ fn agent_roster_wire_format_is_the_agent_plus_extras() {
         cwd: Default::default(),
         config: serde_json::json!({}),
         status: crossagents_core::AgentStatus::Idle,
-        created_at: now,
-        updated_at: now,
+        created_at: timestamp,
+        updated_at: timestamp,
         topic: None,
         archived_at: None,
     };
-    let response = ListAgentsResponse {
-        agents: vec![agent.clone(), agent.clone()],
-        domains: vec![crossagents_core::SessionDomain::Solo, crossagents_core::SessionDomain::Team],
-        team_work_ids: vec![None, None],
-        last_activity_at: vec![Some(now), None],
-        unusable: vec![Some("unavailable".into())],
-        unguarded: vec![true],
-        cursor_mcp: vec![Some(CursorMcpStatus::AcpEligible)],
-        delivery: vec![Default::default()],
-        now: Vec::new(),
-    };
-    let mut first = serde_json::to_value(&agent).unwrap();
-    first["session_domain"] = "solo".into();
-    first["team_work_id"] = serde_json::Value::Null;
-    first["last_activity_at"] = serde_json::to_value(now).unwrap();
-    first["unusable"] = "unavailable".into();
-    first["unguarded"] = true.into();
-    first["cursor_mcp"] = "acp_eligible".into();
-    first["delivery"] = serde_json::json!({"state":"idle","queued":0});
-    first["now"] = serde_json::Value::Null;
-    let mut second = serde_json::to_value(&agent).unwrap();
-    second["session_domain"] = "team".into();
-    second["team_work_id"] = serde_json::Value::Null;
-    second["last_activity_at"] = serde_json::Value::Null;
-    second["unguarded"] = false.into();
-    second["delivery"] = serde_json::json!({"state":"idle","queued":0});
-    second["now"] = serde_json::Value::Null;
-    assert_eq!(
-        serde_json::to_value(&response).unwrap(),
-        serde_json::json!({ "agents": [first, second] })
-    );
+    let work = WorkId::new();
+    let mut entries = Vec::new();
+    let mut expected = Vec::new();
+    for (i, (cursor, cursor_wire, kind, kind_wire)) in [
+        (CursorMcpStatus::Controlled, "controlled", NowKind::Lead, "lead"),
+        (CursorMcpStatus::ExplicitBypassRequired, "explicit_bypass_required", NowKind::Working, "working"),
+        (CursorMcpStatus::HeadlessHistory, "headless_history", NowKind::Reviewing, "reviewing"),
+        (CursorMcpStatus::InvalidAcpId, "invalid_acp_id", NowKind::Lead, "lead"),
+        (CursorMcpStatus::AcpResumeRestricted, "acp_resume_restricted", NowKind::Working, "working"),
+        (CursorMcpStatus::AcpEligible, "acp_eligible", NowKind::Reviewing, "reviewing"),
+    ].into_iter().enumerate() {
+        let agent = agent(&format!("member-{i}"));
+        let run_id = crossagents_core::RunId::new();
+        let task_key = (kind != NowKind::Lead).then(|| format!("task-{i}"));
+        let entry = RosterEntry {
+            agent,
+            session_domain: SessionDomain::Team,
+            team_work_id: Some(work),
+            last_activity_at: Some(timestamp),
+            unusable: Some("unavailable".into()),
+            unguarded: true,
+            cursor_mcp: Some(cursor),
+            delivery: DeliveryStatus { state: DeliveryState::Turn, queued: 2 },
+            now: Some(AgentNow { kind, run_id, run_title: "Login".into(), task_key: task_key.clone() }),
+        };
+        let mut wire = serde_json::to_value(&entry.agent).unwrap();
+        wire.as_object_mut().unwrap().extend(serde_json::json!({
+            "session_domain": "team", "team_work_id": work, "last_activity_at": timestamp,
+            "unusable": "unavailable", "unguarded": true, "cursor_mcp": cursor_wire,
+            "delivery": {"state":"turn", "queued":2},
+            "now": {"kind":kind_wire, "run_id":run_id, "run_title":"Login", "task_key":task_key}
+        }).as_object().unwrap().clone());
+        entries.push(entry);
+        expected.push(wire);
+    }
+    for (name, domain, domain_wire) in [
+        ("solo", SessionDomain::Solo, "solo"),
+        ("staged", SessionDomain::Team, "team"),
+    ] {
+        let entry = RosterEntry {
+            agent: agent(name), session_domain: domain, team_work_id: None,
+            last_activity_at: None, unusable: None, unguarded: false, cursor_mcp: None,
+            delivery: DeliveryStatus::default(), now: None,
+        };
+        let mut wire = serde_json::to_value(&entry.agent).unwrap();
+        wire.as_object_mut().unwrap().extend(serde_json::json!({
+            "session_domain": domain_wire, "team_work_id": null, "last_activity_at": null,
+            "unguarded": false, "delivery": {"state":"idle", "queued":0}, "now": null
+        }).as_object().unwrap().clone());
+        entries.push(entry);
+        expected.push(wire);
+    }
+    let mut response = ListAgentsResponse { agents: entries };
+    assert_eq!(serde_json::to_value(&response).unwrap(), serde_json::json!({"agents":expected}));
+    response.agents.reverse();
+    expected.reverse();
+    let reordered = serde_json::json!({"agents":expected});
+    assert_eq!(serde_json::to_value(&response).unwrap(), reordered);
+    assert_eq!(serde_json::from_value::<ListAgentsResponse>(reordered).unwrap(), response);
 }
 
 #[test]
-fn agent_roster_binding_uses_the_cursor_mcp_status_enum() {
+fn agent_roster_binding_uses_generated_entry_and_enums() {
     let cfg = ts_rs::Config::from_env();
     let roster = ListAgentsResponse::export_to_string(&cfg).unwrap();
-    assert!(
-        roster.contains("cursor_mcp?: import('./CursorMcpStatus').CursorMcpStatus,"),
-        "unexpected roster binding: {roster}"
-    );
-
-    let wire = serde_json::to_string(&CursorMcpStatus::InvalidAcpId).unwrap();
-    assert_eq!(wire, "\"invalid_acp_id\"");
-    let status = CursorMcpStatus::export_to_string(&cfg).unwrap();
-    assert!(
-        status.contains(wire.as_str()),
-        "unexpected status binding: {status}"
-    );
+    assert!(roster.contains("agents: Array<RosterEntry>"));
+    let entry = RosterEntry::export_to_string(&cfg).unwrap();
+    for field in [
+        "session_domain: SessionDomain", "team_work_id: WorkId | null",
+        "last_activity_at: string | null", "unusable?: string", "unguarded: boolean",
+        "cursor_mcp?: CursorMcpStatus", "delivery: DeliveryStatus", "now: AgentNow | null",
+    ] {
+        assert!(entry.contains(field), "missing {field}: {entry}");
+    }
+    let now = crossagents_core::AgentNow::export_to_string(&cfg).unwrap();
+    assert!(now.contains("kind: NowKind"));
 }
 
 /// Core types are not `#[ts(export)]` themselves; export them (and everything they

@@ -11,9 +11,8 @@ test("relationText says what the agent is doing now", () => {
   assert.equal(relationText({ ...base, now: null }), "空闲");
 });
 
-test("relationText degrades when the hub does not send now", () => {
+test("plain Agent has no roster relation", () => {
   assert.equal(relationText(base), "");
-  assert.equal(relationText({ ...base, now: { kind: "planner" } }), "");
   assert.equal(relationKind(base), undefined);
   assert.equal(relationKind({ ...base, now: null }), "idle");
 });

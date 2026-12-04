@@ -2,30 +2,7 @@
 // people in a work group go by their names; a one-person conversation is its topic, and its face
 // is its vendor's mark. Pure, tested in workGroup.test.ts.
 
-type GroupRun = {
-  run: { planner: string; config?: { team?: readonly string[] } | null };
-  tasks: readonly { assignee: string | null; reviewer: string | null; worker_template?: string | null; reviewer_template?: string | null }[];
-};
-
-/** Everyone in a work group: the Works' Leaders, the rounds' planners, teams and the people on their tasks. */
-export function workGroupMembers(works: readonly { lead: string }[], runs: readonly GroupRun[]): Set<string> {
-  const out = new Set<string>();
-  const add = (id: string | null | undefined) => {
-    if (id) out.add(id);
-  };
-  for (const w of works) add(w.lead);
-  for (const { run, tasks } of runs) {
-    add(run.planner);
-    for (const id of run.config?.team ?? []) add(id);
-    for (const t of tasks) {
-      add(t.assignee);
-      add(t.reviewer);
-      add(t.worker_template);
-      add(t.reviewer_template);
-    }
-  }
-  return out;
-}
+import type { RosterEntry } from "@bindings/RosterEntry";
 
 type Named = { id: string };
 
@@ -47,7 +24,7 @@ export function conversationName(agent: Named & { name: string; topic?: string |
   return goesByName(agent, members) ? agent.name : "新对话";
 }
 
-type WorkIdentity = { id: string; session_domain: "solo" | "team"; team_work_id: string | null };
+type WorkIdentity = Pick<RosterEntry, "id" | "session_domain" | "team_work_id">;
 
 type WorkRouteContext = {
   workId?: string;

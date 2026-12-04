@@ -7,9 +7,9 @@ import { applyOrder, moveTo, selectGroupRows, toConversationListView, type Conve
 const now = Date.parse("2026-11-30T12:00:00");
 const iso = (d: string) => new Date(d).toISOString();
 type SessionAgent = ConversationListInput["agents"][number];
-const agent = (id: string, extra: Partial<SessionAgent> & Record<string, unknown> = {}): SessionAgent =>
-  ({ id, name: id, plugin: "claude", model: null, home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", session_domain: "solo", team_work_id: null, topic: id, archived_at: null,
-    created_at: iso("2026-11-30T09:00:00"), last_activity_at: null, ...extra }) as SessionAgent;
+const agent = (id: string, extra: Partial<SessionAgent> = {}): SessionAgent =>
+  ({ id, name: id, plugin: "claude", model: null, driver: null, name_source: "chosen", home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", session_domain: "solo", team_work_id: null, topic: id, archived_at: null,
+    created_at: iso("2026-11-30T09:00:00"), updated_at: iso("2026-11-30T09:00:00"), last_activity_at: null, unguarded: false, delivery: { state: "idle", queued: 0 }, now: null, ...extra });
 const base = (extra: Partial<ConversationListInput> = {}): ConversationListInput => ({
   agents: [], works: [], runs: [], waits: [], busyAgentIds: new Set(), failedAgentIds: new Set(),
   pinned: new Set(), order: { rows: [], groups: [] }, query: "", now, ...extra,
@@ -89,7 +89,7 @@ test("没有对话标记也要出现：有等你的事的 agent", () => {
 test("团队对话是一行普通对话，路由仍指向工作组页；Leader 本身不重复出现", () => {
   const lead = agent("lead", { topic: "Leader 的话", session_domain: "team", team_work_id: "w1", last_activity_at: iso("2026-11-30T10:30:00") });
   const works = [{ id: "w1", title: "做登录页", repo: "/code/alpha", lead: "lead", created_at: iso("2026-11-30T07:00:00"), updated_at: iso("2026-11-30T10:30:00") }];
-  const run = (id: string, status: string, at: string, landed: unknown = null, activity: import("@bindings/ExecutionActivity").ExecutionActivity = "working") => ({ activity, run: { id, work_id: "w1", planner: "lead", status, landed, created_at: iso(at) } as never, tasks: [] });
+  const run = (id: string, status: import("@bindings/RunStatus").RunStatus, at: string, landed: import("@bindings/Landing").Landing | null = null, activity: import("@bindings/ExecutionActivity").ExecutionActivity = "working"): ConversationListInput["runs"][number] => ({ activity, run: { id, work_id: "w1", planner: "lead", status, landed, created_at: iso(at) }, tasks: [] });
   let v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "running", "2026-11-30T08:00:00")] }));
   const rows = v.groups.flatMap((g) => g.rows);
   assert.equal(rows.length, 1);
@@ -104,7 +104,7 @@ test("团队对话是一行普通对话，路由仍指向工作组页；Leader �
 
   v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "completed", "2026-11-29T08:00:00"), run("r2", "failed", "2026-11-30T08:00:00")] }));
   assert.equal(v.groups[0].rows[0].dot, "failed");
-  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "failed", "2026-11-30T08:00:00", { mode: "merge" })] }));
+  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "failed", "2026-11-30T08:00:00", { mode: "merge", by: "human", reference: "main", at: iso("2026-11-30T09:00:00") })] }));
   assert.equal(v.groups[0].rows[0].dot, "none");
   v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "completed", "2026-11-30T08:00:00")], waits: [{ kind: "merge", who: { id: "lead", name: "lead" }, conversation: { title: "做登录页", route: "#/work/w1" } }] }));
   assert.equal(v.groups[0].rows[0].dot, "wait");
@@ -198,16 +198,23 @@ test("applyOrder 和 moveTo：按拖动的目标位置重排", () => {
   assert.deepEqual(moveTo(["a", "b"], [], "a", Number.NaN), null);
 });
 
-test("执行者的对话不出现：做任务的、评审的；Leader 即使也做过任务仍在", () => {
-  const agents = [agent("lead"), agent("worker"), agent("rev"), agent("both")];
-  const runs = [{ run: { id: "r", work_id: null, planner: "lead", status: "running", landed: null, created_at: iso("2026-11-30T08:00:00") } as never, tasks: [{ assignee: "worker", reviewer: "rev" }, { assignee: "lead", reviewer: null }] }];
+test("持久身份决定会话列表，旧轮次及任务不影响单人会话", () => {
+  const agents = [
+    agent("lead"), agent("worker"), agent("rev"),
+    agent("member", { session_domain: "team", team_work_id: "w1" }),
+    agent("staged", { session_domain: "team" }),
+  ];
+  const runs: ConversationListInput["runs"] = [{
+    run: { id: "r", work_id: null, planner: "lead", status: "running", landed: null, created_at: iso("2026-11-30T08:00:00") },
+    tasks: [{ assignee: "worker", reviewer: "rev" }, { assignee: "lead", reviewer: null }],
+  }];
   const v = toConversationListView(base({ agents, runs }));
-  assert.deepEqual(v.groups.flatMap((g) => g.rows).map((r) => r.agentId).sort(), ["both", "lead"]);
+  assert.deepEqual(v.groups.flatMap((g) => g.rows).map((r) => r.agentId).sort(), ["lead", "rev", "worker"]);
 });
 
 test("团队对话归档后进已归档区且空项目从侧边栏消失", () => {
-  const lead1 = agent("lead1", { archived_at: iso("2026-11-30T11:00:00") });
-  const lead2 = agent("lead2");
+  const lead1 = agent("lead1", { session_domain: "team", team_work_id: "w1", archived_at: iso("2026-11-30T11:00:00") });
+  const lead2 = agent("lead2", { session_domain: "team", team_work_id: "w2" });
   const works = [
     { id: "w1", title: "旧团队", repo: "/code/empty-proj", lead: "lead1", created_at: iso("2026-11-29T07:00:00"), updated_at: iso("2026-11-30T08:00:00"), archived_at: iso("2026-11-30T11:00:00") },
     { id: "w2", title: "新团队", repo: "/code/live-proj", lead: "lead2", created_at: iso("2026-11-30T07:00:00"), updated_at: iso("2026-11-30T10:00:00") },
@@ -254,7 +261,7 @@ test("分组超过 3 条时默认折叠并优先保留当前路由、状态点�
 });
 
 test("modelLabel 格式化 agent 与团队 Leader 的模型名，未设置时为空", () => {
-  const lead = agent("lead", { model: "claude-opus-4-1" });
+  const lead = agent("lead", { session_domain: "team", team_work_id: "w1", model: "claude-opus-4-1" });
   const a = agent("a", { model: "gpt-5.3-codex" });
   const b = agent("b", { model: null });
   const works = [{ id: "w1", title: "团队任务", repo: "/code/alpha", lead: "lead", created_at: iso("2026-11-30T07:00:00"), updated_at: iso("2026-11-30T10:30:00") }];

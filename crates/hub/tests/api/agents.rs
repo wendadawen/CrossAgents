@@ -508,7 +508,12 @@ async fn agent_lifecycle() {
         .json()
         .await
         .unwrap();
-    assert_eq!(list.agents, vec![alice.clone()]);
+    assert_eq!(list.agents.len(), 1);
+    assert_eq!(list.agents[0].agent, alice);
+    assert_eq!(list.agents[0].session_domain, crossagents_core::SessionDomain::Solo);
+    assert_eq!(list.agents[0].team_work_id, None);
+    assert_eq!(list.agents[0].last_activity_at, None);
+    assert_eq!(list.agents[0].now, None);
 
     let by_name = t.get("/v1/agents/alice").send().await.unwrap();
     assert_eq!(by_name.status(), StatusCode::NOT_FOUND);
@@ -526,6 +531,113 @@ async fn agent_lifecycle() {
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
     let missing = t.get(&format!("/v1/agents/{}", alice.id)).send().await.unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn roster_http_matches_persisted_identity_permission_and_activity() {
+    use crossagents_core::{AgentClaim, ClaimRole, EventKind, NowKind, OutputStream, Run, RunConfig, RunId, RunMode, RunStatus, SessionDomain, Task, TaskId, TaskStatus, Work, WorkId, driver::TeamPermission};
+
+    let t = TestHub::start().await;
+    let solo: Agent = t.create("z-solo").await.json().await.unwrap();
+    let lead: Agent = t.create_team("a-lead").await.json().await.unwrap();
+    let worker: Agent = t.create_team("m-worker").await.json().await.unwrap();
+    let staged: Agent = t.create_team("b-staged").await.json().await.unwrap();
+    let store = t.hub.bus.store();
+    let timestamp = chrono::Utc::now();
+    let mut work = Work {
+        id: WorkId::new(), title: "Roster".into(), repo: lead.home.clone(),
+        lead: lead.id, team: vec![worker.id], team_permission: Some(TeamPermission::Deny),
+        created_at: timestamp, updated_at: timestamp, archived_at: None,
+    };
+    store.insert_work(&work).await.unwrap();
+    let run = Run {
+        id: RunId::new(), work_id: Some(work.id), title: "Roster round".into(),
+        request: "fixture".into(), planner: lead.id, status: RunStatus::Running,
+        config: RunConfig { worker: worker.id, reviewer: None, auto_approve: false, max_attempts: 3, team: vec![worker.id], policy: Default::default() },
+        repo: work.repo.clone(), base_branch: String::new(), branch: String::new(),
+        mode: RunMode::in_place(crossagents_core::WorkspaceVcs::None),
+        origin_chat_id: None, continuation: None, landed: None, lead_note: None,
+        summary: None, checks: vec![], checks_state: None, note: None, plan: vec![],
+        checks_snapshot: None, checks_commit: None, nothing_to_land: false,
+        created_at: timestamp, updated_at: timestamp,
+    };
+    store.insert_run(&run).await.unwrap();
+    let task = Task {
+        id: TaskId::new(),
+        run_id: run.id,
+        key: "roster".into(),
+        title: "Roster task".into(),
+        spec: Default::default(),
+        depends_on: vec![],
+        issuer: Some(lead.id),
+        assignee: Some(worker.id),
+        reviewer: None,
+        worker_template: Some(worker.id),
+        reviewer_template: None,
+        worker_fresh: false,
+        worker_restore: false,
+        reviewer_fresh: true,
+        worker_session: None,
+        reviewer_session: None,
+        model: None,
+        effort: None,
+        status: TaskStatus::Running,
+        attempts: 1,
+        runs: vec![],
+        nudges: 0,
+        branch: None,
+        worktree: None,
+        report: Default::default(),
+        parent: None,
+        progress: None,
+        handoffs: vec![],
+        created_at: timestamp,
+        updated_at: timestamp,
+    };
+    store.insert_task(&task).await.unwrap();
+    let claim = AgentClaim::new(worker.id, run.id, Some(task.id), ClaimRole::Worker, false);
+    assert_eq!(store.claim_agent(&claim).await.unwrap(), None);
+    work.team.clear();
+    store.update_work(&work).await.unwrap();
+    let activity = store.append_event(EventKind::AgentOutput {
+        id: worker.id, stream: OutputStream::Text, text: "activity".into(),
+    }).await.unwrap();
+    store.update_agent_topic(worker.id, Some("metadata")).await.unwrap();
+
+    let wire: Value = t.get("/v1/agents").send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let response: ListAgentsResponse = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&response).unwrap(), wire);
+    let persisted = store.roster_snapshot().await.unwrap();
+    assert_eq!(persisted.len(), 4);
+    assert_eq!(response.agents.len(), persisted.len());
+    for (entry, snapshot) in response.agents.iter().zip(persisted) {
+        assert_eq!(entry.agent, snapshot.agent);
+        assert_eq!(entry.last_activity_at, snapshot.last_activity_at);
+        let id = entry.agent.id;
+        let expected_domain = if id == solo.id { SessionDomain::Solo } else { SessionDomain::Team };
+        let expected_owner = if id == worker.id || id == lead.id { Some(work.id) } else { None };
+        assert_eq!(entry.session_domain, expected_domain);
+        assert_eq!(entry.team_work_id, expected_owner);
+    }
+    let worker_entry = response.agents.iter().find(|entry| entry.agent.id == worker.id).unwrap();
+    assert_eq!(worker_entry.agent.config["permission"], "deny");
+    assert_eq!(worker_entry.last_activity_at, Some(activity.ts));
+    let now = worker_entry.now.as_ref().unwrap();
+    assert_eq!((now.kind, now.run_id), (NowKind::Working, run.id));
+    assert_eq!(now.run_title, run.title);
+    assert_eq!(now.task_key.as_deref(), Some(task.key.as_str()));
+    let staged_entry = response.agents.iter().find(|entry| entry.agent.id == staged.id).unwrap();
+    assert_eq!(staged_entry.team_work_id, None);
+    assert_eq!(staged_entry.last_activity_at, None);
+    assert_eq!(staged_entry.now, None);
+    assert_eq!(staged_entry.delivery.queued, 0);
+
+    assert!(store.release_agent(worker.id, run.id).await.unwrap());
+    let response: ListAgentsResponse = t.get("/v1/agents").send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let worker_entry = response.agents.iter().find(|entry| entry.agent.id == worker.id).unwrap();
+    assert_eq!(worker_entry.team_work_id, Some(work.id));
+    assert_eq!(worker_entry.now, None);
+    assert_eq!(worker_entry.last_activity_at, Some(activity.ts));
 }
 
 #[tokio::test]

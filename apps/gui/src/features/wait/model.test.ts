@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { Run } from "@bindings/Run";
+import type { RosterEntry } from "@bindings/RosterEntry";
 import { DEFAULT_POLICY, presetPolicy } from "../../lib/policy.ts";
 import { doneWordFor, toWaitItems, visibleWaits, waitCount, waitResult, type WaitInput, type WaitRun } from "./model.ts";
 
@@ -170,9 +171,9 @@ test("执行者带 run_id 的问题和权限请求归到团队对话；名字取
   assert.equal(out[0].route, "#/s/w-1a2b-a/questions/pp");
   assert.equal(out[0].text, "Lin 要运行 pnpm add qrcode");
   assert.equal(out[0].who.name, "Lin");
-  const leadAgent = { id: "theo", name: "Theo", topic: "二维码登录", home: "/p", cwd: "/p", config: {}, status: "idle", archived_at: null, plugin: "claude", model: null, created_at: at(1), session_domain: "team", team_work_id: "w1", last_activity_at: null } as never;
+  const leadAgent: RosterEntry = { id: "theo", name_source: "chosen", driver: null, name: "Theo", topic: "二维码登录", home: "/p", cwd: "/p", config: {}, status: "idle", archived_at: null, plugin: "claude", model: null, created_at: at(1), session_domain: "team", team_work_id: "w1", last_activity_at: null, updated_at: at(1), unguarded: false, delivery: { state: "idle", queued: 0 }, now: null };
   const view = toConversationListView({
-    agents: [leadAgent], works: [{ ...works[0], repo: "/p", created_at: at(1), updated_at: at(2) }], runs: [{ run: team as never, tasks: [] }],
+    agents: [leadAgent], works: [{ ...works[0], repo: "/p", created_at: at(1), updated_at: at(2) }], runs: [{ run: team, tasks: [] }],
     waits: out, busyAgentIds: new Set(), failedAgentIds: new Set(), pinned: new Set(), order: { rows: [], groups: [] }, query: "", now,
   });
   assert.equal(view.groups.flatMap((g) => g.rows)[0].dot, "wait");

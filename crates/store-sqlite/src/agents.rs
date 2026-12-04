@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use crossagents_core::{
     Agent, AgentClaim, AgentId, AgentStatus, CoreError, NameSource, RunId, SessionDomain,
 };
+use crossagents_core::store::{RosterSnapshot, SessionIdentity};
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
 
@@ -184,6 +185,54 @@ impl SqliteStore {
         .iter()
         .map(agent_from_row)
         .collect()
+    }
+
+    pub(super) async fn roster_snapshot_impl(&self) -> Result<Vec<RosterSnapshot>, CoreError> {
+        // The permission join, ownership and activity are read in the same SQL statement.
+        // Per activity kind, read the end of the timestamp index, including out-of-order events.
+        let types = serde_json::to_string(crossagents_core::EventKind::CONVERSATION_ACTIVITY_TYPES)
+            .map_err(storage)?;
+        let rows = sqlx::query(concat!(
+            "SELECT a.*, w.team_permission, (SELECT MAX((SELECT e.ts FROM events e
+                WHERE e.agent_id = a.id AND e.type = kinds.value
+                ORDER BY e.ts DESC LIMIT 1)) FROM json_each(?1) kinds) AS last_activity_at
+             FROM agents a ",
+            work_permission_join!(),
+            " ORDER BY a.name",
+        ))
+        .bind(types)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        rows.iter()
+            .map(|row| {
+                let domain: SessionDomain =
+                    enum_from(&row.try_get::<String, _>("session_domain").map_err(storage)?)?;
+                let work = row
+                    .try_get::<Option<String>, _>("team_work_id")
+                    .map_err(storage)?
+                    .map(|id| id.parse().map_err(storage))
+                    .transpose()?;
+                let identity = match (domain, work) {
+                    (SessionDomain::Solo, None) => SessionIdentity::Solo,
+                    (SessionDomain::Team, work) => SessionIdentity::Team(work),
+                    (SessionDomain::Solo, Some(_)) => {
+                        return Err(storage("solo session has team ownership"));
+                    }
+                };
+                let last_activity_at = row
+                    .try_get::<Option<String>, _>("last_activity_at")
+                    .map_err(storage)?
+                    .as_deref()
+                    .map(time_from)
+                    .transpose()?;
+                Ok(RosterSnapshot {
+                    agent: agent_from_row(row)?,
+                    identity,
+                    last_activity_at,
+                })
+            })
+            .collect()
     }
 
     pub(super) async fn delete_agent_impl(&self, id: AgentId) -> Result<(), CoreError> {

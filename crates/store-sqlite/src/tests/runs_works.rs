@@ -385,6 +385,7 @@ async fn archive_work_round_trips() {
 #[tokio::test]
 async fn work_permission_projection_is_shared_by_reads_and_config_writes() {
     use crossagents_core::{AgentClaim, ClaimRole, driver::TeamPermission};
+    use crossagents_core::store::SessionIdentity;
     use serde_json::json;
 
     let store = SqliteStore::open_in_memory().await.unwrap();
@@ -424,6 +425,15 @@ async fn work_permission_projection_is_shared_by_reads_and_config_writes() {
         assert_eq!(entry.config["permission"], choice);
         assert_eq!(*entry, store.get_agent(entry.id).await.unwrap());
     }
+    let roster = store.roster_snapshot().await.unwrap();
+    assert_eq!(roster.len(), listed.len());
+    for ((entry, agent), identity) in roster.iter().zip(&listed).zip([
+        SessionIdentity::Team(Some(work.id)), SessionIdentity::Solo, SessionIdentity::Team(Some(work.id)),
+    ]) {
+        assert_eq!(&entry.agent, agent);
+        assert_eq!(entry.identity, identity);
+        assert_eq!(entry.last_activity_at, None);
+    }
     let mut snapshot = store.get_agent(worker.id).await.unwrap().config;
     snapshot["account"] = json!("O'Reilly");
 
@@ -442,6 +452,9 @@ async fn work_permission_projection_is_shared_by_reads_and_config_writes() {
         json!({"permission": "deny", "account": "O'Reilly"})
     );
     assert_eq!(store.list_agents().await.unwrap().pop().unwrap(), projected);
+    let worker_entry = store.roster_snapshot().await.unwrap().pop().unwrap();
+    assert_eq!(worker_entry.agent, projected);
+    assert_eq!(worker_entry.identity, SessionIdentity::Team(Some(work.id)));
     let stored: String = sqlx::query_scalar("SELECT config FROM agents WHERE id = ?")
         .bind(worker.id.to_string())
         .fetch_one(store.pool())
@@ -457,6 +470,9 @@ async fn work_permission_projection_is_shared_by_reads_and_config_writes() {
         store.get_agent(worker.id).await.unwrap().config,
         json!({"account": "O'Reilly"})
     );
+    let released = store.roster_snapshot().await.unwrap().pop().unwrap();
+    assert_eq!(released.identity, SessionIdentity::Team(Some(work.id)));
+    assert_eq!(released.agent.config, json!({"account": "O'Reilly"}));
     for id in [lead.id, solo.id, worker.id] {
         store
             .update_agent_config(id, &independent_config)

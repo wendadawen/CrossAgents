@@ -1,25 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatTitleOf, conversationName, goesByName, workGroupMembers, workRouteContext, selectWorkRound } from "./workGroup.ts";
-
-const runs = [
-  {
-    run: { planner: "lead", config: { team: ["lyra", "rex"] } },
-    tasks: [{ assignee: "mia", reviewer: null, worker_template: "lyra", reviewer_template: null }],
-  },
-];
-
-test("a work group's Leaders, teams and the people on its tasks go by their names", () => {
-  const members = workGroupMembers([{ lead: "ada" }], runs);
-  assert.deepEqual([...members].sort(), ["ada", "lead", "lyra", "mia", "rex"]);
-  assert.equal(goesByName({ id: "lyra" }, members), true);
-  assert.equal(goesByName({ id: "x" }, members), false);
-  assert.equal(goesByName({ id: "x" }, members), false);
-  assert.equal(goesByName({ id: "chat" }, members), false);
-});
+import { chatTitleOf, conversationName, goesByName, workRouteContext, selectWorkRound } from "./workGroup.ts";
 
 test("a one-person conversation is its topic, else 新对话", () => {
-  const members = workGroupMembers([], runs);
+  const members = new Set(["lyra"]);
+  assert.equal(goesByName({ id: "lyra" }, members), true);
+  assert.equal(goesByName({ id: "chat" }, members), false);
   assert.equal(chatTitleOf({ topic: "  修登录页 " }), "修登录页");
   assert.equal(chatTitleOf({ topic: null }), "新对话");
   assert.equal(conversationName({ id: "chat", name: "chat-sonnet", topic: "" }, members), "新对话");
@@ -33,6 +19,7 @@ test("all team session routes use their persisted work identity, even when focus
     { id: "lead", session_domain: "team" as const, team_work_id: "work" },
     { id: "member", session_domain: "team" as const, team_work_id: "work" },
     { id: "solo", session_domain: "solo" as const, team_work_id: null },
+    { id: "staged", session_domain: "team" as const, team_work_id: null },
   ];
   for (const id of ["lead", "member"]) {
     assert.equal(workRouteContext(["s", id], agents).workId, "work");
@@ -43,6 +30,7 @@ test("all team session routes use their persisted work identity, even when focus
     assert.equal(segment.segmentId, "task");
   }
   assert.equal(workRouteContext(["s", "solo", "round", "old"], agents).workId, undefined);
+  assert.equal(workRouteContext(["s", "staged"], agents).workId, undefined);
   assert.equal(workRouteContext(["s", "member"], undefined).loading, true);
   assert.deepEqual(workRouteContext(["work", "work", "old"], undefined), { workId: "work", roundId: "old", loading: false });
 });

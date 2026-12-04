@@ -49,128 +49,31 @@ pub enum CursorMcpStatus {
     AcpEligible,
 }
 
-#[derive(Debug, Clone, PartialEq, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ListAgentsResponse {
-    #[ts(
-        type = "Array<import('./Agent').Agent & { session_domain: 'solo' | 'team', team_work_id: string | null, last_activity_at: string | null, unusable?: string, unguarded: boolean, cursor_mcp?: import('./CursorMcpStatus').CursorMcpStatus, delivery: import('./DeliveryStatus').DeliveryStatus, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
-    )]
-    pub agents: Vec<Agent>,
-    #[ts(skip)]
-    pub domains: Vec<crossagents_core::SessionDomain>,
-    #[ts(skip)]
-    pub team_work_ids: Vec<Option<crossagents_core::WorkId>>,
-    /// The latest persisted session interaction, absent for a conversation with no activity yet.
-    #[ts(skip)]
-    pub last_activity_at: Vec<Option<DateTime<Utc>>>,
-    #[ts(skip)]
-    pub unusable: Vec<Option<String>>,
-    #[ts(skip)]
-    pub unguarded: Vec<bool>,
-    #[ts(skip)]
-    pub cursor_mcp: Vec<Option<CursorMcpStatus>>,
-    #[ts(skip)]
-    pub delivery: Vec<crossagents_core::DeliveryStatus>,
-    /// What each agent is doing now (its claim), `None` when idle.
-    #[ts(skip)]
-    pub now: Vec<Option<crossagents_core::AgentNow>>,
+    pub agents: Vec<RosterEntry>,
 }
 
-impl<'de> Deserialize<'de> for ListAgentsResponse {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Entry {
-            #[serde(flatten)]
-            agent: Agent,
-            session_domain: crossagents_core::SessionDomain,
-            team_work_id: Option<crossagents_core::WorkId>,
-            last_activity_at: Option<DateTime<Utc>>,
-            #[serde(default)]
-            unusable: Option<String>,
-            #[serde(default)]
-            unguarded: bool,
-            #[serde(default)]
-            cursor_mcp: Option<CursorMcpStatus>,
-            delivery: crossagents_core::DeliveryStatus,
-            #[serde(default)]
-            now: Option<crossagents_core::AgentNow>,
-        }
-        #[derive(Deserialize)]
-        struct Response {
-            agents: Vec<Entry>,
-        }
-        let entries = Response::deserialize(deserializer)?.agents;
-        let mut out = Self {
-            agents: Vec::new(),
-            domains: Vec::new(),
-            team_work_ids: Vec::new(),
-            last_activity_at: Vec::new(),
-            unusable: Vec::new(),
-            unguarded: Vec::new(),
-            cursor_mcp: Vec::new(),
-            delivery: Vec::new(),
-            now: Vec::new(),
-        };
-        for e in entries {
-            out.agents.push(e.agent);
-            out.domains.push(e.session_domain);
-            out.team_work_ids.push(e.team_work_id);
-            out.last_activity_at.push(e.last_activity_at);
-            out.unusable.push(e.unusable);
-            out.unguarded.push(e.unguarded);
-            out.cursor_mcp.push(e.cursor_mcp);
-            out.delivery.push(e.delivery);
-            out.now.push(e.now);
-        }
-        Ok(out)
-    }
-}
-
-impl Serialize for ListAgentsResponse {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Entry<'a> {
-            #[serde(flatten)]
-            agent: &'a Agent,
-            session_domain: crossagents_core::SessionDomain,
-            team_work_id: Option<crossagents_core::WorkId>,
-            last_activity_at: Option<DateTime<Utc>>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            unusable: Option<&'a str>,
-            unguarded: bool,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            cursor_mcp: Option<CursorMcpStatus>,
-            delivery: crossagents_core::DeliveryStatus,
-            now: Option<&'a crossagents_core::AgentNow>,
-        }
-        #[derive(Serialize)]
-        struct Response<'a> {
-            agents: Vec<Entry<'a>>,
-        }
-        if self.domains.len() != self.agents.len() || self.team_work_ids.len() != self.agents.len() {
-            return Err(serde::ser::Error::custom("agent roster is missing session identity"));
-        }
-        if self.last_activity_at.len() != self.agents.len() {
-            return Err(serde::ser::Error::custom("agent roster is missing session activity"));
-        }
-        let agents = self
-            .agents
-            .iter()
-            .enumerate()
-            .map(|(i, agent)| Entry {
-                agent,
-                session_domain: self.domains[i],
-                team_work_id: self.team_work_ids[i],
-                last_activity_at: self.last_activity_at[i],
-                unusable: self.unusable.get(i).and_then(Option::as_deref),
-                unguarded: self.unguarded.get(i).copied().unwrap_or(false),
-                cursor_mcp: self.cursor_mcp.get(i).copied().flatten(),
-                delivery: self.delivery.get(i).copied().unwrap_or_default(),
-                now: self.now.get(i).and_then(Option::as_ref),
-            })
-            .collect();
-        Response { agents }.serialize(serializer)
-    }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RosterEntry {
+    #[serde(flatten)]
+    pub agent: Agent,
+    pub session_domain: crossagents_core::SessionDomain,
+    pub team_work_id: Option<crossagents_core::WorkId>,
+    /// Latest persisted conversation activity; null when there has been none.
+    pub last_activity_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unusable: Option<String>,
+    pub unguarded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cursor_mcp: Option<CursorMcpStatus>,
+    pub delivery: crossagents_core::DeliveryStatus,
+    /// The active claim; null when idle.
+    pub now: Option<crossagents_core::AgentNow>,
 }
 
 /// `POST /v1/agents/{key}/name`: a person renames the agent.

@@ -2,6 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import type { Agent } from "@bindings/Agent";
+import type { RosterEntry } from "@bindings/RosterEntry";
 import type { HubInfo } from "@bindings/HubInfo";
 import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
@@ -58,7 +59,6 @@ const loadWorks = async (): Promise<Work[]> => {
 };
 const loadQuestions = (): Promise<ListQuestionsResponse> => api.questions(true);
 
-type ListedAgent = Awaited<ReturnType<typeof api.listAgents>>["agents"][number];
 // Hold the newest SSE clock even before the first roster arrives (or when a new agent is
 // still absent from an in-flight roster). Reset with the hub identity, not a transient reconnect.
 const activityClocks = new Map<string, string>();
@@ -68,7 +68,7 @@ function newerActivity(current: string | null, incoming: string | null | undefin
   return incoming && (!current || compareInstants(incoming, current) > 0) ? incoming : current;
 }
 
-function mergeAgentActivity(current: ListedAgent[] | undefined, incoming: ListedAgent[]): ListedAgent[] {
+function mergeAgentActivity(current: RosterEntry[] | undefined, incoming: RosterEntry[]): RosterEntry[] {
   const cached = new Map<string, string | null>(current?.map((agent) => [agent.id, agent.last_activity_at]));
   return incoming.map((agent) => {
     const last_activity_at = newerActivity(newerActivity(agent.last_activity_at, cached.get(agent.id)), activityClocks.get(agent.id));
@@ -76,17 +76,17 @@ function mergeAgentActivity(current: ListedAgent[] | undefined, incoming: Listed
   });
 }
 
-const agentsLoadedListeners = new Set<(agents: readonly ListedAgent[], seq: number) => void>();
-export function onAgentsLoaded(listener: (agents: readonly ListedAgent[], seq: number) => void): () => void {
+const agentsLoadedListeners = new Set<(agents: readonly RosterEntry[], seq: number) => void>();
+export function onAgentsLoaded(listener: (agents: readonly RosterEntry[], seq: number) => void): () => void {
   agentsLoadedListeners.add(listener);
   return () => agentsLoadedListeners.delete(listener);
 }
 
-const loadAgents = (): Promise<ListedAgent[]> => {
+const loadAgents = (): Promise<RosterEntry[]> => {
   const seq = hubEventBus.getLatestSeq();
   const epoch = hubEventBus.getEpoch();
-  hubStore.cache.peek<ListedAgent[]>(HUB_KEYS.agents)?.setRefreshMerge(mergeAgentActivity);
-  return api.listAgents(true).then((r) => {
+  hubStore.cache.peek<RosterEntry[]>(HUB_KEYS.agents)?.setRefreshMerge(mergeAgentActivity);
+  return api.listAgents().then((r) => {
     const agents = r.agents;
     if (hubEventBus.getEpoch() === epoch) agentsLoadedListeners.forEach((l) => {
       try {
@@ -362,7 +362,7 @@ function webEvents() {
 }
 
 export function upsertAgentInCache(agent: Agent): void {
-  patchHubResource<ListedAgent[]>(HUB_KEYS.agents, (list) => {
+  patchHubResource<RosterEntry[]>(HUB_KEYS.agents, (list) => {
     if (!list) return undefined;
     const idx = list.findIndex((a) => a.id === agent.id);
     if (idx < 0) return undefined;
@@ -392,7 +392,7 @@ onHubEvent((event) => {
     const previous = activityClocks.get(activeAgent);
     if (!previous || compareInstants(event.ts, previous) > 0) {
       activityClocks.set(activeAgent, event.ts);
-      patchHubResource<ListedAgent[]>(HUB_KEYS.agents, (list) => {
+      patchHubResource<RosterEntry[]>(HUB_KEYS.agents, (list) => {
         if (!list) return undefined;
         const idx = list.findIndex((agent) => agent.id === activeAgent);
         if (idx < 0) return undefined;
@@ -415,7 +415,7 @@ onHubEvent((event) => {
       upsertAgentInCache(event.data.agent);
       break;
     case "agent.status_changed":
-      patchHubResource<Agent[]>(HUB_KEYS.agents, (list) => {
+      patchHubResource<RosterEntry[]>(HUB_KEYS.agents, (list) => {
         if (!list) return undefined;
         const idx = list.findIndex((a) => a.id === event.data.id);
         if (idx < 0 || list[idx].status === event.data.to) return undefined;
@@ -426,7 +426,7 @@ onHubEvent((event) => {
       break;
     case "agent.removed":
       activityClocks.delete(event.data.id);
-      patchHubResource<Agent[]>(HUB_KEYS.agents, (list) => {
+      patchHubResource<RosterEntry[]>(HUB_KEYS.agents, (list) => {
         if (!list) return undefined;
         const next = list.filter((a) => a.id !== event.data.id);
         return next.length === list.length ? undefined : next;
@@ -455,7 +455,7 @@ export const useHubInfo = (_deps: unknown[] = [], canLoad?: () => boolean) =>
 export const useWorks = (enabled = true) =>
   useSharedHubResource<Work[]>(HUB_KEYS.works, loadWorks, isWorkEvent, { enabled, pinned: true });
 /** Canonical shared hooks used across multiple views. */
-export const useSharedAgents = () => useSharedHubResource<ListedAgent[]>(HUB_KEYS.agents, loadAgents, isAgentEvent, { pinned: true });
+export const useSharedAgents = () => useSharedHubResource<RosterEntry[]>(HUB_KEYS.agents, loadAgents, isAgentEvent, { pinned: true });
 export const useSharedQuestions = () => useSharedHubResource<ListQuestionsResponse>(HUB_KEYS.questions, loadQuestions, isQuestionEvent, { pinned: true });
 export const useSharedNetwork = () => useSharedHubResource<NetworkOverview>(HUB_KEYS.network, loadNetwork, isNetworkEvent, { pinned: true });
 export function seedNetworkOverview(data: NetworkOverview): void {
