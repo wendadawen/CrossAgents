@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use tokio::sync::{Notify, mpsc, watch};
 
-use super::super::wire::{FromHost, encode};
+use super::super::wire::{FromHost, ReplayWindow, encode};
 
 /// Frames kept for a hub that is away; the oldest go first beyond this.
-const KEEP: usize = 100_000;
+pub(super) const KEEP: usize = 100_000;
 // The HTTP message body is capped at ~54.3 MiB (40 MiB raw attachments in
 // base64 plus 1 MiB). 96 MiB leaves room for JSON envelopes and internal prompts.
 pub(super) const INPUT_BUDGET: usize = 96 * 1024 * 1024;
@@ -153,19 +153,38 @@ impl State {
         seq
     }
 
-    pub(super) fn ack(&self, seq: u64) {
+    pub(super) fn ack(&self, conn: u64, seq: u64) -> bool {
         let mut f = crate::lock_unpoisoned(&self.frames);
+        if !f.conn.as_ref().is_some_and(|(id, _)| *id == conn) || seq == 0 || seq > f.next {
+            return false;
+        }
         f.acked = f.acked.max(seq);
         while f.kept.front().is_some_and(|(s, _)| *s <= seq) {
             f.kept.pop_front();
         }
         drop(f);
         self.changed.notify_waiters();
+        true
     }
 
     /// Makes `conn` the connected hub, after sending it everything not acknowledged.
-    pub(super) fn attach(&self, id: u64, conn: mpsc::UnboundedSender<String>) {
+    pub(super) fn attach(
+        &self,
+        id: u64,
+        child_pid: Option<u32>,
+        conn: mpsc::UnboundedSender<String>,
+    ) {
         let mut f = crate::lock_unpoisoned(&self.frames);
+        let replay = ReplayWindow {
+            acknowledged: f.acked,
+            first_retained: f.kept.front().map_or(f.next + 1, |(seq, _)| *seq),
+            last: f.next,
+        };
+        let hello = FromHost::Hello {
+            child_pid,
+            replay: Some(replay),
+        };
+        let _ = conn.send(encode(&hello));
         for (_, line) in &f.kept {
             let _ = conn.send(line.clone());
         }
@@ -183,8 +202,8 @@ impl State {
         self.changed.notify_waiters();
     }
 
-    /// The agent ended and a hub read it.
-    pub(super) fn delivered(&self) -> bool {
+    /// The host's exit frame is covered by a durable receipt acknowledgement.
+    pub(super) fn end_acknowledged(&self) -> bool {
         let f = crate::lock_unpoisoned(&self.frames);
         f.exit.is_some_and(|exit| f.acked >= exit)
     }

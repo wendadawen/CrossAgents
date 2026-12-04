@@ -587,3 +587,151 @@ async fn an_inflight_shell_result_cannot_revalidate_an_edited_contract() {
     assert!(current.report.checks[0].passed());
     assert_eq!(current.report.receipt.as_ref().unwrap().spec, spec);
 }
+
+#[tokio::test]
+async fn merged_tasks_with_a_reverted_net_diff_have_no_pending_delivery() {
+    let repo = git_repo();
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut w = t.watch().await;
+    let id = merged_run(&t, &mut w, boss, coder).await;
+    let run = t.hub.bus.store().get_run(id.parse().unwrap()).await.unwrap();
+    let lead = t.hub.bus.store().get_agent(run.planner).await.unwrap();
+    // Revert the accepted work on the actual integration checkout. The task remains merged.
+    git_ok(&lead.cwd, &["restore", "--source", &run.base_branch, "--staged", "--worktree", "--", "."]);
+    git_ok(&lead.cwd, &["commit", "-m", "revert integrated changes"]);
+    let response = t.post(&format!("/v1/runs/{id}/finish"), json!({"summary":"done"})).await;
+    assert_eq!(response.status(), 200);
+    let detail: Value = response.json().await.unwrap();
+    assert_eq!(detail["tasks"][0]["status"], "merged");
+    assert_eq!(detail["run"]["delivery"]["state"], "no_changes");
+    assert!(detail["run"]["pending_since"].is_null());
+    let diff: Value = t.get(&format!("/v1/runs/{id}/diff")).await.json().await.unwrap();
+    assert_eq!(diff["diff"], "");
+    drop(w);
+    let t = restart_hub(t).await;
+    let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
+    assert_eq!(detail["run"]["delivery"]["state"], "no_changes");
+    assert_eq!(t.post(&format!("/v1/runs/{id}/land"), json!({})).await.status(), 409);
+}
+
+#[tokio::test]
+async fn failed_round_with_work_has_a_durable_pending_clock_and_can_land() {
+    let repo = git_repo();
+    commit_on_main(repo.path(), "crossagents.toml", "[run]\nchecks = ['git grep -q allowed -- a.txt']\n");
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut w = t.watch().await;
+    let id = merged_run(&t, &mut w, boss, coder).await;
+    let run_id = id.parse().unwrap();
+    let store = t.hub.bus.store();
+    let run = store.get_run(run_id).await.unwrap();
+    let lead = store.get_agent(run.planner).await.unwrap();
+    let result = t.hub.orchestrator.call_tool(&lead, "run_finish", json!({"summary":"check fails"})).await;
+    assert!(result.is_err());
+    let current: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
+    assert_eq!(current["run"]["delivery"]["verification"], "failed");
+    let response = t.post(&format!("/v1/runs/{id}/finish"), json!({"summary":"keep the work"})).await;
+    assert_eq!(response.status(), 200);
+    let detail: Value = response.json().await.unwrap();
+    assert_eq!(detail["run"]["status"], "failed");
+    assert_eq!(detail["run"]["delivery"]["state"], "pending");
+    let pending = detail["run"]["pending_since"].as_str().unwrap().to_owned();
+    let mut run = store.get_run(run_id).await.unwrap();
+    let work_id = run.work_id.unwrap();
+    run.note = Some("metadata update".into());
+    run.updated_at = chrono::Utc::now() + chrono::Duration::seconds(60);
+    store.update_run(&run).await.unwrap();
+    drop(w);
+    let t = restart_hub(t).await;
+    let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
+    assert_eq!(detail["run"]["pending_since"], pending);
+    let work: Value = t.get(&format!("/v1/works/{work_id}")).await.json().await.unwrap();
+    assert_eq!(work["runs"][0]["pending_since"], pending);
+    assert_eq!(work["runs"][0]["delivery"], detail["run"]["delivery"]);
+    let response = t.post(&format!("/v1/runs/{id}/land"), json!({"mode":"squash"})).await;
+    assert_eq!(response.status(), 200);
+    let detail: Value = response.json().await.unwrap();
+    assert_eq!(detail["run"]["status"], "failed");
+    assert_eq!(detail["run"]["delivery"]["state"], "squashed");
+    assert_eq!(detail["run"]["delivery"]["reference"], git(repo.path(), &["rev-parse", "HEAD"]));
+    assert_eq!(detail["run"]["delivery"]["verification"], "stale");
+    assert!(detail["run"]["pending_since"].is_null());
+}
+
+#[tokio::test]
+async fn checks_on_an_old_sha_do_not_fail_or_verify_new_round_content() {
+    let repo = git_repo();
+    commit_on_main(repo.path(), "crossagents.toml", "[run]\nchecks = ['git grep -q allowed -- a.txt']\n");
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut w = t.watch().await;
+    let id = merged_run(&t, &mut w, boss, coder).await;
+    let store = t.hub.bus.store();
+    let run = store.get_run(id.parse().unwrap()).await.unwrap();
+    let lead = store.get_agent(run.planner).await.unwrap();
+    assert!(t.hub.orchestrator.call_tool(&lead, "run_finish", json!({"summary":"old check"})).await.is_err());
+    let old: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
+    assert_eq!(old["run"]["delivery"]["verification"], "failed");
+    std::fs::write(lead.cwd.join("a.txt"), "allowed").unwrap();
+    git_ok(&lead.cwd, &["add", "a.txt"]);
+    git_ok(&lead.cwd, &["commit", "-m", "fix the check"]);
+    let response = t.post(&format!("/v1/runs/{id}/finish"), json!({"summary":"human closes without rechecking"})).await;
+    assert_eq!(response.status(), 200);
+    let detail: Value = response.json().await.unwrap();
+    assert_eq!(detail["run"]["status"], "completed");
+    assert_eq!(detail["run"]["delivery"]["verification"], "stale");
+    assert_eq!(detail["run"]["checks_commit"], old["run"]["checks_commit"]);
+    assert_ne!(detail["run"]["delivery"]["version"], old["run"]["delivery"]["version"]);
+}
+
+#[tokio::test]
+async fn plan_pending_clock_is_from_submission_and_survives_restart_and_metadata() {
+    use crossagents_core::RunStatus;
+    let repo = git_repo();
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut watcher = t.watch().await;
+    let request = call("plan_submit", json!({ "tasks": [{"key":"a", "title":"a", "spec":{"goal":"write a"}}] }));
+    let response = t.post("/v1/works", json!({"request":request,"planner":boss,"worker":coder,"policy":{"plan_approval":"required"}})).await;
+    assert_eq!(response.status(), 201);
+    let created: Value = response.json().await.unwrap();
+    let id = created["id"].as_str().unwrap();
+    watcher.until("plan submitted", common::run_status_is(id, RunStatus::AwaitingApproval)).await;
+    let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
+    let since = detail["run"]["pending_since"].as_str().unwrap().to_owned();
+    assert!(since.as_str() >= created["created_at"].as_str().unwrap());
+    let store = t.hub.bus.store();
+    let mut row = store.get_run(id.parse().unwrap()).await.unwrap();
+    row.note = Some("metadata".into());
+    row.updated_at = chrono::Utc::now() + chrono::Duration::seconds(120);
+    store.update_run(&row).await.unwrap();
+    drop(watcher);
+    let t = restart_hub(t).await;
+    let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
+    assert_eq!(detail["run"]["pending_since"], since);
+    let response = t.post(&format!("/v1/runs/{id}/reject"), json!({"reason":"revise"})).await;
+    assert_eq!(response.status(), 200);
+    let detail: Value = response.json().await.unwrap();
+    assert!(detail["run"]["pending_since"].is_null());
+}
+
+#[tokio::test]
+async fn successful_checks_are_bound_to_their_input_sha_not_the_later_merge() {
+    let repo = git_repo();
+    commit_on_main(repo.path(), "crossagents.toml", "[run]\nchecks = ['git rev-parse --verify HEAD']\n");
+    let (t, boss, coder) = setup_team(repo.path()).await;
+    let mut w = t.watch().await;
+    let id = merged_run(&t, &mut w, boss, coder).await;
+    let store = t.hub.bus.store();
+    let run = store.get_run(id.parse().unwrap()).await.unwrap();
+    let lead = store.get_agent(run.planner).await.unwrap();
+    t.hub.orchestrator.call_tool(&lead, "run_finish", json!({"summary":"checked"})).await.unwrap();
+    let checked: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
+    assert_eq!(checked["run"]["delivery"]["verification"], "verified");
+    assert_eq!(checked["run"]["delivery"]["version"], checked["run"]["checks_commit"]);
+    commit_on_main(repo.path(), "b.txt", "new base content");
+    let response = t.post(&format!("/v1/runs/{id}/land"), json!({"mode":"merge"})).await;
+    assert_eq!(response.status(), 200);
+    let merged: Value = response.json().await.unwrap();
+    assert_eq!(merged["run"]["delivery"]["state"], "merged");
+    assert_eq!(merged["run"]["delivery"]["reference"], git(repo.path(), &["rev-parse", "HEAD"]));
+    assert_eq!(merged["run"]["delivery"]["verification"], "stale");
+    assert_eq!(merged["run"]["checks_commit"], checked["run"]["checks_commit"]);
+}

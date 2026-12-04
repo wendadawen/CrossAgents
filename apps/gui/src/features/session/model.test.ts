@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
+import type { ToolLifecycle } from "@bindings/ToolLifecycle";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import {
   actionCardModel,
@@ -19,7 +20,7 @@ import {
   summarizeProcessSteps,
   turnStopNote,
 } from "./model.ts";
-import { awaitsLanding, headWord, linesOf, runWord, terminalRunNote } from "./runModel.ts";
+import { awaitsLanding, deliveryWord, headWord, linesOf, runWord, terminalRunNote, verificationWord } from "./runModel.ts";
 import type { Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
@@ -168,7 +169,7 @@ test("turnStopNote returns null on end_turn and danger metadata on failure stops
 });
 
 test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => {
-  const awaitingLand = makeRun({ status: "completed", landed: null, nothing_to_land: false });
+  const awaitingLand = makeRun({ status: "completed", delivery: { state: "pending", target: "main", reference: "round", version: "sha", verification: "unverified" } });
   assert.equal(awaitsLanding(awaitingLand), true);
   assert.equal(runWord(awaitingLand).word, "等你");
   assert.equal(headWord(awaitingLand)?.word, "等你");
@@ -176,10 +177,22 @@ test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => 
   const doneLanded = makeRun({
     status: "completed",
     landed: { mode: "merge", by: "person", reference: "abc123", at: "2026-12-01T00:00:00Z" },
+    delivery: { state: "merged", target: "main", reference: "abc123", version: "abc123", verification: "stale" },
   });
   assert.equal(awaitsLanding(doneLanded), false);
   assert.equal(runWord(doneLanded).word, "完成");
   assert.equal(headWord(doneLanded), undefined);
+
+  const failed = makeRun({ ...awaitingLand, status: "failed" });
+  assert.equal(awaitsLanding(failed), true);
+  assert.equal(runWord(failed).word, "失败");
+  assert.match(runWord(failed).detail ?? "", /待合并/);
+  const pr = makeRun({ ...doneLanded, delivery: { state: "pr_opened", target: "main", reference: "https://example.test/pull/1", version: "sha", verification: "stale" } });
+  assert.equal(awaitsLanding(pr), false);
+  assert.equal(deliveryWord(pr), "已创建 PR");
+  assert.equal(runWord(pr).detail, "已创建 PR");
+  assert.equal(verificationWord(pr), "旧版本有检查记录，当前版本未验证");
+  assert.equal(awaitsLanding(makeRun({ status: "completed" })), false);
 
   const cancelled = makeRun({ status: "cancelled" });
   assert.equal(runWord(cancelled).word, "取消");
@@ -223,13 +236,19 @@ test("linesOf matches assignees strictly by agent.id and builds task detail link
   assert.equal(linesOf(run, [task], [worker], undefined, worker.id)[0].href, `#/s/w-1/round/${run.id}/t-9`);
 });
 
+const completedTool: ToolLifecycle = { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "vendor_completed", driver: "codex-native" } } };
+const refusedTool: ToolLifecycle = { state: "terminal", outcome: { kind: "refused", evidence: { source: "vendor_declined", driver: "codex-native" } } };
+const failedTool: ToolLifecycle = { state: "terminal", outcome: { kind: "failed", evidence: { source: "vendor_failed", driver: "codex-native" } } };
+const unknownTool: ToolLifecycle = { state: "terminal", outcome: { kind: "unknown", evidence: { source: "turn_ended_without_completion" } } };
+const toolKey = (vendor_call_id: string) => ({ agent_id: "agent", session_instance_id: "session", message_id: "turn", vendor_call_id });
+
 test("actionCardModel and needsToolDetail detect slim calls and refusals", () => {
   const slimCall: ToolCall = {
     type: "tool_call",
     tool_call_id: "tc-1",
     title: "spawn",
     kind: "other",
-    status: "completed",
+    key: toolKey("tc-1"), lifecycle: completedTool,
     has_detail: true,
   };
   assert.equal(needsToolDetail(slimCall), true);
@@ -240,17 +259,24 @@ test("actionCardModel and needsToolDetail detect slim calls and refusals", () =>
     tool_call_id: "tc-2",
     title: "agent_spawn",
     kind: "other",
-    status: "failed",
+    key: toolKey("tc-2"), lifecycle: refusedTool,
     detail: {
       arguments: JSON.stringify({ name: "bob", model: "gpt-5" }),
       error: "conflict: already exists",
-    } as ToolCall["detail"],
+      changes: [],
+    },
   };
   const card = actionCardModel("agent_spawn", refusedSpawn);
-  assert.equal(card.refused, true);
+  assert.equal(card.presentation.state, "refused");
   assert.equal(card.what, "想加 bob（gpt-5）");
-  assert.equal(card.reason, "already exists");
+  assert.equal(card.reason, "conflict: already exists");
   assert.equal(card.hasDetail, true);
+  const slimRefused = { ...refusedSpawn, detail: undefined, has_detail: true };
+  assert.equal(actionCardModel("agent_spawn", slimRefused).presentation.state, card.presentation.state);
+  const successWithSameText = { ...refusedSpawn, lifecycle: completedTool };
+  assert.equal(actionCardModel("agent_spawn", successWithSameText).presentation.state, "succeeded");
+  const unknownWithSameText = { ...refusedSpawn, key: null, lifecycle: unknownTool };
+  assert.equal(actionCardModel("agent_spawn", unknownWithSameText).presentation.state, "unknown");
 });
 
 function makeStepTool(kind: string | null, overrides: Partial<ToolCall> = {}): Step {
@@ -259,7 +285,7 @@ function makeStepTool(kind: string | null, overrides: Partial<ToolCall> = {}): S
     tool_call_id: "tc",
     title: kind ?? "tool",
     kind,
-    status: "completed",
+    key: toolKey("tc"), lifecycle: completedTool,
     ...overrides,
   };
 }
@@ -287,7 +313,7 @@ test("summarizeProcessSteps builds Cursor-style summaries across reasoning, read
   assert.equal(
     summarizeProcessSteps([
       makeStepTool("execute", { detail: { duration_ms: 2400, changes: [] } }),
-      makeStepTool("execute", { status: "failed" }),
+      makeStepTool("execute", { lifecycle: failedTool }),
     ]),
     "跑 2 条命令 · 2s · 1 个失败",
   );

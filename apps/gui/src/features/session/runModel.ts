@@ -6,12 +6,34 @@ import { runHash } from "../../lib/routes.ts";
 import { doerOf } from "../../lib/doer.ts";
 import { activityWord, taskWord, type Word } from "../../lib/taskWord.ts";
 import type { Line } from "./types.ts";
-import { worksInCheckout } from "../../lib/runMode.ts";
 import { isWaitingForUser } from "../../lib/continuation.ts";
 
-/** Whether a round's result still has to be merged by the person. */
+/** Whether a round has an actual pending delivery and can be landed by the person. */
 export const awaitsLanding = (run: Run): boolean =>
-  run.status === "completed" && !run.landed && worksInCheckout(run) && !run.nothing_to_land;
+  (run.status === "completed" || run.status === "failed") && run.delivery?.state === "pending";
+
+export const deliveryTarget = (run: Run): string => run.delivery?.target ?? run.base_branch;
+
+export function deliveryWord(run: Run): string {
+  switch (run.delivery?.state) {
+    case "no_changes": return "没有改动";
+    case "pending": return `改动待合并到 ${deliveryTarget(run)}`;
+    case "merged": return `已合并到 ${deliveryTarget(run)}`;
+    case "squashed": return `已压缩合并到 ${deliveryTarget(run)}`;
+    case "pr_opened": return "已创建 PR";
+    case "in_place": return "改动在工作目录里";
+    default: return "交付状态未知";
+  }
+}
+
+export function verificationWord(run: Run): string {
+  switch (run.delivery?.verification) {
+    case "verified": return "当前版本已验证";
+    case "stale": return "旧版本有检查记录，当前版本未验证";
+    case "failed": return "当前版本检查失败";
+    default: return "当前版本未验证";
+  }
+}
 
 /**
  * A round has durable lifecycle plus Hub-observed execution while it is open.
@@ -29,20 +51,10 @@ export function runWord(run: Run, activity?: ExecutionActivity): Word {
     case "paused":
       return { word: "等你", tone: "you", detail: run.note ?? "已暂停，等你决定" };
     case "completed":
-      if (awaitsLanding(run)) return { word: "等你", tone: "you", detail: `做完了，等你合并到 ${run.base_branch}` };
-      return {
-        word: "完成",
-        tone: "ok",
-        detail: run.landed
-          ? `已经在 ${run.base_branch} 上`
-          : run.nothing_to_land
-            ? "没有改动"
-            : !worksInCheckout(run)
-              ? "改动已直接写在文件夹里"
-              : "完成",
-      };
+      if (awaitsLanding(run)) return { word: "等你", tone: "you", detail: `做完了，等你合并到 ${deliveryTarget(run)}` };
+      return { word: "完成", tone: "ok", detail: deliveryWord(run) };
     case "failed":
-      return { word: "失败", tone: "back", detail: run.note ?? "失败" };
+      return { word: "失败", tone: "back", detail: [run.note, deliveryWord(run)].filter(Boolean).join(" · ") };
     case "cancelled":
       return { word: "取消", tone: "off", detail: "已取消" };
   }

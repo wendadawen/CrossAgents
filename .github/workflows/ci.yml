@@ -191,6 +191,23 @@ jobs:
         with:
           node-version: 24
 
+      - uses: actions/setup-python@v6
+        id: native-python
+        with:
+          python-version: "3.12"
+
+      # The Hub protocol fixtures launch Python directly as python3, including on Windows.
+      - name: Provide Windows python3 executable
+        id: native-windows-python3
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $python3 = Join-Path $env:pythonLocation 'python3.exe'
+          if (!(Test-Path $python3)) {
+            Copy-Item (Join-Path $env:pythonLocation 'python.exe') $python3
+          }
+          python3 --version
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -272,6 +289,42 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources
+      - name: Native mock-agent continuation wait tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test continuation_wait --locked
+      - name: Native mock-agent review workspace tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test review_workspace --locked
+      - name: Native mock-agent tool lifecycle and runtime host adoption tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test tool_lifecycle --locked
+      - name: Native Hub ACP and Codex protocol fixture tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-hub --test tool_lifecycle --locked
+      - name: Native mock-agent host commit evidence tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-mock-agent --test host_commit_evidence --locked
+      - name: Native host wire round-trip test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-drivers --lib --locked host::wire::tests::frames_round_trip -- --exact
+      - name: Native host journal commit failure test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-drivers --lib --locked host::client::tests::storage_failure_never_acknowledges_a_source_frame -- --exact
+      - name: Native host acknowledgement replay test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-drivers --lib --locked host::serve::tests::replays_what_was_not_acknowledged -- --exact
+      - name: Native host retained replay window test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo test -p crossagents-drivers --lib --locked host::serve::tests::retained_window_reports_evicted_unacknowledged_frames -- --exact
 
   gui:
     name: GUI Typecheck, Unit & Remote Tests

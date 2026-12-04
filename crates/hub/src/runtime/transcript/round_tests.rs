@@ -39,6 +39,9 @@ fn a_creation_event_without_a_work_still_takes_the_store_round() {
         checks_snapshot: None,
         checks_commit: None,
         nothing_to_land: false,
+        checks_expected: None,
+        delivery: None,
+        pending_since: None,
         created_at: at,
         updated_at: at,
     };

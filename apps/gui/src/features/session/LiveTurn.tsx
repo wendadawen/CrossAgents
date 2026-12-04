@@ -1,4 +1,5 @@
 import type { TranscriptItem } from "@bindings/TranscriptItem";
+import { toolKeyString } from "../../lib/toolcall";
 import { useClockTick } from "../../lib/clock";
 import { usePulse, useRateSamples } from "../../state/activity";
 import { runHash } from "../../lib/routes";
@@ -87,7 +88,7 @@ export function LiveLine({
   const pulse = usePulse(agentId);
   const seenAt = quietBaseline({ lastOutputAt, since, pulseAt: pulse?.at });
   const last = items[items.length - 1];
-  const onScreen = last?.type === "tool_call" && shown.id === last.tool_call_id;
+  const onScreen = last?.type === "tool_call" && last.key && shown.id === toolKeyString(last.key);
   const current = onScreen ? undefined : liveNow(items, cwd);
   const quiet = seenAt !== undefined ? quietSeconds(seenAt, now) : 0;
   return (

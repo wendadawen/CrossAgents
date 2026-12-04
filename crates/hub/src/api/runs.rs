@@ -60,23 +60,27 @@ pub(super) async fn create_run(
             policy: req.policy.unwrap_or_default(),
         },
     };
-    let run = state
+    let mut run = state
         .orchestrator
         .create_run_with_choice(new, req.fresh, req.restore)
         .await?;
+    run.delivery = Some(state.orchestrator.project_delivery(&run).await);
     Ok((StatusCode::CREATED, Json(run)))
 }
 
 pub(super) async fn list_runs(
     State(state): State<Arc<AppState>>,
 ) -> ApiResult<Json<ListRunsResponse>> {
-    Ok(Json(ListRunsResponse {
-        runs: state.store().list_runs().await?,
-    }))
+    let mut runs = state.store().list_runs().await?;
+    for run in &mut runs {
+        run.delivery = Some(state.orchestrator.project_delivery(run).await);
+    }
+    Ok(Json(ListRunsResponse { runs }))
 }
 
 async fn run_detail(state: &AppState, id: RunId) -> ApiResult<Json<RunDetail>> {
-    let run = state.store().get_run(id).await?;
+    let mut run = state.store().get_run(id).await?;
+    run.delivery = Some(state.orchestrator.project_delivery(&run).await);
     let round = state.store().round_index().await?.get(&id).map(|place| place.round);
     let tasks = state.store().list_tasks(id).await?;
     let execution = state.execution(&run, &tasks).await?;

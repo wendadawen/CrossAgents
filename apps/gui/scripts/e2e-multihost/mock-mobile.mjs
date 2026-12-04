@@ -142,7 +142,7 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
               hub_id: "hub-pro-uuid",
               version: "0.6.0",
               debug: false,
-              api: "v3",
+              api: "v4",
               pid: 5151,
               home: "/Users/dev/.crossagents",
               started_at: nowIso(),

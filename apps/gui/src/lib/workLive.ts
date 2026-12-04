@@ -1,5 +1,6 @@
 // Live turn progress, activity labels, quiet detection, and duration formatting.
 import type { TranscriptItem } from "@bindings/TranscriptItem";
+import { toolKeyString, toolPresentation, toolRunning } from "./toolcall.ts";
 import { tailLines } from "./diff.ts";
 import { stepCategory, stepLine } from "./workGroups.ts";
 
@@ -9,7 +10,7 @@ export function liveActivity(items: TranscriptItem[]): string {
   if (!last) return "思考中";
   if (last.type === "output") return last.stream === "thought" ? "推理中" : "回复中";
   if (last.type === "error" || last.type === "warning" || last.type === "permission" || last.type === "steer") return "工作中";
-  if (last.status === "completed" || last.status === "failed") return "工作中";
+  if (!toolRunning(last)) return "工作中";
   switch (stepCategory(last)) {
     case "command":
       return "运行命令";
@@ -71,7 +72,7 @@ function produced(item: TranscriptItem): string {
     case "output":
       return `${item.stream}:${item.text.length}`;
     case "tool_call":
-      return `${item.tool_call_id}:${item.status}:${item.output?.length ?? 0}:${item.detail?.arguments?.length ?? 0}`;
+      return `${item.key ? toolKeyString(item.key) : "unknown"}:${toolPresentation(item).state}:${item.output?.length ?? 0}:${item.detail?.arguments?.length ?? 0}`;
     default:
       return item.type;
   }
@@ -107,7 +108,7 @@ export function liveNow(items: TranscriptItem[], cwd?: string, maxLines = 3): Li
   }
   if (last.type !== "tool_call") return undefined;
   const title = stepLine(last, cwd);
-  const live = last.status === "in_progress" || last.status === "pending";
+  const live = toolRunning(last);
   if (!live || !last.output) return { title };
   const tail = tailLines(last.output, maxLines);
   const lines = tail.text.split("\n").filter((l) => l.length > 0);

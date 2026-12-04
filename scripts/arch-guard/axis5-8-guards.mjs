@@ -350,6 +350,15 @@ function checkRequiredCiLanes(ci) {
   const nativeNode = byId("tauri-desktop-native", "native-node");
   requireLines(nativeNode, ["uses: actions/setup-node@v7", "node-version: 24"], "native executor Node runtime");
   if (/^\s*if:/m.test(nativeNode ?? "")) fail("native executor Node runtime must not be conditionally skipped");
+  const nativePython = byId("tauri-desktop-native", "native-python");
+  requireLines(nativePython, ["uses: actions/setup-python@v6", 'python-version: "3.12"'], "native Hub protocol fixture Python runtime");
+  if (/^\s*if:/m.test(nativePython ?? "")) fail("native Hub protocol fixture Python runtime must not be conditionally skipped");
+  requireLines(byId("tauri-desktop-native", "native-windows-python3"), [
+    "if: ${{ !cancelled() && runner.os == 'Windows' }}", "shell: pwsh",
+    "$python3 = Join-Path $env:pythonLocation 'python3.exe'",
+    "Copy-Item (Join-Path $env:pythonLocation 'python.exe') $python3",
+    "python3 --version",
+  ], "native Windows Hub protocol fixture executable");
 
   for (const cmd of [
     "node scripts/bump-version.mjs --check",
@@ -401,6 +410,10 @@ function checkRequiredCiLanes(ci) {
     "cargo test -p crossagents-core --lib --locked check_result_tests::",
     "cargo test -p crossagents-api-types --lib --locked trace::tests::",
     "cargo test -p crossagents-mock-agent --test collab --locked launched_agent_receives_the_hubs_executor_and_checkout_resources",
+    "cargo test -p crossagents-mock-agent --test continuation_wait --locked",
+    "cargo test -p crossagents-mock-agent --test review_workspace --locked",
+    "cargo test -p crossagents-mock-agent --test tool_lifecycle --locked",
+    "cargo test -p crossagents-hub --test tool_lifecycle --locked",
   ]) requireStep("tauri-desktop-native", cmd);
 
   for (const [job, commands] of Object.entries({
@@ -606,6 +619,10 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/scripts/e2e-real-hub/verification-outcome.mjs",
     "apps/gui/src/lib/executionOutcome.test.ts",
     "apps/gui/scripts/e2e-real-hub/overlay-contract.mjs",
+    "apps/gui/scripts/e2e-real-hub/detail-interaction.mjs",
+    "apps/gui/scripts/e2e-real-hub/tool-evidence.mjs",
+    "apps/gui/scripts/e2e-real-hub/work-context.mjs",
+    "apps/gui/scripts/e2e-real-hub/title-editor.mjs",
     "scripts/arch-guard.test.mjs",
   ];
   let presentTests = 0;
@@ -641,7 +658,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     if (!runnerLines.includes(line)) failures.push(`Verification outcome E2E: missing runner wiring '${line}'`);
   }
 
-  // Each required Real-Hub browser entry must actually exercise workspace identity and overlays.
+  // Each required Real-Hub browser entry must exercise the shared contracts with its real fixtures.
   for (const [file, entry, browser, errors, mobile] of [
     ["chrome-tests.mjs", "runWideChromeDom", "page", "consoleErrors", false],
     ["chrome-tests.mjs", "runNarrowChromeDom", "phone", "mobileErrors", true],
@@ -657,13 +674,66 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     if (!lines.includes(`await verifyOverlayContract(${browser}, ${mobile}, ${errors}, workContext);`)) {
       failures.push(`Overlay contract E2E: ${entry} must await verifyOverlayContract with its browser and work fixture`);
     }
+    const detailFixture = "const detailFixture = await createDetailInteractionFixture(hub, agent.cwd);";
+    const detailCall = `await verifyDetailInteraction(${browser}, detailFixture, ${mobile}, ${errors});`;
+    const fixtureIndex = lines.indexOf(detailFixture);
+    const detailIndex = lines.indexOf(detailCall);
+    if (fixtureIndex < 0) {
+      failures.push(`Detail interaction E2E: ${entry} must await createDetailInteractionFixture with its Hub and agent cwd`);
+    }
+    if (detailIndex <= fixtureIndex || lines.lastIndexOf(detailCall) !== detailIndex) {
+      failures.push(`Detail interaction E2E: ${entry} must await verifyDetailInteraction once with its browser, real fixture, mode and errors`);
+    }
+
+    const toolFixture = "const toolFixture = await createToolEvidenceFixture(hub, agent.cwd);";
+    const toolCall = `await verifyToolEvidence(${browser}, toolFixture, ${errors});`;
+    const toolFixtureIndex = lines.indexOf(toolFixture);
+    const toolIndex = lines.indexOf(toolCall);
+    if (toolFixtureIndex < 0 || lines.lastIndexOf(toolFixture) !== toolFixtureIndex) {
+      failures.push(`Tool evidence E2E: ${entry} must await createToolEvidenceFixture once with its Hub and agent cwd`);
+    }
+    if (toolIndex <= toolFixtureIndex || lines.lastIndexOf(toolCall) !== toolIndex) {
+      failures.push(`Tool evidence E2E: ${entry} must await verifyToolEvidence once with its browser, real fixture and errors`);
+    }
+
+    const workFixture = lines.indexOf("const workContext = await createWorkContext(hub);");
+    const workCall = `await verifyWorkContext(${browser}, workContext, agent, ${mobile}, ${errors});`;
+    const workIndex = lines.indexOf(workCall);
+    if (workFixture < 0 || workIndex <= workFixture || lines.lastIndexOf(workCall) !== workIndex) {
+      failures.push(`Title editor E2E: ${entry} must await verifyWorkContext with its real work fixture, solo agent and mode`);
+    }
   }
   for (const file of ["chrome-tests.mjs", "web-tests.mjs"]) {
     const path = resolve(root, "apps/gui/scripts/e2e-real-hub", file);
     const source = existsSync(path) ? stripComments(readFileSync(path, "utf8"), { backticks: true }) : "";
-    if (!source.split("\n").includes('import { verifyOverlayContract } from "./overlay-contract.mjs";')) {
+    const lines = source.split("\n");
+    if (!lines.includes('import { verifyOverlayContract } from "./overlay-contract.mjs";')) {
       failures.push(`Overlay contract E2E: ${file} must import verifyOverlayContract`);
     }
+    if (!lines.includes('import { createDetailInteractionFixture, verifyDetailInteraction } from "./detail-interaction.mjs";')) {
+      failures.push(`Detail interaction E2E: ${file} must import createDetailInteractionFixture and verifyDetailInteraction`);
+    }
+    if (!lines.includes('import { createToolEvidenceFixture, verifyToolEvidence } from "./tool-evidence.mjs";')) {
+      failures.push(`Tool evidence E2E: ${file} must import createToolEvidenceFixture and verifyToolEvidence`);
+    }
+    const workImport = file === "chrome-tests.mjs"
+      ? 'import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";'
+      : 'import { createWorkContext, verifyWorkContext } from "./work-context.mjs";';
+    if (!lines.includes(workImport)) {
+      failures.push(`Title editor E2E: ${file} must import createWorkContext and verifyWorkContext`);
+    }
+  }
+
+  const workContextPath = resolve(root, "apps/gui/scripts/e2e-real-hub/work-context.mjs");
+  const workContext = existsSync(workContextPath) ? stripComments(readFileSync(workContextPath, "utf8"), { backticks: true }) : "";
+  if (!workContext.split("\n").includes('import { verifyTitleEditor } from "./title-editor.mjs";')) {
+    failures.push("Title editor E2E: work-context.mjs must import verifyTitleEditor");
+  }
+  const workBody = workContext.match(/^export async function verifyWorkContext\b[\s\S]*?^}/m)?.[0] ?? "";
+  const titleCall = "await verifyTitleEditor(page, fixture, solo, narrow, consoleErrors);";
+  const titleLines = workBody.split("\n").map(line => line.trim());
+  if (!titleLines.includes(titleCall) || titleLines.indexOf(titleCall) !== titleLines.lastIndexOf(titleCall)) {
+    failures.push("Title editor E2E: verifyWorkContext must await verifyTitleEditor once with its browser, fixture, solo agent, narrow mode and errors");
   }
 
   const chromePath = resolve(root, "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs");

@@ -559,6 +559,7 @@ async fn roster_http_matches_persisted_identity_permission_and_activity() {
         origin_chat_id: None, continuation: None, landed: None, lead_note: None,
         summary: None, checks: vec![], checks_state: None, note: None, plan: vec![],
         checks_snapshot: None, checks_commit: None, nothing_to_land: false,
+        checks_expected: None, delivery: None, pending_since: None,
         created_at: timestamp, updated_at: timestamp,
     };
     store.insert_run(&run).await.unwrap();

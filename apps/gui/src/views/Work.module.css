@@ -1,4 +1,4 @@
-/* A work group's page (views/Work.tsx) and a run's ending card (views/Run.tsx). */
+/* A work group's page (views/Work.tsx). */
 
 .workToast {
   position: fixed;
@@ -18,14 +18,3 @@
 }
 
 /* ---- The round's end, in the conversation ----------------------------------------------- */
-
-.endWrap { display: flex; flex-direction: column; gap: var(--space-1-5); }
-.end { display: flex; align-items: center; gap: var(--sp-2); }
-.endQ { flex: 1; min-width: 0; }
-.endQ b { display: block; font-size: var(--fs-body); font-weight: var(--fw-strong); }
-.endQ span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-ui); color: var(--ink-2); }
-.endQuiet { padding: var(--space-3) var(--space-4); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--surface); }
-.endQuiet .endQ b { color: var(--ok); }
-.endDetail { padding: var(--space-3) var(--space-4); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--surface); font-size: var(--fs-ui); }
-.endDetail > p { margin: 0 0 var(--space-1-5); }
-.endBy { margin-left: var(--space-1-5); color: var(--ink-3); }

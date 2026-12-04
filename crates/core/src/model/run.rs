@@ -102,7 +102,7 @@ pub struct Run {
     /// agent's conversation (its driver cannot resume a session elsewhere).
     #[serde(default)]
     pub lead_note: Option<String>,
-    /// How the run's result reached the base branch, once it did.
+    /// Receipt of a local merge/squash or creation of a pull request.
     #[serde(default)]
     pub landed: Option<Landing>,
     /// The lead's closing summary (`run_finish`).
@@ -112,6 +112,9 @@ pub struct Run {
     /// landed or finished the run.
     #[serde(default)]
     pub checks: Vec<CheckResult>,
+    /// Effective check commands recorded when the checks started. Legacy absence is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_expected: Option<Vec<String>>,
     /// Whether those checks verified the run; none yet when nothing called for them.
     #[serde(default)]
     pub checks_state: Option<ChecksState>,
@@ -126,10 +129,15 @@ pub struct Run {
     /// or the content had no commit to stand for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_commit: Option<String>,
-    /// The round ended with nothing to merge: no task merged and the run branch does not
-    /// differ from its base. Not a round waiting for the person to merge.
+    /// The round ended with no net Git changes awaiting landing.
     #[serde(default)]
     pub nothing_to_land: bool,
+    /// Durable delivery observation, refreshed by the Hub when projecting this run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<RunDelivery>,
+    /// When the round entered its current human decision. Missing on older rows is unknown.
+    #[serde(default)]
+    pub pending_since: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -220,6 +228,17 @@ impl Run {
             && self.continuation.as_deref().is_some_and(ContinuationState::is_waiting_for_user)
     }
 
+    /// A local landing receipt proves the base received the round's work.
+    pub fn merged_into_base(&self) -> bool {
+        self.landed.as_ref().is_some_and(|landing| matches!(landing.mode, LandMode::Merge | LandMode::Squash))
+    }
+
+    /// Whether the person has a landing decision under the existing policy.
+    pub fn awaits_landing(&self) -> bool {
+        matches!(self.status, RunStatus::Completed | RunStatus::Failed)
+            && self.delivery.as_ref().is_some_and(RunDelivery::awaits_landing)
+    }
+
     /// How the run is carried out.
     pub fn mode(&self) -> RunMode {
         self.mode
@@ -279,6 +298,50 @@ pub enum ChecksState {
     Ran,
 }
 
+/// The Hub's delivery observation, independently of the round's lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RunDeliveryState {
+    Unknown,
+    NoChanges,
+    Pending,
+    Merged,
+    Squashed,
+    PrOpened,
+    InPlace,
+}
+
+/// Local configured check evidence for the version represented by a delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RunVerification {
+    Verified,
+    Stale,
+    Unverified,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct RunDelivery {
+    pub state: RunDeliveryState,
+    /// Integration branch, landing commit, PR URL or in-place directory.
+    pub reference: Option<String>,
+    /// Actual target branch, which may differ from the preceding round's branch.
+    pub target: Option<String>,
+    /// Full current commit or content snapshot, when available.
+    pub version: Option<String>,
+    pub verification: RunVerification,
+}
+
+impl RunDelivery {
+    pub fn awaits_landing(&self) -> bool {
+        self.state == RunDeliveryState::Pending
+    }
+}
+
 /// How a run's branch is brought into its base branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -290,6 +353,16 @@ pub enum LandMode {
     Squash,
     /// A pull request from the run branch (needs a remote and the `gh` CLI).
     Pr,
+}
+
+impl LandMode {
+    pub fn delivery_state(self) -> RunDeliveryState {
+        match self {
+            Self::Merge => RunDeliveryState::Merged,
+            Self::Squash => RunDeliveryState::Squashed,
+            Self::Pr => RunDeliveryState::PrOpened,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -527,6 +600,9 @@ mod round_order_tests {
             checks_snapshot: None,
             checks_commit: None,
             nothing_to_land: false,
+            checks_expected: None,
+            delivery: None,
+            pending_since: None,
             created_at,
             updated_at: created_at,
         }

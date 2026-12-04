@@ -30,7 +30,7 @@ export async function runTest1RealSqliteAndRoutes(hub) {
   const infoRes = await hubRequest(hub.port, "GET", "/v1/info", { token: hub.token });
   assert.equal(infoRes.status, 200, `GET /v1/info failed: ${infoRes.status} ${infoRes.text}`);
   const info = infoRes.json();
-  assert.equal(info.api, "v3", `Expected api='v3', got ${JSON.stringify(info)}`);
+  assert.equal(info.api, "v4", `Expected api='v4', got ${JSON.stringify(info)}`);
   assert.equal(info.pid, hub.pid, `Expected info.pid=${hub.pid}, got ${info.pid}`);
   assert.ok(
     typeof info.hub_id === "string" && info.hub_id.trim().length > 0,
@@ -164,7 +164,13 @@ export function createCommandLogFixture(hub, agent) {
   const message_id = randomUUID();
   const tool_call_id = randomUUID();
   const id = agent.id;
-  const call = { id, tool_call_id };
+  const session_instance_id = randomUUID();
+  const key = message_id => ({ agent_id: id, session_instance_id, message_id, vendor_call_id: tool_call_id });
+  const call = key(message_id);
+  const running = { state: "running" };
+  const failed = { state: "terminal", outcome: { kind: "failed", evidence: { source: "vendor_exit", driver: "codex-native", code: run.status } } };
+  const succeeded = { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "vendor_exit_zero", driver: "codex-native" } } };
+  const observation = (key, fields) => ["agent.tool_observed", { id, key, started: false, title: null, kind: null, lifecycle: null, output_delta: null, detail_snapshot: null, ...fields }];
   const auth = { token: hub.token };
   const path = `/v1/agents/${id}/transcript`;
   const append = (events) => {
@@ -186,22 +192,25 @@ export function createCommandLogFixture(hub, agent) {
   const begin = () => append([
     ["agent.input", { id, message_id, text: "Command log persistence regression", queued: false }],
     ["agent.turn_started", { id, message_id }],
-    ["agent.tool_call", { ...call, title: "Run", kind: "execute", status: "in_progress" }],
-    ["agent.tool_detail", { ...call, detail: { command, cwd: agent.cwd, changes: [] } }],
-    ["agent.tool_output", { ...call, text: prefix }],
+    ["agent.tool_session", { id, session_instance_id, vendor_session_id: "fixture", message_id }],
+    ["agent.tool_turn", { id, session_instance_id, message_id, vendor_turn_id: message_id }],
+    observation(call, { started: true, title: "Run", kind: "execute", lifecycle: running }),
+    observation(call, { detail_snapshot: { command, cwd: agent.cwd, changes: [] } }),
+    observation(call, { output_delta: prefix }),
   ]);
   const laterMessage = randomUUID();
   const finish = () => append([
-    ["agent.tool_call", { ...call, title: "Repeated start", kind: null, status: "in_progress" }],
-    ["agent.tool_output", { ...call, text: suffix }],
-    ["agent.tool_detail", { ...call, detail: { exit_code: run.status, output: "COMMAND_LOG_E2E_FINAL_REPORT\n", changes: [] } }],
-    ["agent.tool_call_updated", { ...call, title: "Finished", status: "failed" }],
-    ["agent.tool_call_updated", { ...call, title: "Late update", status: "in_progress" }],
+    observation(call, { started: true, title: "Repeated start", lifecycle: running }),
+    observation(call, { output_delta: suffix }),
+    observation(call, { detail_snapshot: { exit_code: run.status, output: run.stdout, result: "COMMAND_LOG_E2E_FINAL_REPORT\n", error: "Command exited with code 7", changes: [] } }),
+    observation(call, { title: "Finished", lifecycle: failed }),
+    observation(call, { title: "Late update", lifecycle: running }),
     ["agent.turn_completed", { id, message_id, stop_reason: "end_turn" }],
     ["agent.input", { id, message_id: laterMessage, text: "Later history page", queued: false }],
     ["agent.turn_started", { id, message_id: laterMessage }],
-    ["agent.tool_call", { ...call, title: "Later command", kind: "execute", status: "completed" }],
-    ["agent.tool_detail", { ...call, detail: { command: "echo later", changes: [] } }],
+    ["agent.tool_turn", { id, session_instance_id, message_id: laterMessage, vendor_turn_id: laterMessage }],
+    observation(key(laterMessage), { started: true, title: "Later command", kind: "execute", lifecycle: succeeded }),
+    observation(key(laterMessage), { detail_snapshot: { command: "echo later", changes: [] } }),
     ["agent.turn_completed", { id, message_id: laterMessage, stop_reason: "end_turn" }],
   ]);
   return { begin, finish, run, command, message_id, tool_call_id, laterMessage, id, prefix, auth, path };
@@ -222,7 +231,7 @@ export async function verifyCommandLogPersistence(hub, agent) {
   assert.equal(activeTurn.message_id, message_id);
   const running = activeTurn.items[0];
   assert.equal(running.title, command);
-  assert.equal(running.status, "in_progress");
+  assert.equal(running.lifecycle.state, "running");
   assert.equal(running.output, prefix);
   assert.equal(running.detail.command, command);
 
@@ -269,7 +278,9 @@ export async function verifyCommandLogPersistence(hub, agent) {
   assert.equal(restored.detail.command, command);
   assert.equal(restored.detail.cwd, agent.cwd);
   assert.equal(restored.detail.exit_code, 7);
-  assert.equal(restored.status, "failed");
+  assert.equal(restored.lifecycle.outcome.kind, "failed");
+  assert.equal(restored.lifecycle.outcome.evidence.code, 7);
+  assert.deepEqual(restored.key, running.key);
   const slim = await hubRequest(hub.port, "GET", `${path}?limit=1&before=${before}&slim=true`, auth);
   assert.equal(slim.status, 200);
   const slimPage = slim.json();
@@ -280,20 +291,27 @@ export async function verifyCommandLogPersistence(hub, agent) {
   assert.equal(slimTurn.seq, olderTurn.seq);
   assert.equal(slimTurn.items.length, 1);
   assert.equal(slimTurn.items[0].has_detail, true);
+  assert.deepEqual(slimTurn.items[0].lifecycle, restored.lifecycle);
+  assert.deepEqual(slimTurn.items[0].key, restored.key);
   const detail = await hubRequest(hub.port, "GET", `/v1/agents/${id}/turns/${message_id}/tools/${tool_call_id}`, auth);
   assert.equal(detail.status, 200);
   assert.equal(detail.json().message_id, message_id);
+  assert.deepEqual(detail.json().key, restored.key);
+  assert.deepEqual(detail.json().lifecycle, restored.lifecycle);
   assert.deepEqual(detail.json().detail, restored.detail);
   assert.equal(detail.json().output, restored.output);
   const laterDetail = await hubRequest(hub.port, "GET", `/v1/agents/${id}/turns/${laterMessage}/tools/${tool_call_id}`, auth);
   assert.equal(laterDetail.status, 200);
   assert.equal(laterDetail.json().message_id, laterMessage);
+  assert.notDeepEqual(laterDetail.json().key, restored.key);
+  assert.equal(laterDetail.json().lifecycle.outcome.kind, "succeeded");
   assert.equal(laterDetail.json().detail.command, "echo later");
   const replay = await hubRequest(hub.port, "GET", `/v1/events?since=${cutoff}&agent=${id}&follow=false`, auth);
   assert.equal(replay.status, 200);
   const events = replay.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)));
-  assert.equal(events.filter((event) => event.type === "agent.tool_output").map((event) => event.data.text).join(""), restored.output);
-  assert.equal(events.find((event) => event.type === "agent.tool_call_updated").data.status, restored.status);
+  const observations = events.filter(event => event.type === "agent.tool_observed" && event.data.key.message_id === message_id);
+  assert.equal(observations.map(event => event.data.output_delta ?? "").join(""), restored.output);
+  assert.deepEqual(observations.find(event => event.data.lifecycle?.state === "terminal").data.lifecycle, restored.lifecycle);
   console.log("[PASS] Real-Hub command log — real subprocess, SQLite active snapshot, complete historical page, lazy detail and SSE replay");
 }
 

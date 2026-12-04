@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useState } from "react";
 import { DiffView } from "../../ui/DiffView";
 import { writeClipboard } from "../../lib/clipboard";
 import { parseDiff, tailLines, type DiffFile } from "../../lib/diff";
-import { toolChanges, toolError, toolFailed } from "../../lib/toolcall";
+import { toolChanges, toolError } from "../../lib/toolcall";
 import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
 import { duration } from "../../lib/workLive";
 import { AgentImageContext, useProseRuntime, type ImageLoad } from "../../ui/Prose";
@@ -69,7 +69,7 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
   const output = streamedOutput != null && reportedOutput != null && streamedOutput.includes(reportedOutput)
     ? streamedOutput
     : reportedOutput ?? streamedOutput;
-  const rawError = toolFailed(resolvedStep) ? toolError(resolvedStep) : undefined;
+  const rawError = toolError(resolvedStep);
   const error = rawError ? extractToolImages(rawError).text : undefined;
   const extracted = d?.result != null ? extractToolImages(d.result) : undefined;
   const resultImages = (extracted?.images ?? []).map((src, i) => ({
@@ -88,6 +88,7 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
       {d?.command && <pre className="cmd">$ {d.command}</pre>}
       {d?.cwd && <div className={`muted ${rw.tiny} mono`}>{d.cwd}</div>}
       {error && <div className="item-error">{error}</div>}
+      {!error && d?.error && <pre className="out">{d.error}</pre>}
       {separateOutputs ? (
         <>
           <div className={`muted ${rw.tiny}`}>实时输出</div>
@@ -97,7 +98,7 @@ export function ToolDetailView({ step, changes }: { step: ToolCall; changes: Dif
         </>
       ) : output != null && <OutputLog output={output} />}
       {d?.exit_code != null && (
-        <div className={`${rw.tiny} ${d.exit_code === 0 ? "muted" : rw.fail}`}>
+        <div className={`${rw.tiny} muted`}>
           退出码 {d.exit_code}
           {d.duration_ms != null ? ` · ${took(d.duration_ms)}` : ""}
         </div>

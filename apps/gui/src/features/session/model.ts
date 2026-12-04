@@ -7,9 +7,9 @@ import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { isModerationError } from "../../lib/moderation.ts";
 import { taskState } from "../../lib/taskState.ts";
 import { range } from "../../lib/time.ts";
-import { fields, plainText, toolError, toolFailed } from "../../lib/toolcall.ts";
+import { fields, plainText, toolError, toolPresentation, toolSucceeded, toolCallNeedsDetail } from "../../lib/toolcall.ts";
 import { entryAt } from "../../lib/transcriptFold.ts";
-import { failed, type ActionTool, type Step } from "../../lib/workGroups.ts";
+import { type ActionTool, type Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
 export { sessionScroll } from "./scrollMemory.ts";
@@ -108,11 +108,10 @@ export function summarizeProcessSteps(steps: Step[], options?: { durationMs?: nu
   let searches = 0;
   let others = 0;
   let permissions = 0;
-  let failures = 0;
+  const outcomes = new Map<string, number>();
   let toolDurationMs = 0;
 
   for (const step of steps) {
-    if (failed(step)) failures++;
     if (step.type === "output") {
       thoughts++;
       continue;
@@ -120,6 +119,10 @@ export function summarizeProcessSteps(steps: Step[], options?: { durationMs?: nu
     if (step.type === "permission") {
       permissions++;
       continue;
+    }
+    const presentation = toolPresentation(step);
+    if (presentation.state !== "succeeded" && presentation.tone !== "running") {
+      outcomes.set(presentation.label, (outcomes.get(presentation.label) ?? 0) + 1);
     }
     if (typeof step.detail?.duration_ms === "number" && step.detail.duration_ms > 0) {
       toolDurationMs += step.detail.duration_ms;
@@ -177,18 +180,11 @@ export function summarizeProcessSteps(steps: Step[], options?: { durationMs?: nu
     else if (toolDurationMs >= 1000) parts.push(formatShortSeconds(toolDurationMs));
   }
 
-  if (failures > 0) parts.push(`${failures} 个失败`);
+  for (const [label, count] of outcomes) parts.push(`${count} 个${label}`);
   return parts.join(" · ");
 }
 
-/** Whether a slim-loaded tool call still needs its detail fetched on expansion. */
-export function needsToolDetail(step: ToolCall): boolean {
-  const flagged = Boolean(step.has_detail || (step as { truncated?: boolean }).truncated);
-  return flagged && !step.detail && !step.output;
-}
-
-const REFUSAL_PREFIX_RE = /^(conflict|not found|invalid|unsupported)\s*:\s*/i;
-const REFUSAL_TEST_RE = /^(conflict|not found|invalid|unsupported)|not recruited/i;
+export const needsToolDetail = toolCallNeedsDetail;
 
 const RAIL_WIDTH_MIN = 220;
 const RAIL_WIDTH_MAX = 520;
@@ -214,28 +210,27 @@ export function actionCardModel(action: ActionTool, call: ToolCall) {
   const args = fields(call.detail?.arguments);
   const result = fields(call.detail?.result);
   const raw = toolError(call);
-  const refused = toolFailed(call) || REFUSAL_TEST_RE.test(raw ?? "");
-  const running = call.status === "pending" || call.status === "in_progress";
+  const presentation = toolPresentation(call);
+  const succeeded = toolSucceeded(call);
   const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
   let what = "";
   if (action === "agent_spawn") {
     const name = str(result.agent) ?? str(args.name) ?? "（未命名）";
     const model = str(result.model) ?? str(args.model);
-    what = refused
+    what = !succeeded
       ? `想加 ${str(args.name) ?? "一位成员"}${str(args.model) ? `（${str(args.model)}）` : ""}`
       : `${name}${model ? `（${model}）` : ""}`;
   } else if (action === "agent_retire") what = str(args.name) ?? "";
   else if (action === "agent_set_model") what = `${str(args.name) ?? ""} → ${str(args.model) ?? "默认"}`;
   else what = str(args.task_id) ?? str(args.task) ?? str(args.summary)?.slice(0, 80) ?? "";
 
-  const reason = raw?.replace(REFUSAL_PREFIX_RE, "");
-  const answered = Object.keys(result).length ? undefined : plainText(call.detail?.result);
+  const reason = raw;
+  const answered = succeeded && !Object.keys(result).length ? plainText(call.detail?.result) : undefined;
   return {
     what,
-    refused,
-    running,
+    presentation,
     reason,
     answered,
-    hasDetail: Boolean((refused && reason) || call.detail?.arguments || needsToolDetail(call)),
+    hasDetail: Boolean(reason || call.detail?.error || call.detail?.arguments || call.detail?.result || call.output || needsToolDetail(call)),
   };
 }

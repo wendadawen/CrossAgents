@@ -3,7 +3,7 @@ import { ChevronRight, Image as ImageIcon } from "lucide-react";
 import { ChangeStat } from "../../ui/DiffView";
 import { parseDiff, tailLines } from "../../lib/diff";
 import { firstLine } from "../../lib/text";
-import { toolChanges, toolError, toolFailed, toolShowsStat } from "../../lib/toolcall";
+import { toolChanges, toolError, toolPresentation, toolShowsStat, toolKeyString } from "../../lib/toolcall";
 import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
 import { failed, stepLine, type Step } from "../../lib/workGroups";
 import { StepProducts } from "./StepProducts";
@@ -31,7 +31,7 @@ export function Steps({
 }) {
   const [open, setOpen] = useState(false);
   const newest = steps[steps.length - 1];
-  const shown = open && newest?.type === "tool_call" ? newest.tool_call_id : null;
+  const shown = open && newest?.type === "tool_call" && newest.key ? toolKeyString(newest.key) : null;
   useEffect(() => {
     live?.(shown);
   }, [live, shown]);
@@ -88,9 +88,9 @@ export function StepRow({ step, cwd }: { step: Step; cwd?: string }) {
 export function ToolStep({ step, cwd }: { step: ToolCall; cwd?: string }) {
   const [open, setOpen] = useState(false);
   const d = step.detail;
-  const running = step.status === "in_progress" || step.status === "pending";
-  const bad = toolFailed(step);
-  const code = d?.exit_code;
+  const presentation = toolPresentation(step);
+  const running = presentation.tone === "running";
+  const bad = presentation.tone === "danger" || presentation.tone === "warn";
   const changes = toolChanges(step).flatMap((c) => parseDiff(c.diff, c.path));
   const hasImages =
     (!!d?.result && extractToolImages(d.result).images.length > 0) ||
@@ -101,10 +101,10 @@ export function ToolStep({ step, cwd }: { step: ToolCall; cwd?: string }) {
     return (
       <div className={`${rw.toolStep} failed`}>
         <OneLine
-          tone="danger"
+          tone={presentation.tone}
           icon={
             <>
-              <Icon name="close" size={13} />
+              {presentation.tone === "danger" ? <Icon name="close" size={13} /> : <span>{presentation.state === "unknown" ? "?" : "–"}</span>}
               {hasImages && (
                 <span className="tool-image-indicator" aria-label="含图片">
                   <ImageIcon size={14} />
@@ -113,7 +113,7 @@ export function ToolStep({ step, cwd }: { step: ToolCall; cwd?: string }) {
             </>
           }
           title={stepLine(step, cwd)}
-          summary={[code != null && code !== 0 ? `退出 ${code}` : "", reason || "失败"].filter(Boolean).join("，")}
+          summary={[presentation.label, presentation.state === "failed" && presentation.exitCode !== undefined ? `退出 ${presentation.exitCode}` : undefined, reason].filter(Boolean).join("，")}
         >
           {more ? <ToolDetailView step={step} changes={changes} /> : undefined}
         </OneLine>
@@ -133,12 +133,12 @@ export function ToolStep({ step, cwd }: { step: ToolCall; cwd?: string }) {
       >
         <span className={`dot ${tone}`} />
         <span className="title">{stepLine(step, cwd)}</span>
+        {presentation.state === "pending" && <span className={`muted ${rw.tiny}`}>{presentation.label}</span>}
         {hasImages && (
           <span className="tool-image-indicator" aria-label="含图片">
             <ImageIcon size={14} />
           </span>
         )}
-        {code != null && code !== 0 ? <span className={`chip danger ${rw.tiny}`}>退出 {code}</span> : null}
         {d?.duration_ms != null && <span className={`muted ${rw.tiny}`}>{took(d.duration_ms)}</span>}
         {toolShowsStat(step) && changes.length > 0 && <ChangeStat files={changes} />}
         {more && (

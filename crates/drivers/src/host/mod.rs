@@ -5,7 +5,7 @@
 //! session). The host puts itself in a fresh Windows Job Object that kills on close and
 //! starts the agent inside it, so the agent's whole tree (shells, MCP servers, builds)
 //! lives exactly as long as the host. It relays the agent's stdio over a loopback socket
-//! and keeps what the hub has not acknowledged.
+//! and keeps a bounded replay of frames the hub has not durably acknowledged.
 //!
 //! So the hub can stop, crash or be upgraded while agents keep working: the next hub finds
 //! the hosts by their records (`<dir>/<id>.json`), reconnects, reads what it missed and
@@ -18,9 +18,10 @@ pub(crate) mod wire;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use crossagents_core::driver::host_delivery::HostCommitJournal;
 pub use serve::serve;
 pub use wire::HostRecord;
 pub(crate) use wire::HostSpec;
@@ -113,17 +114,38 @@ pub struct Settings {
     pub dir: PathBuf,
 }
 
-static SETTINGS: RwLock<Option<Settings>> = RwLock::new(None);
+struct Enabled {
+    settings: Settings,
+    journal: Option<Arc<dyn HostCommitJournal>>,
+}
+
+static SETTINGS: RwLock<Option<Enabled>> = RwLock::new(None);
 /// Bumped by [`leave`]: connections from before no longer act for the hub.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// Hosts found at start that no session has claimed yet, by owner.
 static ADOPTABLE: Mutex<Vec<HostRecord>> = Mutex::new(Vec::new());
 
-/// Starts takeover-able agent processes in hosts from now on.
+/// Starts takeover-able agent processes without a Hub journal. Such a connection
+/// can read or stop a process, but cannot acknowledge an unproven durable receipt.
 pub fn enable(settings: Settings) {
+    configure(Enabled {
+        settings,
+        journal: None,
+    });
+}
+
+/// Starts or adopts hosted sessions using the Hub's durable receipt journal.
+pub fn enable_with_journal(settings: Settings, journal: Arc<dyn HostCommitJournal>) {
+    configure(Enabled {
+        settings,
+        journal: Some(journal),
+    });
+}
+
+fn configure(enabled: Enabled) {
     *SETTINGS
         .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(settings);
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(enabled);
 }
 
 /// Starts every agent process directly again.
@@ -137,7 +159,16 @@ pub(crate) fn settings() -> Option<Settings> {
     SETTINGS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
+        .as_ref()
+        .map(|enabled| enabled.settings.clone())
+}
+
+fn commit_journal() -> Option<Arc<dyn HostCommitJournal>> {
+    SETTINGS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|enabled| enabled.journal.clone())
 }
 
 /// The hub is leaving its agents running: from now on, closing a hosted session neither

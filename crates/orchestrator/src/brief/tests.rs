@@ -152,6 +152,9 @@ fn kickoff_keeps_request_and_context_boundary() {
         checks_snapshot: None,
         checks_commit: None,
         nothing_to_land: false,
+        checks_expected: None,
+        delivery: None,
+        pending_since: None,
         created_at: now,
         updated_at: now,
     };
@@ -266,6 +269,15 @@ fn a_new_round_hands_over_four_parts_from_the_records() {
         checks_snapshot: None,
         checks_commit: None,
         nothing_to_land: false,
+        checks_expected: None,
+        delivery: Some(crossagents_core::RunDelivery {
+            state: crossagents_core::RunDeliveryState::Pending,
+            reference: Some("run-first".into()),
+            target: Some("main".into()),
+            version: None,
+            verification: crossagents_core::RunVerification::Unverified,
+        }),
+        pending_since: None,
         created_at: now,
         updated_at: now,
     };

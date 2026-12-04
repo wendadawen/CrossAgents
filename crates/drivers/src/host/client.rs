@@ -1,5 +1,8 @@
 //! The hub's side of a runtime host: starting one and talking to it.
 
+mod receipts;
+use receipts::Receipts;
+
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -10,11 +13,20 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 
-use super::wire::{FromHost, HostRecord, HostSpec, ToHost, encode};
+use super::wire::{
+    AckEvidence, FromHost, HostRecord, HostSpec, ReplayWindow, SourceGap, ToHost, encode,
+};
 use super::{Settings, generation, left, record_path, until_left};
 use crate::launch::{ExitInfo, Killer, Launched, ProcessHandle};
 use crate::process::StderrTail;
 use crossagents_core::ExitCause;
+#[cfg(test)]
+use crossagents_core::driver::host_delivery::{
+    HostCommit, HostCursor, HostReceipt, HostUnknownBoundary,
+};
+use crossagents_core::driver::host_delivery::{
+    HostCommitJournal, HostReceiptKind, HostSource, HostUnknownBoundaryKind,
+};
 
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -154,7 +166,9 @@ fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, contents)
 }
 
-async fn hello(record: &HostRecord) -> Result<(TcpStream, Option<u32>), String> {
+async fn hello(
+    record: &HostRecord,
+) -> Result<(TcpStream, Option<u32>, Option<ReplayWindow>), String> {
     let mut stream = tokio::time::timeout(
         CONNECT_TIMEOUT,
         TcpStream::connect(("127.0.0.1", record.port)),
@@ -190,7 +204,7 @@ async fn hello(record: &HostRecord) -> Result<(TcpStream, Option<u32>), String> 
         .map_err(|_| "the runtime host does not answer".to_owned())?
         .map_err(|e| format!("the runtime host hung up: {e}"))?;
     match serde_json::from_slice::<FromHost>(&line) {
-        Ok(FromHost::Hello { child_pid }) => Ok((stream, child_pid)),
+        Ok(FromHost::Hello { child_pid, replay }) => Ok((stream, child_pid, replay)),
         Ok(FromHost::Refused { reason }) => Err(format!("the runtime host refused: {reason}")),
         _ => Err("the runtime host answered something else".into()),
     }
@@ -215,7 +229,9 @@ impl Killer for HostKiller {
 
 #[derive(Clone)]
 enum LeaveSignal {
-    Global { generation: u64 },
+    Global {
+        generation: u64,
+    },
     #[cfg(test)]
     Local(watch::Receiver<bool>),
 }
@@ -245,8 +261,13 @@ impl LeaveSignal {
 /// Connects to a running host: what it kept comes first, then the live stream.
 pub(crate) async fn connect(record: &HostRecord) -> Result<Launched, String> {
     let owner = generation();
-    let (launched, _tasks) =
-        connect_with(record, owner, LeaveSignal::Global { generation: owner }).await?;
+    let (launched, _tasks) = connect_with(
+        record,
+        owner,
+        LeaveSignal::Global { generation: owner },
+        super::commit_journal(),
+    )
+    .await?;
     Ok(launched)
 }
 
@@ -254,8 +275,14 @@ async fn connect_with(
     record: &HostRecord,
     owner: u64,
     leave: LeaveSignal,
+    journal: Option<Arc<dyn HostCommitJournal>>,
 ) -> Result<(Launched, [tokio::task::JoinHandle<()>; 3]), String> {
-    let (stream, child_pid) = hello(record).await?;
+    let (stream, child_pid, replay) = hello(record).await?;
+    let source = HostSource {
+        id: record.id.clone(),
+        started_at: record.started_at,
+    };
+    let mut receipt = Receipts::open(source, journal, replay).await?;
     let (read, mut write) = stream.into_split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
     let writer_task = tokio::spawn({
@@ -306,7 +333,6 @@ async fn connect_with(
     let tail = StderrTail::default();
     let (exit_tx, exit_rx) = watch::channel(None);
     let requested = Arc::new(AtomicBool::new(false));
-    let path = super::settings().map(|s| record_path(&s.dir, &record.id));
     let (feed_tx, feed_rx) = tokio::sync::oneshot::channel();
     let reader_task = tokio::spawn({
         let tail = tail.clone();
@@ -316,7 +342,6 @@ async fn connect_with(
         async move {
             let mut reader = BufReader::new(read);
             let mut line = String::new();
-            let mut last = 0;
             let mut exited = None;
             loop {
                 line.clear();
@@ -335,25 +360,73 @@ async fn connect_with(
                     Ok(_) => {}
                 }
                 let Ok(frame) = serde_json::from_str::<FromHost>(line.trim_end()) else {
-                    continue;
+                    tracing::warn!("invalid runtime host output frame; delivery unknown");
+                    break;
                 };
-                last = frame.seq().unwrap_or(last);
+                let Some(seq) = frame.seq() else {
+                    tracing::warn!("unexpected runtime host control frame; delivery unknown");
+                    break;
+                };
+                let kind = match &frame {
+                    FromHost::Gap {
+                        reason: SourceGap::ReadFault,
+                        ..
+                    } => HostReceiptKind::SourceReadUnknown,
+                    FromHost::Gap {
+                        reason: SourceGap::DrainIncomplete,
+                        ..
+                    } => HostReceiptKind::DrainUnknown,
+                    _ => HostReceiptKind::DeliveryUnknown,
+                };
+                let delivery = match receipt.claim(seq, kind).await {
+                    Ok(delivery) => delivery,
+                    Err(err) => {
+                        tracing::warn!(error = %err, "cannot commit runtime host receipt; no ACK");
+                        break;
+                    }
+                };
                 match frame {
-                    FromHost::Out { line, .. } => {
+                    FromHost::Out { line, .. } if delivery.deliver => {
                         let mut bytes = line.into_bytes();
                         bytes.push(b'\n');
-                        // A driver that stopped reading is gone; keep acknowledging anyway.
-                        let _ = feed.write_all(&bytes).await;
+                        let result = tokio::select! {
+                            result = feed.write_all(&bytes) => result,
+                            () = leave.until_left() => {
+                                let _ = feed_tx.send(feed);
+                                return;
+                            }
+                        };
+                        if result.is_err() {
+                            tracing::warn!(host = %receipt.host_id(), seq, "driver closed before receipt delivery; no ACK; EventBus outcome unknown");
+                            break;
+                        }
+                    }
+                    FromHost::Out { .. } => {
+                        if let Err(err) = receipt.suppress_replay(&delivery).await {
+                            tracing::warn!(error = %err, "cannot persist suppressed runtime host replay; no ACK");
+                            break;
+                        }
+                        // Replaying an attempted opaque source line could apply its delta
+                        // or permission request twice. Its journal receipt remains unknown.
+                        tracing::warn!(host = %receipt.host_id(), seq, "runtime host replay suppressed; EventBus outcome unknown");
                     }
                     FromHost::Err { line, .. } => tail.push(line).await,
+                    FromHost::Gap { reason, .. } => {
+                        tracing::warn!(host = %receipt.host_id(), seq, ?reason, "runtime host output observation incomplete");
+                    }
                     FromHost::Exit { code, killed, .. } => {
                         let killed = killed || requested.load(Ordering::SeqCst);
                         exited = Some(ExitInfo::from_code(code, killed));
                     }
-                    FromHost::Hello { .. } | FromHost::Refused { .. } => {}
+                    FromHost::Hello { .. } | FromHost::Refused { .. } => unreachable!(),
                 }
-                if reader.buffer().is_empty() || exited.is_some() {
-                    let _ = out.send(encode(&ToHost::Ack { seq: last }));
+                if let Some(cursor) = delivery.receipt_cursor
+                    && (reader.buffer().is_empty() || exited.is_some())
+                {
+                    let _ = out.send(encode(&ToHost::Ack {
+                        seq: cursor.seq,
+                        evidence: Some(AckEvidence::DurableUnknown),
+                    }));
                 }
                 if exited.is_some() {
                     break;
@@ -364,12 +437,18 @@ async fn connect_with(
                 let _ = feed_tx.send(feed);
                 return;
             }
+            if exited.is_none()
+                && let Err(err) = receipt
+                    .unknown_boundary(HostUnknownBoundaryKind::ConnectionLost)
+                    .await
+            {
+                tracing::warn!(error = %err, "cannot persist unknown runtime host disconnect boundary");
+            }
             let exit = exited.unwrap_or_else(|| {
                 // The host went away without a word: killed from outside, or by our Kill
                 // (which takes the host down with the tree).
-                if let Some(path) = &path {
-                    let _ = std::fs::remove_file(path);
-                }
+                // A disconnect is not proof the host died. Keep its record for discovery
+                // and the next adoption attempt; discovery removes confirmed stale hosts.
                 ExitInfo {
                     cause: if requested.load(Ordering::SeqCst) {
                         ExitCause::Killed
@@ -400,6 +479,64 @@ async fn connect_with(
         .with_detach_feed(feed_rx),
     };
     Ok((launched, [writer_task, stdin_task, reader_task]))
+}
+
+/// Existing transport tests use a real file receipt rather than depending on a Hub.
+#[cfg(test)]
+pub(super) async fn connect_for_test(record: &HostRecord) -> Result<Launched, String> {
+    use crossagents_core::CoreError;
+    use std::io::Write;
+
+    struct TestJournal(std::sync::Mutex<(std::fs::File, u64)>);
+
+    #[async_trait::async_trait]
+    impl HostCommitJournal for TestJournal {
+        async fn frontier(&self, _: &HostSource) -> Result<u64, CoreError> {
+            Ok(self.0.lock().unwrap().1)
+        }
+
+        async fn commit(&self, receipt: &HostReceipt) -> Result<HostCommit, CoreError> {
+            let mut journal = self.0.lock().unwrap();
+            if receipt.last <= journal.1 {
+                return Ok(HostCommit::PreviouslyRecorded);
+            }
+            assert_eq!(receipt.first, journal.1 + 1);
+            writeln!(journal.0, "{}", serde_json::to_string(receipt).unwrap())
+                .and_then(|()| journal.0.sync_all())
+                .map_err(|err| CoreError::Storage(err.to_string()))?;
+            journal.1 = receipt.last;
+            Ok(HostCommit::Recorded)
+        }
+        async fn record_suppressed_replay(&self, cursor: &HostCursor) -> Result<(), CoreError> {
+            let mut journal = self.0.lock().unwrap();
+            writeln!(journal.0, "suppressed {}", cursor.seq)
+                .and_then(|()| journal.0.sync_all())
+                .map_err(|err| CoreError::Storage(err.to_string()))
+        }
+        async fn record_unknown_boundary(
+            &self,
+            boundary: &HostUnknownBoundary,
+        ) -> Result<(), CoreError> {
+            let mut journal = self.0.lock().unwrap();
+            writeln!(journal.0, "{}", serde_json::to_string(boundary).unwrap())
+                .and_then(|()| journal.0.sync_all())
+                .map_err(|err| CoreError::Storage(err.to_string()))
+        }
+    }
+
+    let journal = Arc::new(TestJournal(std::sync::Mutex::new((
+        tempfile::tempfile().unwrap(),
+        0,
+    ))));
+    let owner = generation();
+    let (launched, _) = connect_with(
+        record,
+        owner,
+        LeaveSignal::Global { generation: owner },
+        Some(journal),
+    )
+    .await?;
+    Ok(launched)
 }
 
 #[cfg(test)]
@@ -470,7 +607,11 @@ mod tests {
 
         let pids_text = std::fs::read_to_string(&pids_path).unwrap_or_default();
         let pids: Vec<&str> = pids_text.split_whitespace().collect();
-        assert_eq!(pids.len(), 2, "expected parent and child pids, got: {pids_text:?}");
+        assert_eq!(
+            pids.len(),
+            2,
+            "expected parent and child pids, got: {pids_text:?}"
+        );
 
         #[cfg(unix)]
         for pid in pids {
@@ -484,6 +625,113 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn storage_failure_never_acknowledges_a_source_frame() {
+        use crossagents_core::CoreError;
+
+        struct FailingJournal;
+        #[async_trait::async_trait]
+        impl HostCommitJournal for FailingJournal {
+            async fn frontier(&self, _: &HostSource) -> Result<u64, CoreError> {
+                Ok(0)
+            }
+            async fn commit(&self, _: &HostReceipt) -> Result<HostCommit, CoreError> {
+                Err(CoreError::Storage("fixture commit failed".into()))
+            }
+            async fn record_suppressed_replay(&self, _: &HostCursor) -> Result<(), CoreError> {
+                unreachable!()
+            }
+            async fn record_unknown_boundary(
+                &self,
+                _: &HostUnknownBoundary,
+            ) -> Result<(), CoreError> {
+                Err(CoreError::Storage("fixture commit failed".into()))
+            }
+        }
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut reader = BufReader::new(read).lines();
+            assert!(reader.next_line().await.unwrap().is_some());
+            write
+                .write_all(
+                    encode(&FromHost::Hello {
+                        child_pid: None,
+                        replay: Some(ReplayWindow {
+                            acknowledged: 0,
+                            first_retained: 1,
+                            last: 1,
+                        }),
+                    })
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            write
+                .write_all(
+                    encode(&FromHost::Out {
+                        seq: 1,
+                        line: "delta".into(),
+                    })
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            while let Some(line) = reader.next_line().await.unwrap() {
+                assert!(!matches!(
+                    serde_json::from_str::<ToHost>(&line).unwrap(),
+                    ToHost::Ack { .. }
+                ));
+            }
+        });
+        let record = HostRecord {
+            id: "commit-failure".into(),
+            owner: "test".into(),
+            label: "test".into(),
+            host_pid: 0,
+            child_pid: None,
+            port: addr.port(),
+            token: "tok".into(),
+            started_at: chrono::Utc::now(),
+            isolation: "test".into(),
+            exited: false,
+            error: None,
+        };
+        let (leave_tx, leave_rx) = watch::channel(false);
+        let (mut launched, tasks) = connect_with(
+            &record,
+            1,
+            LeaveSignal::Local(leave_rx),
+            Some(Arc::new(FailingJournal)),
+        )
+        .await
+        .unwrap();
+        let exit = launched
+            .process
+            .exit_within(Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert_eq!(exit.cause, ExitCause::Lost);
+        let mut bytes = Vec::new();
+        launched.stdout.read_to_end(&mut bytes).await.unwrap();
+        assert!(
+            bytes.is_empty(),
+            "failed claim must not deliver an untracked frame"
+        );
+        leave_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            for task in tasks {
+                task.await.unwrap();
+            }
+            server.await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
     async fn leave_signal_exits_tasks_and_closes_tcp_and_pipe_cleanly() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -494,7 +742,13 @@ mod tests {
             let mut hello = String::new();
             reader.read_line(&mut hello).await.unwrap();
             write
-                .write_all(encode(&FromHost::Hello { child_pid: None }).as_bytes())
+                .write_all(
+                    encode(&FromHost::Hello {
+                        child_pid: None,
+                        replay: None,
+                    })
+                    .as_bytes(),
+                )
                 .await
                 .unwrap();
             // Wait until the client closes its TCP write half.
@@ -525,7 +779,7 @@ mod tests {
                 ..
             },
             tasks,
-        ) = connect_with(&record, 1, LeaveSignal::Local(leave_rx))
+        ) = connect_with(&record, 1, LeaveSignal::Local(leave_rx), None)
             .await
             .unwrap();
 

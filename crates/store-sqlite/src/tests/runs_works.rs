@@ -45,6 +45,9 @@ async fn runs_and_tasks_round_trip() {
         checks_snapshot: None,
         checks_commit: None,
         nothing_to_land: false,
+        checks_expected: None,
+        delivery: None,
+        pending_since: None,
         created_at: now,
         updated_at: now,
     };
@@ -157,6 +160,9 @@ async fn deleting_a_run_takes_its_tasks_items_and_notes() {
         checks_snapshot: None,
         checks_commit: None,
         nothing_to_land: false,
+        checks_expected: None,
+        delivery: None,
+        pending_since: None,
         created_at: now,
         updated_at: now,
     };
@@ -601,4 +607,21 @@ async fn work_roster_is_checked_when_a_new_claim_is_inserted() {
         let claim = AgentClaim::new(id, run.id, None, role, false);
         assert_eq!(reopened.claim_agent(&claim).await.unwrap(), None);
     }
+}
+
+#[tokio::test]
+async fn missing_legacy_pending_time_stays_unknown_after_metadata_write() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let mut legacy = serde_json::to_value(finished_run()).unwrap();
+    legacy.as_object_mut().unwrap().remove("pending_since");
+    let mut run: Run = serde_json::from_value(legacy).unwrap();
+    run.status = RunStatus::AwaitingApproval;
+    assert!(run.pending_since.is_none());
+    store.insert_run(&run).await.unwrap();
+    run.updated_at = Utc::now() + chrono::Duration::minutes(1);
+    run.note = Some("metadata changed".into());
+    store.update_run(&run).await.unwrap();
+    let stored = store.get_run(run.id).await.unwrap();
+    assert_eq!(stored.updated_at, run.updated_at);
+    assert!(stored.pending_since.is_none());
 }

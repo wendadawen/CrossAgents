@@ -23,10 +23,10 @@ export const RENDERING_RECEIPT = {
   accepted_at: "2026-01-01T00:00:00Z",
 } satisfies MessageReceipt;
 
-export const RENDERING_TURN = {
+export const renderingTurn = (agentId: string, messageId = RENDERING_RECEIPT.message_id) => ({
   kind: "turn",
   seq: 13,
-  message_id: RENDERING_RECEIPT.message_id,
+  message_id: messageId,
   started_at: "2026-01-01T00:00:00Z",
   completed_at: "2026-01-01T00:00:01Z",
   stop_reason: "end_turn",
@@ -36,7 +36,8 @@ export const RENDERING_TURN = {
       tool_call_id: "rendering-command",
       title: "Rendering regression command",
       kind: "shell",
-      status: "completed",
+      key: { agent_id: agentId, session_instance_id: `rendering-${agentId}`, message_id: messageId, vendor_call_id: "rendering-command" },
+      lifecycle: { state: "terminal", outcome: { kind: "succeeded", evidence: { source: "vendor_completed", driver: "codex-native" } } },
       detail: {
         command: `printf '%s' '${longLine}'`,
         output: Array.from({ length: 60 }, () => longLine).join("\n"),
@@ -50,4 +51,6 @@ export const RENDERING_TURN = {
       text: "| Name | Code | Filter | Value | Result |\n| --- | --- | --- | --- | --- |\n| row | `a\\|b` | x\\|y | value | done |",
     },
   ],
-} satisfies TimelineEntry;
+} satisfies TimelineEntry);
+
+export const RENDERING_TURN = renderingTurn("a-pro-1");

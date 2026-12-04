@@ -11,7 +11,7 @@ use crossagents_api_types::{
 };
 use crossagents_core::{
     Agent, AgentStatus, CoreError, EventKind, HumanAction, HumanItem, HumanItemKind,
-    HumanItemStatus, PlanApproval, Run, RunStatus,
+    HumanItemStatus, Run, RunStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -57,13 +57,9 @@ pub(crate) fn compute_hub_summary(
     let mut running_runs: u32 = 0;
     for run in runs {
         let awaits_plan = run.status == RunStatus::AwaitingApproval
-            && run.config.policy.plan_approval == PlanApproval::Required
-            && !run.config.auto_approve
+            && !run.config.auto_approves()
             && !approval_run_ids.contains(&run.id);
-        let awaits_merge = run.status == RunStatus::Completed
-            && run.landed.is_none()
-            && run.works_in_checkout()
-            && !run.nothing_to_land;
+        let awaits_merge = run.awaits_landing();
         if awaits_plan || awaits_merge {
             waiting_runs += 1;
         }
@@ -144,7 +140,12 @@ async fn build_hub_info(state: &AppState) -> HubInfo {
         store.list_agents(),
     );
     let summary = match (items, runs, agents) {
-        (Ok(items), Ok(runs), Ok(agents)) => Some(compute_hub_summary(&items, &runs, &agents)),
+        (Ok(items), Ok(mut runs), Ok(agents)) => {
+            for run in runs.iter_mut().filter(|run| matches!(run.status, RunStatus::Completed | RunStatus::Failed)) {
+                run.delivery = Some(state.orchestrator.project_delivery(run).await);
+            }
+            Some(compute_hub_summary(&items, &runs, &agents))
+        },
         (items, runs, agents) => {
             if let Err(err) = items {
                 tracing::warn!(error = %err, "cannot read human items for hub summary");
@@ -347,7 +348,7 @@ mod tests {
 
     use chrono::Utc;
     use crossagents_core::{
-        AgentId, LandMode, Landing, NameSource, RunConfig, RunId, RunMode, RunPolicy, TaskId,
+        AgentId, LandMode, Landing, NameSource, PlanApproval, RunConfig, RunId, RunMode, RunPolicy, TaskId,
         WorkspaceVcs,
     };
 
@@ -434,6 +435,9 @@ mod tests {
             checks_snapshot: None,
             checks_commit: None,
             nothing_to_land: false,
+            checks_expected: None,
+            delivery: None,
+            pending_since: None,
             created_at: now,
             updated_at: now,
         }
@@ -535,7 +539,17 @@ mod tests {
 
     #[test]
     fn compute_hub_summary_handles_completed_awaits_merge_conditions() {
-        let awaits = mk_run(RunStatus::Completed);
+        let mut awaits = mk_run(RunStatus::Completed);
+        awaits.delivery = Some(crossagents_core::RunDelivery {
+            state: crossagents_core::RunDeliveryState::Pending,
+            reference: Some("round".into()),
+            target: Some("main".into()),
+            version: None,
+            verification: crossagents_core::RunVerification::Unverified,
+        });
+        let mut failed_with_work = awaits.clone();
+        failed_with_work.status = RunStatus::Failed;
+        assert_eq!(compute_hub_summary(&[], &[failed_with_work], &[]).waiting_count, 1);
 
         let mut landed = mk_run(RunStatus::Completed);
         landed.landed = Some(Landing {

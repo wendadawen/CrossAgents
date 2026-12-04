@@ -523,7 +523,7 @@ impl WorkspaceProvider for GitWorkspaces {
                 args.extend(["commit", "--no-verify", "-q", "-m", message]);
                 git(&dir, &args).await?;
             }
-            git(&dir, &["rev-parse", "--short", "HEAD"]).await
+            git(&dir, &["rev-parse", "HEAD"]).await
         }
         .await;
         if let Some(dir) = temp {
@@ -617,12 +617,24 @@ impl WorkspaceProvider for GitWorkspaces {
         )
         .await?;
         let mut files: Vec<String> = tracked.lines().map(str::to_owned).collect();
-        for file in self.uncommitted(path).await? {
-            if !files.contains(&file) {
-                files.push(file);
+        // Tracked files already contribute their net diff against the base. Only
+        // untracked files need adding here; unioning all dirty paths would report a
+        // tracked edit which restores the base content as a net change.
+        let untracked = git(path, &["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"]).await?;
+        for file in untracked.lines() {
+            if !files.iter().any(|path| path == file) {
+                files.push(file.to_owned());
             }
         }
         Ok(files)
+    }
+
+    async fn resolve_commit(&self, repo: &Path, reference: &str) -> Result<String, CoreError> {
+        git(repo, &["rev-parse", "--verify", "--end-of-options", &format!("{reference}^{{commit}}")]).await
+    }
+
+    async fn branch_head(&self, repo: &Path, branch: &str) -> Result<String, CoreError> {
+        git(repo, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]).await
     }
 
     async fn head(&self, path: &Path) -> Result<String, CoreError> {

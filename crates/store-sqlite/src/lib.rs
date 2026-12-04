@@ -26,6 +26,7 @@ mod accounts;
 mod agents;
 mod devices;
 mod events;
+mod host_delivery;
 mod notices;
 mod search;
 mod sql_enum;

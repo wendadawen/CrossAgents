@@ -1,5 +1,5 @@
 import { firstSentence } from "../../lib/text";
-import { toolError, toolFailed } from "../../lib/toolcall";
+import { toolError } from "../../lib/toolcall";
 import type { ActionTool } from "../../lib/workGroups";
 import { Icon, OneLine } from "../../ui";
 import { actionCardModel } from "./model";
@@ -32,12 +32,13 @@ function ActionCardDetail({ call }: { call: ToolCall }) {
     );
   }
   const resolved = lazy.step;
-  const raw = toolError(resolved);
-  const refused = toolFailed(resolved) || /^(conflict|not found|invalid|unsupported)|not recruited/i.test(raw ?? "");
-  const reason = raw?.replace(/^(conflict|not found|invalid|unsupported)\s*:\s*/i, "");
+  const reason = toolError(resolved);
   return (
     <>
-      {refused && reason && <div className={rw.actionReason}>{reason}</div>}
+      {reason && <div className={rw.actionReason}>{reason}</div>}
+      {!reason && resolved.detail?.error && <pre className="out">{resolved.detail.error}</pre>}
+      {resolved.detail?.result && resolved.detail.result !== reason && <pre className="out">{resolved.detail.result}</pre>}
+      {resolved.output && <pre className="out">{resolved.output}</pre>}
       {resolved.detail?.arguments && (
         <>
           <div className={`muted ${rw.tiny}`}>参数</div>
@@ -51,20 +52,18 @@ function ActionCardDetail({ call }: { call: ToolCall }) {
 /** A call that changed (or tried to change) the team or the code, rendered as one line. */
 export function ActionCard({ action, call }: { action: ActionTool; call: ToolCall }) {
   const model = actionCardModel(action, call);
-  const summary = (
-    model.running
-      ? ["进行中", model.what]
-      : model.refused
-        ? [model.what, firstSentence(model.reason)]
-        : [model.what, action !== "agent_spawn" && model.answered && firstSentence(model.answered)]
-  )
-    .filter(Boolean)
-    .join("：");
+  const { presentation } = model;
+  const summary = [
+    presentation.state !== "succeeded" && presentation.label,
+    model.what,
+    firstSentence(model.reason),
+    action !== "agent_spawn" && model.answered && firstSentence(model.answered),
+  ].filter(Boolean).join("：");
   return (
     <OneLine
       className="action-line"
-      tone={model.running ? "running" : model.refused ? "danger" : "ok"}
-      icon={model.running ? <span className="dot accent pulse" /> : <Icon name={model.refused ? "close" : "check"} size={13} />}
+      tone={presentation.tone}
+      icon={presentation.tone === "running" ? <span className="dot accent pulse" /> : presentation.tone === "warn" ? <span>{presentation.state === "unknown" ? "?" : "–"}</span> : <Icon name={presentation.tone === "danger" ? "close" : "check"} size={13} />}
       title={ACTION_LABEL[action]}
       summary={summary}
     >

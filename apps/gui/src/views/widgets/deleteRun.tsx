@@ -7,6 +7,7 @@ import { ErrorBox } from "../../ui";
 import { agentName } from "../../lib/text";
 import { AdaptiveSheet } from "../../ui/AdaptiveSheet";
 import { worksInCheckout } from "../../lib/runMode.ts";
+import { deliveryTarget, deliveryWord } from "../../features/session/runModel";
 import { useDeleteRun } from "./useDeleteRun";
 import styles from "../../ui/RunWidgets.module.css";
 export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClose: () => void }) {
@@ -51,14 +52,16 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
         <dd>
           {landed ? (
             <>
-              已落地到 <code>{run.base_branch}</code>
-              <span className="muted">（{run.landed!.reference}）</span>
+              已合并到 <code>{deliveryTarget(run)}</code>
+              <span className="muted">（{run.delivery?.reference}）</span>
             </>
+          ) : run.delivery?.state === "pr_opened" ? (
+            <span>已创建 PR · <a href={run.delivery.reference ?? undefined} target="_blank" rel="noreferrer">{run.delivery.reference}</a></span>
           ) : !worksInCheckout(run) ? (
             <span className="muted">改动已直接写在工作目录里</span>
           ) : (
             <span className="chip warn" title="改动只在分支上，还没有进 base 分支">
-              未落地
+              {deliveryWord(run)}
             </span>
           )}
         </dd>
@@ -68,7 +71,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
           <input type="checkbox" checked={branches} disabled={busy} onChange={(e) => setBranches(e.target.checked)} />
           <span>
             同时删除分支 <code>{run.branch}</code>
-            {!landed && <span className="muted"> · 未落地的改动会丢失</span>}
+            {run.delivery?.state === "pending" && <span className="muted"> · 未落地的改动会丢失</span>}
           </span>
         </label>
       )}

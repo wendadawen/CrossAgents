@@ -11,7 +11,6 @@ import { closeTools, openTool, openTools, useLayout, useToolViewer } from "../st
 import { replaceNavigate, useRouteTransition } from "../state/router";
 import { useSidebar } from "../state/sidebarState";
 import type { TeamPaneTarget } from "../features/team";
-import { WorkRoundEnding } from "../views/WorkRoundEnding";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./routes";
 
 export type DockTools = {
@@ -78,7 +77,7 @@ export function useAppRouteState() {
     }
   };
   const tools: DockTools | null = conversationRoute
-    ? { follow, viewer, run: workRun, team: teamAvailable ? { context, selectedTask: routeTask, RoundEnding: WorkRoundEnding } : null, onClose: closePanel }
+    ? { follow, viewer, run: workRun, team: teamAvailable ? { context, selectedTask: routeTask } : null, onClose: closePanel }
     : null;
   const panelOpen = Boolean(tools && ((right.open && right.tabs.length > 0) || (!wide && peek && right.tabs.length + bottom.tabs.length > 0)));
   const toolControl = { open: panelOpen, toggle: () => {

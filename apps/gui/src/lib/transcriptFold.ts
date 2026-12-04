@@ -11,7 +11,7 @@ import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { turnStat } from "./diff.ts";
 import { mergeUsage } from "./mergeUsage.ts";
 
-type ToolCall = Extract<TranscriptItem, { type: "tool_call" }>;
+import { projectToolObservation } from "./toolcall.ts";
 type TurnEntry = Extract<TimelineEntry, { kind: "turn" }>;
 type Carry = (n: Transcript) => Transcript;
 
@@ -289,31 +289,31 @@ function fold(t: Transcript, event: HubEvent, preserveLiveDelivery: boolean): Fo
         carryExit,
       );
     }
-    case "agent.tool_call": {
-      const { tool_call_id, title, kind, status } = event.data;
-      return withActiveTurn(t, seq, (items) => {
-        const found = findToolCall(items, tool_call_id);
-        if (!found) return [...items, { type: "tool_call", tool_call_id, title, kind, status }];
-        if (found.item.has_detail) return undefined;
-        const next = items.slice();
-        next[found.index] = mergeToolCall(found.item, title, kind, status);
-        return next;
-      }, { outputAt: event.ts }, carryExit);
+    case "agent.tool_observed": {
+      const { key } = event.data;
+      if (key.agent_id !== t.agent.id) return ok({ ...t, last_seq: seq });
+      const index = findTurnIndex(t.entries, key.message_id);
+      if (index < 0) return t.has_more ? { transcript: t, gap: true } : ok({ ...t, last_seq: seq });
+      const turn = t.entries[index] as TurnEntry;
+      const projected = projectToolObservation(turn.items, event.data);
+      if (projected === "gap") return { transcript: t, gap: true };
+      if (!projected) return ok({ ...t, last_seq: seq });
+      const entries = t.entries.slice();
+      entries[index] = { ...turn, items: projected.items, last_output_at: advanceOutputAt(turn.last_output_at, event.ts) };
+      return ok({ ...t, entries, last_seq: seq });
     }
-    case "agent.tool_call_updated": {
-      const { tool_call_id, title, status } = event.data;
-      return withToolCall(t, seq, tool_call_id, (item) => mergeToolCall(item, title, null, status), event.ts, carryExit);
-    }
+    // Replay historical display-only events through the authoritative Hub projection.
+    case "agent.tool_call":
+    case "agent.tool_call_updated":
     case "agent.tool_output":
-      return withToolCall(t, seq, event.data.tool_call_id, (item) => ({ ...item, output: (item.output ?? "") + event.data.text }), event.ts, carryExit);
-    case "agent.tool_detail": {
-      const update = event.data.detail;
-      return withToolCall(t, seq, event.data.tool_call_id, (item) => ({
-        ...item,
-        title: update.command ?? item.title,
-        detail: { ...item.detail, ...update, changes: update.changes.length ? update.changes : item.detail?.changes ?? [] },
-      }), event.ts, carryExit);
-    }
+    case "agent.tool_detail":
+      return { transcript: t, gap: true };
+    // The driver correlates session and turn boundaries before persisting observations.
+    // Orphans have no established call and remain diagnostic events only.
+    case "agent.tool_session":
+    case "agent.tool_turn":
+    case "agent.tool_orphan":
+      return ok({ ...t, last_seq: seq });
     case "agent.turn_diff": {
       const { message_id, diff, source } = event.data;
       const idx = message_id ? findTurnIndex(t.entries, message_id) : activeTurnIndex(t.entries);
@@ -440,48 +440,4 @@ function withActiveTurn(
       : {}),
   };
   return { transcript: carry({ ...t, entries, last_seq: seq }), gap: false };
-}
-
-function withToolCall(
-  t: Transcript,
-  seq: number,
-  callId: string,
-  change: (item: ToolCall) => ToolCall,
-  outputAt: string | undefined,
-  carry: Carry,
-): FoldResult {
-  for (let i = t.entries.length - 1; i >= 0; i--) {
-    const entry = t.entries[i];
-    if (entry.kind !== "turn") continue;
-    const found = findToolCall(entry.items, callId);
-    if (!found) continue;
-    // Slim history omits the prefix. A full snapshot must be recovered before folding deltas.
-    if (found.item.has_detail) return { transcript: t, gap: true };
-    const items = entry.items.slice();
-    items[found.index] = change(found.item);
-    const entries = t.entries.slice();
-    entries[i] = { ...entry, items, ...(outputAt ? { last_output_at: advanceOutputAt(entry.last_output_at, outputAt) } : {}) };
-    return { transcript: carry({ ...t, entries, last_seq: seq }), gap: false };
-  }
-  return t.has_more ? { transcript: t, gap: true } : { transcript: carry({ ...t, last_seq: seq }), gap: false };
-}
-
-function findToolCall(items: readonly TranscriptItem[], callId: string): { index: number; item: ToolCall } | undefined {
-  for (const [index, item] of items.entries()) {
-    if (item.type === "tool_call" && item.tool_call_id === callId) return { index, item };
-  }
-}
-
-// Starts and updates describe the same call. Ignore delayed nonterminal status
-// and title changes once the call has reached a later stage.
-function mergeToolCall(item: ToolCall, title: string | null, kind: string | null, status: ToolCall["status"] | null): ToolCall {
-  const terminal = item.status === "completed" || item.status === "failed";
-  const stale = (item.status === "in_progress" && status === "pending") ||
-    (terminal && (status === "pending" || status === "in_progress"));
-  return {
-    ...item,
-    kind: kind ?? item.kind,
-    title: item.detail?.command ?? (stale ? item.title : title ?? item.title),
-    status: stale ? item.status : status ?? item.status,
-  };
 }
