@@ -428,6 +428,9 @@ impl Store for CountingStore {
     async fn list_agents(&self) -> Result<Vec<Agent>, CoreError> {
         self.inner.list_agents().await
     }
+    async fn conversation_activity(&self) -> Result<std::collections::HashMap<AgentId, chrono::DateTime<chrono::Utc>>, CoreError> {
+        self.inner.conversation_activity().await
+    }
     async fn delete_agent(&self, id: AgentId) -> Result<(), CoreError> {
         self.inner.delete_agent(id).await
     }

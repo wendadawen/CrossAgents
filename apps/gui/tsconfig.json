@@ -27,6 +27,7 @@
   },
   "include": [
     "src",
+    "scripts/browser-tests",
     "vite.config.ts",
     "../../packages/protocol/src",
     "../../packages/core/src",

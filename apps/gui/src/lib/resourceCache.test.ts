@@ -143,3 +143,19 @@ test("patch updates cached data in place without resetting loading state", () =>
   assert.equal(emits, 1);
   unsub();
 });
+
+test("refresh merges against the cache at commit time, preserving newer SSE activity", async () => {
+  const read = deferred<{ activity: number; title: string }>();
+  const cache = new ResourceCache(() => read.promise);
+  cache.setRefreshMerge((current, incoming) => ({ ...incoming, activity: Math.max(current?.activity ?? 0, incoming.activity) }));
+  cache.seed({ activity: 1, title: "old" });
+  const refreshed = cache.refresh();
+  await Promise.resolve();
+  read.resolve({ activity: 2, title: "new title" });
+  cache.patch(() => ({ activity: 3, title: "old" }));
+  await refreshed;
+  assert.deepEqual(cache.snapshot().data, { activity: 3, title: "new title" });
+  cache.reset();
+  await cache.refresh();
+  assert.deepEqual(cache.snapshot().data, { activity: 2, title: "new title" });
+});

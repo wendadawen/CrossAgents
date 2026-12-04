@@ -4,6 +4,7 @@
 import { MoreHorizontal, Users } from "lucide-react";
 import type { HTMLAttributes, MouseEvent } from "react";
 import { WorkTitleEditor } from "../../lib/WorkTitleEditor";
+import { listTimeTitle } from "../../lib/listTime";
 import { Dot } from "../../ui/Dot";
 import type { Status } from "../../ui/Status";
 import type { ConversationDot, ConversationRow as RowModel } from "./model";
@@ -71,7 +72,7 @@ export function ConversationRow({ row, selected, editing, dragging, dropMark, ge
             </span>
             <span className={styles.title}>{row.title}</span>
             <span className={styles.mark}>
-              <time className={styles.time} dateTime={row.updatedAt} title={row.updatedAt}>{row.timeText}</time>
+              <time className={styles.time} dateTime={row.activityAt} title={listTimeTitle(row.activityAt)}>{row.timeText}</time>
             </span>
           </a>
           <button type="button" className={styles.more} onClick={more} aria-label={`更多：${row.title}`} aria-haspopup="menu">

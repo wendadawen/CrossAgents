@@ -10,6 +10,7 @@ export class ResourceCache<T> {
   private load: () => Promise<T>;
   private maxAgeMs: number;
   private formatError: (err: unknown) => string;
+  private mergeRefresh?: (current: T | undefined, incoming: T) => T;
 
   constructor(
     load: () => Promise<T>,
@@ -27,6 +28,11 @@ export class ResourceCache<T> {
 
   setLoader(load: () => Promise<T>) {
     this.load = load;
+  }
+
+  /** Merge live fields against the current snapshot at HTTP commit time. */
+  setRefreshMerge(merge: (current: T | undefined, incoming: T) => T) {
+    this.mergeRefresh = merge;
   }
 
   subscribe = (listener: () => void) => {
@@ -90,7 +96,7 @@ export class ResourceCache<T> {
       (data) => {
         if (epoch === this.epoch) {
           this.readAt = Date.now();
-          this.state = { data, loading: false };
+          this.state = { data: this.mergeRefresh ? this.mergeRefresh(this.state.data, data) : data, loading: false };
         }
       },
       (error) => {

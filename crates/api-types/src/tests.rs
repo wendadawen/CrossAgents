@@ -26,6 +26,7 @@ fn agent_roster_preserves_optional_unusable_reason() {
         agents: vec![agent.clone(), agent],
         domains: vec![crossagents_core::SessionDomain::Solo, crossagents_core::SessionDomain::Team],
         team_work_ids: vec![None, None],
+        last_activity_at: vec![Some(now), None],
         unusable: vec![Some("unavailable".into()), None],
         unguarded: vec![true, false],
         cursor_mcp: vec![Some(CursorMcpStatus::HeadlessHistory), None],
@@ -42,6 +43,8 @@ fn agent_roster_preserves_optional_unusable_reason() {
     };
     let value = serde_json::to_value(&response).unwrap();
     assert_eq!(value["agents"][0]["unusable"], "unavailable");
+    assert_eq!(value["agents"][0]["last_activity_at"], serde_json::to_value(now).unwrap());
+    assert!(value["agents"][1]["last_activity_at"].is_null());
     assert_eq!(value["agents"][0]["cursor_mcp"], "headless_history");
     assert!(value["agents"][1].get("cursor_mcp").is_none());
     assert!(value["agents"][1].get("unusable").is_none());
@@ -75,6 +78,7 @@ fn agent_roster_wire_format_is_the_agent_plus_extras() {
         agents: vec![agent.clone(), agent.clone()],
         domains: vec![crossagents_core::SessionDomain::Solo, crossagents_core::SessionDomain::Team],
         team_work_ids: vec![None, None],
+        last_activity_at: vec![Some(now), None],
         unusable: vec![Some("unavailable".into())],
         unguarded: vec![true],
         cursor_mcp: vec![Some(CursorMcpStatus::AcpEligible)],
@@ -84,6 +88,7 @@ fn agent_roster_wire_format_is_the_agent_plus_extras() {
     let mut first = serde_json::to_value(&agent).unwrap();
     first["session_domain"] = "solo".into();
     first["team_work_id"] = serde_json::Value::Null;
+    first["last_activity_at"] = serde_json::to_value(now).unwrap();
     first["unusable"] = "unavailable".into();
     first["unguarded"] = true.into();
     first["cursor_mcp"] = "acp_eligible".into();
@@ -92,6 +97,7 @@ fn agent_roster_wire_format_is_the_agent_plus_extras() {
     let mut second = serde_json::to_value(&agent).unwrap();
     second["session_domain"] = "team".into();
     second["team_work_id"] = serde_json::Value::Null;
+    second["last_activity_at"] = serde_json::Value::Null;
     second["unguarded"] = false.into();
     second["delivery"] = serde_json::json!({"state":"idle","queued":0});
     second["now"] = serde_json::Value::Null;
