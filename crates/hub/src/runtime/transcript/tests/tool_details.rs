@@ -326,14 +326,22 @@ fn repeated_tool_starts_fold_into_one_call_per_turn() {
         let (active, _, _) = fold.page(None, None, true);
         let items = &active[0].as_turn().unwrap().items;
         assert_eq!(items.len(), 2);
-        let TranscriptItem::ToolCall { title, kind, status, output, detail, has_detail, .. } = &items[0] else {
+        let TranscriptItem::ToolCall {
+            title,
+            kind,
+            status,
+            output: active_output,
+            detail: active_detail,
+            has_detail,
+            ..
+        } = &items[0] else {
             panic!("the original tool position must be preserved");
         };
         assert_eq!(title, "printf log");
         assert_eq!(kind.as_deref(), Some("execute"));
         assert_eq!(*status, ToolStatus::Failed);
-        assert_eq!(output.as_deref(), Some("prefix\nsuffix\n"));
-        let payload = detail.as_ref().unwrap();
+        assert_eq!(active_output.as_deref(), Some("prefix\nsuffix\n"));
+        let payload = active_detail.as_ref().unwrap();
         assert_eq!(payload.cwd.as_deref(), Some("/repo"));
         assert_eq!(payload.exit_code, Some(7));
         assert_eq!(*has_detail, None);
