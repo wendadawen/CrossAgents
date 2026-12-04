@@ -400,6 +400,8 @@ async fn an_answer_only_written_reaches_the_teammate_who_asked() {
 
 #[tokio::test]
 async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
+    use crossagents_core::{MessageId, driver::StopReason};
+
     let t = TestHub::start().await;
     let lead = t.add_team_agent("permission-lead", Some("mock-haiku")).await;
     let first = t.add_team_agent("permission-first", Some("mock-haiku")).await;
@@ -416,14 +418,33 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
         Some(crossagents_core::driver::TeamPermission::Bypass));
     assert_eq!(t.agent(first.id).await.config["permission"], "bypass");
     w.until("lead kickoff", |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == lead.id)).await;
-    t.send(lead.id, &common::call("agent_spawn", serde_json::json!({"name":"permission-recruit"}))).await;
-    w.until("new worker recruited", |e| matches!(&e.kind, EventKind::AgentToolUsed { id, tool, ok } if *id == lead.id && tool == "agent_spawn" && *ok)).await;
-    let recruited = t.agent("permission-recruit").await;
+    let sent = t.send(lead.id, &common::call("agent_spawn", serde_json::json!({"name":"permission-recruit"}))).await;
+    let recruit_turn: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
+    let result = w.until("recruit tool result", |e| matches!(&e.kind,
+        EventKind::AgentToolUsed { id, tool, .. } if *id == lead.id && tool == "agent_spawn")).await;
+    assert!(matches!(result.kind, EventKind::AgentToolUsed { ok: true, .. }));
+    // AgentCreated provides the HTTP identity, but precedes the durable team join.
+    // A successful agent_spawn is recorded only after both the agent and membership are stored.
+    let recruited_run = serde_json::json!(run.id);
+    let recruited_id = w.seen.iter().find_map(|e| match &e.kind {
+        EventKind::AgentCreated { agent } if agent.config["spawned_by_run"] == recruited_run => Some(agent.id),
+        _ => None,
+    }).expect("successful recruit published its agent identity");
+    w.until("lead received the recruit result", |e| matches!(e.kind,
+        EventKind::AgentTurnCompleted { id, message_id, stop_reason: StopReason::EndTurn }
+            if id == lead.id && message_id == recruit_turn)).await;
+    let recruited = t.agent(recruited_id).await;
+    assert_eq!(recruited.name, "permission-recruit");
     assert_eq!(recruited.config["permission"], "bypass");
     assert_eq!(t.agent(first.id).await.config["permission"], "bypass");
     assert!(t.hub.bus.store().get_work(work_id).await.unwrap().team.contains(&recruited.id));
-    t.send(recruited.id, "ready").await;
-    w.until("worker session started", |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == recruited.id)).await;
+    assert_eq!(t.hub.bus.store().team_work(recruited.id).await.unwrap(), Some(work_id));
+    assert!(t.hub.bus.store().get_run(run.id).await.unwrap().config.team.contains(&recruited.id));
+    let sent = t.send(recruited.id, "ready").await;
+    let ready_turn: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
+    w.until("worker session started", |e| matches!(e.kind,
+        EventKind::AgentTurnCompleted { id, message_id, stop_reason: StopReason::EndTurn }
+            if id == recruited.id && message_id == ready_turn)).await;
     // Change the live worker's choice before its next turn. The old process must not
     // keep bypassing the newly selected guard.
     let response = t.client.put(format!("{}/v1/works/{work_id}/team-permission", t.base))
@@ -431,21 +452,25 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
         .send().await.unwrap();
     assert_eq!(response.status(), 200);
     // The mock ACP process issues a real protocol permission request without executing anything.
-    t.send(recruited.id, "[tool]").await;
+    let sent = t.send(recruited.id, "[tool]").await;
+    let guard_turn: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
     let event = w.until("recruit is guarded", |e| matches!(&e.kind,
         EventKind::HumanAsked { item } if item.from == recruited.id)).await;
     let EventKind::HumanAsked { item } = event.kind else { unreachable!() };
     t.post(&format!("/v1/questions/{}/answer", item.id), serde_json::json!({"answer":"拒绝"})).await.error_for_status().unwrap();
-    w.until("guarded turn completed", |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == recruited.id)).await;
+    w.until("guarded turn completed", |e| matches!(e.kind,
+        EventKind::AgentTurnCompleted { id, message_id, .. } if id == recruited.id && message_id == guard_turn)).await;
     assert!(w.output().contains("permission=no"));
     // The existing process was guarded. The next turn must use the stricter shared choice.
     let response = t.client.put(format!("{}/v1/works/{work_id}/team-permission", t.base))
         .bearer_auth(&t.hub.token).json(&serde_json::json!({"permission":"deny"}))
         .send().await.unwrap();
     assert_eq!(response.status(), 200);
-    t.send(recruited.id, "[tool]").await;
+    let sent = t.send(recruited.id, "[tool]").await;
+    let deny_turn: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
     let event = w.until("new permission decides without asking", |e| matches!(&e.kind,
-        EventKind::HumanAsked { item } if item.from == recruited.id) || matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == recruited.id)).await;
+        EventKind::HumanAsked { item } if item.from == recruited.id) || matches!(e.kind,
+        EventKind::AgentTurnCompleted { id, message_id, .. } if id == recruited.id && message_id == deny_turn)).await;
     assert!(matches!(event.kind, EventKind::AgentTurnCompleted { .. }));
     assert_eq!(w.output().matches("permission=no").count(), 2);
 }

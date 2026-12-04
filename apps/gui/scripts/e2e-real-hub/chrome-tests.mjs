@@ -9,11 +9,15 @@ import { createKeyboardScrollFixture, keyboardScrollReplayHook, verifyKeyboardSc
 import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";
 import { launchCdpBrowser } from "../cdp-browser.mjs";
 import {
+  activeDocumentStream,
   assertNoLegacyCopy,
+  eventDocument,
   hubRequest,
   noSandbox,
   sleep,
   startGuiProxyServer,
+  trackEventDocuments,
+  waitForEventWire,
   waitUntil,
 } from "./harness.mjs";
 
@@ -512,6 +516,7 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
     });
 
     try {
+      await trackEventDocuments(page);
       // Capture uncaught page errors and unhandled promise rejections (NO mocks or bridge stubs).
       await page.send("Page.addScriptToEvaluateOnNewDocument", {
         source: `(() => {
@@ -727,7 +732,15 @@ export async function runTest3RealChromeDom(hub, initialInfo, agent) {
           await verifySessionUxAndFloatingViewer(page, consoleErrors);
           await verifyCommandLogChrome(page, consoleErrors);
           await verifyPdfChrome(page, consoleErrors, readFileSync(join(agent.cwd, "large-multipage-report.pdf")));
+          const previousDocument = await eventDocument(page);
+          const previous = await waitForEventWire(uiSrv, () => activeDocumentStream(uiSrv, previousDocument), "Original document has one live SSE connection before full navigation");
           await page.navigate(`${uiSrv.url}/?command-log-recovery=1${hash}`);
+          const currentDocument = await eventDocument(page);
+          assert.notEqual(currentDocument, previousDocument, "Command-log recovery must load a new document");
+          const current = await waitForEventWire(uiSrv, () => activeDocumentStream(uiSrv, currentDocument), "Recovery document has one live SSE connection");
+          console.log(`[Real-Hub SSE navigation] Previous document ${previousDocument} stream #${previous.id} ${previous.state}; current document ${currentDocument} stream #${current.id} ${current.state}`);
+          await waitForEventWire(uiSrv, () => previous.state === "closed" && uiSrv.eventStreams.every(stream => stream.documentId !== previousDocument || stream.state === "closed") && activeDocumentStream(uiSrv, currentDocument), "Full navigation closes every old-document SSE connection without interrupting the current document");
+          assert.equal(activeDocumentStream(uiSrv, currentDocument), current, "Recovery uses its original SSE connection");
           await verifyCommandLogChrome(page, consoleErrors);
 
           // Verify Cursor-style folder '+' quick new-chat button opens #/new scoped to agent-ws.
