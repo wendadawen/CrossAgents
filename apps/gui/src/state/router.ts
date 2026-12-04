@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { dispatchHardwareBack } from "../lib/backStack";
+import { dispatchHardwareBack, navigateWithBackStack } from "../lib/backStack";
 import {
   buildHash,
   isDetailRoute,
@@ -66,14 +66,14 @@ export function useRouteTransition(): {
 }
 
 export function navigate(...parts: string[]) {
-  window.location.hash = buildHash(...parts);
+  navigateWithBackStack("#" + buildHash(...parts), false);
 }
 
 /** Replaces the current history entry without pushing, firing `hashchange` cleanly. */
 export function replaceNavigate(...parts: string[]) {
   const hash = "#" + buildHash(...parts);
   if (window.location.hash === hash) return;
-  window.location.replace(hash);
+  navigateWithBackStack(hash, true);
 }
 
 /** Steps one semantic level up the hierarchy instead of replaying stale web history. */

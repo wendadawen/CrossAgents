@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Icon, VendorMark } from "../../ui";
 import { Composer, ComposerAction } from "../../ui/Composer";
 import { ChipMenu } from "../../ui/Menu";
@@ -21,6 +21,9 @@ export function HomeComposer({ ctrl, narrow, touch }: {
   const [contextOpen, setContextOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const contextId = useId();
+  const workspaceTrigger = useRef<HTMLButtonElement>(null);
+  const manualBrowseTrigger = useRef<HTMLButtonElement>(null);
+  const [manualBrowse, setManualBrowse] = useState(false);
   const teamMode = ctrl.mode === "run";
   const workspaceRequired = teamMode && !ctrl.cwd;
   const toggleContext = () => {
@@ -108,6 +111,7 @@ export function HomeComposer({ ctrl, narrow, touch }: {
             <ChipMenu
               icon={ctrl.wsLabel ? <span className={ctrl.wsDot} /> : <Icon name={teamMode ? "folder" : "chat"} size={14} />}
               label={workspaceLabel}
+              triggerRef={workspaceTrigger}
               title={workspaceTitle}
               className={workspaceRequired ? styles.requiredWorkspace : undefined}
               items={ctrl.wsItems}
@@ -169,7 +173,7 @@ export function HomeComposer({ ctrl, narrow, touch }: {
               <button type="button" className="primary small" onClick={ctrl.useManualPath} disabled={!ctrl.manualPath.trim()}>
                 用这个路径
               </button>
-              <button type="button" className="ghost small" onClick={() => ctrl.setDirPickerOpen(true)}>浏览目录</button>
+              <button ref={manualBrowseTrigger} type="button" className="ghost small" onClick={() => { setManualBrowse(true); ctrl.setDirPickerOpen(true); }}>浏览目录</button>
               <button type="button" className="ghost small" onClick={() => ctrl.setPathEntry(false)}>取消</button>
             </div>
           )}
@@ -191,8 +195,9 @@ export function HomeComposer({ ctrl, narrow, touch }: {
           label={ctrl.browseTargetLabel}
           os={ctrl.browseTargetOs}
           initialPath={ctrl.browseInitialPath}
-          onSelect={ctrl.pickRemoteDir}
-          onClose={() => ctrl.setDirPickerOpen(false)}
+          returnFocusRef={manualBrowse ? manualBrowseTrigger : workspaceTrigger}
+          onSelect={(path) => { setManualBrowse(false); ctrl.pickRemoteDir(path); }}
+          onClose={() => { setManualBrowse(false); ctrl.setDirPickerOpen(false); }}
         />
       )}
     </div>

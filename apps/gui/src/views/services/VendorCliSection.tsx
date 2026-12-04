@@ -15,7 +15,7 @@ import {
 import { useVendorPlugins } from "./useVendorPlugins";
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../../lib/installState";
 import { vendorLabel } from "../../lib/models";
-import { useEscapeKey } from "../../lib/useEscapeKey";
+import { AdaptiveSheet } from "../../ui/AdaptiveSheet";
 import { ErrorBox, Icon, OneLine, VendorMark } from "../../ui";
 import { CopyCommand } from "../../ui/CopyControls";
 import { IconButton } from "../../ui/IconButton";
@@ -301,25 +301,21 @@ function SelfCheckStatus({ cli, health, checking, check }: {
 
 /** The confirmation: the exact command, where its description came from, and a reminder. */
 function InstallConfirm({ job, onCancel, onRun }: { job: Job; onCancel: () => void; onRun: () => void }) {
-  useEscapeKey(true, onCancel);
   const label = vendorLabel(job.plugin);
   return (
-    <div className="dialog-backdrop" onMouseDown={onCancel}>
-      <div className="dialog" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
-        <h2>{job.action === "install" ? `安装 ${label}` : `升级 ${label}`}</h2>
-        <p className="setting-hint">将执行以下来自描述文件的命令：</p>
-        <pre className="cli-out">{job.argv.join(" ")}</pre>
-        <p className="setting-hint">描述来自：{describedBy(job.described_by)}</p>
-        <div className={`row ${styles.confirmActions}`}>
-          <button className="ghost" onClick={onCancel}>
-            取消
-          </button>
-          <button className="primary" onClick={onRun}>
-            执行
-          </button>
-        </div>
+    <AdaptiveSheet open title={job.action === "install" ? `安装 ${label}` : `升级 ${label}`} onClose={onCancel} padded>
+      <p className="setting-hint">将执行以下来自描述文件的命令：</p>
+      <pre className="cli-out">{job.argv.join(" ")}</pre>
+      <p className="setting-hint">描述来自：{describedBy(job.described_by)}</p>
+      <div className={`row ${styles.confirmActions}`}>
+        <button className="ghost" onClick={onCancel}>
+          取消
+        </button>
+        <button className="primary" onClick={onRun}>
+          执行
+        </button>
       </div>
-    </div>
+    </AdaptiveSheet>
   );
 }
 

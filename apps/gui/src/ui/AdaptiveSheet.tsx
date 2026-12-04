@@ -1,7 +1,7 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { useBackHandler } from "../lib/useBackHandler";
+import { useOverlay, useOverlayViewport } from "./overlayStack";
 import { usePlatform } from "../platform";
 import s from "./AdaptiveSheet.module.css";
 
@@ -19,6 +19,9 @@ export function AdaptiveSheet({
   footer,
   className = "",
   variant = "dialog",
+  returnFocusRef,
+  dismissible = true,
+  padded = false,
   children,
 }: {
   open: boolean;
@@ -27,6 +30,9 @@ export function AdaptiveSheet({
   footer?: ReactNode;
   className?: string;
   variant?: "dialog" | "actions";
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  dismissible?: boolean;
+  padded?: boolean;
   children: ReactNode;
 }) {
   const { layout, input, reducedMotion } = usePlatform();
@@ -34,6 +40,8 @@ export function AdaptiveSheet({
   const headingId = useId();
   const [rendered, setRendered] = useState(open);
   const [closing, setClosing] = useState(false);
+  const region = useRef<HTMLDivElement>(null);
+  const viewport = useOverlayViewport(rendered);
 
   useEffect(() => {
     if (open) {
@@ -55,28 +63,25 @@ export function AdaptiveSheet({
     return () => window.clearTimeout(timer);
   }, [open, rendered, reducedMotion]);
 
-  useBackHandler(open, onClose);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  const layer = useOverlay({ active: open && rendered, region, onClose: () => { if (dismissible) onClose(); }, modal: true, returnFocusRef });
 
   if (!rendered) return null;
+  const dismiss = () => { if (dismissible && layer.isTop()) onClose(); };
 
   return createPortal(
     <div
+      ref={region}
+      tabIndex={-1}
+      inert={!open}
+      style={{ top: viewport.offsetTop, left: viewport.offsetLeft, width: viewport.width, height: viewport.height }}
       className={`${s.backdrop} ca-sheet-backdrop ${closing ? s.closing : ""}`.trim()}
       data-narrow={narrow ? "true" : undefined}
       role="dialog"
-      aria-modal="true"
+      aria-modal={open || undefined}
+      aria-hidden={!open || undefined}
       aria-labelledby={headingId}
       onPointerDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) dismiss();
       }}
     >
       <div className={`${s.sheet} ca-sheet ${variant === "actions" ? s.actions : ""} ${closing ? s.closing : ""} ${className}`.trim()}>
@@ -88,13 +93,14 @@ export function AdaptiveSheet({
           <button
             type="button"
             className="ghost icon small"
-            onClick={onClose}
+            onClick={dismiss}
+            disabled={!dismissible}
             aria-label="关闭"
           >
             <X size={16} />
           </button>
         </div>
-        <div className={s.body}>{children}</div>
+        <div className={`${s.body} ${padded ? s.padded : ""}`}>{children}</div>
         {footer && <div className={s.foot}>{footer}</div>}
       </div>
     </div>,

@@ -22,10 +22,24 @@ export function Tooltip({ text, children }: TooltipProps) {
       setPos(null);
       return;
     }
-    const a = wrap.current?.getBoundingClientRect();
-    const t = tip.current?.getBoundingClientRect();
-    if (!a || !t) return;
-    setPos(computePopoverPosition({ anchor: a, bubble: { width: t.width, height: t.height }, viewport: getVisualViewportBox() }));
+    const update = () => {
+      const a = wrap.current?.getBoundingClientRect();
+      const t = tip.current?.getBoundingClientRect();
+      if (!a || !t) return;
+      setPos(computePopoverPosition({ anchor: a, bubble: { width: t.width, height: t.height }, viewport: getVisualViewportBox() }));
+    };
+    const vv = window.visualViewport;
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    vv?.addEventListener("resize", update);
+    vv?.addEventListener("scroll", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+      vv?.removeEventListener("resize", update);
+      vv?.removeEventListener("scroll", update);
+    };
   }, [open, text]);
 
   return (

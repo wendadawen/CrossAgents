@@ -1,17 +1,11 @@
 import { useMemo } from "react";
 import type { WorkRound } from "@bindings/WorkRound";
-import { api } from "../api";
-import { planWaitsForPerson } from "../lib/policy";
-import { lookupQuestion, pending } from "../lib/questionRoute";
-import type { WorkContext } from "../lib/useWorkContext";
-import { WORK_RENAMED_TOAST } from "../lib/workTitle";
-export type { WorkContext } from "../lib/useWorkContext";
-
-/** Team pane follows the same resolved route and keyed Hub resources as the conversation. */
-export type TeamPaneTarget = {
-  context: WorkContext;
-  selectedTask?: string;
-};
+import { api } from "../../api";
+import { planWaitsForPerson } from "../../lib/policy";
+import { lookupQuestion, pending } from "../../lib/questionRoute";
+import type { WorkContext } from "../../lib/useWorkContext";
+import { WORK_RENAMED_TOAST } from "../../lib/workTitle";
+export type { WorkContext } from "../../lib/useWorkContext";
 
 export function useWorkPageData(context: WorkContext, questionId?: string) {
   const { detail, agents, selected, runDetail } = context;
