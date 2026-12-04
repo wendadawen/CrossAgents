@@ -99,12 +99,14 @@ pub fn confine_any(roots: &[&Path], input: &str) -> Result<Confined, FileError> 
 /// does not exist is left out. Every entry that accepts a file "in the system temp directory"
 /// takes its roots from here, so the set is the same everywhere.
 pub fn temp_roots() -> Vec<PathBuf> {
-    let mut candidates = vec![std::env::temp_dir()];
-    #[cfg(unix)]
-    candidates.push(PathBuf::from("/tmp"));
+    let candidates = [
+        std::env::temp_dir(),
+        #[cfg(unix)]
+        PathBuf::from("/tmp"),
+    ];
     let mut roots: Vec<PathBuf> = Vec::new();
     for candidate in candidates {
-        let Ok(canonical) = dunce::canonicalize(&candidate) else {
+        let Ok(canonical) = dunce::canonicalize(candidate) else {
             continue;
         };
         if !roots.contains(&canonical) {

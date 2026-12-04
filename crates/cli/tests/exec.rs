@@ -9,6 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use assert_cmd::Command as AssertCommand;
+use crossagents_core::exec::{EXECUTABLE_ENV, Executor, RESOURCES_ENV, lock_path};
 
 const BIN: &str = env!("CARGO_BIN_EXE_crossagents");
 
@@ -375,6 +376,109 @@ fn exec_reads_resources_from_the_environment() {
         .args(exec_args(&["build".to_owned()], "10s", &exiting(0)))
         .assert()
         .success();
+}
+
+#[test]
+fn exec_project_contract_uses_absolute_argv_and_the_declared_locks() {
+    let home = Home::new();
+    let install = home.path().join("CrossAgents App");
+    std::fs::create_dir(&install).unwrap();
+    let exe = install.join(format!("crossagents{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(BIN, &exe).unwrap();
+    let executor = Executor::new(&exe).unwrap();
+    let prefix = executor.project_argv();
+    let assets = home.path().join("asset output");
+    let cache = home.path().join("cache output");
+    let declared = serde_json::json!([
+        {"name": "assets", "path": assets, "access": "exclusive"},
+        {"name": "cache", "path": cache, "access": "shared"},
+    ]);
+    let run = |resources: &str| {
+        let mut command = Command::new(prefix[0]);
+        isolate(&mut command, home.path());
+        command
+            .current_dir(home.path())
+            .env("PATH", "")
+            .env("CROSSAGENTS_HUB_HOME", home.path())
+            .env(EXECUTABLE_ENV, executor.program())
+            .env(RESOURCES_ENV, resources)
+            .args(&prefix[1..])
+            // The child executable itself has spaces in its filename's directory.
+            .arg(&exe)
+            .arg("--version");
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("crossagents"));
+    };
+    // A stripped environment must never silently turn a resource-bearing contract into
+    // an unlocked command. Only an explicit empty declaration means no locks.
+    let mut missing = AssertCommand::new(&exe);
+    isolate_assert(&mut missing, home.path());
+    let missing_output = missing
+        .args(&prefix[1..])
+        .arg(&exe)
+        .arg("--version")
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(stderr(&missing_output).contains(RESOURCES_ENV));
+    assert!(missing_output.stdout.is_empty());
+    run("[]");
+    let locks = home.path().join("locks");
+    assert!(!lock_path(&locks, &assets).exists());
+    assert!(!lock_path(&locks, &cache).exists());
+    run(&declared.to_string());
+    assert!(lock_path(&locks, &assets).exists());
+    assert!(lock_path(&locks, &cache).exists());
+
+    // Shell-only tools must choose the syntax of the actual shell. Both paths below
+    // invoke the same absolute executable with a PATH that cannot resolve its name.
+    let switches = prefix[1..].join(" ");
+    #[cfg(unix)]
+    let mut shell = {
+        let mut command = Command::new("/bin/sh");
+        command.arg("-c").arg(format!(
+            "\"${EXECUTABLE_ENV}\" {switches} \"${EXECUTABLE_ENV}\" --version"
+        ));
+        command
+    };
+    #[cfg(windows)]
+    let mut shell = {
+        let root = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let mut command = Command::new(root.join("System32/WindowsPowerShell/v1.0/powershell.exe"));
+        command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!(
+                "& $env:{EXECUTABLE_ENV} {switches} $env:{EXECUTABLE_ENV} --version; exit $LASTEXITCODE"
+            ));
+        command
+    };
+    isolate(&mut shell, home.path());
+    let out = shell
+        .env("PATH", "")
+        .env(EXECUTABLE_ENV, executor.program())
+        .env(RESOURCES_ENV, declared.to_string())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("crossagents"));
+
+    // The supplied argv competes for the same lock as an explicitly named resource.
+    let _first = Running::spawn(
+        home.path(),
+        &exec_args(&[format!("different-name={}", assets.display())], "60s", &sleeper(6)),
+    );
+    wait_until_held(home.path());
+    let mut command = AssertCommand::new(&exe);
+    isolate_assert(&mut command, home.path());
+    command
+        .env("PATH", "")
+        .env(RESOURCES_ENV, declared.to_string())
+        .args(["exec", "--all-resources", "--timeout", "400ms", "--"])
+        .arg(&exe)
+        .arg("--version")
+        .assert()
+        .code(75);
 }
 
 #[test]

@@ -114,6 +114,9 @@ impl RunningHub {
 /// writes `hub.json`. Returns once the hub is accepting connections.
 pub async fn start(config: HubConfig) -> Result<RunningHub> {
     let paths = config.paths.clone();
+    let exe = std::env::current_exe().context("cannot locate the crossagents executable")?;
+    let executor = crossagents_core::exec::Executor::new(dunce::simplified(&exe))
+        .map_err(anyhow::Error::msg)?;
     std::fs::create_dir_all(&paths.home)
         .with_context(|| format!("cannot create {}", paths.home.display()))?;
 
@@ -214,8 +217,9 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         plugins: plugins.clone(),
         mcp_command: match &config.mcp_command {
             Some(command) => command.clone(),
-            None => default_mcp_command()?,
+            None => vec![executor.program().to_owned(), "mcp".into()],
         },
+        executor,
         extra_mcp: config.mcp_servers.clone(),
         url: OnceLock::new(),
         worktrees: paths.home.join("worktrees"),
@@ -302,7 +306,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         port: addr.port(),
         version: VERSION.into(),
         started_at,
-        exe: std::env::current_exe().ok(),
+        exe: Some(exe),
     };
     // Atomic: `hub start` polls this file and must never read it half-written.
     crate::paths::write_atomic(&paths.hub_file(), &serde_json::to_vec_pretty(&hub_file)?)
@@ -451,12 +455,6 @@ impl HubState {
             tracing::warn!(error = %err, "cannot write hub-state.json");
         }
     }
-}
-
-/// `<this executable> mcp`.
-fn default_mcp_command() -> Result<Vec<String>> {
-    let exe = std::env::current_exe().context("cannot locate the crossagents executable")?;
-    Ok(vec![exe.display().to_string(), "mcp".into()])
 }
 
 /// Runs the hub until `stop` resolves or a client calls `POST /v1/shutdown`.

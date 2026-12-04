@@ -303,6 +303,7 @@ pub(crate) fn run_env(dir: &Path) -> Result<RunEnv, String> {
     for (name, value) in file.run.env {
         check_placeholders(&format!("[run.env] {name}"), &value)?;
         if name.eq_ignore_ascii_case(RESOURCES_ENV)
+            || name.eq_ignore_ascii_case(crossagents_core::exec::EXECUTABLE_ENV)
             || name.eq_ignore_ascii_case(crossagents_core::exec::HELD_ENV)
             || name.eq_ignore_ascii_case("CROSSAGENTS_HUB_HOME")
         {
