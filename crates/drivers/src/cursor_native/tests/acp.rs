@@ -159,7 +159,19 @@ done
         "rotated-token"
     );
     assert_eq!(load["params"]["mcpServers"].as_array().unwrap().len(), 1);
-    assert_eq!(messages.iter().filter(|m| m["method"] == "session/set_config_option" && m["params"]["value"] == "next").count(), 2);
+    let model_changes: Vec<_> = messages
+        .iter()
+        .filter(|m| m["method"] == "session/set_config_option" && m["params"]["value"] == "next")
+        .collect();
+    assert_eq!(model_changes.len(), 2);
+    let prompts: Vec<_> = messages
+        .iter()
+        .filter(|m| m["method"] == "session/prompt")
+        .collect();
+    assert_eq!(prompts.len(), 2);
+    for message in model_changes.into_iter().chain(prompts) {
+        assert_eq!(message["params"]["sessionId"], "fixture-chat");
+    }
     assert_eq!(
         messages
             .iter()
