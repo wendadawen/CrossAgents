@@ -3,6 +3,7 @@
 CREATE TABLE approval_records (
     key      TEXT PRIMARY KEY NOT NULL,
     card_id  TEXT UNIQUE,
+    vendor_identity TEXT UNIQUE,
     pending  INTEGER NOT NULL CHECK (pending IN (0, 1)),
     data     TEXT NOT NULL
 );

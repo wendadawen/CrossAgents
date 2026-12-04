@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use crossagents_core::exec::{AgentExecution, EXECUTABLE_ENV, Executor, RESOURCES_ENV};
 use crossagents_core::{
     Agent, AgentId, CoreError, EGRESS_ENV, Envelope, EventBus, EventKind, McpServerSpec, MessageId,
     MessageSource, RunId, SessionDomain,
 };
-use crossagents_core::exec::{AgentExecution, EXECUTABLE_ENV, Executor, RESOURCES_ENV};
 use crossagents_orchestrator::workspace::worktree_env;
 use crossagents_orchestrator::{
     AgentHost, ContinuationDecision, ContinuationIntent, RouteDecision, RouteMode,
@@ -75,7 +75,9 @@ impl CollabSetup {
         // Both open and adoption must compute exactly the same environment. A solo
         // session (or a staged team's capability probe) has no collaboration credentials.
         if self.accounts.store().team_work(agent.id).await?.is_none() {
-            env.retain(|(name, _)| !name.eq_ignore_ascii_case(URL_ENV) && !name.eq_ignore_ascii_case(TOKEN_ENV));
+            env.retain(|(name, _)| {
+                !name.eq_ignore_ascii_case(URL_ENV) && !name.eq_ignore_ascii_case(TOKEN_ENV)
+            });
             env.push((URL_ENV.into(), String::new()));
             env.push((TOKEN_ENV.into(), String::new()));
         }
@@ -230,8 +232,15 @@ impl SessionSetup for CollabSetup {
             return Ok(None);
         }
         let claim = store.claim_of(agent.id).await?;
-        self.tokens.for_agent(agent.id, domain, work, claim.as_ref()).await.map(Some)
-            .ok_or_else(|| CoreError::Conflict("restart required for a session without its current tool credential".into()))
+        self.tokens
+            .for_agent(agent.id, domain, work, claim.as_ref())
+            .await
+            .map(Some)
+            .ok_or_else(|| {
+                CoreError::Conflict(
+                    "restart required for a session without its current tool credential".into(),
+                )
+            })
     }
 
     async fn context_windows(
@@ -260,6 +269,11 @@ impl SessionSetup for CollabSetup {
             agent: agent.clone(),
             store: self.accounts.store().clone(),
             instance: std::sync::OnceLock::new(),
+            cancelled: tokio::sync::watch::channel(
+                crossagents_core::tool_lifecycle::ApprovalCancellationReason::Vendor,
+            )
+            .0,
+            closed: std::sync::Mutex::new(None),
         });
         // During recovery the orchestrator is still being constructed, but the persisted
         // group and run policy are already available.
@@ -281,7 +295,9 @@ fn execution_guide(execution: &AgentExecution) -> Result<String, CoreError> {
     let prefix = serde_json::to_string(&execution.executor.project_argv())
         .map_err(|e| CoreError::Agent(format!("cannot encode executor argv: {e}")))?;
     let names = match execution.resources.as_deref() {
-        None => "No managed worktree execution configuration for this working directory.".to_owned(),
+        None => {
+            "No managed worktree execution configuration for this working directory.".to_owned()
+        }
         Some([]) => "No project resources are declared for this checkout.".to_owned(),
         Some(resources) => {
             let names = resources
@@ -327,7 +343,6 @@ pub(crate) struct HubHost {
 
 #[async_trait]
 impl AgentHost for HubHost {
-
     async fn send(
         &self,
         agent: AgentId,

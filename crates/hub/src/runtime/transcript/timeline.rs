@@ -172,9 +172,18 @@ pub(crate) fn apply_round_places(entries: &mut [TimelineEntry], places: &HashMap
 
 pub(super) fn non_turn_approx_bytes(entry: &TimelineEntry) -> usize {
     match entry {
+        TimelineEntry::Approval {
+            request_kind,
+            title,
+            ..
+        } => 512 + request_kind.len() + title.len(),
         TimelineEntry::Notice { message, .. } => 128 + message.len(),
-        TimelineEntry::ModelSwitch { .. } | TimelineEntry::Receipt { .. } | TimelineEntry::Turn(_) => 128,
-        TimelineEntry::InputRefused { text, .. } | TimelineEntry::UnattachedSteer { text, .. } => 128 + text.len(),
+        TimelineEntry::ModelSwitch { .. }
+        | TimelineEntry::Receipt { .. }
+        | TimelineEntry::Turn(_) => 128,
+        TimelineEntry::InputRefused { text, .. } | TimelineEntry::UnattachedSteer { text, .. } => {
+            128 + text.len()
+        }
         TimelineEntry::Handoff { handoff, .. } => {
             256 + handoff.goal.len()
                 + handoff.summary.as_ref().map_or(0, String::len)

@@ -1,4 +1,6 @@
-use crossagents_core::driver::{DriverKind, DriverToolEvent, DriverToolIdentity, DriverTurnRef};
+use crossagents_core::driver::{
+    DriverKind, DriverToolEvent, DriverToolIdentity, DriverTurnRef, PermissionAnswer,
+};
 use crossagents_core::tool_lifecycle::{
     FailureEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome, UnknownEvidence,
 };
@@ -17,7 +19,7 @@ use super::wire::{
     RequestPermissionResponse, SessionNotification, method,
 };
 use crate::jsonrpc::{RpcError, RpcHandler, RpcReply};
-use crossagents_core::tool_lifecycle::ApprovalDelivery;
+use crossagents_core::tool_lifecycle::{ApprovalDelivery, ApprovalRequestId};
 
 /// Answers the agent's requests and turns its updates into [`SessionEvent`]s.
 pub(super) struct ClientHandler {
@@ -72,13 +74,15 @@ impl RpcHandler for ClientHandler {
         // ACP permission requests name a session and a tool, but carry no
         // prompt request id. Delivery may settle after that prompt has ended.
         let turn = DriverTurnRef::Unknown;
-        let decision = match &self.permissions {
-            Some(handler) => handler.decide(&asked).await,
-            None => match self.permission {
+        let approval_id = ApprovalRequestId::new();
+        let permission = match &self.permissions {
+            Some(handler) => handler.decide_with_receipt(approval_id, &asked).await,
+            None => PermissionAnswer::policy(match self.permission {
                 PermissionPolicy::Bypass => PermissionDecision::Allow,
                 PermissionPolicy::Guard | PermissionPolicy::Deny => PermissionDecision::Deny,
-            },
+            }),
         };
+        let decision = permission.decision;
         let outcome = if self.once_only {
             outcome_once(decision, &req.options)
         } else if self.permissions.is_some() {
@@ -114,8 +118,13 @@ impl RpcHandler for ClientHandler {
         }
         let _ = self.events.send(
             SessionEventKind::PermissionRequested {
+                approval_id,
                 request: asked,
+                session_id: session_id.clone(),
+                turn: turn.clone(),
+                call_id: call_id.clone(),
                 decision,
+                resolution: permission.resolution,
             }
             .into(),
         );
@@ -125,6 +134,7 @@ impl RpcHandler for ClientHandler {
             receipt: Some(Box::new(move |evidence| {
                 let _ = events.send(
                     SessionEventKind::ApprovalDelivered {
+                        approval_id,
                         request_id,
                         session_id,
                         turn,

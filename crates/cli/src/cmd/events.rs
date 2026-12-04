@@ -89,9 +89,7 @@ pub fn summary(kind: &EventKind) -> String {
     match kind {
         EventKind::DeviceCreated { device }
         | EventKind::DeviceUpdated { device }
-        | EventKind::DeviceRevoked { device } => {
-            device.name.clone()
-        }
+        | EventKind::DeviceRevoked { device } => device.name.clone(),
         EventKind::HubChanged { id } => format!("hub {id}"),
         EventKind::HubStarted { version } => format!("version {version}"),
         EventKind::HubStopping => String::new(),
@@ -332,6 +330,18 @@ pub fn summary(kind: &EventKind) -> String {
             short(id),
             one_line(title),
             enum_name(decision)
+        ),
+        EventKind::AgentApprovalResolved {
+            id,
+            title,
+            resolution,
+            ..
+        } => format!("{} {} -> {:?}", short(id), one_line(title), resolution),
+        EventKind::AgentApprovalDelivered { id, delivery, .. } => format!(
+            "{} {:?} {:?}",
+            short(id),
+            delivery.action,
+            delivery.evidence
         ),
         EventKind::AgentRateLimits { id, limits } => {
             let windows: Vec<String> = limits

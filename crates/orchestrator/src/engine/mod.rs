@@ -194,7 +194,10 @@ pub struct Orchestrator {
     pub(crate) messaging: Mutex<crate::messaging::MessagingState>,
     /// Approvals waiting for the person, by question id.
     pub(crate) approvals: std::sync::Mutex<
-        HashMap<String, tokio::sync::oneshot::Sender<crossagents_core::tool_lifecycle::ApprovalResolution>>,
+        HashMap<
+            String,
+            tokio::sync::oneshot::Sender<crossagents_core::tool_lifecycle::ApprovalResolution>,
+        >,
     >,
     /// Context tokens each agent last reported in use, for handoff cards.
     pub(crate) contexts: std::sync::Mutex<HashMap<AgentId, u64>>,

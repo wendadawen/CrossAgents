@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
-use crossagents_core::driver::DriverTurnRef;
-use crossagents_core::tool_lifecycle::{ApprovalDelivery, DeliveryEvidence, DeliveryUnknownReason};
+use crossagents_core::driver::{DriverTurnRef, PermissionAnswer};
+use crossagents_core::tool_lifecycle::{
+    ApprovalDelivery, ApprovalRequestId, DeliveryEvidence, DeliveryUnknownReason,
+};
 use crossagents_core::{MessageId, PermissionDecision, SessionEventKind, StopReason};
 use serde_json::Value;
 
@@ -259,10 +261,12 @@ impl Shared {
             .get("tool_use_id")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let decision = match &self.permissions {
-            Some(handler) => handler.decide(&asked).await,
-            None => self.permission.decide(),
+        let approval_id = ApprovalRequestId::new();
+        let permission = match &self.permissions {
+            Some(handler) => handler.decide_with_receipt(approval_id, &asked).await,
+            None => PermissionAnswer::policy(self.permission.decide()),
         };
+        let decision = permission.decision;
         let answer = wire::permission_response(decision, &request, self.flavor);
         let action = match decision {
             PermissionDecision::AllowForSession if answer.get("updatedPermissions").is_none() => {
@@ -272,8 +276,13 @@ impl Shared {
         };
         self.emit(
             SessionEventKind::PermissionRequested {
+                approval_id,
                 request: asked,
+                session_id: session_id.clone(),
+                turn: turn.clone(),
+                call_id: call_id.clone(),
                 decision,
+                resolution: permission.resolution,
             },
             Some(&message),
         );
@@ -285,6 +294,7 @@ impl Shared {
         };
         self.emit(
             SessionEventKind::ApprovalDelivered {
+                approval_id,
                 request_id: id,
                 session_id,
                 turn,

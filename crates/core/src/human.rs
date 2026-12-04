@@ -81,6 +81,11 @@ pub struct ApprovalRecord {
     pub receipt: crate::tool_lifecycle::ApprovalReceipt,
     pub card_id: Option<String>,
     pub deadline: Option<DateTime<Utc>>,
+    pub kind: String,
+    pub title: String,
+    /// The guarded vendor request id and optional vendor turn. Retained only
+    /// by the authority to reject a replay across transport adoption.
+    pub vendor_request: Option<(String, Option<String>)>,
 }
 
 /// A newly committed decision and its corresponding card projection. The store

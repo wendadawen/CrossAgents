@@ -154,6 +154,7 @@ impl Orchestrator {
     /// Starts the orchestrator's event-bus watcher, prunes unused build caches, triggers
     /// background worktree/in-place recovery, drops stale claims, and resumes open runs.
     pub async fn start(self: &Arc<Self>) -> Result<(), CoreError> {
+        self.reconcile_approvals().await?;
         self.watch();
         self.prune_build_cache();
         {
@@ -240,10 +241,8 @@ impl Orchestrator {
         let this = self.clone();
         let mut events = self.bus.subscribe();
         tokio::spawn(async move {
-            let mut agent_queues: std::collections::HashMap<
-                AgentId,
-                tokio::task::JoinHandle<()>,
-            > = std::collections::HashMap::new();
+            let mut agent_queues: std::collections::HashMap<AgentId, tokio::task::JoinHandle<()>> =
+                std::collections::HashMap::new();
             loop {
                 match events.recv().await {
                     Ok(event) => match this.note_running(event) {

@@ -139,7 +139,7 @@ pub(crate) async fn effective_hub_name(home: std::path::PathBuf) -> String {
 async fn build_hub_info(state: &AppState) -> HubInfo {
     let store = state.store();
     let (items, runs, agents) = tokio::join!(
-        store.list_human_items(true),
+        state.orchestrator.human_items(true),
         store.list_runs(),
         store.list_agents(),
     );

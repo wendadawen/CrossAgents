@@ -98,9 +98,12 @@ async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
         std::fs::canonicalize(&checkout).unwrap()
     );
     let assets = std::fs::canonicalize(checkout.join("asset output")).unwrap();
-    watcher.until("lead kickoff completed", |e| {
-        matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == lead)
-    }).await;
+    watcher
+        .until(
+            "lead kickoff completed",
+            |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == lead),
+        )
+        .await;
 
     // A process launched from a subdirectory of the same managed checkout must also
     // resolve the resource relative to the checkout's root.
@@ -113,9 +116,12 @@ async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
     for agent in [lead, nested.id] {
         let mut watcher = t.watch().await;
         t.send(agent, &format!("[env {EXECUTABLE_ENV}]")).await;
-        watcher.until("executor probe completed", |e| {
-            matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == agent)
-        }).await;
+        watcher
+            .until(
+                "executor probe completed",
+                |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == agent),
+            )
+            .await;
         let out = watcher.output();
         let (_, program) = out
             .split_once(&format!("env {EXECUTABLE_ENV}="))
@@ -126,9 +132,12 @@ async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
         assert_ne!(reported, std::fs::canonicalize(common::crossagents_bin()).unwrap());
 
         t.send(agent, &format!("[env {RESOURCES_ENV}]")).await;
-        watcher.until("resource probe completed", |e| {
-            matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == agent)
-        }).await;
+        watcher
+            .until(
+                "resource probe completed",
+                |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == agent),
+            )
+            .await;
         let out = watcher.output();
         let (_, json) = out
             .split_once(&format!("env {RESOURCES_ENV}="))
@@ -474,19 +483,37 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
     w.until("lead kickoff", |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == lead.id)).await;
     let sent = t.send(lead.id, &common::call("agent_spawn", serde_json::json!({"name":"permission-recruit"}))).await;
     let recruit_turn: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
-    let result = w.until("recruit tool result", |e| matches!(&e.kind,
-        EventKind::AgentToolUsed { id, tool, .. } if *id == lead.id && tool == "agent_spawn")).await;
-    assert!(matches!(result.kind, EventKind::AgentToolUsed { ok: true, .. }));
+    let result = w
+        .until("recruit tool result", |e| {
+            matches!(&e.kind,
+        EventKind::AgentToolUsed { id, tool, .. } if *id == lead.id && tool == "agent_spawn")
+        })
+        .await;
+    assert!(matches!(
+        result.kind,
+        EventKind::AgentToolUsed { ok: true, .. }
+    ));
     // AgentCreated provides the HTTP identity, but precedes the durable team join.
     // A successful agent_spawn is recorded only after both the agent and membership are stored.
     let recruited_run = serde_json::json!(run.id);
-    let recruited_id = w.seen.iter().find_map(|e| match &e.kind {
-        EventKind::AgentCreated { agent } if agent.config["spawned_by_run"] == recruited_run => Some(agent.id),
-        _ => None,
-    }).expect("successful recruit published its agent identity");
-    w.until("lead received the recruit result", |e| matches!(e.kind,
+    let recruited_id = w
+        .seen
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::AgentCreated { agent }
+                if agent.config["spawned_by_run"] == recruited_run =>
+            {
+                Some(agent.id)
+            }
+            _ => None,
+        })
+        .expect("successful recruit published its agent identity");
+    w.until("lead received the recruit result", |e| {
+        matches!(e.kind,
         EventKind::AgentTurnCompleted { id, message_id, stop_reason: StopReason::EndTurn }
-            if id == lead.id && message_id == recruit_turn)).await;
+            if id == lead.id && message_id == recruit_turn)
+    })
+    .await;
     let recruited = t.agent(recruited_id).await;
     assert_eq!(recruited.name, "permission-recruit");
     assert_eq!(recruited.config["permission"], "bypass");
@@ -526,8 +553,10 @@ async fn recruited_worker_obeys_the_work_permission_at_turn_boundaries() {
             &t, &mut w, recruited.id, prompt, reason.map(|why| (why, title)), expected,
         ).await;
         assert!(w.seen[start..].iter().any(|e| matches!(&e.kind,
-            EventKind::AgentPermission { id, kind, title: actual, decision: chosen }
-                if *id == recruited.id && kind == expected_kind && actual == title && *chosen == decision)),
+            EventKind::AgentApprovalResolved { id, kind, title: actual, resolution, .. }
+                if *id == recruited.id && kind == expected_kind && actual == title &&
+                    matches!(resolution, crossagents_core::tool_lifecycle::ApprovalResolution::Allowed { .. })
+                        == (decision == PermissionDecision::Allow))),
             "{prompt}: expected guard decision {decision:?} for {expected_kind} {title}");
     }
     // The existing process was guarded. The next turn must use the stricter shared choice.

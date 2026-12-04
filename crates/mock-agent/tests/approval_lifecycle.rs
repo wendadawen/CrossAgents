@@ -5,9 +5,10 @@ mod common;
 use common::{MOCK_AGENT, TestHub, Watcher};
 use crossagents_api_types::EventKind;
 use crossagents_core::tool_lifecycle::{
-    ApprovalDenialReason, ApprovalGrantReason, ApprovalResolution, ApprovalScope,
+    ApprovalCancellationReason, ApprovalDenialReason, ApprovalGrantReason, ApprovalResolution,
+    ApprovalScope, DeliveryEvidence, ToolLifecycle, ToolOutcome,
 };
-use crossagents_core::{Agent, DriverKind, HumanItem, HumanItemStatus};
+use crossagents_core::{Agent, DriverKind, HumanItem, HumanItemStatus, PermissionDecision, Store};
 use crossagents_plugins::PluginConfig;
 use serde_json::{Value, json};
 
@@ -47,9 +48,10 @@ async fn guarded(t: &TestHub, policy: Value) -> Agent {
 async fn ask_marker(t: &TestHub, watcher: &mut Watcher, agent: &Agent) -> HumanItem {
     t.send(agent.id, "[tool-marker]").await;
     let event = watcher
-        .until("actual vendor request", |event| {
-            matches!(&event.kind, EventKind::HumanAsked { item } if item.from == agent.id)
-        })
+        .until(
+            "actual vendor request",
+            |event| matches!(&event.kind, EventKind::HumanAsked { item } if item.from == agent.id),
+        )
         .await;
     match event.kind {
         EventKind::HumanAsked { item } => item,
@@ -58,37 +60,107 @@ async fn ask_marker(t: &TestHub, watcher: &mut Watcher, agent: &Agent) -> HumanI
 }
 
 async fn answer(t: &TestHub, item: &HumanItem, answer: &str) -> reqwest::Response {
-    t.post(&format!("/v1/questions/{}/answer", item.id), json!({ "answer": answer }))
-        .await
+    t.post(
+        &format!("/v1/questions/{}/answer", item.id),
+        json!({ "answer": answer }),
+    )
+    .await
 }
 
 #[tokio::test]
 async fn real_deadline_expires_without_a_sweep_and_late_allow_never_executes() {
     let t = start().await;
-    let agent = guarded(&t, json!({"human_ask": "timeout", "ask_timeout_minutes": 0.02})).await;
+    let agent = guarded(
+        &t,
+        json!({"human_ask": "timeout", "ask_timeout_minutes": 0.02}),
+    )
+    .await;
     let mut w = t.watch().await;
     let item = ask_marker(&t, &mut w, &agent).await;
+    let delay = (item.timeout_at.unwrap() - chrono::Utc::now())
+        .to_std()
+        .unwrap_or_default();
+    tokio::time::sleep(delay + std::time::Duration::from_millis(10)).await;
+    // The API checks the deadline itself, regardless of whether the timed
+    // settlement has reached the card before this concurrent late request.
+    assert_eq!(answer(&t, &item, "允许").await.status(), 409);
 
-    let terminal = w.until("approval deadline", |event| {
-        matches!(&event.kind, EventKind::HumanAnswered { item: decided }
+    let terminal = w
+        .until("approval deadline", |event| {
+            matches!(&event.kind, EventKind::HumanAnswered { item: decided }
             if decided.id == item.id && decided.status == HumanItemStatus::Defaulted)
-    }).await;
-    let EventKind::HumanAnswered { item: expired } = terminal.kind else { unreachable!() };
+        })
+        .await;
+    let EventKind::HumanAnswered { item: expired } = terminal.kind else {
+        unreachable!()
+    };
     let elapsed = expired.answered_at.unwrap() - item.timeout_at.unwrap();
     assert!(elapsed >= chrono::Duration::zero());
     // The old 30-second watch tick cannot satisfy this.
     assert!(elapsed < chrono::Duration::seconds(10), "{elapsed}");
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
-    w.find("turn finished after expiry", common::turn_completed).await;
+    w.find("turn finished after expiry", common::turn_completed)
+        .await;
     let store = t.hub.bus.store();
     let record = store.approval_for_card(&item.id).await.unwrap().unwrap();
-    assert_eq!(record.receipt.resolution(), Some(ApprovalResolution::Denied {
-        reason: ApprovalDenialReason::Expired,
-    }));
+    assert_eq!(
+        record.receipt.resolution(),
+        Some(ApprovalResolution::Denied {
+            reason: ApprovalDenialReason::Expired,
+        })
+    );
+    let key = record.receipt.key();
+    let delivered = w
+        .find("vendor response written", |event| {
+            matches!(&event.kind, EventKind::AgentApprovalDelivered { key: observed, delivery, .. }
+            if observed == key && delivery.action == PermissionDecision::Deny
+                && delivery.evidence == DeliveryEvidence::Written)
+        })
+        .await;
+    assert!(matches!(
+        delivered.kind,
+        EventKind::AgentApprovalDelivered { link: Some(_), .. }
+    ));
+    let saved = store.get_approval(key).await.unwrap().unwrap();
+    assert_eq!(
+        saved.receipt.delivery().unwrap().evidence,
+        DeliveryEvidence::Written
+    );
+    let transcript: crossagents_api_types::Transcript = t
+        .get(&format!("/v1/agents/{}/transcript", agent.id))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(transcript.entries.iter().any(|entry| matches!(entry,
+        crossagents_api_types::TimelineEntry::Approval { receipt, link: Some(_), .. }
+            if receipt == &saved.receipt)));
+    // The terminal tool observation comes from the fixture's explicit declined item.
+    // A written response alone does not establish this outcome.
+    assert!(
+        transcript
+            .turns()
+            .flat_map(|turn| &turn.items)
+            .any(|entry| matches!(
+                entry,
+                crossagents_api_types::TranscriptItem::ToolCall {
+                    lifecycle: ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Refused { .. }
+                    },
+                    ..
+                }
+            ))
+    );
     assert_eq!(store.get_human_item(&item.id).await.unwrap(), expired);
     assert!(!t.home.path().join(".github/approval-marker").exists());
     let open: Value = t.get("/v1/questions").await.json().await.unwrap();
-    assert!(open["items"].as_array().unwrap().iter().all(|entry| entry["id"] != item.id));
+    assert!(
+        open["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["id"] != item.id)
+    );
 }
 
 #[tokio::test]
@@ -99,22 +171,58 @@ async fn competing_answers_have_one_winner_and_only_allow_executes() {
     let item = ask_marker(&t, &mut w, &agent).await;
     let id = &item.id;
     let open: Value = t.get("/v1/questions").await.json().await.unwrap();
-    assert!(open["items"].as_array().unwrap().iter().any(|entry| entry["id"] == *id));
+    assert!(
+        open["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == *id)
+    );
 
     let (allowed, denied) = tokio::join!(answer(&t, &item, "允许"), answer(&t, &item, "拒绝"));
-    assert!(matches!((allowed.status().as_u16(), denied.status().as_u16()), (200,409) | (409,200)));
+    assert!(matches!(
+        (allowed.status().as_u16(), denied.status().as_u16()),
+        (200, 409) | (409, 200)
+    ));
     let allowed = allowed.status().is_success();
-    w.find("turn finished after decision", common::turn_completed).await;
-    let record = t.hub.bus.store().approval_for_card(id).await.unwrap().unwrap();
+    w.find("turn finished after decision", common::turn_completed)
+        .await;
+    let record = t
+        .hub
+        .bus
+        .store()
+        .approval_for_card(id)
+        .await
+        .unwrap()
+        .unwrap();
     let expected = if allowed {
-        ApprovalResolution::Allowed { reason: ApprovalGrantReason::Human, scope: ApprovalScope::Once }
+        ApprovalResolution::Allowed {
+            reason: ApprovalGrantReason::Human,
+            scope: ApprovalScope::Once,
+        }
     } else {
-        ApprovalResolution::Denied { reason: ApprovalDenialReason::Human }
+        ApprovalResolution::Denied {
+            reason: ApprovalDenialReason::Human,
+        }
     };
     assert_eq!(record.receipt.resolution(), Some(expected));
-    assert_eq!(t.home.path().join(".github/approval-marker").exists(), allowed);
+    assert_eq!(
+        t.home.path().join(".github/approval-marker").exists(),
+        allowed
+    );
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
-    assert_eq!(t.hub.bus.store().approval_for_card(id).await.unwrap().unwrap().receipt.resolution(), Some(expected));
+    assert_eq!(
+        t.hub
+            .bus
+            .store()
+            .approval_for_card(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .receipt
+            .resolution(),
+        Some(expected)
+    );
 
     // The next request has a fresh identity and is independently authorized.
     if allowed {
@@ -127,10 +235,13 @@ async fn competing_answers_have_one_winner_and_only_allow_executes() {
     let store = t.hub.bus.store();
     let second_record = store.approval_for_card(&second.id).await.unwrap().unwrap();
     assert_ne!(second_record.receipt.key(), record.receipt.key());
-    assert_eq!(second_record.receipt.resolution(), Some(ApprovalResolution::Allowed {
-        reason: ApprovalGrantReason::Human,
-        scope: ApprovalScope::Once,
-    }));
+    assert_eq!(
+        second_record.receipt.resolution(),
+        Some(ApprovalResolution::Allowed {
+            reason: ApprovalGrantReason::Human,
+            scope: ApprovalScope::Once,
+        })
+    );
     assert!(t.home.path().join(".github/approval-marker").exists());
 }
 
@@ -140,11 +251,254 @@ async fn dismissal_is_terminal_and_never_executes_the_marker() {
     let agent = guarded(&t, json!({})).await;
     let mut w = t.watch().await;
     let item = ask_marker(&t, &mut w, &agent).await;
-    assert_eq!(t.post(&format!("/v1/questions/{}/dismiss", item.id), json!({})).await.status(), 204);
-    w.find("turn finished after dismissal", common::turn_completed).await;
+    assert_eq!(
+        t.post(&format!("/v1/questions/{}/dismiss", item.id), json!({}))
+            .await
+            .status(),
+        204
+    );
+    w.find("turn finished after dismissal", common::turn_completed)
+        .await;
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
     let store = t.hub.bus.store();
-    assert_eq!(store.approval_for_card(&item.id).await.unwrap().unwrap().receipt.resolution(),
-        Some(ApprovalResolution::Denied { reason: ApprovalDenialReason::Dismissed }));
+    assert_eq!(
+        store
+            .approval_for_card(&item.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .receipt
+            .resolution(),
+        Some(ApprovalResolution::Denied {
+            reason: ApprovalDenialReason::Dismissed
+        })
+    );
     assert!(!t.home.path().join(".github/approval-marker").exists());
+}
+
+#[tokio::test]
+async fn human_cancel_revokes_the_waiter_and_late_answer_cannot_execute() {
+    let t = start().await;
+    let agent = guarded(&t, json!({})).await;
+    let mut w = t.watch().await;
+    let item = ask_marker(&t, &mut w, &agent).await;
+    t.post(&format!("/v1/agents/{}/cancel", agent.id), json!({}))
+        .await
+        .error_for_status()
+        .unwrap();
+    w.find("cancelled approval", |event| {
+        matches!(&event.kind,
+        EventKind::HumanDismissed { id } if id == &item.id)
+    })
+    .await;
+    assert_eq!(answer(&t, &item, "允许").await.status(), 409);
+    let store = t.hub.bus.store();
+    let record = store.approval_for_card(&item.id).await.unwrap().unwrap();
+    assert_eq!(
+        record.receipt.resolution(),
+        Some(ApprovalResolution::Cancelled {
+            reason: ApprovalCancellationReason::Human,
+        })
+    );
+    assert!(!t.home.path().join(".github/approval-marker").exists());
+}
+
+#[tokio::test]
+async fn vendor_process_disconnect_closes_the_waiter() {
+    let t = start().await;
+    let agent = guarded(&t, json!({})).await;
+    let mut w = t.watch().await;
+    t.send(agent.id, "[tool-disconnect-marker]").await;
+    let asked = w
+        .until(
+            "approval before actual process exit",
+            |event| matches!(&event.kind, EventKind::HumanAsked { item } if item.from == agent.id),
+        )
+        .await;
+    let EventKind::HumanAsked { item } = asked.kind else {
+        unreachable!()
+    };
+    std::fs::write(t.home.path().join("disconnect-now"), b"exit").unwrap();
+    w.until("disconnected approval closed", |event| {
+        matches!(&event.kind,
+        EventKind::HumanDismissed { id } if id == &item.id)
+    })
+    .await;
+    let record = t
+        .hub
+        .bus
+        .store()
+        .approval_for_card(&item.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        record.receipt.resolution(),
+        Some(ApprovalResolution::Cancelled {
+            reason: ApprovalCancellationReason::Disconnected,
+        })
+    );
+    assert!(record.receipt.delivery().is_none_or(|delivery| matches!(
+        delivery.evidence,
+        DeliveryEvidence::Unknown { .. } | DeliveryEvidence::WriteFailed { .. }
+    )));
+    assert_eq!(answer(&t, &item, "允许").await.status(), 409);
+    assert!(!t.home.path().join(".github/approval-marker").exists());
+}
+
+#[tokio::test]
+async fn restart_fails_closed_for_a_durable_card_without_its_waiter() {
+    use crossagents_core::human::ApprovalRecord;
+    use crossagents_core::tool_lifecycle::{ApprovalReceipt, ApprovalRequestId};
+    use crossagents_hub::HubConfig;
+
+    let t = start().await;
+    let agent = guarded(&t, json!({})).await;
+    let mut w = t.watch().await;
+    let item = ask_marker(&t, &mut w, &agent).await;
+    let store = t.hub.bus.store().clone();
+    let live = store.approval_for_card(&item.id).await.unwrap().unwrap();
+    t.hub.shutdown();
+    t.hub.wait().await.unwrap();
+
+    // The durable crash window: the old process committed the card and request
+    // record but vanished before the waiter could be recovered by a new Hub.
+    let mut orphan_key = live.receipt.key().clone();
+    orphan_key.request_id = ApprovalRequestId::new();
+    let mut orphan = item;
+    orphan.id = "orphan-approval".into();
+    orphan.timeout_at = Some(chrono::Utc::now() + chrono::Duration::minutes(10));
+    let pending = ApprovalRecord {
+        receipt: ApprovalReceipt::new(orphan_key.clone()),
+        card_id: Some(orphan.id.clone()),
+        deadline: orphan.timeout_at,
+        vendor_request: Some(("orphan-vendor".into(), None)),
+        ..live
+    };
+    let store = crossagents_store_sqlite::SqliteStore::open(&t.paths.db())
+        .await
+        .unwrap();
+    store
+        .insert_approval(&pending, Some(&orphan))
+        .await
+        .unwrap();
+    store.close().await;
+
+    let mut config = HubConfig::new(t.paths.clone(), 0);
+    config.plugins = common::mock_plugins();
+    config.plugins.insert(
+        "codex".into(),
+        PluginConfig {
+            driver: Some(DriverKind::CodexNative),
+            native_command: vec![MOCK_AGENT.into(), "app-server".into()],
+            ..PluginConfig::default()
+        },
+    );
+    config.mcp_command = Some(Vec::new());
+    let hub = crossagents_hub::start(config).await.unwrap();
+    let recovered = TestHub {
+        base: format!("http://{}", hub.addr),
+        hub,
+        client: reqwest::Client::new(),
+        paths: t.paths,
+        home: t.home,
+        permit: t.permit,
+    };
+    let record = recovered
+        .hub
+        .bus
+        .store()
+        .get_approval(&orphan_key)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        record.receipt.resolution(),
+        Some(ApprovalResolution::Denied {
+            reason: ApprovalDenialReason::RecoveryUnavailable,
+        })
+    );
+    assert_eq!(answer(&recovered, &orphan, "允许").await.status(), 409);
+    let open: Value = recovered.get("/v1/questions").await.json().await.unwrap();
+    assert!(
+        open["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["id"] != orphan.id)
+    );
+    assert!(
+        !recovered
+            .home
+            .path()
+            .join(".github/approval-marker")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn guard_policy_receipt_and_ordinary_question_late_answer_keep_their_semantics() {
+    let t = start().await;
+    let agent = guarded(&t, json!({"human_ask": "deny"})).await;
+    let mut w = t.watch().await;
+    t.send(agent.id, "[tool-marker]").await;
+    let denied = w
+        .until("guard policy refuses without a card", |event| {
+            matches!(&event.kind,
+        EventKind::AgentApprovalResolved { id, resolution: ApprovalResolution::Denied {
+            reason: ApprovalDenialReason::Policy
+        }, .. } if *id == agent.id)
+        })
+        .await;
+    let EventKind::AgentApprovalResolved { key, .. } = denied.kind else {
+        unreachable!()
+    };
+    w.find("policy refusal response", |event| {
+        matches!(&event.kind,
+        EventKind::AgentApprovalDelivered { key: delivered, delivery, .. }
+            if delivered == &key && delivery.action == PermissionDecision::Deny)
+    })
+    .await;
+    w.find("refused turn ended", common::turn_completed).await;
+    assert!(!t.home.path().join(".github/approval-marker").exists());
+    assert!(
+        !w.seen
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::HumanAsked { .. }))
+    );
+
+    t.send(agent.id, "[tool git status]").await;
+    w.until("safe policy allows", |event| {
+        matches!(&event.kind,
+        EventKind::AgentApprovalResolved { id, resolution: ApprovalResolution::Allowed {
+            reason: ApprovalGrantReason::Policy, scope: ApprovalScope::Once
+        }, .. } if *id == agent.id)
+    })
+    .await;
+    w.turn_completed().await;
+
+    let now = chrono::Utc::now();
+    let ordinary = HumanItem {
+        id: "ordinary-defaulted".into(),
+        kind: crossagents_core::HumanItemKind::Question,
+        from: agent.id,
+        run_id: None,
+        task_id: None,
+        text: "Which option?".into(),
+        detail: None,
+        options: vec!["first".into(), "second".into()],
+        default: Some("first".into()),
+        timeout_at: Some(now - chrono::Duration::seconds(1)),
+        status: HumanItemStatus::Defaulted,
+        answer: Some("first".into()),
+        answered_at: Some(now),
+        action: None,
+        created_at: now - chrono::Duration::seconds(2),
+    };
+    t.hub.bus.store().put_human_item(&ordinary).await.unwrap();
+    let late = answer(&t, &ordinary, "second").await;
+    assert_eq!(late.status(), 200);
+    let updated: HumanItem = late.json().await.unwrap();
+    assert_eq!(updated.status, HumanItemStatus::Answered);
+    assert_eq!(updated.answer.as_deref(), Some("second"));
 }

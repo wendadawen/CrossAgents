@@ -10,6 +10,7 @@ use crossagents_core::tool_lifecycle::{
 };
 use crossagents_core::{AgentId, CoreError, EventBus, EventKind, MessageId, SessionEventKind};
 
+mod approval;
 mod correlation;
 mod replay;
 
@@ -32,6 +33,10 @@ pub(super) struct ToolEvidence {
 }
 
 impl ToolEvidence {
+    pub(super) fn instance(&self) -> SessionInstanceId {
+        self.instance
+    }
+
     fn new(agent: AgentId, instance: SessionInstanceId) -> Self {
         Self {
             agent,
@@ -103,6 +108,45 @@ impl ToolEvidence {
                         UnknownEvidence::TurnEndedWithoutCompletion,
                     )
                     .await?;
+                }
+            }
+            SessionEventKind::PermissionRequested {
+                approval_id,
+                request,
+                resolution,
+                session_id,
+                turn,
+                call_id,
+                ..
+            } => {
+                if let Err(error) = self
+                    .approval_resolved(
+                        bus,
+                        *approval_id,
+                        request,
+                        *resolution,
+                        session_id,
+                        turn,
+                        call_id,
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "cannot persist approval resolution");
+                }
+            }
+            SessionEventKind::ApprovalDelivered {
+                approval_id,
+                delivery,
+                session_id,
+                turn,
+                call_id,
+                ..
+            } => {
+                if let Err(error) = self
+                    .approval_delivered(bus, *approval_id, *delivery, session_id, turn, call_id)
+                    .await
+                {
+                    tracing::warn!(%error, "cannot persist approval transport evidence");
                 }
             }
             SessionEventKind::ToolObserved { observation } => {

@@ -411,7 +411,9 @@ impl SqliteStore {
         .await
         .map_err(storage)?;
         if result.rows_affected() == 0 {
-            return Err(CoreError::Conflict("approval cards are owned by their receipt".into()));
+            return Err(CoreError::Conflict(
+                "approval cards are owned by their receipt".into(),
+            ));
         }
         Ok(())
     }
@@ -464,12 +466,45 @@ impl SqliteStore {
                     || record.receipt.resolution().is_some()
             })
         {
-            return Err(CoreError::Conflict("invalid approval card projection".into()));
+            return Err(CoreError::Conflict(
+                "invalid approval card projection".into(),
+            ));
         }
         if card.is_none() && record.receipt.resolution().is_none() {
             return Err(CoreError::Conflict("pending approval has no card".into()));
         }
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
+        let vendor_identity = record
+            .vendor_request
+            .as_ref()
+            .map(|(request, turn)| {
+                serde_json::to_string(&(
+                    record.receipt.key().agent_id,
+                    record.receipt.key().session_instance_id,
+                    request,
+                    turn,
+                ))
+            })
+            .transpose()
+            .map_err(storage)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
+        if let Some(identity) = &vendor_identity {
+            let found: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM approval_records WHERE vendor_identity = ?)",
+            )
+            .bind(identity)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(storage)?;
+            if found {
+                return Err(CoreError::Conflict(
+                    "vendor approval request has already been recorded".into(),
+                ));
+            }
+        }
         if let Some(card) = card {
             sqlx::query(
                 "INSERT INTO human_items (id, status, created_at, run_id, data)
@@ -485,10 +520,11 @@ impl SqliteStore {
             .map_err(storage)?;
         }
         sqlx::query(
-            "INSERT INTO approval_records (key, card_id, pending, data) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO approval_records (key, card_id, vendor_identity, pending, data) VALUES (?1, ?2, ?3, ?4, ?5)",
         )
         .bind(serde_json::to_string(record.receipt.key()).map_err(storage)?)
         .bind(&record.card_id)
+        .bind(vendor_identity)
         .bind(record.receipt.resolution().is_none())
         .bind(serde_json::to_string(record).map_err(storage)?)
         .execute(&mut *tx)
@@ -502,32 +538,39 @@ impl SqliteStore {
         &self,
         key: &ApprovalKey,
     ) -> Result<Option<ApprovalRecord>, CoreError> {
-        let data: Option<String> = sqlx::query_scalar("SELECT data FROM approval_records WHERE key = ?")
-            .bind(serde_json::to_string(key).map_err(storage)?)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
-        data.map(|data| serde_json::from_str(&data).map_err(storage)).transpose()
+        let data: Option<String> =
+            sqlx::query_scalar("SELECT data FROM approval_records WHERE key = ?")
+                .bind(serde_json::to_string(key).map_err(storage)?)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(storage)?;
+        data.map(|data| serde_json::from_str(&data).map_err(storage))
+            .transpose()
     }
 
     pub(super) async fn approval_for_card_impl(
         &self,
         id: &str,
     ) -> Result<Option<ApprovalRecord>, CoreError> {
-        let data: Option<String> = sqlx::query_scalar("SELECT data FROM approval_records WHERE card_id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
-        data.map(|data| serde_json::from_str(&data).map_err(storage)).transpose()
+        let data: Option<String> =
+            sqlx::query_scalar("SELECT data FROM approval_records WHERE card_id = ?")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(storage)?;
+        data.map(|data| serde_json::from_str(&data).map_err(storage))
+            .transpose()
     }
 
     pub(super) async fn pending_approvals_impl(&self) -> Result<Vec<ApprovalRecord>, CoreError> {
-        let rows: Vec<String> = sqlx::query_scalar("SELECT data FROM approval_records WHERE pending = 1")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?;
-        rows.iter().map(|data| serde_json::from_str(data).map_err(storage)).collect()
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT data FROM approval_records WHERE pending = 1")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(storage)?;
+        rows.iter()
+            .map(|data| serde_json::from_str(data).map_err(storage))
+            .collect()
     }
 
     pub(super) async fn settle_approval_impl(
@@ -536,58 +579,77 @@ impl SqliteStore {
         requested: ApprovalResolution,
     ) -> Result<Option<ApprovalSettlement>, CoreError> {
         let encoded_key = serde_json::to_string(key).map_err(storage)?;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
-        let data: Option<String> = sqlx::query_scalar(
-            "SELECT data FROM approval_records WHERE key = ? AND pending = 1",
-        )
-        .bind(&encoded_key)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(storage)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
+        let data: Option<String> =
+            sqlx::query_scalar("SELECT data FROM approval_records WHERE key = ? AND pending = 1")
+                .bind(&encoded_key)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(storage)?;
         let Some(data) = data else {
             return Ok(None);
         };
         let mut record: ApprovalRecord = serde_json::from_str(&data).map_err(storage)?;
+        let card = if let Some(id) = &record.card_id {
+            let data: Option<String> =
+                sqlx::query_scalar("SELECT data FROM human_items WHERE id = ? AND status = 'open'")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+            data.map(|d| serde_json::from_str::<HumanItem>(&d).map_err(storage))
+                .transpose()?
+        } else {
+            None
+        };
         let now = Utc::now();
-        let expiry = ApprovalResolution::Denied { reason: ApprovalDenialReason::Expired };
+        let expiry = ApprovalResolution::Denied {
+            reason: ApprovalDenialReason::Expired,
+        };
         let resolution = if record.deadline.is_some_and(|deadline| deadline <= now) {
             expiry
         } else if requested == expiry {
             return Ok(None);
+        } else if card.is_none() && matches!(requested, ApprovalResolution::Allowed { .. }) {
+            ApprovalResolution::Denied {
+                reason: ApprovalDenialReason::RecoveryUnavailable,
+            }
         } else {
             requested
         };
         if record.receipt.record_resolution(key, resolution) != MergeResult::Applied {
             return Err(CoreError::Conflict("invalid approval resolution".into()));
         }
-        let card = if let Some(id) = &record.card_id {
-            let data: String = sqlx::query_scalar(
-                "SELECT data FROM human_items WHERE id = ? AND status = 'open'",
-            )
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(storage)?;
-            let mut card: HumanItem = serde_json::from_str(&data).map_err(storage)?;
+        let card = if let Some(mut card) = card {
             let (status, answer) = match resolution {
-                ApprovalResolution::Allowed { reason: ApprovalGrantReason::Human, .. } =>
-                    (HumanItemStatus::Answered, card.options.first().cloned()),
-                ApprovalResolution::Denied { reason: ApprovalDenialReason::Human } =>
-                    (HumanItemStatus::Answered, card.default.clone()),
-                ApprovalResolution::Denied { reason: ApprovalDenialReason::Expired } =>
-                    (HumanItemStatus::Defaulted, card.default.clone()),
+                ApprovalResolution::Allowed {
+                    reason: ApprovalGrantReason::Human,
+                    ..
+                } => (HumanItemStatus::Answered, card.options.first().cloned()),
+                ApprovalResolution::Denied {
+                    reason: ApprovalDenialReason::Human,
+                } => (HumanItemStatus::Answered, card.default.clone()),
+                ApprovalResolution::Denied {
+                    reason: ApprovalDenialReason::Expired,
+                } => (HumanItemStatus::Defaulted, card.default.clone()),
                 _ => (HumanItemStatus::Dismissed, None),
             };
             card.status = status;
             card.answer = answer;
             card.answered_at = Some(now);
-            sqlx::query("UPDATE human_items SET status = ?1, data = ?2 WHERE id = ?3 AND status = 'open'")
-                .bind(card.status.sql_word())
-                .bind(serde_json::to_string(&card).map_err(storage)?)
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .map_err(storage)?;
+            sqlx::query(
+                "UPDATE human_items SET status = ?1, data = ?2 WHERE id = ?3 AND status = 'open'",
+            )
+            .bind(card.status.sql_word())
+            .bind(serde_json::to_string(&card).map_err(storage)?)
+            .bind(&card.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
             Some(card)
         } else {
             None
@@ -613,7 +675,11 @@ impl SqliteStore {
         delivery: ApprovalDelivery,
     ) -> Result<MergeResult, CoreError> {
         let encoded_key = serde_json::to_string(key).map_err(storage)?;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
         let data: String = sqlx::query_scalar("SELECT data FROM approval_records WHERE key = ?")
             .bind(&encoded_key)
             .fetch_one(&mut *tx)

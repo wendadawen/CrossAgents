@@ -7,14 +7,16 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use crossagents_core::human::{ApprovalRecord, ApprovalSettlement};
+use crossagents_core::tool_lifecycle::{
+    ApprovalDelivery, ApprovalKey, ApprovalResolution, MergeResult,
+};
 use crossagents_core::{
     Account, Agent, AgentClaim, AgentId, AgentStatus, CoreError, Device, DeviceLevel, DeviceOs,
     EgressRecord, Event, EventKind, HumanItem, MessageId, NameSource, Note, NoteScope,
     PendingNotice, Reminder, Run, RunHistory, RunId, SessionSearchHit, SessionSearchQuery, Store,
     Task, TaskId, Watch, Work, WorkId,
 };
-use crossagents_core::human::{ApprovalRecord, ApprovalSettlement};
-use crossagents_core::tool_lifecycle::{ApprovalDelivery, ApprovalKey, ApprovalResolution, MergeResult};
 use sqlx::SqlitePool;
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
@@ -273,7 +275,11 @@ impl Store for SqliteStore {
     async fn delete_note(&self, scope: NoteScope, run_id: Option<RunId>, work_id: Option<WorkId>, key: &str) -> Result<(), CoreError> {
         self.delete_note_impl(scope, run_id, work_id, key).await
     }
-    async fn insert_approval(&self, record: &ApprovalRecord, card: Option<&HumanItem>) -> Result<(), CoreError> {
+    async fn insert_approval(
+        &self,
+        record: &ApprovalRecord,
+        card: Option<&HumanItem>,
+    ) -> Result<(), CoreError> {
         self.insert_approval_impl(record, card).await
     }
 
@@ -289,11 +295,19 @@ impl Store for SqliteStore {
         self.pending_approvals_impl().await
     }
 
-    async fn settle_approval(&self, key: &ApprovalKey, resolution: ApprovalResolution) -> Result<Option<ApprovalSettlement>, CoreError> {
+    async fn settle_approval(
+        &self,
+        key: &ApprovalKey,
+        resolution: ApprovalResolution,
+    ) -> Result<Option<ApprovalSettlement>, CoreError> {
         self.settle_approval_impl(key, resolution).await
     }
 
-    async fn record_approval_delivery(&self, key: &ApprovalKey, delivery: ApprovalDelivery) -> Result<MergeResult, CoreError> {
+    async fn record_approval_delivery(
+        &self,
+        key: &ApprovalKey,
+        delivery: ApprovalDelivery,
+    ) -> Result<MergeResult, CoreError> {
         self.record_approval_delivery_impl(key, delivery).await
     }
 

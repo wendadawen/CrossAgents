@@ -7,11 +7,11 @@ use crate::claim::AgentClaim;
 use crate::error::CoreError;
 use crate::event::{Event, EventKind};
 use crate::human::{ApprovalRecord, ApprovalSettlement, HumanItem};
-use crate::tool_lifecycle::{ApprovalDelivery, ApprovalKey, ApprovalResolution, MergeResult};
 use crate::ids::{AgentId, MessageId, RunId, TaskId};
 use crate::model::{Agent, AgentStatus, Run, Task};
 use crate::note::{Note, NoteScope};
 use crate::notify::{PendingNotice, Reminder, Watch};
+use crate::tool_lifecycle::{ApprovalDelivery, ApprovalKey, ApprovalResolution, MergeResult};
 
 /// Filters for cross-session full-text search (`Store::search_sessions`).
 #[derive(Debug, Clone, Default)]

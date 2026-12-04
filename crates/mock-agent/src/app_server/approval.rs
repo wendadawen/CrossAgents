@@ -26,7 +26,17 @@ impl MockAppServer {
         if let Some(command) = tool {
             // The marker scenario advertises a guarded command via the actual vendor
             // protocol, but its only possible effect is a file in the test checkout.
-            let marker = command == "-marker";
+            let marker = matches!(command.as_str(), "-marker" | "-disconnect-marker");
+            if command == "-disconnect-marker" {
+                let signal = std::path::Path::new(thread["cwd"].as_str().expect("fixture cwd"))
+                    .join("disconnect-now");
+                tokio::spawn(async move {
+                    while !signal.exists() {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    std::process::exit(0);
+                });
+            }
             let command = if marker {
                 "echo marker > .github/approval-marker".to_owned()
             } else {
@@ -78,7 +88,12 @@ impl MockAppServer {
                 let result = std::fs::create_dir_all(&dir)
                     .and_then(|()| std::fs::write(dir.join("approval-marker"), b"ran"));
                 item["exitCode"] = json!(if result.is_ok() { 0 } else { 1 });
-                item["status"] = if result.is_ok() { "completed" } else { "failed" }.into();
+                item["status"] = if result.is_ok() {
+                    "completed"
+                } else {
+                    "failed"
+                }
+                .into();
             } else {
                 item["status"] = if approved { "completed" } else { "declined" }.into();
             }

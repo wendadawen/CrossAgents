@@ -164,7 +164,9 @@ impl AgentTokens {
     pub(crate) async fn retain_adopted(&self, inherited: &HashSet<String>, adopted: &HashSet<AgentId>) {
         {
             let mut map = self.by_token.write().await;
-            map.retain(|token, identity| !inherited.contains(token) || adopted.contains(&identity.agent));
+            map.retain(|token, identity| {
+                !inherited.contains(token) || adopted.contains(&identity.agent)
+            });
         }
         self.save().await;
     }
@@ -288,6 +290,8 @@ struct Channels {
     generation: u64,
     credential: Option<String>,
     worker_permission: Option<crossagents_core::driver::WorkerSessionPermission>,
+    permissions: Option<Arc<dyn crossagents_core::PermissionHandler>>,
+    tool_evidence: tool_evidence::ToolEvidence,
 }
 
 /// What a hub start found of the previous hub's agents (see [`Runtime::recover`]).
@@ -472,8 +476,9 @@ impl Runtime {
     /// Public chat/start entry requires an actual group for a team session.
     pub(crate) async fn check_session_entry(&self, id: AgentId) -> Result<(), CoreError> {
         if self.store().session_domain(id).await? == crossagents_core::SessionDomain::Team {
-            let work = self.store().team_work(id).await?
-                .ok_or_else(|| CoreError::Conflict("create the work group before starting its session".into()))?;
+            let work = self.store().team_work(id).await?.ok_or_else(|| {
+                CoreError::Conflict("create the work group before starting its session".into())
+            })?;
             if self.store().get_work(work).await?.archived_at.is_some() {
                 return Err(CoreError::Conflict("restore the work group first".into()));
             }

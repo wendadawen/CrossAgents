@@ -293,7 +293,10 @@ impl PermissionAnswer {
                 reason: ApprovalCancellationReason::Vendor,
             },
         };
-        Self { decision, resolution }
+        Self {
+            decision,
+            resolution,
+        }
     }
 }
 
@@ -311,7 +314,9 @@ pub trait PermissionHandler: Send + Sync {
     ) -> PermissionAnswer {
         PermissionAnswer {
             decision: self.decide(request).await,
-            resolution: ApprovalResolution::Unknown { reason: ApprovalUnknownReason::ResolutionLost },
+            resolution: ApprovalResolution::Unknown {
+                reason: ApprovalUnknownReason::ResolutionLost,
+            },
         }
     }
 

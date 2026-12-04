@@ -88,6 +88,7 @@ async fn set_model_forwards_effort_clear_and_drops_incompatible_effort() {
             generation: 1,
             credential: None,
             session: session.clone(),
+            permissions: None,
             inbox: Arc::new(Inbox::default()),
             control,
             attachments: None,
@@ -215,6 +216,7 @@ async fn set_model_stores_the_speed_and_forwards_it_to_the_live_session() {
             generation: 1,
             credential: None,
             session: session.clone(),
+            permissions: None,
             inbox: Arc::new(Inbox::default()),
             control,
             attachments: None,
@@ -668,6 +670,14 @@ async fn a_pending_steer_ack_pins_the_driver_prompt_and_keeps_its_parent() {
                 generation,
                 credential: None,
                 worker_permission: None,
+                permissions: None,
+                tool_evidence: crate::runtime::tool_evidence::ToolEvidence::open(
+                    &runtime.inner.bus,
+                    agent.id,
+                    crate::runtime::tool_evidence::SessionOrigin::Opened,
+                )
+                .await
+                .unwrap(),
             },
             None,
             crate::runtime::tool_evidence::SessionOrigin::Opened,

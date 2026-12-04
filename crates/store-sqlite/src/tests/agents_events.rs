@@ -268,8 +268,17 @@ async fn conversation_activity_classification_matches_persisted_events() {
     let message_id = MessageId::new();
     store.insert_agent(&alice).await.unwrap();
     use crossagents_core::event::ToolOrphanReason;
-    use crossagents_core::tool_lifecycle::{SessionInstanceId, ToolCallKey, ToolLifecycle};
+    use crossagents_core::tool_lifecycle::{
+        ApprovalDelivery, ApprovalGrantReason, ApprovalKey, ApprovalRequestId, ApprovalResolution,
+        ApprovalScope, DeliveryEvidence, SessionInstanceId, ToolCallKey, ToolLifecycle,
+    };
     let session_instance_id = SessionInstanceId::new();
+    let approval = ApprovalKey {
+        agent_id: id,
+        session_instance_id,
+        message_id: None,
+        request_id: ApprovalRequestId::new(),
+    };
     let active = vec![
         EventKind::AgentInput {
             id,
@@ -354,6 +363,26 @@ async fn conversation_activity_classification_matches_persisted_events() {
             kind: "tool".into(),
             title: "permission".into(),
             decision: PermissionDecision::Allow,
+        },
+        EventKind::AgentApprovalResolved {
+            id,
+            key: approval.clone(),
+            kind: "tool".into(),
+            title: "permission".into(),
+            resolution: ApprovalResolution::Allowed {
+                reason: ApprovalGrantReason::Policy,
+                scope: ApprovalScope::Once,
+            },
+            link: None,
+        },
+        EventKind::AgentApprovalDelivered {
+            id,
+            key: approval,
+            delivery: ApprovalDelivery {
+                action: PermissionDecision::Allow,
+                evidence: DeliveryEvidence::Written,
+            },
+            link: None,
         },
         EventKind::AgentCompacted { id },
         EventKind::AgentTurnCompleted {

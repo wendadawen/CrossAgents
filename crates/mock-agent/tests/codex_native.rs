@@ -399,7 +399,7 @@ async fn permission_requests_follow_policy_or_handler() {
         assert!(text.starts_with(&format!("permission={answer} ")), "{text}");
         assert!(kinds(&events).iter().any(|k| matches!(
             k,
-            SessionEventKind::PermissionRequested { request, decision: d }
+            SessionEventKind::PermissionRequested { request, decision: d, .. }
                 if *d == decision && request.title == "mock-tool --go" && request.turn_id.is_some()
         )));
         let kinds = kinds(&events);

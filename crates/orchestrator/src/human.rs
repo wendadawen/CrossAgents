@@ -84,7 +84,12 @@ impl Orchestrator {
             .list_human_items(true)
             .await?
             .into_iter()
-            .find(|i| i.from == caller.id && i.text == a.text && i.kind == HumanItemKind::Question && i.action.is_none())
+            .find(|i| {
+                i.from == caller.id
+                    && i.text == a.text
+                    && i.kind == HumanItemKind::Question
+                    && i.action.is_none()
+            })
         {
             return Ok(json!({ "question_id": same.id, "repeated": true }));
         }
@@ -165,7 +170,13 @@ impl Orchestrator {
         // Read under the card's lock: a second 开始 that arrived while the first was
         // starting the run finds the card answered.
         let _card = self.lock_card(id).await;
-        let mut item = self.store().get_human_item(id).await?;
+        let mut item = match self.store().get_human_item(id).await {
+            Ok(item) => item,
+            Err(error) => {
+                self.fail_approval_waiter(id);
+                return Err(error);
+            }
+        };
         if item.kind != HumanItemKind::Question {
             return Err(CoreError::Conflict(format!(
                 "{id} is a notice, not a question"
@@ -216,7 +227,13 @@ impl Orchestrator {
 
     pub async fn dismiss_human(&self, id: &str) -> Result<(), CoreError> {
         let _card = self.lock_card(id).await;
-        let mut item = self.store().get_human_item(id).await?;
+        let mut item = match self.store().get_human_item(id).await {
+            Ok(item) => item,
+            Err(error) => {
+                self.fail_approval_waiter(id);
+                return Err(error);
+            }
+        };
         if item.action == Some(HumanAction::Approval) {
             return self.answer_approval_locked(item, None).await.map(|_| ());
         }

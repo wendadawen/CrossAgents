@@ -508,6 +508,14 @@ async fn busy_agent(
                 generation,
                 credential: None,
                 worker_permission: None,
+                permissions: None,
+                tool_evidence: crate::runtime::tool_evidence::ToolEvidence::open(
+                    &runtime.inner.bus,
+                    agent.id,
+                    crate::runtime::tool_evidence::SessionOrigin::Opened,
+                )
+                .await
+                .unwrap(),
             },
             None,
             crate::runtime::tool_evidence::SessionOrigin::Opened,

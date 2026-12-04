@@ -219,7 +219,7 @@ async fn smoke_permission_request_denied() {
     assert!(
         events.iter().any(|k| matches!(
             k,
-            SessionEventKind::PermissionRequested { request, decision: PermissionDecision::Deny }
+            SessionEventKind::PermissionRequested { request, decision: PermissionDecision::Deny, .. }
                 if request.kind == "file_change"
         )),
         "{events:?}"

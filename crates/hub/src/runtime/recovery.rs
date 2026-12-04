@@ -40,7 +40,10 @@ impl Runtime {
     /// runtime hosts, closes the turns lost with it as `interrupted`, queues again the
     /// messages that never started, and marks every other agent stopped. `since`: the
     /// event seq to look back from (`None`: nothing to pick up but processes).
-    pub(crate) async fn recover(self: &Arc<Self>, since: Option<u64>) -> Result<Recovery, CoreError> {
+    pub(crate) async fn recover(
+        self: &Arc<Self>,
+        since: Option<u64>,
+    ) -> Result<Recovery, CoreError> {
         let discovery = crossagents_drivers::host::discover().await;
         let mut unfinished = match since {
             Some(since) => self.unfinished(since).await?,
@@ -108,9 +111,7 @@ impl Runtime {
                 agent.status,
                 AgentStatus::Idle | AgentStatus::Running | AgentStatus::Starting
             );
-            let adopt = was_live
-                && !discovery.live.is_empty()
-                && agent.archived_at.is_none();
+            let adopt = was_live && !discovery.live.is_empty() && agent.archived_at.is_none();
             if adopt {
                 match self.adopt(&agent, running).await {
                     Ok(true) => {
@@ -235,18 +236,27 @@ impl Runtime {
                             });
                         }
                     }
-                    EventKind::AgentDeliveryChanged { id, pending: Some(pending), .. } => {
+                    EventKind::AgentDeliveryChanged {
+                        id,
+                        pending: Some(pending),
+                        ..
+                    } => {
                         if let Some(u) = out.get_mut(&id) {
                             // An unstarted message already taken from the previous
                             // snapshot was next; an input persisted before admission
                             // must instead wait behind the announced order.
                             let announced = &u.announced;
                             u.waiting.sort_by_key(|waiting| {
-                                pending.iter().position(|id| *id == waiting.id)
-                                    .map_or_else(
-                                        || if announced.contains(&waiting.id) { 0 } else { pending.len() + 1 },
-                                        |index| index + 1,
-                                    )
+                                pending.iter().position(|id| *id == waiting.id).map_or_else(
+                                    || {
+                                        if announced.contains(&waiting.id) {
+                                            0
+                                        } else {
+                                            pending.len() + 1
+                                        }
+                                    },
+                                    |index| index + 1,
+                                )
                             });
                             u.announced.extend(pending);
                         }
@@ -323,7 +333,9 @@ impl Runtime {
         };
         let effective = permission.unwrap_or_else(|| permission_of(agent));
         let worker_permission = self.worker_permission(agent, effective).await?;
-        if worker_permission.is_some() && worker_permission != self.store().worker_session_permission(agent.id).await? {
+        if worker_permission.is_some()
+            && worker_permission != self.store().worker_session_permission(agent.id).await?
+        {
             // A surviving process may have been launched before a policy change. It is
             // released and subsequently reopened; the new Hub must never assume its policy.
             return Ok(false);
@@ -335,23 +347,38 @@ impl Runtime {
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         let generation = self.inner.generation.fetch_add(1, Ordering::Relaxed);
+        let tool_evidence = super::tool_evidence::ToolEvidence::open(
+            &self.inner.bus,
+            agent.id,
+            super::tool_evidence::SessionOrigin::Adopted { running },
+        )
+        .await?;
+        if let Some(handler) = &permissions {
+            handler.bind_approval_session(tool_evidence.instance());
+        }
         let spec = SessionSpec {
             agent: agent.clone(),
             mcp_servers: Vec::new(),
             permission: effective,
-            permissions,
+            permissions: permissions.clone(),
             command: command_of(agent),
             instructions: None,
             env,
             events: events_tx,
             context_windows,
         };
-        let Some(session) = resolved
+        let session = match resolved
             .driver
             .adopt(&session_id, running.is_some(), spec)
-            .await?
-        else {
-            return Ok(false);
+            .await
+        {
+            Ok(Some(session)) => session,
+            result => {
+                if let Some(handler) = &permissions {
+                    handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::Disconnected).await;
+                }
+                return result.map(|_| false);
+            }
         };
         let diff_dir = (!resolved.driver.capabilities().structured_diff).then(|| agent.cwd.clone());
         self.install(
@@ -365,6 +392,8 @@ impl Runtime {
                 generation,
                 credential,
                 worker_permission,
+                permissions,
+                tool_evidence,
             },
             diff_dir,
             super::tool_evidence::SessionOrigin::Adopted { running },
@@ -434,10 +463,20 @@ impl Runtime {
         let lives: Vec<(AgentId, Arc<Live>)> = self.inner.live.lock().await.drain().collect();
         for (id, live) in lives {
             if live.session.outlives_hub() {
+                if let Some(handler) = &live.permissions {
+                    handler.cancel_approvals(crossagents_core::tool_lifecycle::ApprovalCancellationReason::Disconnected).await;
+                }
                 let _ = live.control.send(Control::Detached);
                 continue;
             }
             self.withdraw_waiting(id, &live).await;
+            if let Some(handler) = &live.permissions {
+                handler
+                    .cancel_approvals(
+                        crossagents_core::tool_lifecycle::ApprovalCancellationReason::SessionEnded,
+                    )
+                    .await;
+            }
             let _ = live.session.interrupt().await;
             live.session.shutdown().await;
             let _ = live.control.send(Control::Stopped);

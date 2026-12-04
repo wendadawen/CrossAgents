@@ -106,6 +106,17 @@ pub enum TimelineEntry {
         at: DateTime<Utc>,
         message_id: MessageId,
     },
+    /// A permission request's independent receipt, optionally correlated by the
+    /// vendor protocol to a tool call. It is never a tool execution result.
+    Approval {
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        receipt: crossagents_core::tool_lifecycle::ApprovalReceipt,
+        request_kind: String,
+        title: String,
+        link: Option<crossagents_core::tool_lifecycle::ProtocolToolCallLink>,
+    },
     Turn(Box<TranscriptTurn>),
     InputRefused {
         #[ts(type = "number")]
@@ -223,6 +234,7 @@ impl TimelineEntry {
         match self {
             Self::Turn(turn) => turn.seq,
             Self::Receipt { seq, .. }
+            | Self::Approval { seq, .. }
             | Self::InputRefused { seq, .. }
             | Self::UnattachedSteer { seq, .. }
             | Self::Notice { seq, .. }
@@ -239,6 +251,7 @@ impl TimelineEntry {
         match self {
             Self::Turn(turn) => turn.started_at,
             Self::Receipt { at, .. }
+            | Self::Approval { at, .. }
             | Self::InputRefused { at, .. }
             | Self::UnattachedSteer { at, .. }
             | Self::Notice { at, .. }
@@ -496,7 +509,7 @@ pub enum TranscriptItem {
         #[ts(optional)]
         has_detail: Option<bool>,
     },
-    /// Asked before acting; `decision` is what the permission policy answered.
+    /// Historical permission action without an authoritative decision or delivery receipt.
     Permission {
         kind: String,
         title: String,
@@ -579,9 +592,11 @@ mod tests {
 
     #[test]
     fn from_diff_strips_exactly_one_side_prefix() {
-        let path = |diff: &str| TurnDiffStat::from_diff(diff, DiffSource::Hub).files[0]
-            .path
-            .clone();
+        let path = |diff: &str| {
+            TurnDiffStat::from_diff(diff, DiffSource::Hub).files[0]
+                .path
+                .clone()
+        };
         assert_eq!(path("--- a/b/foo.rs\n@@ -1 +0,0 @@\n-x\n"), "b/foo.rs");
         assert_eq!(path("+++ b/a/foo.rs\n@@ -0,0 +1 @@\n+x\n"), "a/foo.rs");
         assert_eq!(path("+++ a/foo.rs\n@@ -0,0 +1 @@\n+x\n"), "a/foo.rs");
