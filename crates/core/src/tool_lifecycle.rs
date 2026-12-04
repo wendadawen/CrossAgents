@@ -15,8 +15,8 @@ pub use approval::{
     DeliveryFailureReason, DeliveryUnknownReason,
 };
 pub use identity::{
-    ApprovalKey, ApprovalRequestId, ExecutionId, McpExecutionKey, McpRequestId, McpRequestKey,
-    ProtocolToolCallLink, RelatedRequest, SessionInstanceId, ToolCallKey,
+    ApprovalKey, ApprovalRequestId, McpExecutionKey, McpRequestId, McpRequestKey, ProtocolToolCallLink,
+    RelatedRequest, SessionInstanceId, ToolCallKey,
 };
 pub use outcome::{
     CancellationEvidence, ExecutorFailureReason, FailureEvidence, McpFailureReason,
@@ -24,6 +24,8 @@ pub use outcome::{
 };
 
 use serde::{Deserialize, Serialize};
+
+use crate::exec::ExecutionId;
 
 /// A pending or running observation, or a terminal outcome backed by typed evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

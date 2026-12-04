@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::exec::ExecutionId;
 use crate::ids::{AgentId, MessageId};
 
 // These ids are minted at their owning boundary and carried through the evidence stream.
@@ -34,8 +35,6 @@ evidence_id!(SessionInstanceId);
 // Bridge-owned identity of a single MCP request, stable across transport replay.
 // The original JSON-RPC id is scoped to its connection and is distinct from a vendor call id.
 evidence_id!(McpRequestId);
-// Owned by the actual execution boundary, including executions outside MCP.
-evidence_id!(ExecutionId);
 // Owned by the single approval request, independent of the vendor's item and RPC ids.
 evidence_id!(ApprovalRequestId);
 
