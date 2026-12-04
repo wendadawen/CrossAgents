@@ -243,6 +243,98 @@ function seedMarkdownOverflow(hub, agent) {
 }
 
 export async function verifyMarkdownCodeOverflow(page, errors = [], touch = false) {
+  async function verifyTouchScroll(selector) {
+    const target = `[...document.querySelectorAll(${JSON.stringify(selector + " pre")})].find(pre => pre.textContent === ${JSON.stringify(longCode)})`;
+    // Wait for font/render and scroll-anchor updates before reading coordinates in the phone viewport.
+    await page.evaluate(`(async () => {
+      await document.fonts.ready;
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      await frame();
+      ${target}.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      await frame();
+      await frame();
+    })()`);
+    const readState = `(() => {
+      const pre = ${target};
+      const rect = pre.getBoundingClientRect();
+      const x = Math.round(rect.right - rect.width * 0.2);
+      const endX = Math.round(rect.left + rect.width * 0.2);
+      const y = Math.round(rect.top + rect.height / 2);
+      const hits = [x, Math.round((x + endX) / 2), endX].map(px => document.elementFromPoint(px, y));
+      const describe = el => el && { tag: el.tagName, className: el.getAttribute("class") };
+      const viewport = visualViewport;
+      const ancestors = [];
+      for (let el = pre; el; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        ancestors.push({ ...describe(el), touchAction: style.touchAction, overflowX: style.overflowX,
+          overflowY: style.overflowY, scrollTop: el.scrollTop, scrollLeft: el.scrollLeft,
+          following: el.hasAttribute("data-following") });
+      }
+      return {
+        x, endX, y, rect: rect.toJSON(), hits: hits.map(describe), hittable: hits.every(el => pre.contains(el)),
+        width: innerWidth, touchPoints: navigator.maxTouchPoints, focused: describe(document.activeElement),
+        viewport: { width: viewport.width, height: viewport.height, scale: viewport.scale,
+          offsetLeft: viewport.offsetLeft, offsetTop: viewport.offsetTop },
+        scrollLeft: pre.scrollLeft, ancestors,
+        pageFits: document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth && scrollX === 0,
+        convoFits: [...document.querySelectorAll(".convo")].every(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollLeft === 0),
+      };
+    })()`;
+    // A route transition or a delayed scroll-anchor update can move the measured box.
+    // Require the actual swipe path to remain hittable at the same coordinates across samples.
+    let before = await page.evaluate(readState);
+    let stable = false;
+    const deadline = Date.now() + 5_000;
+    do {
+      const previous = before;
+      await sleep(40);
+      before = await page.evaluate(readState);
+      stable = previous.hittable && before.hittable && previous.x === before.x &&
+        previous.endX === before.endX && previous.y === before.y;
+    } while (!stable && Date.now() < deadline);
+    const context = `${selector} touch start: ${JSON.stringify(before)}`;
+    assert.equal(before.width, 390, context);
+    assert.ok(stable && before.touchPoints > 0 && before.x - before.endX >= 80, context);
+    assert.ok(Math.abs(before.viewport.width - 390) <= 1 && before.viewport.scale === 1, context);
+    assert.equal(before.scrollLeft, 0, context);
+    assert.ok(before.pageFits && before.convoFits, context);
+
+    // Confirm Chromium delivers a trusted touch to this exact pre, then drag left with native input.
+    await page.evaluate(`(() => {
+      const pre = ${target};
+      window.__markdownTouchStart = null;
+      document.addEventListener("touchstart", event => {
+        window.__markdownTouchStart = { trusted: event.isTrusted, hit: pre.contains(event.target),
+          tag: event.target.tagName, x: event.touches[0].clientX, y: event.touches[0].clientY };
+      }, { capture: true, passive: true, once: true });
+    })()`);
+    const { x, endX, y } = before;
+    await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    try {
+      for (let step = 1; step <= 6; step++) {
+        await sleep(25);
+        await page.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: Math.round(x + (endX - x) * step / 6), y }] });
+      }
+      await sleep(80);
+    } finally {
+      await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    const start = await page.evaluate(`(() => {
+      const start = window.__markdownTouchStart;
+      delete window.__markdownTouchStart;
+      return start;
+    })()`);
+    assert.ok(start?.trusted && start.hit, `${context}\nNative touchstart: ${JSON.stringify(start)}`);
+    try {
+      await waitUntil(page, `(${target})?.scrollLeft > 0`, `Touch gesture scrolled the fenced code in ${selector}`, 5_000, errors);
+    } catch (error) {
+      throw new Error(`${error.message}\n${context}\nNative touchstart: ${JSON.stringify(start)}\nAfter gesture: ${JSON.stringify(await page.evaluate(readState))}`);
+    }
+    const after = await page.evaluate(readState);
+    assert.ok(after.scrollLeft > 0 && after.pageFits && after.convoFits, `${selector} touch end: ${JSON.stringify({ before, start, after })}`);
+    console.log(`[PASS] Real-Hub touch fenced code ${selector} — trusted left swipe scrolled ${after.scrollLeft}px without page overflow`);
+  }
+
   async function verifyBlocks(selector) {
     const expectedBlocks = [longCode, shortCode, singleText, singleCode, multiCode];
     await waitUntil(page, `(() => {
@@ -320,18 +412,11 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
 
   await verifyBlocks(".agent-text .prose");
   await verifyBlocks(".bubble .prose");
-  if (touch) {
-    const point = await page.evaluate(`(() => {
-      const pre = [...document.querySelectorAll(".agent-text .prose pre")].find(el => el.textContent === ${JSON.stringify(longCode)});
-      pre.scrollIntoView({ block: "center" });
-      const rect = pre.getBoundingClientRect();
-      return { x: Math.round(rect.right - 25), y: Math.round(rect.top + rect.height / 2) };
-    })()`);
-    await page.send("Input.synthesizeScrollGesture", { ...point, xDistance: -150, yDistance: 0, gestureSourceType: "touch", preventFling: true });
-    await waitUntil(page, `[...document.querySelectorAll(".agent-text .prose pre")].some(el => el.textContent === ${JSON.stringify(longCode)} && el.scrollLeft > 0)`,
-      "Touch gesture scrolled the fenced code", 5_000, errors);
-  }
   await waitUntil(page, '!!document.querySelector(".agent-text .mermaid-diagram svg")', "Mermaid diagram rendered", 10_000, errors);
+  if (touch) {
+    await verifyTouchScroll(".agent-text .prose");
+    await verifyTouchScroll(".bubble .prose");
+  }
   await page.evaluate('document.querySelector(".agent-text .mermaid-toggle").click()');
   await waitUntil(page, `document.querySelector(".agent-text .mermaid-block pre")?.textContent === ${JSON.stringify(mermaidSource)}`,
     "Mermaid source preserved", 5_000, errors);
@@ -339,6 +424,7 @@ export async function verifyMarkdownCodeOverflow(page, errors = [], touch = fals
   await waitUntil(page, '!!document.querySelector(".agent-text .mermaid-diagram svg")', "Mermaid diagram restored", 5_000, errors);
   await page.evaluate(`document.querySelector('button.file-link[title="${markdownFile}"]').click()`);
   await verifyBlocks(".prose-doc");
+  if (touch) await verifyTouchScroll(".prose-doc");
   await page.evaluate(`document.querySelector('[role="dialog"][aria-label="文件查看器"] button[aria-label="关闭"]').click()`);
   await waitUntil(page, `!document.querySelector('[role="dialog"][aria-label="文件查看器"]')`, "Markdown preview closed", 10_000, errors);
   console.log("[PASS] Real-Hub Markdown — reply, user bubble and file preview preserve and scroll fenced code");
