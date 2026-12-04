@@ -3,15 +3,17 @@
 mod common;
 
 use common::TestHub;
-use common::approval::{answer, ask_marker, asked, is_open, marker_exists, receipt, session, start};
+use common::approval::{
+    answer, ask_approval, ask_marker, asked, assert_last_permission, assert_resolution,
+    create_guarded, guarded_with_account, is_open, marker_exists, open_questions, receipt, session,
+    start, wait_for_permission, written_denial,
+};
 use crossagents_api_types::EventKind;
 use crossagents_core::tool_lifecycle::{
     ApprovalCancellationReason, ApprovalDenialReason, ApprovalGrantReason, ApprovalResolution,
     ApprovalScope, DeliveryEvidence, ToolLifecycle, ToolOutcome,
 };
-use crossagents_core::{
-    Agent, HumanAction, HumanItem, HumanItemStatus, MessageId, PermissionDecision, Store,
-};
+use crossagents_core::{HumanAction, HumanItem, HumanItemStatus, PermissionDecision, Store};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -24,69 +26,45 @@ async fn real_solo_approval_admission_requires_a_managed_account() {
     let mut w = t.watch().await;
     t.send(unbound.id, "[tool-marker]").await;
     let failure = w
-        .until("unbound Codex startup refused", |event| {
-            matches!(&event.kind, EventKind::AgentError { id, .. } if *id == unbound.id)
-        })
+        .until(
+            "unbound Codex startup refused",
+            |event| matches!(&event.kind, EventKind::AgentError { id, .. } if *id == unbound.id),
+        )
         .await;
     let EventKind::AgentError { message, .. } = failure.kind else {
         unreachable!()
     };
     assert!(message.contains("Codex 账号"), "{message}");
+    assert!(open_questions(&t).await.is_empty());
     assert!(
-        t.get_json("/v1/questions").await["items"]
-            .as_array()
+        t.hub
+            .bus
+            .store()
+            .pending_approvals()
+            .await
             .unwrap()
             .is_empty()
-    );
-    assert!(
-        t.hub.bus.store().pending_approvals().await.unwrap().is_empty()
     );
     assert!(!marker_exists(&t));
 
     // The browser fixture uses the actual account and agent creation endpoints.
-    let account = t
-        .post_json_expect(
-            "/v1/accounts",
-            json!({"id": "approval-fixture", "provider": "codex"}),
-            201,
-        )
-        .await;
-    let agent: Agent = t
-        .post_expect(
-            "/v1/agents",
-            json!({
-                "name": "guarded-with-account", "topic": "Approval with account",
-                "plugin": "codex", "model": "mock-codex", "cwd": t.home.path(),
-                "config": { "account": account["id"], "permission": "guard",
-                    "policy": { "human_ask": "timeout", "ask_timeout_minutes": 3 } }
-            }),
-            201,
-        )
-        .await
-        .json()
-        .await
-        .unwrap();
-    let sent = t.send(agent.id, "[tool-marker]").await;
-    let message_id: MessageId = serde_json::from_value(sent["message_id"].clone()).unwrap();
-    let asked = w.until("first real approval with explicit account", |event| {
-        matches!(&event.kind, EventKind::HumanAsked { item } if item.from == agent.id)
-            || matches!(&event.kind, EventKind::AgentError { id, .. } if *id == agent.id)
-            || matches!(&event.kind, EventKind::AgentTurnCompleted { id, message_id: id_of_turn, .. }
-                if *id == agent.id && *id_of_turn == message_id)
-    }).await;
-    let item = match asked.kind {
-        EventKind::HumanAsked { item } => item,
-        kind => panic!("expected native approval, observed {kind:?}; output: {}", w.output()),
-    };
+    let agent = guarded_with_account(
+        &t,
+        json!({"human_ask": "timeout", "ask_timeout_minutes": 3}),
+    )
+    .await;
+    let (message_id, item) = ask_approval(&t, &mut w, agent.id, "[tool-marker]").await;
     assert_eq!(item.action, Some(HumanAction::Approval));
-    let open = t.get_json("/v1/questions").await;
-    assert_eq!(open["items"], json!([&item]));
+    assert_eq!(open_questions(&t).await, vec![json!(&item)]);
     let record = receipt(&t, &item.id).await;
     assert_eq!(record.receipt.key().agent_id, agent.id);
     assert_eq!(record.receipt.resolution(), None);
     assert_eq!(record.receipt.delivery(), None);
     assert!(
-        record.vendor_request.as_ref().is_some_and(|(_, turn)| turn.is_some())
+        record
+            .vendor_request
+            .as_ref()
+            .is_some_and(|(_, turn)| turn.is_some())
     );
     assert!(!marker_exists(&t));
 
@@ -94,32 +72,30 @@ async fn real_solo_approval_admission_requires_a_managed_account() {
     w.find("turn finished after denial", |event| {
         matches!(&event.kind, EventKind::AgentTurnCompleted { id, message_id: turn, .. }
             if *id == agent.id && *turn == message_id)
-    }).await;
-    let delivered = w.find("exact approval response written", |event| {
-        matches!(&event.kind, EventKind::AgentApprovalDelivered { key, delivery, link: Some(link), .. }
-            if key == record.receipt.key() && delivery.action == PermissionDecision::Deny
-                && delivery.evidence == DeliveryEvidence::Written && link.call().message_id == message_id)
-    }).await;
-    let EventKind::AgentApprovalDelivered { key, link: Some(link), .. } = delivered.kind else {
-        unreachable!()
-    };
+    })
+    .await;
+    let key = record.receipt.key();
+    let link = written_denial(&mut w, key, Some(message_id)).await;
     assert_eq!(
         link.related(),
-        &crossagents_core::tool_lifecycle::RelatedRequest::Approval(key)
+        &crossagents_core::tool_lifecycle::RelatedRequest::Approval(key.clone())
     );
-    assert_eq!(
-        receipt(&t, &item.id).await.receipt.resolution(),
-        Some(ApprovalResolution::Denied {
+    assert_resolution(
+        &t,
+        &item,
+        ApprovalResolution::Denied {
             reason: ApprovalDenialReason::Human,
-        })
-    );
+        },
+    )
+    .await;
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
     assert!(!marker_exists(&t));
 }
 
 #[tokio::test]
 async fn real_deadline_expires_without_a_sweep_and_late_allow_never_executes() {
-    let (t, agent, mut w, item) = asked(json!({"human_ask": "timeout", "ask_timeout_minutes": 0.02})).await;
+    let (t, agent, mut w, item) =
+        asked(json!({"human_ask": "timeout", "ask_timeout_minutes": 0.02})).await;
     let delay = (item.timeout_at.unwrap() - chrono::Utc::now())
         .to_std()
         .unwrap_or_default();
@@ -145,25 +121,16 @@ async fn real_deadline_expires_without_a_sweep_and_late_allow_never_executes() {
     w.find("turn finished after expiry", common::turn_completed)
         .await;
     let store = t.hub.bus.store();
-    let record = receipt(&t, &item.id).await;
-    assert_eq!(
-        record.receipt.resolution(),
-        Some(ApprovalResolution::Denied {
+    let record = assert_resolution(
+        &t,
+        &item,
+        ApprovalResolution::Denied {
             reason: ApprovalDenialReason::Expired,
-        })
-    );
+        },
+    )
+    .await;
     let key = record.receipt.key();
-    let delivered = w
-        .find("vendor response written", |event| {
-            matches!(&event.kind, EventKind::AgentApprovalDelivered { key: observed, delivery, .. }
-            if observed == key && delivery.action == PermissionDecision::Deny
-                && delivery.evidence == DeliveryEvidence::Written)
-        })
-        .await;
-    assert!(matches!(
-        delivered.kind,
-        EventKind::AgentApprovalDelivered { link: Some(_), .. }
-    ));
+    written_denial(&mut w, key, None).await;
     let saved = store.get_approval(key).await.unwrap().unwrap();
     assert_eq!(
         saved.receipt.delivery().unwrap().evidence,
@@ -225,17 +192,9 @@ async fn competing_answers_have_one_winner_and_only_allow_executes() {
         }
     };
     assert_eq!(record.receipt.resolution(), Some(expected));
-    assert_eq!(
-        marker_exists(&t),
-        allowed
-    );
+    assert_eq!(marker_exists(&t), allowed);
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
-    assert_eq!(
-        receipt(&t, id).await
-            .receipt
-            .resolution(),
-        Some(expected)
-    );
+    assert_resolution(&t, &item, expected).await;
 
     // The next request has a fresh identity and is independently authorized.
     if allowed {
@@ -245,15 +204,16 @@ async fn competing_answers_have_one_winner_and_only_allow_executes() {
     assert_ne!(&second.id, id);
     assert_eq!(answer(&t, &second, "允许").await.status(), 200);
     w.turn_completed().await;
-    let second_record = receipt(&t, &second.id).await;
-    assert_ne!(second_record.receipt.key(), record.receipt.key());
-    assert_eq!(
-        second_record.receipt.resolution(),
-        Some(ApprovalResolution::Allowed {
+    let second_record = assert_resolution(
+        &t,
+        &second,
+        ApprovalResolution::Allowed {
             reason: ApprovalGrantReason::Human,
             scope: ApprovalScope::Once,
-        })
-    );
+        },
+    )
+    .await;
+    assert_ne!(second_record.receipt.key(), record.receipt.key());
     assert!(marker_exists(&t));
 }
 
@@ -269,14 +229,14 @@ async fn dismissal_is_terminal_and_never_executes_the_marker() {
     w.find("turn finished after dismissal", common::turn_completed)
         .await;
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
-    assert_eq!(
-        receipt(&t, &item.id).await
-            .receipt
-            .resolution(),
-        Some(ApprovalResolution::Denied {
-            reason: ApprovalDenialReason::Dismissed
-        })
-    );
+    assert_resolution(
+        &t,
+        &item,
+        ApprovalResolution::Denied {
+            reason: ApprovalDenialReason::Dismissed,
+        },
+    )
+    .await;
     assert!(!marker_exists(&t));
 }
 
@@ -293,42 +253,35 @@ async fn human_cancel_revokes_the_waiter_and_late_answer_cannot_execute() {
     })
     .await;
     assert_eq!(answer(&t, &item, "允许").await.status(), 409);
-    let record = receipt(&t, &item.id).await;
-    assert_eq!(
-        record.receipt.resolution(),
-        Some(ApprovalResolution::Cancelled {
+    assert_resolution(
+        &t,
+        &item,
+        ApprovalResolution::Cancelled {
             reason: ApprovalCancellationReason::Human,
-        })
-    );
+        },
+    )
+    .await;
     assert!(!marker_exists(&t));
 }
 
 #[tokio::test]
 async fn vendor_process_disconnect_closes_the_waiter() {
     let (t, agent, mut w) = session(json!({})).await;
-    t.send(agent.id, "[tool-disconnect-marker]").await;
-    let asked = w
-        .until(
-            "approval before actual process exit",
-            |event| matches!(&event.kind, EventKind::HumanAsked { item } if item.from == agent.id),
-        )
-        .await;
-    let EventKind::HumanAsked { item } = asked.kind else {
-        unreachable!()
-    };
+    let (_, item) = ask_approval(&t, &mut w, agent.id, "[tool-disconnect-marker]").await;
     std::fs::write(t.home.path().join("disconnect-now"), b"exit").unwrap();
     w.until("disconnected approval closed", |event| {
         matches!(&event.kind,
         EventKind::HumanDismissed { id } if id == &item.id)
     })
     .await;
-    let record = receipt(&t, &item.id).await;
-    assert_eq!(
-        record.receipt.resolution(),
-        Some(ApprovalResolution::Cancelled {
+    let record = assert_resolution(
+        &t,
+        &item,
+        ApprovalResolution::Cancelled {
             reason: ApprovalCancellationReason::Disconnected,
-        })
-    );
+        },
+    )
+    .await;
     assert!(record.receipt.delivery().is_none_or(|delivery| matches!(
         delivery.evidence,
         DeliveryEvidence::Unknown { .. } | DeliveryEvidence::WriteFailed { .. }
@@ -400,21 +353,8 @@ async fn restart_fails_closed_for_a_durable_card_without_its_waiter() {
         })
     );
     assert_eq!(answer(&recovered, &orphan, "允许").await.status(), 409);
-    let open: Value = recovered.get("/v1/questions").await.json().await.unwrap();
-    assert!(
-        open["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|entry| entry["id"] != orphan.id)
-    );
-    assert!(
-        !recovered
-            .home
-            .path()
-            .join(".github/approval-marker")
-            .exists()
-    );
+    assert!(!is_open(&recovered, &orphan.id).await);
+    assert!(!marker_exists(&recovered));
 }
 
 #[tokio::test]
@@ -485,11 +425,8 @@ async fn guard_policy_receipt_and_ordinary_question_late_answer_keep_their_seman
 #[tokio::test]
 async fn dangerous_commands_wait_for_the_person() {
     let t = start().await;
-    let cx: Value = t.post_json_expect(
-            "/v1/agents",
-            json!({ "name": "cx", "plugin": "codex", "model": "mock-codex",
-                    "cwd": t.home.path().display().to_string(), "config": { "permission": "guard" } }), 201).await;
-    let cx_id = cx["id"].as_str().unwrap();
+    let cx = create_guarded(&t, "cx", None, json!({})).await;
+    let cx_id = cx.id;
     let mut w = t.watch().await;
 
     // Safe: allowed at once, nobody asked.
@@ -509,11 +446,7 @@ async fn dangerous_commands_wait_for_the_person() {
             "unexpected approval for {command}"
         );
         assert_eq!(w.output().matches("permission=").count(), index + 1);
-        assert!(
-            last_permission(&w.output()).starts_with(*decision),
-            "{}",
-            w.output()
-        );
+        assert_last_permission(&w, decision);
     }
     assert!(
         !w.seen
@@ -532,57 +465,18 @@ async fn dangerous_commands_wait_for_the_person() {
         r#"/bin/zsh -lc "rustfmt --edition 2024 crates/hub/tests/messaging.rs crates/orchestrator/src/tests_segments/tests_address.rs; git diff --check; git status --short; command -v node; command -v crossagents; rg -n 'ARCH|arch-guard|check.*guard' .github/workflows/ci.yml | head""#,
     ];
     for (index, command) in denied.into_iter().enumerate() {
-        t.send(cx_id, &format!("[tool {command}]")).await;
-        let asked = w
-            .until("guarded command decision", |e| {
-                matches!(e.kind, EventKind::HumanAsked { .. }) || common::turn_completed(e)
-            })
-            .await;
-        let EventKind::HumanAsked { item } = asked.kind else {
-            panic!("missing approval for {command}")
-        };
+        let (_, item) = ask_approval(&t, &mut w, cx_id, &format!("[tool {command}]")).await;
         let display = command.strip_prefix("-reason ").unwrap_or(command);
         assert!(item.text.contains(display), "{}", item.text);
         assert_eq!(item.options, ["允许", "拒绝"]);
-        t.post_expect(
-                &format!("/v1/questions/{}/answer", item.id),
-                json!({ "answer": "拒绝" }), 200).await;
-        while w.output().matches("permission=").count() < safe.len() + index + 1 {
-            w.turn_completed().await;
-        }
-        assert!(
-            last_permission(&w.output()).starts_with("decline"),
-            "{}",
-            w.output()
-        );
+        assert_eq!(answer(&t, &item, "拒绝").await.status(), 200);
+        wait_for_permission(&mut w, safe.len() + index + 1, "decline").await;
     }
 
     // Allowing goes ahead.
-    t.send(cx_id, "[tool npm publish]").await;
-    let asked = w
-        .until("approval asked", |e| {
-            matches!(&e.kind, EventKind::HumanAsked { item } if item.text.contains("npm publish"))
-        })
-        .await;
-    let EventKind::HumanAsked { item } = asked.kind else {
-        unreachable!()
-    };
-    let answered: Value = t.post_json(
-            &format!("/v1/questions/{}/answer", item.id),
-            json!({ "answer": "允许" }),
-        ).await;
+    let (_, item) = ask_approval(&t, &mut w, cx_id, "[tool npm publish]").await;
+    assert!(item.text.contains("npm publish"));
+    let answered: Value = answer(&t, &item, "允许").await.json().await.unwrap();
     assert_eq!(answered["status"], "answered");
-    while w.output().matches("permission=").count() < safe.len() + denied.len() + 1 {
-        w.turn_completed().await;
-    }
-    assert!(
-        last_permission(&w.output()).starts_with("accept"),
-        "{}",
-        w.output()
-    );
-}
-
-/// What the latest `permission=` said.
-fn last_permission(output: &str) -> &str {
-    output.rsplit("permission=").next().unwrap_or_default()
+    wait_for_permission(&mut w, safe.len() + denied.len() + 1, "accept").await;
 }
