@@ -123,7 +123,10 @@
 }
 .mediaModal {
   position: fixed;
-  inset: 0;
+  top: var(--overlay-viewport-top);
+  left: var(--overlay-viewport-left);
+  width: var(--overlay-viewport-width);
+  height: var(--overlay-viewport-height);
   z-index: var(--z-modal);
   background: var(--overlay-strong);
   display: flex;
@@ -134,6 +137,7 @@
 .mediaModalSheet {
   width: min(980px, 100%);
   height: min(86dvh, 860px);
+  max-height: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;

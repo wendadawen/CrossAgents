@@ -9,7 +9,8 @@ import { CopyButton } from "./CopyControls";
 import { PdfPreview } from "./PdfPreview";
 import styles from "./MediaCard.module.css";
 import { bytes, type Kind } from "../lib/attachments";
-import { useOverlay, useOverlayViewport } from "./overlayStack";
+import { useOverlay } from "./overlayStack";
+import { useVisualViewport } from "./useVisualViewport";
 import { downloadMedia } from "../platform/media";
 import {
   attachmentCacheKey,
@@ -72,7 +73,7 @@ function MediaCardContent({ source, mediaKind, label, sizeHint, cacheKey }: Medi
 
   const previewTrigger = useRef<HTMLButtonElement>(null);
   const previewRegion = useRef<HTMLDivElement>(null);
-  const viewport = useOverlayViewport(pdfOpen && !!loaded);
+  useVisualViewport(previewRegion, pdfOpen && !!loaded);
   const previewLayer = useOverlay({ active: pdfOpen && !!loaded, region: previewRegion, modal: true, onClose: () => setPdfOpen(false), returnFocusRef: previewTrigger });
 
   const displayName = loaded?.name || fileNameOf(source.kind === "agentMedia" ? source.path : label);
@@ -293,14 +294,13 @@ function MediaCardContent({ source, mediaKind, label, sizeHint, cacheKey }: Medi
           <div
             ref={previewRegion}
             className={styles.mediaModal}
-            style={{ top: viewport.offsetTop, left: viewport.offsetLeft, right: "auto", bottom: "auto", width: viewport.width, height: viewport.height }}
             role="dialog"
             aria-modal="true"
             aria-label={displayName}
             tabIndex={-1}
             onClick={() => { if (previewLayer.isTop()) setPdfOpen(false); }}
           >
-            <div className={styles.mediaModalSheet} style={{ maxHeight: "100%" }} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.mediaModalSheet} onClick={(e) => e.stopPropagation()}>
               <div className={styles.mediaModalBar}>
                 <span className={styles.mediaModalTitle}>{displayName}</span>
                 <div className={styles.mediaActions}>

@@ -2,6 +2,10 @@
 
 .backdrop {
   position: fixed;
+  top: var(--overlay-viewport-top);
+  left: var(--overlay-viewport-left);
+  width: var(--overlay-viewport-width);
+  height: var(--overlay-viewport-height);
   box-sizing: border-box;
   z-index: var(--z-sheet);
   display: flex;
