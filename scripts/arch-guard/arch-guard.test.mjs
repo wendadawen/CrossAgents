@@ -556,6 +556,47 @@ test("Axis8 requires the workspace identity regression in every real browser ent
   }
 });
 
+test("Axis8 requires the shared overlay regression in every real browser entry", () => {
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const web = "apps/gui/scripts/e2e-real-hub/web-tests.mjs";
+  const files = {
+    [chrome]: readFileSync(new URL(`../../${chrome}`, import.meta.url), "utf8"),
+    [web]: readFileSync(new URL(`../../${web}`, import.meta.url), "utf8"),
+  };
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Overlay contract E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [file, entry, call] of [
+      [chrome, "runWideChromeDom", "await verifyOverlayContract(page, false, consoleErrors, workContext);"],
+      [chrome, "runNarrowChromeDom", "await verifyOverlayContract(phone, true, mobileErrors, workContext);"],
+      [web, "verifyWebClient", "await verifyOverlayContract(page, true, consoleErrors, workContext);"],
+    ]) {
+      assert.ok(files[file].includes(call), `missing regression call in ${entry}`);
+      for (const replacement of [
+        "",
+        `// ${call}`,
+        call.replace("await ", ""),
+        call.replace(/, (true|false),/, (_, mobile) => mobile === "true" ? ", false," : ", true,"),
+        call.replace(", workContext", ""),
+      ]) {
+        writeFileSync(join(root, file), files[file].replace(call, replacement));
+        assert.deepEqual(failures(), [`Overlay contract E2E: ${entry} must await verifyOverlayContract with its browser and work fixture`]);
+      }
+      writeFileSync(join(root, file), files[file]);
+    }
+    for (const file of [chrome, web]) {
+      const importLine = 'import { verifyOverlayContract } from "./overlay-contract.mjs";';
+      assert.ok(files[file].includes(importLine));
+      writeFileSync(join(root, file), files[file].replace(importLine, `// ${importLine}`));
+      assert.deepEqual(failures(), [`Overlay contract E2E: ${file.split("/").at(-1)} must import verifyOverlayContract`]);
+      writeFileSync(join(root, file), files[file]);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Axis8 rejects geometry checks against the deleted session rail", () => {
   const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
   const source = readFileSync(new URL(`../../${chrome}`, import.meta.url), "utf8");

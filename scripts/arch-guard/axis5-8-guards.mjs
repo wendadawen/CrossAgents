@@ -599,6 +599,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/scripts/e2e-real-hub.mjs",
     "apps/gui/scripts/e2e-real-hub/workspace-label.mjs",
     "apps/gui/scripts/e2e-real-hub/queue-lifecycle.mjs",
+    "apps/gui/scripts/e2e-real-hub/overlay-contract.mjs",
     "scripts/arch-guard.test.mjs",
   ];
   let presentTests = 0;
@@ -627,17 +628,28 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     if (!runnerLines.includes(line)) failures.push(`Queue lifecycle E2E: missing runner wiring '${line}'`);
   }
 
-  // Each required Real-Hub browser entry must actually exercise workspace identity.
-  for (const [file, entry, args] of [
-    ["chrome-tests.mjs", "runWideChromeDom", "page, hub, consoleErrors"],
-    ["chrome-tests.mjs", "runNarrowChromeDom", "phone, hub, mobileErrors"],
-    ["web-tests.mjs", "verifyWebClient", "page, hub, consoleErrors"],
+  // Each required Real-Hub browser entry must actually exercise workspace identity and overlays.
+  for (const [file, entry, browser, errors, mobile] of [
+    ["chrome-tests.mjs", "runWideChromeDom", "page", "consoleErrors", false],
+    ["chrome-tests.mjs", "runNarrowChromeDom", "phone", "mobileErrors", true],
+    ["web-tests.mjs", "verifyWebClient", "page", "consoleErrors", true],
   ]) {
     const path = resolve(root, "apps/gui/scripts/e2e-real-hub", file);
     const source = existsSync(path) ? stripComments(readFileSync(path, "utf8"), { backticks: true }) : "";
     const body = source.match(new RegExp(`^export async function ${entry}\\b[\\s\\S]*?^}`, "m"))?.[0] ?? "";
-    if (!body.split("\n").some(line => line.trim() === `await verifyWorkspaceLabel(${args});`)) {
+    const lines = body.split("\n").map(line => line.trim());
+    if (!lines.includes(`await verifyWorkspaceLabel(${browser}, hub, ${errors});`)) {
       failures.push(`Workspace label E2E: ${entry} must await verifyWorkspaceLabel`);
+    }
+    if (!lines.includes(`await verifyOverlayContract(${browser}, ${mobile}, ${errors}, workContext);`)) {
+      failures.push(`Overlay contract E2E: ${entry} must await verifyOverlayContract with its browser and work fixture`);
+    }
+  }
+  for (const file of ["chrome-tests.mjs", "web-tests.mjs"]) {
+    const path = resolve(root, "apps/gui/scripts/e2e-real-hub", file);
+    const source = existsSync(path) ? stripComments(readFileSync(path, "utf8"), { backticks: true }) : "";
+    if (!source.split("\n").includes('import { verifyOverlayContract } from "./overlay-contract.mjs";')) {
+      failures.push(`Overlay contract E2E: ${file} must import verifyOverlayContract`);
     }
   }
 
