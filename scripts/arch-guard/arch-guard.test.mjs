@@ -623,6 +623,136 @@ test("Axis8 requires the shared overlay regression in every real browser entry",
   }
 });
 
+test("Axis8 requires the real shared detail fixture and regression in every browser entry", () => {
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const web = "apps/gui/scripts/e2e-real-hub/web-tests.mjs";
+  const detail = "apps/gui/scripts/e2e-real-hub/detail-interaction.mjs";
+  const files = Object.fromEntries([chrome, web, detail].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Detail interaction E2E:"));
+  const fixture = "const detailFixture = await createDetailInteractionFixture(hub, agent.cwd);";
+  const importLine = 'import { createDetailInteractionFixture, verifyDetailInteraction } from "./detail-interaction.mjs";';
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [file, entry, browser, mobile, errors] of [
+      [chrome, "runWideChromeDom", "page", false, "consoleErrors"],
+      [chrome, "runNarrowChromeDom", "phone", true, "mobileErrors"],
+      [web, "verifyWebClient", "page", true, "consoleErrors"],
+    ]) {
+      const call = `await verifyDetailInteraction(${browser}, detailFixture, ${mobile}, ${errors});`;
+      const source = files[file];
+      const entryStart = source.indexOf(`export async function ${entry}(`);
+      assert.ok(entryStart >= 0, `missing browser entry ${entry}`);
+      for (const [before, after] of [
+        [fixture, ""],
+        [fixture, `// ${fixture}`],
+        [fixture, fixture.replace("await ", "")],
+        [fixture, fixture.replace("hub, agent.cwd", "hub, undefined")],
+        [fixture, fixture.replace("hub, agent.cwd", "mockHub, agent.cwd")],
+        [fixture, "const detailFixture = {};"],
+        [call, ""],
+        [call, `/* ${call} */`],
+        [call, call.replace("await ", "")],
+        [call, call.replace("detailFixture", "workContext")],
+        [call, call.replace(`${mobile}`, `${!mobile}`)],
+        [call, call.replace(browser, "otherPage")],
+        [call, call.replace(errors, "[]")],
+        [call, `${call}\n      ${call}`],
+      ]) {
+        const offset = source.indexOf(before, entryStart);
+        assert.ok(offset >= 0, `missing regression line in ${entry}: ${before}`);
+        writeFileSync(join(root, file), source.slice(0, offset) + after + source.slice(offset + before.length));
+        assert.ok(failures().some(failure => failure.includes(entry)), `Axis8 missed ${entry}: ${after}`);
+      }
+      writeFileSync(join(root, file), source);
+    }
+    for (const file of [chrome, web]) {
+      assert.ok(files[file].includes(importLine));
+      for (const replacement of [
+        `// ${importLine}`,
+        importLine.replace("./detail-interaction.mjs", "./fake-detail.mjs"),
+        importLine.replace("createDetailInteractionFixture, ", ""),
+        importLine.replace(", verifyDetailInteraction", ""),
+      ]) {
+        writeFileSync(join(root, file), files[file].replace(importLine, replacement));
+        assert.deepEqual(failures(), [`Detail interaction E2E: ${file.split("/").at(-1)} must import createDetailInteractionFixture and verifyDetailInteraction`]);
+      }
+      writeFileSync(join(root, file), files[file]);
+    }
+    rmSync(join(root, detail));
+    assert.ok(checkAxis8(root).failures.includes(`Baseline test pyramid: required test file missing '${detail}'`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 preserves the shared title editor regression through all three work-context callers", () => {
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const web = "apps/gui/scripts/e2e-real-hub/web-tests.mjs";
+  const work = "apps/gui/scripts/e2e-real-hub/work-context.mjs";
+  const title = "apps/gui/scripts/e2e-real-hub/title-editor.mjs";
+  const files = Object.fromEntries([chrome, web, work, title].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Title editor E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [file, entry, call] of [
+      [chrome, "runWideChromeDom", "await verifyWorkContext(page, workContext, agent, false, consoleErrors);"],
+      [chrome, "runNarrowChromeDom", "await verifyWorkContext(phone, workContext, agent, true, mobileErrors);"],
+      [web, "verifyWebClient", "await verifyWorkContext(page, workContext, agent, true, consoleErrors);"],
+    ]) {
+      const fixture = "const workContext = await createWorkContext(hub);";
+      const source = files[file];
+      const entryStart = source.indexOf(`export async function ${entry}(`);
+      assert.ok(entryStart >= 0);
+      for (const [before, after] of [
+        [fixture, fixture.replace("await ", "")],
+        [call, `// ${call}`],
+        [call, call.replace("await ", "")],
+        [call, call.replace(/, (true|false),/, (_, narrow) => narrow === "true" ? ", false," : ", true,")],
+        [call, call.replace("workContext", "{}")],
+        [call, call.replace(", agent,", ", undefined,")],
+      ]) {
+        const offset = source.indexOf(before, entryStart);
+        assert.ok(offset >= 0);
+        writeFileSync(join(root, file), source.slice(0, offset) + after + source.slice(offset + before.length));
+        assert.ok(failures().some(failure => failure.includes(entry)), `Axis8 missed ${entry}: ${after}`);
+      }
+      writeFileSync(join(root, file), source);
+    }
+    for (const [file, importLine] of [
+      [chrome, 'import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";'],
+      [web, 'import { createWorkContext, verifyWorkContext } from "./work-context.mjs";'],
+    ]) {
+      assert.ok(files[file].includes(importLine));
+      writeFileSync(join(root, file), files[file].replace(importLine, `// ${importLine}`));
+      assert.deepEqual(failures(), [`Title editor E2E: ${file.split("/").at(-1)} must import createWorkContext and verifyWorkContext`]);
+      writeFileSync(join(root, file), files[file]);
+    }
+    const call = "await verifyTitleEditor(page, fixture, solo, narrow, consoleErrors);";
+    const importLine = 'import { verifyTitleEditor } from "./title-editor.mjs";';
+    for (const [before, after] of [
+      [importLine, `// ${importLine}`],
+      [importLine, importLine.replace("./title-editor.mjs", "./other-title.mjs")],
+      [call, ""],
+      [call, `// ${call}`],
+      [call, call.replace("await ", "")],
+      [call, call.replace("narrow", "false")],
+      [call, call.replace("fixture", "{}")],
+      [call, `${call}\n  ${call}`],
+    ]) {
+      assert.ok(files[work].includes(before));
+      writeFileSync(join(root, work), files[work].replace(before, after));
+      assert.ok(failures().length, `Axis8 missed the shared title contract: ${after}`);
+    }
+    writeFileSync(join(root, work), files[work]);
+    rmSync(join(root, title));
+    assert.ok(checkAxis8(root).failures.includes(`Baseline test pyramid: required test file missing '${title}'`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Axis8 rejects geometry checks against the deleted session rail", () => {
   const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
   const source = readFileSync(new URL(`../../${chrome}`, import.meta.url), "utf8");

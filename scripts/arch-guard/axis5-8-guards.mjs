@@ -606,6 +606,9 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     "apps/gui/scripts/e2e-real-hub/verification-outcome.mjs",
     "apps/gui/src/lib/executionOutcome.test.ts",
     "apps/gui/scripts/e2e-real-hub/overlay-contract.mjs",
+    "apps/gui/scripts/e2e-real-hub/detail-interaction.mjs",
+    "apps/gui/scripts/e2e-real-hub/work-context.mjs",
+    "apps/gui/scripts/e2e-real-hub/title-editor.mjs",
     "scripts/arch-guard.test.mjs",
   ];
   let presentTests = 0;
@@ -641,7 +644,7 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     if (!runnerLines.includes(line)) failures.push(`Verification outcome E2E: missing runner wiring '${line}'`);
   }
 
-  // Each required Real-Hub browser entry must actually exercise workspace identity and overlays.
+  // Each required Real-Hub browser entry must exercise the shared contracts with its real fixtures.
   for (const [file, entry, browser, errors, mobile] of [
     ["chrome-tests.mjs", "runWideChromeDom", "page", "consoleErrors", false],
     ["chrome-tests.mjs", "runNarrowChromeDom", "phone", "mobileErrors", true],
@@ -657,13 +660,52 @@ export function checkAxis8(root = DEFAULT_ROOT) {
     if (!lines.includes(`await verifyOverlayContract(${browser}, ${mobile}, ${errors}, workContext);`)) {
       failures.push(`Overlay contract E2E: ${entry} must await verifyOverlayContract with its browser and work fixture`);
     }
+    const detailFixture = "const detailFixture = await createDetailInteractionFixture(hub, agent.cwd);";
+    const detailCall = `await verifyDetailInteraction(${browser}, detailFixture, ${mobile}, ${errors});`;
+    const fixtureIndex = lines.indexOf(detailFixture);
+    const detailIndex = lines.indexOf(detailCall);
+    if (fixtureIndex < 0) {
+      failures.push(`Detail interaction E2E: ${entry} must await createDetailInteractionFixture with its Hub and agent cwd`);
+    }
+    if (detailIndex <= fixtureIndex || lines.lastIndexOf(detailCall) !== detailIndex) {
+      failures.push(`Detail interaction E2E: ${entry} must await verifyDetailInteraction once with its browser, real fixture, mode and errors`);
+    }
+
+    const workFixture = lines.indexOf("const workContext = await createWorkContext(hub);");
+    const workCall = `await verifyWorkContext(${browser}, workContext, agent, ${mobile}, ${errors});`;
+    const workIndex = lines.indexOf(workCall);
+    if (workFixture < 0 || workIndex <= workFixture || lines.lastIndexOf(workCall) !== workIndex) {
+      failures.push(`Title editor E2E: ${entry} must await verifyWorkContext with its real work fixture, solo agent and mode`);
+    }
   }
   for (const file of ["chrome-tests.mjs", "web-tests.mjs"]) {
     const path = resolve(root, "apps/gui/scripts/e2e-real-hub", file);
     const source = existsSync(path) ? stripComments(readFileSync(path, "utf8"), { backticks: true }) : "";
-    if (!source.split("\n").includes('import { verifyOverlayContract } from "./overlay-contract.mjs";')) {
+    const lines = source.split("\n");
+    if (!lines.includes('import { verifyOverlayContract } from "./overlay-contract.mjs";')) {
       failures.push(`Overlay contract E2E: ${file} must import verifyOverlayContract`);
     }
+    if (!lines.includes('import { createDetailInteractionFixture, verifyDetailInteraction } from "./detail-interaction.mjs";')) {
+      failures.push(`Detail interaction E2E: ${file} must import createDetailInteractionFixture and verifyDetailInteraction`);
+    }
+    const workImport = file === "chrome-tests.mjs"
+      ? 'import { createWorkContext, verifyConversationActivity, verifyWorkContext } from "./work-context.mjs";'
+      : 'import { createWorkContext, verifyWorkContext } from "./work-context.mjs";';
+    if (!lines.includes(workImport)) {
+      failures.push(`Title editor E2E: ${file} must import createWorkContext and verifyWorkContext`);
+    }
+  }
+
+  const workContextPath = resolve(root, "apps/gui/scripts/e2e-real-hub/work-context.mjs");
+  const workContext = existsSync(workContextPath) ? stripComments(readFileSync(workContextPath, "utf8"), { backticks: true }) : "";
+  if (!workContext.split("\n").includes('import { verifyTitleEditor } from "./title-editor.mjs";')) {
+    failures.push("Title editor E2E: work-context.mjs must import verifyTitleEditor");
+  }
+  const workBody = workContext.match(/^export async function verifyWorkContext\b[\s\S]*?^}/m)?.[0] ?? "";
+  const titleCall = "await verifyTitleEditor(page, fixture, solo, narrow, consoleErrors);";
+  const titleLines = workBody.split("\n").map(line => line.trim());
+  if (!titleLines.includes(titleCall) || titleLines.indexOf(titleCall) !== titleLines.lastIndexOf(titleCall)) {
+    failures.push("Title editor E2E: verifyWorkContext must await verifyTitleEditor once with its browser, fixture, solo agent, narrow mode and errors");
   }
 
   const chromePath = resolve(root, "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs");
