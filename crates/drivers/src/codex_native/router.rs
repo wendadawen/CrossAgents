@@ -12,7 +12,9 @@ use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::wire::{self, TurnEnd, method};
-use crate::jsonrpc::{RpcError, RpcHandler};
+use crate::jsonrpc::{RpcError, RpcHandler, RpcReply};
+use crossagents_core::driver::DriverTurnRef;
+use crossagents_core::tool_lifecycle::{ApprovalDelivery, DeliveryEvidence, DeliveryUnknownReason};
 
 /// Messages for a thread no session has claimed yet, kept for it (adopted processes only).
 const ORPHANS_KEPT: usize = 5_000;
@@ -52,7 +54,7 @@ impl Router {
             .remove(thread_id)
             .unwrap_or_default();
         for (method, params) in waiting {
-            route(self, &sink, &method, &params);
+            route(&sink, &method, &params);
         }
         self.claimed.notify_waiters();
     }
@@ -164,12 +166,17 @@ pub(super) struct ThreadSink {
 pub(super) struct TurnState {
     /// The running turn, once its id is known.
     pub(super) active: Option<String>,
+    pub(super) adopting: bool,
+    /// The turn/start response established which turn belongs to this prompt.
+    pub(super) start_confirmed: bool,
     /// Wakes `prompt` when the turn completes.
     pub(super) waiter: Option<oneshot::Sender<TurnEnd>>,
     /// `interrupt` came before the turn id did.
     pub(super) interrupt_requested: bool,
     /// Messages steered into the turn that the model has not read yet.
     pub(super) steers: Vec<MessageId>,
+    /// Completion can be observed before the turn/start reply supplies its identity.
+    pub(super) pending_ends: HashMap<String, TurnEnd>,
 }
 
 /// `total` less `base`, field by field; a count that would fall below zero is zero.
@@ -236,22 +243,38 @@ impl ThreadSink {
     pub(super) fn end_turn(&self) {
         let mut turn = self.turn();
         turn.active = None;
+        turn.adopting = false;
+        turn.start_confirmed = false;
         turn.waiter = None;
         turn.steers.clear();
+        turn.pending_ends.clear();
     }
 }
 
 pub(super) struct ServerHandler {
     pub(super) router: Arc<Router>,
+    pub(super) hosted: bool,
 }
 
 #[async_trait]
 impl RpcHandler for ServerHandler {
     async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
-        let Some(request) = wire::permission_request(method, &params) else {
-            return Err(RpcError::method_not_found(method));
+        self.request_with_id(&Value::Null, method, params)
+            .await
+            .result
+    }
+
+    async fn request_with_id(&self, id: &Value, method: &str, params: Value) -> RpcReply {
+        let request_id = if id.is_null() {
+            String::new()
+        } else {
+            id.to_string()
         };
-        let sink = match wire::thread_of(&params) {
+        let Some(request) = wire::permission_request(&request_id, method, &params) else {
+            return RpcReply::plain(Err(RpcError::method_not_found(method)));
+        };
+        let session_id = wire::thread_of(&params).map(str::to_owned);
+        let sink = match &session_id {
             Some(id) => self.router.claimed(id).await,
             None => None,
         };
@@ -264,16 +287,52 @@ impl RpcHandler for ServerHandler {
             None => PermissionDecision::Deny,
         };
         let (answer, given) = wire::permission_response(method, &params, decision);
-        if let Some(sink) = sink {
-            sink.emit(
-                SessionEventKind::PermissionRequested {
-                    request,
-                    decision: given,
-                },
-                Some(&params),
-            );
+        let Some(sink) = sink else {
+            return RpcReply::plain(Ok(answer));
+        };
+        let hosted = self.hosted;
+        let request_id = request.id.clone();
+        let turn = request
+            .turn_id
+            .clone()
+            .map_or(DriverTurnRef::Unknown, |turn_id| DriverTurnRef::Vendor {
+                turn_id,
+            });
+        let call_id = params
+            .get("itemId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        sink.emit(
+            SessionEventKind::PermissionRequested { request, decision },
+            Some(&params),
+        );
+        RpcReply {
+            result: Ok(answer),
+            receipt: Some(Box::new(move |evidence| {
+                // A runtime host accepts the frame through a local duplex pipe.
+                // That write says nothing about the subsequent child stdin write.
+                let evidence = if hosted && evidence == DeliveryEvidence::Written {
+                    DeliveryEvidence::Unknown {
+                        reason: DeliveryUnknownReason::WriteUnconfirmed,
+                    }
+                } else {
+                    evidence
+                };
+                sink.emit(
+                    SessionEventKind::ApprovalDelivered {
+                        request_id,
+                        session_id,
+                        turn,
+                        call_id,
+                        delivery: ApprovalDelivery {
+                            action: given,
+                            evidence,
+                        },
+                    },
+                    None,
+                );
+            })),
         }
-        Ok(answer)
     }
 
     async fn notification(&self, method: &str, params: Value) {
@@ -292,19 +351,21 @@ impl RpcHandler for ServerHandler {
             self.router.keep(thread_id, method, &params);
             return;
         };
-        route(&self.router, &sink, method, &params);
+        route(&sink, method, &params);
     }
 }
 
 /// Hands one notification to the thread's session.
-fn route(router: &Router, sink: &ThreadSink, method: &str, params: &Value) {
+fn route(sink: &ThreadSink, method: &str, params: &Value) {
     {
         let mut turn = sink.turn();
         if method == method::TURN_STARTED
             && let Some(id) = wire::turn_started_id(params)
+            && turn.active.is_none()
+            && turn.waiter.is_some()
         {
             turn.active = Some(id.to_owned());
-        } else if router.adopted
+        } else if turn.adopting
             && turn.active.is_none()
             && turn.waiter.is_some()
             && method != method::TURN_COMPLETED
@@ -332,7 +393,16 @@ fn route(router: &Router, sink: &ThreadSink, method: &str, params: &Value) {
     ) {
         let read = {
             let mut turn = sink.turn();
-            if turn.waiter.is_some() && !turn.steers.is_empty() {
+            let event_turn = if method == method::TURN_COMPLETED {
+                wire::turn_started_id(params)
+            } else {
+                params.get("turnId").and_then(Value::as_str)
+            };
+            if turn.waiter.is_some()
+                && !turn.steers.is_empty()
+                && event_turn.is_some()
+                && turn.active.as_deref() == event_turn
+            {
                 Some(std::mem::take(&mut turn.steers))
             } else {
                 None
@@ -346,10 +416,20 @@ fn route(router: &Router, sink: &ThreadSink, method: &str, params: &Value) {
         && let Some(end) = wire::turn_end(params)
     {
         let mut turn = sink.turn();
-        turn.active = None;
-        turn.steers.clear();
-        if let Some(waiter) = turn.waiter.take() {
-            let _ = waiter.send(end);
+        if (turn.start_confirmed || turn.adopting)
+            && (turn.active.as_deref() == Some(end.turn_id.as_str())
+                || (turn.adopting && turn.active.is_none() && turn.waiter.is_some()))
+        {
+            turn.active = None;
+            turn.adopting = false;
+            turn.start_confirmed = false;
+            turn.steers.clear();
+            turn.pending_ends.clear();
+            if let Some(waiter) = turn.waiter.take() {
+                let _ = waiter.send(end);
+            }
+        } else if !turn.start_confirmed && !turn.adopting && turn.waiter.is_some() {
+            turn.pending_ends.insert(end.turn_id.clone(), end);
         }
     }
 }

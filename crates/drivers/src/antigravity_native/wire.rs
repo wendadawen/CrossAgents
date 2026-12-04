@@ -62,6 +62,8 @@ pub(crate) struct ToolInfo {
     pub output: Option<String>,
     /// `error.message`, when the call failed.
     pub error: Option<String>,
+    pub error_type: Option<String>,
+    pub exit_code: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -141,6 +143,12 @@ fn step(value: &Value) -> Step {
             error: info
                 .get("error")
                 .and_then(|error| text(error, "message").or_else(|| text(error, "type"))),
+            error_type: info.get("error").and_then(|error| text(error, "type")),
+            exit_code: info
+                .get("exit_code")
+                .or_else(|| info.get("exitCode"))
+                .and_then(Value::as_i64)
+                .and_then(|code| i32::try_from(code).ok()),
         }),
         usage: value.get("usage").and_then(Usage::from_json),
     }

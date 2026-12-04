@@ -190,6 +190,7 @@ impl AppServer {
         let router = Arc::new(Router::new(adopted));
         let handler = Arc::new(ServerHandler {
             router: router.clone(),
+            hosted: process.outlives_hub(),
         });
         // Request ids no previous hub used.
         let first_id = if adopted {

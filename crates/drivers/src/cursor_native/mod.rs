@@ -527,7 +527,7 @@ impl CursorSession {
         if self.cancelled.load(Ordering::SeqCst) || self.closed.load(Ordering::SeqCst) {
             process.start_kill();
         }
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session(self.id.clone());
         let mut text_lines = Vec::new();
         let killed_after_result = match read_turn_lines(
             stdout,

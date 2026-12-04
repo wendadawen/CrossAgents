@@ -1,14 +1,39 @@
-use crossagents_core::{
-    OutputStream, SessionEventKind, StopReason, TokenUsage, ToolDetail, ToolStatus,
+use crossagents_core::driver::{DriverKind, DriverToolEvent, DriverToolIdentity, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{
+    CancellationEvidence, FailureEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome,
+    UnknownEvidence,
 };
+use crossagents_core::{OutputStream, SessionEventKind, StopReason, TokenUsage, ToolDetail};
 use serde_json::{Value, json};
 
 use super::flavor::Flavor;
 use super::limits::rate_limit_event;
-use super::tools::{result_images, result_text, tool_call, tool_detail};
+use super::tools::{native_exit_code, result_images, result_text, tool_call, tool_detail};
 use super::translator::{CodebuddyCounts, Translator};
 
 impl Translator {
+    pub(crate) fn set_tool_scope(&mut self, session_id: Option<String>, turn_id: Option<String>) {
+        if self.session_id != session_id || self.turn_id != turn_id {
+            self.tools.clear();
+            self.session_id = session_id;
+            self.turn_id = turn_id;
+        }
+    }
+
+    fn tool_identity(&self, call_id: Option<String>) -> DriverToolIdentity {
+        DriverToolIdentity {
+            session_id: self.session_id.clone(),
+            turn: self
+                .turn_id
+                .clone()
+                .map_or(DriverTurnRef::Unknown, |turn_id| DriverTurnRef::Vendor {
+                    turn_id,
+                }),
+            request_id: None,
+            call_id,
+        }
+    }
+
     /// Events for one printed message. `result` messages go through [`Self::turn_end`].
     pub(crate) fn translate(&mut self, message: &Value) -> Vec<SessionEventKind> {
         // A subagent's own steps stay inside its tool call.
@@ -170,18 +195,18 @@ impl Translator {
                     }))
                 }
                 Some("tool_use") => {
-                    let (Some(id), Some(name)) = (text("id"), text("name")) else {
-                        continue;
-                    };
+                    let name = text("name").unwrap_or_else(|| "tool".into());
                     let input = block.get("input").cloned().unwrap_or(Value::Null);
                     let (title, kind) = tool_call(&name, &input);
-                    self.tools.insert(id.clone(), (name, input));
-                    events.push(SessionEventKind::ToolCall {
-                        tool_call_id: id,
+                    let id = text("id").filter(|id| !id.is_empty());
+                    if let Some(id) = &id {
+                        self.tools.insert(id.clone(), (name, input));
+                    }
+                    events.push(self.tool_identity(id).observe(DriverToolEvent::Started {
                         title,
                         kind: Some(kind.to_owned()),
-                        status: ToolStatus::InProgress,
-                    });
+                        lifecycle: ToolLifecycle::Running,
+                    }));
                 }
                 _ => {}
             }
@@ -203,13 +228,22 @@ impl Translator {
             .flatten()
             .filter(|r| r.is_object());
         let mut events = Vec::new();
+        let driver = match self.flavor {
+            Flavor::Claude => DriverKind::ClaudeNative,
+            Flavor::Codebuddy => DriverKind::CodebuddyNative,
+        };
         for block in blocks {
-            let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
-                continue;
-            };
-            let is_error = block.get("is_error").and_then(Value::as_bool) == Some(true);
-            if let Some((name, input)) = self.tools.remove(id) {
-                let text = result_text(block.get("content"));
+            let id = block
+                .get("tool_use_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty());
+            let identity = self.tool_identity(id.map(str::to_owned));
+            let flag = block.get("is_error").and_then(Value::as_bool);
+            let is_error = flag == Some(true);
+            let text = result_text(block.get("content"));
+            let mut exit_code = None;
+            let detail = if let Some((name, input)) = id.and_then(|id| self.tools.remove(id)) {
+                exit_code = native_exit_code(&name, structured);
                 let mut detail = tool_detail(&name, &input, structured, &text, is_error);
                 // A tool with its own result text (not Read, whose path shows the image).
                 if let Some(result) = &detail.result {
@@ -223,22 +257,50 @@ impl Translator {
                         detail.result = Some(Value::Array(blocks).to_string());
                     }
                 }
-                if detail != ToolDetail::default() {
-                    events.push(SessionEventKind::ToolDetail {
-                        tool_call_id: id.to_owned(),
-                        detail,
-                    });
+                detail
+            } else {
+                ToolDetail {
+                    result: Some(text),
+                    ..ToolDetail::default()
                 }
-            }
-            events.push(SessionEventKind::ToolCallUpdated {
-                tool_call_id: id.to_owned(),
+            };
+            let code = exit_code.and_then(std::num::NonZeroI32::new);
+            let cancelled = structured
+                .and_then(|result| result.get("interrupted"))
+                .and_then(Value::as_bool)
+                == Some(true);
+            let outcome = if cancelled {
+                ToolOutcome::Cancelled {
+                    evidence: CancellationEvidence::VendorCancelled { driver },
+                }
+            } else if let Some(code) = code {
+                ToolOutcome::Failed {
+                    evidence: FailureEvidence::VendorExit { driver, code },
+                }
+            } else if is_error {
+                ToolOutcome::Failed {
+                    evidence: FailureEvidence::VendorFailed { driver },
+                }
+            } else if exit_code == Some(0) {
+                ToolOutcome::Succeeded {
+                    evidence: SuccessEvidence::VendorExitZero { driver },
+                }
+            } else if flag == Some(false) {
+                ToolOutcome::Succeeded {
+                    evidence: SuccessEvidence::VendorCompleted { driver },
+                }
+            } else {
+                ToolOutcome::Unknown {
+                    evidence: UnknownEvidence::VendorMissingOutcome { driver },
+                }
+            };
+            events.push(identity.observe(DriverToolEvent::Updated {
                 title: None,
-                status: Some(if is_error {
-                    ToolStatus::Failed
-                } else {
-                    ToolStatus::Completed
-                }),
-            });
+                lifecycle: Some(ToolLifecycle::Terminal { outcome }),
+            }));
+            if detail != ToolDetail::default() {
+                events.push(identity.observe(DriverToolEvent::DetailSnapshot { detail }));
+            }
         }
         events
     }
@@ -249,6 +311,7 @@ impl Translator {
         result: &Value,
         interrupted: bool,
     ) -> (StopReason, Vec<SessionEventKind>) {
+        self.tools.clear();
         let mut events = Vec::new();
         let usage = result.get("usage").unwrap_or(&Value::Null);
         let num = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0);

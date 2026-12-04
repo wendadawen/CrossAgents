@@ -10,6 +10,8 @@ use super::flavor::Flavor;
 #[derive(Default)]
 pub(crate) struct Translator {
     pub(super) tools: HashMap<String, (String, Value)>,
+    pub(super) session_id: Option<String>,
+    pub(super) turn_id: Option<String>,
     /// Messages whose text arrived as stream deltas: their full copy is not shown again.
     pub(super) streamed: HashSet<String>,
     pub(super) streaming: Option<String>,

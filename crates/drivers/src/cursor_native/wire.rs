@@ -69,6 +69,13 @@ pub(crate) struct Turn {
 }
 
 impl Turn {
+    pub(crate) fn for_session(session_id: String) -> Self {
+        Self {
+            session_id: Some(session_id),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn line(&mut self, line: &str) -> Line {
         let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() {
@@ -80,7 +87,9 @@ impl Turn {
         let mut events = Vec::new();
         match raw["type"].as_str().unwrap_or_default() {
             "system" if raw["subtype"] == "init" => {
-                self.session_id = text(&raw, "session_id");
+                if self.session_id.is_none() {
+                    self.session_id = text(&raw, "session_id");
+                }
                 self.cwd = text(&raw, "cwd");
                 self.model = text(&raw, "model");
             }
@@ -98,7 +107,7 @@ impl Turn {
                     self.text_emitted.mark_emitted();
                 }
             }
-            "tool_call" => events = self.tools.events(&raw),
+            "tool_call" => events = self.tools.events(&raw, self.session_id.as_deref()),
             "result" => {
                 self.session_id = text(&raw, "session_id").or(self.session_id.take());
                 self.request_id = text(&raw, "request_id");
@@ -161,7 +170,18 @@ fn text(value: &Value, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossagents_core::ToolStatus;
+    use crossagents_core::driver::{DriverKind, DriverToolEvent, DriverToolObservation};
+    use crossagents_core::tool_lifecycle::{
+        FailureEvidence, RefusalEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome,
+        UnknownEvidence,
+    };
+
+    fn tool_observation(kind: &SessionEventKind) -> &DriverToolObservation {
+        let SessionEventKind::ToolObserved { observation } = kind else {
+            panic!("expected tool observation");
+        };
+        observation
+    }
     use serde_json::json;
 
     fn output(line: Line) -> String {
@@ -242,7 +262,7 @@ mod tests {
 
     #[test]
     fn read_write_and_function_preserve_arguments_and_results() {
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         for (variant, args, result) in [
             (
                 "readToolCall",
@@ -266,7 +286,7 @@ mod tests {
             }
             let started = json!({"type":"tool_call","subtype":"started","call_id":"id","tool_call":{variant:body.clone()}});
             assert!(
-                matches!(turn.line(&started.to_string()), Line::Events(e) if matches!(e[0].kind, SessionEventKind::ToolCall {status:ToolStatus::InProgress,..}))
+                matches!(turn.line(&started.to_string()), Line::Events(e) if matches!(&tool_observation(&e[0].kind).event, DriverToolEvent::Started { lifecycle: ToolLifecycle::Running, .. }))
             );
             body["result"] = result.clone();
             let completed = json!({"type":"tool_call","subtype":"completed","call_id":"id","tool_call":{variant:body}});
@@ -274,13 +294,17 @@ mod tests {
                 panic!("tool events");
             };
             assert!(matches!(
-                events[0].kind,
-                SessionEventKind::ToolCallUpdated {
-                    status: Some(ToolStatus::Completed),
+                &tool_observation(&events[0].kind).event,
+                DriverToolEvent::Updated {
+                    lifecycle: Some(ToolLifecycle::Terminal {
+                        outcome: ToolOutcome::Succeeded { .. }
+                    }),
                     ..
                 }
             ));
-            let SessionEventKind::ToolDetail { detail, .. } = &events[1].kind else {
+            let DriverToolEvent::DetailSnapshot { detail } =
+                &tool_observation(&events[1].kind).event
+            else {
                 panic!("detail");
             };
             assert_eq!(
@@ -306,7 +330,7 @@ mod tests {
             r#"{"type":"assistant","message":{"content":[{"text":"I'll read README.md. Done!"}]}}"#,
             r#"{"type":"result","subtype":"success","is_error":false,"duration_ms":1234,"result":"I'll read README.md. Done!"}"#,
         ];
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         let text: String = lines
             .into_iter()
             .map(|line| output(turn.line(line)))
@@ -317,7 +341,7 @@ mod tests {
 
     #[test]
     fn shell_tool_call_extracts_command_output_and_exit_code() {
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         let started = json!({
             "type": "tool_call",
             "subtype": "started",
@@ -328,8 +352,8 @@ mod tests {
             panic!("started events");
         };
         assert!(matches!(
-            &ev[0].kind,
-            SessionEventKind::ToolCall { title, kind: Some(k), .. }
+            &tool_observation(&ev[0].kind).event,
+            DriverToolEvent::Started { title, kind: Some(k), .. }
             if title == "cargo test" && k == "execute"
         ));
         let completed = json!({
@@ -349,11 +373,12 @@ mod tests {
             panic!("completed events");
         };
         assert!(matches!(
-            &ev[0].kind,
-            SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(title), status: Some(ToolStatus::Completed) }
-            if tool_call_id == "sh-1" && title == "cargo test"
+            tool_observation(&ev[0].kind),
+            DriverToolObservation { identity, event: DriverToolEvent::Updated { title: Some(title), lifecycle: Some(ToolLifecycle::Terminal { outcome: ToolOutcome::Succeeded { evidence: SuccessEvidence::VendorExitZero { .. } } }) } }
+            if identity.call_id.as_deref() == Some("sh-1") && title == "cargo test"
         ));
-        let SessionEventKind::ToolDetail { detail, .. } = &ev[1].kind else {
+        let DriverToolEvent::DetailSnapshot { detail } = &tool_observation(&ev[1].kind).event
+        else {
             panic!("detail");
         };
         assert_eq!(detail.command.as_deref(), Some("cargo test"));
@@ -367,7 +392,7 @@ mod tests {
     const TOOL_CALLS: &str = include_str!("wire/fixtures/cursor_2026_12_02_tool_calls.ndjson");
 
     fn replay_tool_calls(lines: impl Iterator<Item = impl AsRef<str>>) -> Vec<SessionEventKind> {
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         lines
             .flat_map(|line| {
                 let Line::Events(events) = turn.line(line.as_ref()) else {
@@ -384,58 +409,52 @@ mod tests {
         let events = replay_tool_calls(TOOL_CALLS.lines());
         assert_eq!(events.len(), 12);
         for (pair, (id, title, kind, status, duration)) in events.as_chunks::<4>().0.iter().zip([
-            (
-                "read-1",
-                "Read /fixture/fixture.txt",
-                "read",
-                ToolStatus::Completed,
-                186,
-            ),
+            ("read-1", "Read /fixture/fixture.txt", "read", true, 186),
             (
                 "shell-1",
                 "printf cursor-event-fixture",
                 "execute",
-                ToolStatus::Completed,
+                true,
                 2267,
             ),
             (
                 "shell-2",
                 "ls nonexistent-cursor-fixture",
                 "execute",
-                ToolStatus::Failed,
+                false,
                 165,
             ),
         ]) {
             assert!(
                 matches!(
-                    &pair[0],
-                    SessionEventKind::ToolCall { tool_call_id, title: actual, kind: Some(actual_kind), status: ToolStatus::InProgress }
-                    if tool_call_id == id && actual == title && actual_kind == kind
+                    tool_observation(&pair[0]),
+                    DriverToolObservation { identity, event: DriverToolEvent::Started { title: actual, kind: Some(actual_kind), lifecycle: ToolLifecycle::Running } }
+                    if identity.call_id.as_deref() == Some(id) && actual == title && actual_kind == kind
                 ),
                 "{:?}",
                 pair[0]
             );
             assert!(matches!(
-                &pair[1],
-                SessionEventKind::ToolDetail { tool_call_id, .. } if tool_call_id == id
+                tool_observation(&pair[1]),
+                DriverToolObservation { identity, event: DriverToolEvent::DetailSnapshot { .. } } if identity.call_id.as_deref() == Some(id)
             ));
             assert!(
                 matches!(
-                    &pair[2],
-                    SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(actual), status: Some(actual_status) }
-                    if tool_call_id == id && actual == title && *actual_status == status
+                    tool_observation(&pair[2]),
+                    DriverToolObservation { identity, event: DriverToolEvent::Updated { title: Some(actual), lifecycle: Some(ToolLifecycle::Terminal { outcome }) } }
+                    if identity.call_id.as_deref() == Some(id) && actual == title && (matches!(outcome, ToolOutcome::Succeeded { .. }) == status)
                 ),
                 "{:?}",
                 pair[2]
             );
-            let SessionEventKind::ToolDetail {
-                tool_call_id,
-                detail,
-            } = &pair[3]
+            let DriverToolObservation {
+                identity,
+                event: DriverToolEvent::DetailSnapshot { detail },
+            } = tool_observation(&pair[3])
             else {
                 panic!("missing completion detail");
             };
-            assert_eq!(tool_call_id, id);
+            assert_eq!(identity.call_id.as_deref(), Some(id));
             assert_eq!(detail.duration_ms, Some(duration));
             if kind == "read" {
                 let arguments: Value =
@@ -448,7 +467,7 @@ mod tests {
             } else {
                 assert_eq!(detail.command.as_deref(), Some(title));
                 assert_eq!(detail.cwd.as_deref(), Some("/fixture"));
-                if status == ToolStatus::Failed {
+                if !status {
                     assert_eq!(detail.exit_code, Some(1));
                     assert_eq!(
                         detail.output.as_deref(),
@@ -484,34 +503,48 @@ mod tests {
 
     #[test]
     fn completion_reuses_started_call_when_payload_is_partial() {
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         assert!(matches!(turn.line(r#"{"type":"tool_call","subtype":"started","call_id":"id","tool_call":{"shellToolCall":{"args":{"command":"printf test"}},"startedAtMs":"100"}}"#), Line::Events(_)));
         let Line::Events(events) = turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"id","tool_call":{"hookAdditionalContexts":[],"completedAtMs":"150","shellToolCall":{"result":{"failure":{"exitCode":2,"stdout":"partial\n","stderr":"error\n"}}}}}"#) else {
             panic!("completion events");
         };
-        assert!(matches!(&events[0].kind,
-            SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(title), status: Some(ToolStatus::Failed) }
-            if tool_call_id == "id" && title == "printf test"));
-        let SessionEventKind::ToolDetail { detail, .. } = &events[1].kind else {
+        assert!(matches!(tool_observation(&events[0].kind),
+            DriverToolObservation { identity, event: DriverToolEvent::Updated { title: Some(title), lifecycle: Some(ToolLifecycle::Terminal { outcome: ToolOutcome::Failed { evidence: FailureEvidence::VendorExit { .. } } }) } }
+            if identity.call_id.as_deref() == Some("id") && title == "printf test"));
+        let DriverToolEvent::DetailSnapshot { detail } = &tool_observation(&events[1].kind).event
+        else {
             panic!("detail")
         };
         assert_eq!(detail.command.as_deref(), Some("printf test"));
         assert_eq!(detail.exit_code, Some(2));
         assert_eq!(detail.output.as_deref(), Some("partial\nerror\n"));
         assert_eq!(detail.duration_ms, Some(50));
-        assert_eq!(turn.line(r#"{"type":"tool_call","subtype":"started","call_id":"other","tool_call":{"startedAtMs":"100","hookAdditionalContexts":[],"aFutureToolCall":{"args":{}}}}"#), Line::Skip);
-        assert_eq!(turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"id","tool_call":{"completedAtMs":"250"}}"#), Line::Skip);
+        let Line::Events(unknown_start) = turn.line(r#"{"type":"tool_call","subtype":"started","call_id":"other","tool_call":{"startedAtMs":"100","hookAdditionalContexts":[],"aFutureToolCall":{"args":{}}}}"#) else { panic!("unknown start"); };
+        assert!(matches!(
+            tool_observation(&unknown_start[0].kind).event,
+            DriverToolEvent::Started { kind: None, .. }
+        ));
+        let Line::Events(orphan) = turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"id","tool_call":{"completedAtMs":"250"}}"#) else { panic!("orphan"); };
+        assert!(matches!(
+            tool_observation(&orphan[0].kind).event,
+            DriverToolEvent::Updated {
+                lifecycle: Some(ToolLifecycle::Terminal {
+                    outcome: ToolOutcome::Unknown { .. }
+                }),
+                ..
+            }
+        ));
     }
 
     #[test]
-    fn shell_rejection_timeout_and_execution_errors_are_failed() {
+    fn shell_rejection_timeout_and_execution_errors_have_distinct_evidence() {
         for (variant, result) in [
             ("timeout", json!({"timeoutMs": 30000})),
             ("rejected", json!({"reason": "rejected"})),
             ("spawnError", json!({"error": "spawn failed"})),
             ("permissionDenied", json!({"error": "permission denied"})),
         ] {
-            let mut turn = Turn::default();
+            let mut turn = Turn::for_session("session-1".into());
             let event = json!({"type":"tool_call","subtype":"completed","call_id":"sh-1","tool_call":{
                 "shellToolCall":{"args":{"command":"printf fixture"},"result":{variant:result}},
                 "completedAtMs":"200"
@@ -520,13 +553,18 @@ mod tests {
                 panic!("tool events")
             };
             assert!(
-                matches!(&events[0].kind,
-                SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(title), status: Some(ToolStatus::Failed) }
-                if tool_call_id == "sh-1" && title == "printf fixture"),
+                matches!(tool_observation(&events[0].kind),
+                DriverToolObservation { identity, event: DriverToolEvent::Updated { title: Some(title), lifecycle: Some(ToolLifecycle::Terminal { outcome }) } }
+                if identity.call_id.as_deref() == Some("sh-1") && title == "printf fixture" && match variant {
+                    "rejected" | "permissionDenied" => matches!(outcome, ToolOutcome::Refused { evidence: RefusalEvidence::VendorDeclined { .. } }),
+                    _ => matches!(outcome, ToolOutcome::Failed { evidence: FailureEvidence::VendorFailed { .. } }),
+                }),
                 "{variant}: {:?}",
                 events[0]
             );
-            let SessionEventKind::ToolDetail { detail, .. } = &events[1].kind else {
+            let DriverToolEvent::DetailSnapshot { detail } =
+                &tool_observation(&events[1].kind).event
+            else {
                 panic!("detail")
             };
             assert_eq!(detail.exit_code, None);
@@ -537,16 +575,18 @@ mod tests {
 
     #[test]
     fn mcp_title_and_args_survive_metadata_only_completion() {
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         let Line::Events(started) = turn.line(r#"{"type":"tool_call","subtype":"started","call_id":"mcp-1","tool_call":{"mcpToolCall":{"args":{"toolName":"probe_ping","providerIdentifier":"probe","args":{"q":"fixture"}}},"startedAtMs":"100"}}"#) else { panic!("started"); };
         assert!(
-            matches!(&started[0].kind, SessionEventKind::ToolCall { title, .. } if title == "probe_ping")
+            matches!(&tool_observation(&started[0].kind).event, DriverToolEvent::Started { title, .. } if title == "probe_ping")
         );
         let Line::Events(completed) = turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"mcp-1","tool_call":{"completedAtMs":"120"},"result":{"error":{"message":"failed"}}}"#) else { panic!("completed"); };
         assert!(
-            matches!(&completed[0].kind, SessionEventKind::ToolCallUpdated { tool_call_id, title: Some(title), status: Some(ToolStatus::Failed) } if tool_call_id == "mcp-1" && title == "probe_ping")
+            matches!(tool_observation(&completed[0].kind), DriverToolObservation { identity, event: DriverToolEvent::Updated { title: Some(title), lifecycle: Some(ToolLifecycle::Terminal { outcome: ToolOutcome::Failed { evidence: FailureEvidence::VendorMcpError { .. } } }) } } if identity.call_id.as_deref() == Some("mcp-1") && title == "probe_ping")
         );
-        let SessionEventKind::ToolDetail { detail, .. } = &completed[1].kind else {
+        let DriverToolEvent::DetailSnapshot { detail } =
+            &tool_observation(&completed[1].kind).event
+        else {
             panic!("detail");
         };
         assert!(detail.arguments.as_deref().unwrap().contains("fixture"));
@@ -556,25 +596,57 @@ mod tests {
     }
 
     #[test]
-    fn headless_mcp_rejection_reports_missing_approval_callback() {
-        let mut turn = Turn::default();
-        let Line::Events(events) = turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"mcp-1","tool_call":{"mcpToolCall":{"args":{"toolName":"probe_ping"},"result":{"error":{"message":"User rejected MCP"}}}}}"#) else { panic!("tool completion"); };
+    fn tool_completion_without_result_observes_unknown_and_keeps_wire_scope() {
+        let mut turn = Turn::for_session("session-1".into());
+        let Line::Events(events) = turn.line(r#"{"type":"tool_call","subtype":"completed","session_id":"other-session","model_call_id":"model","call_id":"id","tool_call":{"shellToolCall":{"args":{"command":"echo result"}}}}"#) else { panic!("completion"); };
+        let observation = tool_observation(&events[0].kind);
+        assert_eq!(
+            observation.identity.session_id.as_deref(),
+            Some("other-session")
+        );
+        assert_eq!(
+            observation.identity.turn,
+            crossagents_core::driver::DriverTurnRef::Unknown
+        );
+        assert_eq!(observation.identity.request_id.as_deref(), Some("model"));
+        assert_eq!(observation.identity.call_id.as_deref(), Some("id"));
         assert!(matches!(
-            &events[0].kind,
-            SessionEventKind::ToolCallUpdated {
-                status: Some(ToolStatus::Failed),
+            observation.event,
+            DriverToolEvent::Updated {
+                lifecycle: Some(ToolLifecycle::Terminal {
+                    outcome: ToolOutcome::Unknown {
+                        evidence: UnknownEvidence::VendorMissingOutcome {
+                            driver: DriverKind::CursorNative
+                        },
+                    }
+                }),
                 ..
             }
         ));
-        assert!(
-            matches!(&events[2].kind, SessionEventKind::Warning { message } if message.contains("no per-tool approval callback"))
-        );
+    }
+
+    #[test]
+    fn mcp_error_prose_does_not_establish_refusal() {
+        let mut turn = Turn::for_session("session-1".into());
+        let Line::Events(events) = turn.line(r#"{"type":"tool_call","subtype":"completed","call_id":"mcp-1","tool_call":{"mcpToolCall":{"args":{"toolName":"probe_ping"},"result":{"error":{"message":"User rejected MCP"}}}}}"#) else { panic!("tool completion"); };
+        assert!(matches!(
+            &tool_observation(&events[0].kind).event,
+            DriverToolEvent::Updated {
+                lifecycle: Some(ToolLifecycle::Terminal {
+                    outcome: ToolOutcome::Failed {
+                        evidence: FailureEvidence::VendorMcpError { .. }
+                    }
+                }),
+                ..
+            }
+        ));
+        assert_eq!(events.len(), 2);
     }
 
     #[test]
     fn non_timestamped_assistant_and_result_only_turns_emit_fallback_without_duplication() {
         // Case 1: Grok-like non-timestamped assistant followed by result -> emits once.
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         assert_eq!(
             output(turn.line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"grok reply"}]}}"#)),
             "grok reply"
@@ -588,7 +660,7 @@ mod tests {
         assert_eq!(turn.stop_reason, Some(StopReason::EndTurn));
 
         // Case 2: `model_call_id` assistant without prior deltas -> emits once, skips summary & result.
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         assert_eq!(
             output(turn.line(r#"{"type":"assistant","timestamp_ms":1,"model_call_id":"m1","message":{"content":[{"type":"text","text":"call flush"}]}}"#)),
             "call flush"
@@ -605,7 +677,7 @@ mod tests {
         );
 
         // Case 3: Result-only turn with non-empty text emits fallback; empty result skips.
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         assert_eq!(
             output(turn.line(r#"{"type":"result","subtype":"success","is_error":false,"result":"only in result"}"#)),
             "only in result"
@@ -621,7 +693,7 @@ mod tests {
 
     #[test]
     fn error_result_emits_error_and_never_text_fallback() {
-        let mut turn = Turn::default();
+        let mut turn = Turn::for_session("session-1".into());
         let Line::Events(events) = turn.line(
             r#"{"type":"result","subtype":"error","is_error":true,"result":"quota exceeded"}"#,
         ) else {

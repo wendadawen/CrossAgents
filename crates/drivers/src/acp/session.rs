@@ -28,6 +28,7 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub struct AcpSession {
     peer: RpcPeer,
+    handler: Arc<ClientHandler>,
     protocol_session_id: ProtocolSessionId,
     /// The identity reported to the hub and persisted for driver-level resume.
     session_identity: String,
@@ -130,6 +131,7 @@ impl AcpSession {
             permissions,
             once_only: reloadable.is_some(),
             protocol_session_id: Default::default(),
+            active_prompt: Default::default(),
         });
         let (peer, reader) = RpcPeer::spawn(stdout, stdin, handler.clone());
 
@@ -208,6 +210,7 @@ impl AcpSession {
         }
         let this = Self {
             peer,
+            handler,
             protocol_session_id,
             session_identity,
             reloadable: reloadable.is_some(),
@@ -344,17 +347,32 @@ impl AcpSession {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(CoreError::Agent("the session has ended".into()));
         }
+        if crate::lock_unpoisoned(&self.handler.active_prompt).is_some() {
+            return Err(CoreError::Conflict(
+                "the previous ACP prompt has not settled".into(),
+            ));
+        }
         emit(
             &self.events,
             SessionEventKind::TurnStarted { turn_id: None },
         );
+        let handler = self.handler.clone();
         let response: PromptResponse = self
             .peer
-            .request(
+            .request_with_boundary(
                 method::SESSION_PROMPT,
                 PromptRequest {
                     session_id: self.protocol_session_id.clone(),
                     prompt,
+                },
+                move |id| {
+                    *crate::lock_unpoisoned(&handler.active_prompt) = Some(id);
+                    Some(Box::new(move || {
+                        let mut active = crate::lock_unpoisoned(&handler.active_prompt);
+                        if *active == Some(id) {
+                            *active = None;
+                        }
+                    }))
                 },
             )
             .await

@@ -1,3 +1,8 @@
+use crossagents_core::driver::{DriverKind, DriverToolEvent, DriverToolIdentity, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{
+    FailureEvidence, RefusalEvidence, SuccessEvidence, ToolLifecycle, ToolOutcome, UnknownEvidence,
+};
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,7 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossagents_core::{
     AttachmentSupport, CoreError, DriverSession, OutputStream, PermissionPolicy, Prompt,
-    SessionEvent, SessionEventKind, SessionSpec, StopReason, ToolDetail, ToolStatus, TurnOutcome,
+    SessionEvent, SessionEventKind, SessionSpec, StopReason, ToolDetail, TurnOutcome,
 };
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -313,6 +318,7 @@ impl AntigravitySession {
 
     /// One answer fragment, or `None` for steps that say nothing.
     fn on_step(&self, step: &Step) {
+        let expected = crate::lock_unpoisoned(&self.conversation).clone();
         if let Some(id) = &step.conversation_id {
             self.remember(id);
         }
@@ -339,7 +345,22 @@ impl AntigravitySession {
         if !step.is_tool() {
             return;
         }
-        let id = format!("step-{}", step.step_index.unwrap_or(0));
+        let session_id = step.conversation_id.clone().or_else(|| expected.clone());
+        let identity = DriverToolIdentity {
+            session_id,
+            turn: if step
+                .conversation_id
+                .as_ref()
+                .zip(expected.as_ref())
+                .is_none_or(|(reported, expected)| reported == expected)
+            {
+                DriverTurnRef::SerialPrompt
+            } else {
+                DriverTurnRef::Unknown
+            },
+            request_id: None,
+            call_id: step.step_index.map(|index| index.to_string()),
+        };
         let info = step.tool_info.as_ref();
         let name = step
             .tool_name
@@ -349,49 +370,61 @@ impl AntigravitySession {
         let kind = tool_kind(&name);
         let title = tool_title(&name, info);
         let detail = tool_detail(&name, step);
-        let status = if step.running() {
-            ToolStatus::InProgress
+        let driver = DriverKind::AntigravityNative;
+        let exit_code = (name == "run_command")
+            .then(|| info.and_then(|info| info.exit_code))
+            .flatten();
+        let lifecycle = if step.running() {
+            ToolLifecycle::Running
         } else {
-            let failed = info.and_then(|i| i.error.as_ref()).is_some()
-                || detail.exit_code.is_some_and(|code| code != 0);
-            if failed {
-                ToolStatus::Failed
+            let outcome = if step.state != "DONE" {
+                ToolOutcome::Unknown {
+                    evidence: UnknownEvidence::VendorUnrecognizedOutcome { driver },
+                }
+            } else if info.and_then(|i| i.error_type.as_deref()) == Some("PERMISSION_DENIED") {
+                ToolOutcome::Refused {
+                    evidence: RefusalEvidence::VendorDeclined { driver },
+                }
+            } else if let Some(code) = exit_code.and_then(std::num::NonZeroI32::new) {
+                ToolOutcome::Failed {
+                    evidence: FailureEvidence::VendorExit { driver, code },
+                }
+            } else if info.and_then(|i| i.error.as_ref()).is_some() {
+                ToolOutcome::Failed {
+                    evidence: FailureEvidence::VendorFailed { driver },
+                }
+            } else if exit_code == Some(0) {
+                ToolOutcome::Succeeded {
+                    evidence: SuccessEvidence::VendorExitZero { driver },
+                }
             } else {
-                ToolStatus::Completed
-            }
+                ToolOutcome::Unknown {
+                    evidence: UnknownEvidence::VendorMissingOutcome { driver },
+                }
+            };
+            ToolLifecycle::Terminal { outcome }
         };
-        self.emit_tool_step(id, &name, kind, title, detail, status);
-    }
-
-    fn emit_tool_step(
-        &self,
-        id: String,
-        name: &str,
-        kind: &str,
-        title: String,
-        detail: ToolDetail,
-        status: ToolStatus,
-    ) {
-        let first_sight = crate::lock_unpoisoned(&self.tools).insert(id.clone());
-        if first_sight {
-            self.emit(SessionEventKind::ToolCall {
-                tool_call_id: id.clone(),
+        let started = step.running()
+            && identity.call_id.as_ref().is_some_and(|id| {
+                identity.session_id.is_some()
+                    && identity.turn == DriverTurnRef::SerialPrompt
+                    && crate::lock_unpoisoned(&self.tools).insert(id.clone())
+            });
+        let event = if started || (step.running() && identity.call_id.is_none()) {
+            DriverToolEvent::Started {
                 title,
                 kind: Some(kind.to_owned()),
-                status,
-            });
+                lifecycle,
+            }
         } else {
-            self.emit(SessionEventKind::ToolCallUpdated {
-                tool_call_id: id.clone(),
-                title: (title != name).then_some(title),
-                status: (status != ToolStatus::InProgress).then_some(status),
-            });
-        }
+            DriverToolEvent::Updated {
+                title: Some(title),
+                lifecycle: Some(lifecycle),
+            }
+        };
+        self.emit(identity.observe(event));
         if detail != ToolDetail::default() {
-            self.emit(SessionEventKind::ToolDetail {
-                tool_call_id: id,
-                detail,
-            });
+            self.emit(identity.observe(DriverToolEvent::DetailSnapshot { detail }));
         }
     }
 

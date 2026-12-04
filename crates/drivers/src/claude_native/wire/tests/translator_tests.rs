@@ -24,9 +24,7 @@ fn a_new_translator_reports_the_model_s_window_before_the_result() {
 
     // The launch named no model: `system/init` says it.
     let mut t = Translator::new(Flavor::Claude);
-    t.translate(
-        &json!({ "type": "system", "subtype": "init", "model": "claude-sonnet-5-5[1m]" }),
-    );
+    t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-sonnet-5-5[1m]" }));
     assert_eq!(size_of(&t.translate(&delta)), 0);
 
     // The result's window wins from then on.
@@ -143,23 +141,30 @@ fn a_model_change_does_not_keep_the_launch_name_s_window() {
     );
     t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
     assert_eq!(window_size(&t.translate(&window_delta(10))), 1_000_000);
-    t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
-        "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
+    t.translate(
+        &json!({ "type": "stream_event", "event": { "type": "message_start",
+        "message": { "id": "m", "model": "claude-haiku-5-5" } } }),
+    );
     assert_eq!(window_size(&t.translate(&window_delta(20))), 0);
 
     // `set_model`: the new name is looked up by itself, then the CLI's id takes over.
     let mut t = Translator::with_known_windows(
         Flavor::Claude,
         Some("opus".into()),
-        HashMap::from([("opus".to_owned(), 1_000_000), ("sonnet".to_owned(), 400_000)]),
+        HashMap::from([
+            ("opus".to_owned(), 1_000_000),
+            ("sonnet".to_owned(), 400_000),
+        ]),
     );
     t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
     t.model_switched("sonnet");
     assert_eq!(window_size(&t.translate(&window_delta(10))), 400_000);
     t.model_switched("haiku");
     assert_eq!(window_size(&t.translate(&window_delta(20))), 0);
-    t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
-        "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
+    t.translate(
+        &json!({ "type": "stream_event", "event": { "type": "message_start",
+        "message": { "id": "m", "model": "claude-haiku-5-5" } } }),
+    );
     assert_eq!(window_size(&t.translate(&window_delta(30))), 0);
 }
 
@@ -569,7 +574,7 @@ fn permission_requests_and_answers() {
     let asked = permission_request("r1", &request);
     assert_eq!(
         (asked.id.as_str(), asked.kind.as_str(), asked.title.as_str()),
-        ("t1", "command", "Remove-Item x")
+        ("r1", "command", "Remove-Item x")
     );
     assert_eq!(
         asked.command,

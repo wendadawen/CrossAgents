@@ -37,6 +37,17 @@ pub(crate) fn tool_call(name: &str, input: &Value) -> (String, &'static str) {
     (if title.is_empty() { name } else { title }.to_owned(), kind)
 }
 
+/// A numeric exit reported by the shell wire result. Command output is display data.
+pub(super) fn native_exit_code(name: &str, result: Option<&Value>) -> Option<i32> {
+    if !matches!(name, "Bash" | "PowerShell") {
+        return None;
+    }
+    result
+        .and_then(|r| r.get("exitCode").or_else(|| r.get("exit_code")))
+        .and_then(Value::as_i64)
+        .and_then(|code| i32::try_from(code).ok())
+}
+
 /// What a finished tool call did. `result` is the message's structured `tool_use_result`,
 /// `text` the result as the model saw it.
 pub(crate) fn tool_detail(
@@ -67,11 +78,7 @@ pub(crate) fn tool_detail(
             } else {
                 streams.join("\n")
             }));
-            detail.exit_code = if is_error {
-                exit_code(text)
-            } else {
-                result.filter(|r| r.get("stdout").is_some()).map(|_| 0)
-            };
+            detail.exit_code = native_exit_code(name, result);
             if is_error && detail.exit_code.is_none() {
                 detail.error = Some(text.to_owned());
             }
@@ -104,16 +111,6 @@ pub(crate) fn tool_detail(
             ..ToolDetail::default()
         },
     }
-}
-
-/// "Exit code 2" in a failed shell call's result.
-fn exit_code(text: &str) -> Option<i32> {
-    let rest = &text[text.find("Exit code ")? + "Exit code ".len()..];
-    let digits: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '-')
-        .collect();
-    digits.parse().ok()
 }
 
 /// The file an Edit / Write changed, with a unified diff.

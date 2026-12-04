@@ -1,3 +1,6 @@
+use crossagents_core::driver::{DriverToolEvent, DriverToolObservation, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -5,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossagents_core::{
     DriverSession, OutputStream, PermissionDecision, PermissionHandler, PermissionRequest,
-    SessionEventKind, ToolStatus,
+    SessionEventKind,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -71,9 +74,14 @@ fn parses_updates() {
     let tool = json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read x", "kind": "read", "status": "in_progress" });
     assert!(matches!(
         parse_update(&tool),
-        Some(SessionEventKind::ToolCall {
-            status: ToolStatus::InProgress,
-            ..
+        Some(SessionEventKind::ToolObserved {
+            observation: DriverToolObservation {
+                event: DriverToolEvent::Started {
+                    lifecycle: ToolLifecycle::Running,
+                    ..
+                },
+                ..
+            }
         })
     ));
     let usage = json!({ "sessionUpdate": "usage_update", "used": 10, "size": 100, "cost": { "amount": 0.5, "currency": "USD" } });
@@ -97,7 +105,14 @@ fn tool_details_from_content_and_raw_io() {
     // As Claude Code's ACP adapter reports an edit and a shell command.
     let edit = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed",
         "content": [{ "type": "diff", "path": "/w/a.txt", "oldText": "one\ntwo\n", "newText": "one\nthree\n" }] });
-    let Some(SessionEventKind::ToolDetail { detail, .. }) = parse_detail(&edit) else {
+    let Some(SessionEventKind::ToolObserved {
+        observation:
+            DriverToolObservation {
+                event: DriverToolEvent::DetailSnapshot { detail },
+                ..
+            },
+    }) = parse_detail(&edit)
+    else {
         panic!("no detail")
     };
     assert_eq!(detail.changes[0].kind, "update");
@@ -108,7 +123,14 @@ fn tool_details_from_content_and_raw_io() {
     let shell = json!({ "sessionUpdate": "tool_call", "toolCallId": "s1", "title": "ls", "kind": "execute",
         "rawInput": { "command": "ls -la" },
         "content": [{ "type": "content", "content": { "type": "text", "text": "a.txt" } }] });
-    let Some(SessionEventKind::ToolDetail { detail, .. }) = parse_detail(&shell) else {
+    let Some(SessionEventKind::ToolObserved {
+        observation:
+            DriverToolObservation {
+                event: DriverToolEvent::DetailSnapshot { detail },
+                ..
+            },
+    }) = parse_detail(&shell)
+    else {
         panic!("no detail")
     };
     assert_eq!(detail.command.as_deref(), Some("ls -la"));
@@ -137,7 +159,7 @@ async fn guard_rejects_without_handler_and_delegates_with_handler() {
     #[async_trait]
     impl PermissionHandler for FixedHandler {
         async fn decide(&self, request: &PermissionRequest) -> PermissionDecision {
-            assert_eq!(request.id, "tc-1");
+            assert_eq!(request.id, "42");
             assert_eq!(request.kind, "execute");
             assert_eq!(request.title, "Run echo");
             assert!(request.command.is_none());
@@ -152,9 +174,11 @@ async fn guard_rejects_without_handler_and_delegates_with_handler() {
         permissions: Some(Arc::new(FixedHandler(PermissionDecision::Allow))),
         once_only: false,
         protocol_session_id: Default::default(),
+        active_prompt: Default::default(),
     };
     let res = handler
-        .request(
+        .request_with_id(
+            &json!(42),
             method::SESSION_REQUEST_PERMISSION,
             json!({
                 "sessionId": "s1",
@@ -163,8 +187,8 @@ async fn guard_rejects_without_handler_and_delegates_with_handler() {
                 "options": options,
             }),
         )
-        .await
-        .unwrap();
+        .await;
+    let res = res.result.unwrap();
     assert_eq!(
         res,
         json!({ "outcome": { "outcome": "selected", "optionId": "a1" } })
@@ -188,6 +212,7 @@ async fn ephemeral_authorizations_never_select_global_permissions() {
         permissions: None,
         once_only: true,
         protocol_session_id: std::sync::OnceLock::from(ProtocolSessionId::new("fixture-chat")),
+        active_prompt: Default::default(),
     };
     for wrong_id in ["other-chat", "cursor-acp:fixture-chat"] {
         let wrong_session = handler
@@ -231,7 +256,7 @@ async fn ephemeral_authorizations_never_select_global_permissions() {
     assert!(matches!(
         rx.try_recv().unwrap().kind,
         SessionEventKind::PermissionRequested {
-            decision: PermissionDecision::Cancel,
+            decision: PermissionDecision::Allow,
             ..
         }
     ));
@@ -465,4 +490,93 @@ fn effort_option_matcher_covers_thinking_level_and_aliases() {
         );
     }
     assert!(!is_effort_option("model", Some("model")));
+}
+
+#[tokio::test]
+async fn tool_updates_require_the_matching_active_session_boundary() {
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let handler = ClientHandler {
+        events,
+        permission: PermissionPolicy::Guard,
+        permissions: None,
+        once_only: false,
+        protocol_session_id: std::sync::OnceLock::from(ProtocolSessionId::new("session")),
+        active_prompt: Default::default(),
+    };
+    let update = json!({"sessionId":"session","update":{"sessionUpdate":"tool_call_update","toolCallId":"same","status":"future_terminal"}});
+    handler
+        .notification(method::SESSION_UPDATE, update.clone())
+        .await;
+    let SessionEventKind::ToolObserved { observation } = rx.try_recv().unwrap().kind else {
+        panic!("orphan");
+    };
+    assert_eq!(observation.identity.turn, DriverTurnRef::Unknown);
+    *crate::lock_unpoisoned(&handler.active_prompt) = Some(7);
+    handler.notification(method::SESSION_UPDATE, update).await;
+    let SessionEventKind::ToolObserved { observation } = rx.try_recv().unwrap().kind else {
+        panic!("update");
+    };
+    assert_eq!(observation.identity.turn, DriverTurnRef::SerialPrompt);
+    assert_eq!(observation.identity.request_id.as_deref(), Some("7"));
+    assert!(matches!(
+        observation.event,
+        DriverToolEvent::Updated {
+            lifecycle: Some(ToolLifecycle::Terminal {
+                outcome: ToolOutcome::Unknown { .. }
+            }),
+            ..
+        }
+    ));
+}
+
+/// The real JSON-RPC reader must close the old prompt boundary before reading
+/// a notification immediately following its response, even if the prompt task
+/// has not yet been scheduled to process that response.
+#[tokio::test]
+async fn prompt_reply_closes_tool_identity_before_the_next_wire_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let init = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#;
+    let session = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"session"}}"#;
+    let start = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"tool_call","toolCallId":"same","status":"in_progress"}}}"#;
+    let end = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"tool_call_update","toolCallId":"same","status":"completed"}}}"#;
+    let response = r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#;
+    let frames = format!(
+        "{start}
+{response}
+{end}"
+    );
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let session = AcpSession::start(AcpOptions {
+        launch: scripted_acp_launch(dir.path(), &[init, session, &frames]),
+        mcp_servers: vec![],
+        permission: PermissionPolicy::Deny,
+        model: None,
+        instructions: None,
+        events,
+    })
+    .await
+    .unwrap();
+    session.prompt("fixture").await.unwrap();
+    let observations = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut observations = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let SessionEventKind::ToolObserved { observation } = event.kind {
+                observations.push(observation);
+                if observations.len() == 2 {
+                    break;
+                }
+            }
+        }
+        observations
+    })
+    .await
+    .unwrap();
+    assert_eq!(observations.len(), 2);
+    assert_eq!(observations[0].identity.call_id.as_deref(), Some("same"));
+    assert_eq!(observations[0].identity.request_id.as_deref(), Some("3"));
+    assert_eq!(observations[0].identity.turn, DriverTurnRef::SerialPrompt);
+    assert_eq!(observations[1].identity.call_id.as_deref(), Some("same"));
+    assert_eq!(observations[1].identity.request_id, None);
+    assert_eq!(observations[1].identity.turn, DriverTurnRef::Unknown);
+    session.shutdown().await;
 }

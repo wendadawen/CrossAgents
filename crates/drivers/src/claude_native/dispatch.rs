@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use crossagents_core::{MessageId, SessionEventKind, StopReason};
+use crossagents_core::driver::DriverTurnRef;
+use crossagents_core::tool_lifecycle::{ApprovalDelivery, DeliveryEvidence, DeliveryUnknownReason};
+use crossagents_core::{MessageId, PermissionDecision, SessionEventKind, StopReason};
 use serde_json::Value;
 
 use super::shared::{PendingSteer, Shared, Turn, interrupt_kept_queued};
@@ -57,7 +59,8 @@ impl Shared {
             }
             Some("control_request") => {
                 let this = self.clone();
-                tokio::spawn(async move { this.answer(message).await });
+                let turn_id = crate::lock_unpoisoned(&self.turn).id.clone();
+                tokio::spawn(async move { this.answer_scoped(message, turn_id).await });
             }
             Some("result") => {
                 // Claude names the message in `user_message_uuid` (2.1.317).
@@ -199,7 +202,19 @@ impl Shared {
                 {
                     crate::lock_unpoisoned(&self.turn).last_assistant = Some(uuid.to_owned());
                 }
-                let events = crate::lock_unpoisoned(&self.translator).translate(&message);
+                let turn_id = crate::lock_unpoisoned(&self.turn).id.clone();
+                let session_id = message
+                    .get("session_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| Some(self.session_id.clone()));
+                let turn_id =
+                    turn_id.filter(|_| session_id.as_deref() == Some(self.session_id.as_str()));
+                let events = {
+                    let mut translator = crate::lock_unpoisoned(&self.translator);
+                    translator.set_tool_scope(session_id, turn_id);
+                    translator.translate(&message)
+                };
                 for kind in events {
                     self.emit(kind, Some(&message));
                 }
@@ -210,7 +225,13 @@ impl Shared {
 
     /// Answers a request from Claude Code: permission asks go to the hub; nothing else is
     /// offered (no SDK hooks, in-process MCP servers or forms).
+    #[cfg(test)]
     pub(super) async fn answer(&self, message: Value) {
+        let turn_id = crate::lock_unpoisoned(&self.turn).id.clone();
+        self.answer_scoped(message, turn_id).await;
+    }
+
+    async fn answer_scoped(&self, message: Value, turn_id: Option<String>) {
         let id = message
             .get("request_id")
             .and_then(Value::as_str)
@@ -223,19 +244,54 @@ impl Shared {
                 .await;
             return;
         }
-        let asked = wire::permission_request(&id, &request);
+        let mut asked = wire::permission_request(&id, &request);
+        let session_id = message
+            .get("session_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| Some(self.session_id.clone()));
+        let turn_id = turn_id.filter(|_| session_id.as_deref() == Some(self.session_id.as_str()));
+        asked.turn_id = turn_id.clone();
+        let turn = turn_id.map_or(DriverTurnRef::Unknown, |turn_id| DriverTurnRef::Vendor {
+            turn_id,
+        });
+        let call_id = request
+            .get("tool_use_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let decision = match &self.permissions {
             Some(handler) => handler.decide(&asked).await,
             None => self.permission.decide(),
         };
         let answer = wire::permission_response(decision, &request, self.flavor);
-        let _ = self.write(&wire::control_success(&id, answer)).await;
+        let action = match decision {
+            PermissionDecision::AllowForSession if answer.get("updatedPermissions").is_none() => {
+                PermissionDecision::Allow
+            }
+            decision => decision,
+        };
         self.emit(
             SessionEventKind::PermissionRequested {
                 request: asked,
                 decision,
             },
             Some(&message),
+        );
+        let evidence = match self.write(&wire::control_success(&id, answer)).await {
+            Ok(()) if !self.hosted => DeliveryEvidence::Written,
+            Ok(()) | Err(_) => DeliveryEvidence::Unknown {
+                reason: DeliveryUnknownReason::WriteUnconfirmed,
+            },
+        };
+        self.emit(
+            SessionEventKind::ApprovalDelivered {
+                request_id: id,
+                session_id,
+                turn,
+                call_id,
+                delivery: ApprovalDelivery { action, evidence },
+            },
+            None,
         );
     }
 }

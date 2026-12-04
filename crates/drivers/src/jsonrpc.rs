@@ -7,6 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use async_trait::async_trait;
+use crossagents_core::tool_lifecycle::{
+    DeliveryEvidence, DeliveryFailureReason, DeliveryUnknownReason,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -62,16 +65,64 @@ impl std::error::Error for RpcError {}
 #[async_trait]
 pub trait RpcHandler: Send + Sync + 'static {
     async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError>;
+    /// The original RPC id is scoped to this connection. A reply receipt observes
+    /// only transport delivery and must not initiate any execution.
+    async fn request_with_id(&self, _id: &Value, method: &str, params: Value) -> RpcReply {
+        RpcReply::plain(self.request(method, params).await)
+    }
+
     /// Called in arrival order, before any later message is processed.
     async fn notification(&self, method: &str, params: Value);
 }
 
-type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>;
+pub struct RpcReply {
+    pub result: Result<Value, RpcError>,
+    pub receipt: Option<Box<dyn FnOnce(DeliveryEvidence) + Send>>,
+}
+
+impl RpcReply {
+    pub fn plain(result: Result<Value, RpcError>) -> Self {
+        Self {
+            result,
+            receipt: None,
+        }
+    }
+}
+
+struct Outbound {
+    line: String,
+    written: Option<oneshot::Sender<DeliveryEvidence>>,
+}
+
+impl Outbound {
+    fn plain(line: String) -> Self {
+        Self {
+            line,
+            written: None,
+        }
+    }
+}
+
+struct PendingReply {
+    tx: oneshot::Sender<Result<Value, RpcError>>,
+    settled: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl PendingReply {
+    fn finish(self, result: Result<Value, RpcError>) {
+        if let Some(settled) = self.settled {
+            settled();
+        }
+        let _ = self.tx.send(result);
+    }
+}
+
+type Pending = Arc<Mutex<HashMap<i64, PendingReply>>>;
 
 /// One side of a JSON-RPC connection. Cheap to clone.
 #[derive(Clone)]
 pub struct RpcPeer {
-    out: mpsc::UnboundedSender<String>,
+    out: mpsc::UnboundedSender<Outbound>,
     pending: Pending,
     next_id: Arc<AtomicI64>,
 }
@@ -116,12 +167,29 @@ impl RpcPeer {
         method: &str,
         params: P,
     ) -> Result<T, RpcError> {
+        self.request_with_boundary(method, params, |_| None).await
+    }
+
+    /// Install a boundary before the request can reach the peer. Its settlement
+    /// runs on the reader before any subsequent notification is delivered.
+    pub(crate) async fn request_with_boundary<P: Serialize, T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: P,
+        begin: impl FnOnce(i64) -> Option<Box<dyn FnOnce() + Send>> + Send,
+    ) -> Result<T, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().await.insert(id, tx);
+        {
+            let mut pending = self.pending.lock().await;
+            let settled = begin(id);
+            pending.insert(id, PendingReply { tx, settled });
+        }
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        if self.out.send(message.to_string()).is_err() {
-            self.pending.lock().await.remove(&id);
+        if self.out.send(Outbound::plain(message.to_string())).is_err() {
+            if let Some(pending) = self.pending.lock().await.remove(&id) {
+                pending.finish(Err(closed()));
+            }
             return Err(closed());
         }
         let result = rx.await.map_err(|_| closed())??;
@@ -131,21 +199,43 @@ impl RpcPeer {
 
     pub fn notify<P: Serialize>(&self, method: &str, params: P) -> Result<(), RpcError> {
         let message = json!({ "jsonrpc": "2.0", "method": method, "params": params });
-        self.out.send(message.to_string()).map_err(|_| closed())
+        self.out
+            .send(Outbound::plain(message.to_string()))
+            .map_err(|_| closed())
     }
 
     /// A notification with no `params` member, for methods that take none.
     pub(crate) fn notify_without_params(&self, method: &str) -> Result<(), RpcError> {
         let message = json!({ "jsonrpc": "2.0", "method": method });
-        self.out.send(message.to_string()).map_err(|_| closed())
+        self.out
+            .send(Outbound::plain(message.to_string()))
+            .map_err(|_| closed())
     }
 
-    fn respond(&self, id: Value, result: Result<Value, RpcError>) {
-        let message = match result {
+    async fn respond(&self, id: Value, reply: RpcReply) {
+        let message = match reply.result {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
         };
-        let _ = self.out.send(message.to_string());
+        let Some(receipt) = reply.receipt else {
+            let _ = self.out.send(Outbound::plain(message.to_string()));
+            return;
+        };
+        let (written, wait) = oneshot::channel();
+        let outbound = Outbound {
+            line: message.to_string(),
+            written: Some(written),
+        };
+        let evidence = if self.out.send(outbound).is_err() {
+            DeliveryEvidence::WriteFailed {
+                reason: DeliveryFailureReason::QueueClosed,
+            }
+        } else {
+            wait.await.unwrap_or(DeliveryEvidence::Unknown {
+                reason: DeliveryUnknownReason::WriteUnconfirmed,
+            })
+        };
+        receipt(evidence);
     }
 }
 
@@ -153,16 +243,35 @@ fn closed() -> RpcError {
     RpcError::new(CONNECTION_CLOSED, "connection closed")
 }
 
-async fn write_loop<W: AsyncWrite + Unpin>(mut writer: W, mut rx: mpsc::UnboundedReceiver<String>) {
-    while let Some(line) = rx.recv().await {
+async fn write_loop<W: AsyncWrite + Unpin>(
+    mut writer: W,
+    mut rx: mpsc::UnboundedReceiver<Outbound>,
+) {
+    while let Some(Outbound {
+        line,
+        written: receipt,
+    }) = rx.recv().await
+    {
         let written = async {
             writer.write_all(line.as_bytes()).await?;
             writer.write_all(b"\n").await?;
             writer.flush().await
         };
-        if let Err(err) = written.await {
-            tracing::debug!(%err, "json-rpc write failed");
-            return;
+        match written.await {
+            Ok(()) => {
+                if let Some(receipt) = receipt {
+                    let _ = receipt.send(DeliveryEvidence::Written);
+                }
+            }
+            Err(err) => {
+                if let Some(receipt) = receipt {
+                    let _ = receipt.send(DeliveryEvidence::Unknown {
+                        reason: DeliveryUnknownReason::WriteUnconfirmed,
+                    });
+                }
+                tracing::debug!(%err, "json-rpc write failed");
+                return;
+            }
         }
     }
 }
@@ -192,8 +301,8 @@ async fn read_loop<R: AsyncRead + Unpin>(reader: R, handler: Arc<dyn RpcHandler>
         dispatch(message, &handler, &peer).await;
     }
     // Fail everything still waiting.
-    for (_, tx) in peer.pending.lock().await.drain() {
-        let _ = tx.send(Err(closed()));
+    for (_, pending) in peer.pending.lock().await.drain() {
+        pending.finish(Err(closed()));
     }
 }
 
@@ -213,14 +322,14 @@ async fn dispatch(mut message: Value, handler: &Arc<dyn RpcHandler>, peer: &RpcP
             let handler = handler.clone();
             let peer = peer.clone();
             tokio::spawn(async move {
-                let result = handler.request(&method, params).await;
-                peer.respond(id, result);
+                let reply = handler.request_with_id(&id, &method, params).await;
+                peer.respond(id, reply).await;
             });
         }
         (Some(method), None) => handler.notification(&method, params).await,
         (None, Some(id)) => {
             let Some(id) = id.as_i64() else { return };
-            let Some(tx) = peer.pending.lock().await.remove(&id) else {
+            let Some(pending) = peer.pending.lock().await.remove(&id) else {
                 tracing::debug!(id, "response to unknown request");
                 return;
             };
@@ -232,7 +341,7 @@ async fn dispatch(mut message: Value, handler: &Arc<dyn RpcHandler>, peer: &RpcP
                     .map(Value::take)
                     .unwrap_or(Value::Null)),
             };
-            let _ = tx.send(result);
+            pending.finish(result);
         }
         (None, None) => tracing::warn!("ignoring json-rpc message without id or method"),
     }
@@ -312,5 +421,56 @@ mod tests {
         drop(b);
         let err = request.await.unwrap().unwrap_err();
         assert_eq!(err.code, CONNECTION_CLOSED);
+    }
+    #[tokio::test]
+    async fn reply_receipt_correlates_real_rpc_id_and_completed_write() {
+        struct RequestReceipt {
+            observed: mpsc::UnboundedSender<(Value, DeliveryEvidence)>,
+        }
+
+        #[async_trait]
+        impl RpcHandler for RequestReceipt {
+            async fn request(&self, _method: &str, _params: Value) -> Result<Value, RpcError> {
+                unreachable!("dispatch must preserve the wire id");
+            }
+
+            async fn request_with_id(&self, id: &Value, _method: &str, params: Value) -> RpcReply {
+                let id = id.clone();
+                let observed = self.observed.clone();
+                RpcReply {
+                    result: Ok(params),
+                    receipt: Some(Box::new(move |evidence| {
+                        let _ = observed.send((id, evidence));
+                    })),
+                }
+            }
+
+            async fn notification(&self, _method: &str, _params: Value) {}
+        }
+
+        let (driver, vendor) = tokio::io::duplex(1024);
+        let (driver_read, driver_write) = tokio::io::split(driver);
+        let (vendor_read, mut vendor_write) = tokio::io::split(vendor);
+        let (observed, mut receipt) = mpsc::unbounded_channel();
+        let (_peer, reader) = RpcPeer::spawn(
+            driver_read,
+            driver_write,
+            Arc::new(RequestReceipt { observed }),
+        );
+        let id = json!("approval-7");
+        vendor_write.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":\"approval-7\",\"method\":\"ask\",\"params\":{\"answer\":false}}\n").await.unwrap();
+        let response = BufReader::new(vendor_read)
+            .lines()
+            .next_line()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap(),
+            json!({"jsonrpc":"2.0","id":id,"result":{"answer":false}})
+        );
+        assert_eq!(receipt.recv().await, Some((id, DeliveryEvidence::Written)));
+        drop(vendor_write);
+        reader.await.unwrap();
     }
 }

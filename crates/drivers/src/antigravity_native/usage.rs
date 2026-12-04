@@ -161,19 +161,6 @@ pub(super) fn tool_title(name: &str, info: Option<&wire::ToolInfo>) -> String {
     name.to_owned()
 }
 
-fn parse_exit_code(output: &str) -> Option<i32> {
-    for line in output.lines().take(8) {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("Command exited with code ") {
-            let digits = rest.trim_end_matches('.');
-            if let Ok(code) = digits.parse::<i32>() {
-                return Some(code);
-            }
-        }
-    }
-    None
-}
-
 pub(super) fn tool_detail(name: &str, step: &wire::Step) -> ToolDetail {
     let info = step.tool_info.as_ref();
     let duration_ms = step
@@ -183,7 +170,7 @@ pub(super) fn tool_detail(name: &str, step: &wire::Step) -> ToolDetail {
     if name == "run_command" {
         let command = param_str(info, &["CommandLine", "command", "command_line"]).map(str::to_owned);
         let output = info.and_then(|i| i.output.clone());
-        let exit_code = output.as_deref().and_then(parse_exit_code);
+        let exit_code = info.and_then(|i| i.exit_code);
         return ToolDetail {
             command,
             exit_code,

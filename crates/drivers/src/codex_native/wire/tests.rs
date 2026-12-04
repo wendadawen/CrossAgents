@@ -1,9 +1,15 @@
 use std::collections::BTreeMap;
 
-use crossagents_core::driver::CommandInvocation;
+use crossagents_core::driver::{
+    CommandInvocation, DriverKind, DriverToolEvent, DriverToolIdentity, DriverToolObservation,
+    DriverTurnRef,
+};
+use crossagents_core::tool_lifecycle::{
+    RefusalEvidence, ToolLifecycle, ToolOutcome, UnknownEvidence,
+};
 use crossagents_core::{
     FileChange, McpServerSpec, OutputStream, PermissionDecision, SessionEventKind, StopReason,
-    ToolDetail, ToolStatus,
+    ToolDetail,
 };
 use serde_json::{Value, json};
 
@@ -96,18 +102,36 @@ fn translates_a_turn() {
     assert_eq!(tokens.as_ref().unwrap().cache_write_input, 19);
 }
 
+fn tool_identity(id: &str) -> DriverToolIdentity {
+    DriverToolIdentity {
+        session_id: Some("t".into()),
+        turn: DriverTurnRef::Vendor {
+            turn_id: "u".into(),
+        },
+        request_id: None,
+        call_id: Some(id.into()),
+    }
+}
+
 #[test]
 fn translates_tool_items_and_diffs() {
     let cmd = json!({ "threadId": "t", "turnId": "u", "item": {
         "type": "commandExecution", "id": "exec-1", "command": "ls", "status": "inProgress" } });
     assert_eq!(
         translate(method::ITEM_STARTED, &cmd),
-        [SessionEventKind::ToolCall {
-            tool_call_id: "exec-1".into(),
-            title: "ls".into(),
-            kind: Some("execute".into()),
-            status: ToolStatus::InProgress
-        }]
+        [
+            tool_identity("exec-1").observe(DriverToolEvent::Started {
+                title: "ls".into(),
+                kind: Some("execute".into()),
+                lifecycle: ToolLifecycle::Running,
+            }),
+            tool_identity("exec-1").observe(DriverToolEvent::DetailSnapshot {
+                detail: ToolDetail {
+                    command: Some("ls".into()),
+                    ..ToolDetail::default()
+                },
+            }),
+        ]
     );
     let edit = json!({ "threadId": "t", "turnId": "u", "item": {
         "type": "fileChange", "id": "exec-2", "status": "declined",
@@ -122,18 +146,22 @@ fn translates_tool_items_and_diffs() {
     assert_eq!(
         translate(method::ITEM_COMPLETED, &edit),
         [
-            SessionEventKind::ToolDetail {
-                tool_call_id: "exec-2".into(),
+            tool_identity("exec-2").observe(DriverToolEvent::DetailSnapshot {
                 detail: ToolDetail {
                     changes: vec![change],
                     ..ToolDetail::default()
                 }
-            },
-            SessionEventKind::ToolCallUpdated {
-                tool_call_id: "exec-2".into(),
-                title: None,
-                status: Some(ToolStatus::Failed)
-            }
+            }),
+            tool_identity("exec-2").observe(DriverToolEvent::Updated {
+                title: Some("Edit /w/a.txt".into()),
+                lifecycle: Some(ToolLifecycle::Terminal {
+                    outcome: ToolOutcome::Refused {
+                        evidence: RefusalEvidence::VendorDeclined {
+                            driver: DriverKind::CodexNative
+                        }
+                    },
+                }),
+            })
         ]
     );
     let message = json!({ "threadId": "t", "turnId": "u", "item": { "type": "agentMessage", "id": "m", "text": "hi" } });
@@ -155,19 +183,27 @@ fn translates_command_output_and_result() {
 " });
     assert_eq!(
         translate(method::COMMAND_OUTPUT_DELTA, &delta),
-        [SessionEventKind::ToolOutput {
-            tool_call_id: "exec-9".into(),
-            text: "On branch master
+        [
+            tool_identity("exec-9").observe(DriverToolEvent::OutputDelta {
+                text: "On branch master
 "
-            .into()
-        }]
+                .into()
+            })
+        ]
     );
     let done = json!({ "threadId": "t", "turnId": "u", "item": {
         "type": "commandExecution", "id": "exec-9", "command": "git status", "cwd": "/w",
         "status": "completed", "aggregatedOutput": "On branch master
 ", "exitCode": 0, "durationMs": 25 } });
     let events = translate(method::ITEM_COMPLETED, &done);
-    let SessionEventKind::ToolDetail { detail, .. } = &events[0] else {
+    let SessionEventKind::ToolObserved {
+        observation:
+            DriverToolObservation {
+                event: DriverToolEvent::DetailSnapshot { detail },
+                ..
+            },
+    } = &events[0]
+    else {
         panic!("no detail: {events:?}")
     };
     assert_eq!(detail.command.as_deref(), Some("git status"));
@@ -184,7 +220,14 @@ fn translates_command_output_and_result() {
         "type": "mcpToolCall", "id": "m1", "server": "crossagents", "tool": "agent_list", "status": "completed",
         "arguments": { "x": 1 }, "result": { "content": [] } } });
     let events = translate(method::ITEM_COMPLETED, &mcp);
-    let SessionEventKind::ToolDetail { detail, .. } = &events[0] else {
+    let SessionEventKind::ToolObserved {
+        observation:
+            DriverToolObservation {
+                event: DriverToolEvent::DetailSnapshot { detail },
+                ..
+            },
+    } = &events[0]
+    else {
         panic!("no detail: {events:?}")
     };
     assert!(detail.arguments.as_deref().unwrap().contains("\"x\": 1"));
@@ -252,9 +295,9 @@ fn permission_requests_and_answers() {
     let params = json!({ "kind": "command", "threadId": "t", "turnId": "u", "itemId": "exec-8",
         "command": "powershell -Command 'echo probe > made.txt'", "cwd": "/w",
         "availableDecisions": ["accept", "cancel"] });
-    let request = permission_request(method::COMMAND_APPROVAL, &params).unwrap();
+    let request = permission_request("123", method::COMMAND_APPROVAL, &params).unwrap();
     assert_eq!(request.kind, "command");
-    assert_eq!(request.id, "exec-8");
+    assert_eq!(request.id, "123");
     assert_eq!(request.turn_id.as_deref(), Some("u"));
     assert!(request.title.contains("made.txt"));
     assert_eq!(
@@ -294,7 +337,7 @@ fn permission_requests_and_answers() {
     );
     assert_eq!(value["action"], "decline");
     assert_eq!(given, PermissionDecision::Deny);
-    assert!(permission_request("item/tool/call", &json!({})).is_none());
+    assert!(permission_request("123", "item/tool/call", &json!({})).is_none());
 }
 
 #[test]
@@ -304,17 +347,23 @@ fn permission_command_approval_preserves_invocation_without_guessing_from_reason
         "-lc",
         "cat .github/workflows/ci.yml; git push origin main",
     ];
-    let request =
-        permission_request(method::LEGACY_EXEC_APPROVAL, &json!({"command": argv})).unwrap();
+    let request = permission_request(
+        "123",
+        method::LEGACY_EXEC_APPROVAL,
+        &json!({"command": argv}),
+    )
+    .unwrap();
     assert_eq!(
         request.command,
         Some(CommandInvocation::Argv(argv.map(str::to_owned).to_vec()))
     );
     let text = "cat .github/workflows/ci.yml\ngit push origin main";
-    let request = permission_request(method::COMMAND_APPROVAL, &json!({"command": text})).unwrap();
+    let request =
+        permission_request("123", method::COMMAND_APPROVAL, &json!({"command": text})).unwrap();
     assert_eq!(request.command, Some(CommandInvocation::Shell(text.into())));
     for kind in ["writeStdin", "humanCommand", "unknown"] {
         let request = permission_request(
+            "123",
             method::COMMAND_APPROVAL,
             &json!({"kind": kind, "command": "git status"}),
         )
@@ -339,8 +388,7 @@ fn permission_command_approval_preserves_invocation_without_guessing_from_reason
             json!(["/bin/cat", 42, ".github/workflows/ci.yml"]),
         ),
     ] {
-        let request = permission_request(
-            method,
+        let request = permission_request("123", method,
             &json!({"command": command, "reason": "cat .github/workflows/ci.yml", "commandActions": [{"type": "read", "command": "cat .github/workflows/ci.yml", "name": "ci.yml", "path": ".github/workflows/ci.yml"}]}),
         )
         .unwrap();
@@ -457,4 +505,40 @@ mod attachment_tests {
         assert_eq!(params["expectedTurnId"], "turn-1");
         assert_eq!(params["input"][0]["text"], "go on");
     }
+}
+
+#[test]
+fn tool_completion_without_status_and_reused_id_preserves_turn_identity() {
+    let started = json!({"threadId":"t","turnId":"turn-a","item":{"type":"commandExecution","id":"same","status":"inProgress"}});
+    let finished = json!({"threadId":"t","turnId":"turn-b","item":{"type":"commandExecution","id":"same","aggregatedOutput":"success"}});
+    let first = translate(method::ITEM_STARTED, &started);
+    let second = translate(method::ITEM_COMPLETED, &finished);
+    let SessionEventKind::ToolObserved { observation: a } = &first[0] else {
+        panic!("start");
+    };
+    let SessionEventKind::ToolObserved { observation: b } = second.last().unwrap() else {
+        panic!("completion");
+    };
+    assert_ne!(a.identity, b.identity);
+    assert_eq!(b.identity.call_id, Some("same".into()));
+    assert_eq!(
+        b.event,
+        DriverToolEvent::Updated {
+            title: Some(String::new()),
+            lifecycle: Some(ToolLifecycle::Terminal {
+                outcome: ToolOutcome::Unknown {
+                    evidence: UnknownEvidence::VendorMissingOutcome {
+                        driver: DriverKind::CodexNative
+                    }
+                },
+            }),
+        }
+    );
+    let missing = json!({"threadId":"t","item":{"type":"commandExecution","status":"completed"}});
+    let observations = translate(method::ITEM_COMPLETED, &missing);
+    let SessionEventKind::ToolObserved { observation } = observations.last().unwrap() else {
+        panic!("orphan");
+    };
+    assert_eq!(observation.identity.turn, DriverTurnRef::Unknown);
+    assert_eq!(observation.identity.call_id, None);
 }

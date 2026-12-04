@@ -1,3 +1,6 @@
+use crossagents_core::driver::{DriverToolEvent, DriverTurnRef};
+use crossagents_core::tool_lifecycle::{ToolLifecycle, ToolOutcome};
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -237,11 +240,30 @@ async fn a_turn_streams_the_answer_the_tool_and_the_totals() {
     let mut usage = None;
     let mut started = Vec::new();
     let mut tools = 0;
+    let mut unknown_ends = 0;
     while let Ok(event) = events.try_recv() {
         match event.kind {
             SessionEventKind::Started { session_id } => started.push(session_id),
             SessionEventKind::Output { text: t, .. } => text.push_str(&t),
-            SessionEventKind::ToolCall { .. } => tools += 1,
+            SessionEventKind::ToolObserved { observation } => {
+                assert_eq!(observation.identity.session_id.as_deref(), Some("conv-1"));
+                assert_eq!(observation.identity.turn, DriverTurnRef::SerialPrompt);
+                assert_eq!(observation.identity.call_id.as_deref(), Some("2"));
+                match observation.event {
+                    DriverToolEvent::Started {
+                        lifecycle: ToolLifecycle::Running,
+                        ..
+                    } => tools += 1,
+                    DriverToolEvent::Updated {
+                        lifecycle:
+                            Some(ToolLifecycle::Terminal {
+                                outcome: ToolOutcome::Unknown { .. },
+                            }),
+                        ..
+                    } => unknown_ends += 1,
+                    _ => {}
+                }
+            }
             SessionEventKind::Usage { tokens, .. } => usage = tokens,
             _ => {}
         }
@@ -250,6 +272,7 @@ async fn a_turn_streams_the_answer_the_tool_and_the_totals() {
     assert_eq!(started, vec!["conv-1".to_owned()]);
     assert_eq!(text, "hello worldhello world");
     assert_eq!(tools, 2);
+    assert_eq!(unknown_ends, 2);
     let usage = usage.expect("usage");
     // Two turns ran on the mock STREAM (step: 10 in / 5 out; result: 10 uncached + 2 cached = 12 in, 5 out, 1 thinking).
     assert_eq!(usage.input, 22);
@@ -572,6 +595,8 @@ fn run_command_extracts_title_command_output_exit_code_and_duration() {
                     .into(),
             ),
             error: None,
+            error_type: None,
+            exit_code: Some(1),
         }),
         ..wire::Step::default()
     };
