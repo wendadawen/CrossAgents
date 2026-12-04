@@ -17,7 +17,7 @@ import {
   countTsAnyEscapeHatches,
 } from "./axis3-parity.mjs";
 import { checkRustProdExpects, checkRustProdUnwraps } from "./axis4-runtime.mjs";
-import { checkAxis6, checkCiWorkflows, checkHostLayout, checkLegacyTerminology } from "./axis5-8-guards.mjs";
+import { checkAxis6, checkAxis8, checkCiWorkflows, checkHostLayout, checkLegacyTerminology } from "./axis5-8-guards.mjs";
 import { buildGuiGraph, resolveTsImport } from "./graph.mjs";
 
 function makeTempRepo(files) {
@@ -491,6 +491,34 @@ test("checkCiWorkflows bans macos-latest across all workflow files and requires 
     }
   } finally {
     rmSync(okRoot, { recursive: true, force: true });
+  }
+});
+
+test("Axis8 requires the workspace identity regression in every real browser entry", () => {
+  const chrome = "apps/gui/scripts/e2e-real-hub/chrome-tests.mjs";
+  const web = "apps/gui/scripts/e2e-real-hub/web-tests.mjs";
+  const files = {
+    [chrome]: readFileSync(new URL(`../../${chrome}`, import.meta.url), "utf8"),
+    [web]: readFileSync(new URL(`../../${web}`, import.meta.url), "utf8"),
+  };
+  const root = makeTempRepo(files);
+  const failures = () => checkAxis8(root).failures.filter(failure => failure.startsWith("Workspace label E2E:"));
+  try {
+    assert.deepEqual(failures(), []);
+    for (const [file, entry, call] of [
+      [chrome, "runWideChromeDom", "await verifyWorkspaceLabel(page, hub, consoleErrors);"],
+      [chrome, "runNarrowChromeDom", "await verifyWorkspaceLabel(phone, hub, mobileErrors);"],
+      [web, "verifyWebClient", "await verifyWorkspaceLabel(page, hub, consoleErrors);"],
+    ]) {
+      assert.ok(files[file].includes(call), `missing regression call in ${entry}`);
+      for (const replacement of ["", `// ${call}`, call.replace("await ", "")]) {
+        writeFileSync(join(root, file), files[file].replace(call, replacement));
+        assert.deepEqual(failures(), [`Workspace label E2E: ${entry} must await verifyWorkspaceLabel`]);
+      }
+      writeFileSync(join(root, file), files[file]);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
