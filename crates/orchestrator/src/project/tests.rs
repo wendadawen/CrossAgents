@@ -192,6 +192,7 @@ fn explicit_environment_is_validated() {
         "[run.env]\nX = \"{cache}/x\"\n",
         "[run.env]\nCROSSAGENTS_HELD = \"forged\"\n",
         "[run.env]\nCROSSAGENTS_RESOURCES = \"[]\"\n",
+        "[run.env]\ncrossagents_executable = \"other\"\n",
         "[run.env]\nCROSSAGENTS_HUB_HOME = \"elsewhere\"\n",
     ] {
         std::fs::write(&file, text).unwrap();

@@ -1,4 +1,4 @@
-//! What this machine offers an agent that is about to work in it:
+//! What the Hub can find on its own PATH:
 //! the version each toolchain answers with, and the trap Windows leaves in `PATH`, where
 //! `python` is often the Store's App Execution Alias — it prints nothing and opens the Store
 //! instead of running Python.
@@ -6,11 +6,11 @@
 //! The lead's kickoff and a worker's assignment end with what was probed:
 //!
 //! ```text
-//! machine: python 3.12.10 · node v24.21.0 · cargo 1.99.1
+//! Hub PATH probe (agent shell unverified): python 3.12.10 · node v24.21.0 · cargo 1.99.1
 //! ```
 //!
-//! These are facts the hub learned, not instructions: a session reads them before it spends a
-//! turn finding out that `python` is not Python here. Probing runs three short commands, so
+//! A vendor CLI, account environment or login shell can have a different PATH. These results
+//! describe only the Hub, including when a tool was not found. Probing runs three short commands, so
 //! the answer is kept for a while ([`current`]); a test builds a [`Machine`] by hand and asks
 //! what [`Machine::line`] says about it, without starting anything.
 
@@ -54,9 +54,9 @@ pub(crate) struct Tool {
 pub(crate) enum State {
     /// It answered: the version, as it printed it (`3.12.10`, `v24.21.0`).
     Ready(String),
-    /// Windows' App Execution Alias stands behind the name: nothing is installed.
+    /// The Hub's lookup found Windows' App Execution Alias.
     StoreStub,
-    /// Nothing on `PATH` answers to it.
+    /// Nothing on the Hub's `PATH` answers to it.
     Missing,
     /// It is there but did not say a version.
     Unclear,
@@ -79,7 +79,7 @@ impl Machine {
             return None;
         }
         let parts: Vec<String> = self.tools.iter().map(Tool::phrase).collect();
-        Some(format!("machine: {}", parts.join(" · ")))
+        Some(format!("Hub PATH probe (agent shell unverified): {}", parts.join(" · ")))
     }
 }
 
@@ -123,8 +123,7 @@ pub(crate) async fn current_async() -> Machine {
 }
 
 impl Tool {
-    /// Asks the first of `commands` that is there for its version, the way a shell in this
-    /// checkout would find it.
+    /// Asks the first of `commands` that the Hub's PATH finds for its version.
     fn probe(program: &'static str, commands: &[&str]) -> Tool {
         let Some((command, path)) = commands
             .iter()
@@ -157,10 +156,10 @@ impl Tool {
         match &self.state {
             State::Ready(version) => format!("{} {version}", self.name),
             State::StoreStub => format!(
-                "{} is the Windows Store placeholder, and nothing is installed behind it",
+                "{}: Windows Store placeholder on Hub PATH",
                 self.name
             ),
-            State::Missing => format!("{}: not found", self.name),
+            State::Missing => format!("{}: not found on Hub PATH", self.name),
             State::Unclear => format!("{}: found, no version", self.name),
         }
     }
@@ -351,8 +350,8 @@ mod tests {
     fn what_was_probed_reads_as_one_line() {
         assert_eq!(
             fake().line().unwrap(),
-            "machine: python is the Windows Store placeholder, and nothing is installed behind \
-             it · node v24.21.0 · cargo 1.99.1"
+            "Hub PATH probe (agent shell unverified): python: Windows Store placeholder on Hub PATH \
+             · node v24.21.0 · cargo 1.99.1"
         );
         // Nothing probed (a test's default) adds nothing to a message.
         assert!(Machine::default().line().is_none());
@@ -365,7 +364,8 @@ mod tests {
             ],
         };
         let line = machine.line().unwrap();
-        assert!(line.contains("python: not found"), "{line}");
+        assert!(line.contains("python: not found on Hub PATH"), "{line}");
+        assert!(line.contains("agent shell unverified"), "{line}");
         assert!(line.contains("node: found, no version"), "{line}");
     }
 

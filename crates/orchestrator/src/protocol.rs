@@ -158,11 +158,10 @@ finding by its id, and the brief shows you its answers.";
 
 /// Building in a checkout goes through this machine's executor, so that the hub's checks and
 /// other agents' commands take turns on it instead of colliding.
-const LOCKS: &str = "Commands that build or test in your checkout go through the executor: \
-`crossagents exec --resource build -- <command>` (cargo already goes through it by itself: the \
-checkout's PATH has a shim). When you see `waiting for …` another command holds the build \
-directory and you are queued, so do not start the same command again; exit code 75 is the wait \
-timing out, and you can retry.";
+const LOCKS: &str = "Commands that build or test in your checkout go through the executor \
+using the execution contract supplied for your session. When you see `waiting for …` another \
+command holds a project resource and you are queued, so do not start the same command again. \
+If the executor reports a lock timeout (exit code 75), you can retry.";
 
 /// Codex names MCP tools `mcp__<server>__<tool>`, and its code-mode models (`tool_mode:
 /// code_mode_only`, e.g. gpt-6-luna) see no tool but `exec`: told only "call task_complete",
@@ -303,14 +302,15 @@ mod tests {
         for role in [ClaimRole::Lead, ClaimRole::Worker] {
             let text = guide(role);
             assert!(
-                text.contains("crossagents exec --resource build --")
+                text.contains("execution contract supplied for your session")
                     && text.contains("waiting for …")
                     && text.contains("exit code 75"),
                 "{text}"
             );
+            assert!(!text.contains("shim") && !text.contains("--resource build"));
         }
         // A reviewer reads; nothing it runs needs the build directory.
-        assert!(!guide(ClaimRole::Reviewer).contains("crossagents exec"));
+        assert!(!guide(ClaimRole::Reviewer).contains("execution contract supplied for your session"));
     }
 
     #[test]
@@ -370,7 +370,7 @@ mod tests {
             "{guide}"
         );
         assert!(
-            !guide.contains("work_start") && guide.contains("crossagents exec"),
+            !guide.contains("work_start") && guide.contains("execution contract supplied for your session"),
             "{guide}"
         );
         // Taken into a run as a worker, it is told how to report.

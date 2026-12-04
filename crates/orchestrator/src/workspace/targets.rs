@@ -1,6 +1,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crossagents_core::exec::{AgentExecution, EXECUTABLE_ENV, Executor, RESOURCES_ENV, Resource};
+
 /// `<home>/worktrees/<run>/<name>`.
 pub(crate) fn worktree_path(root: &Path, run: &str, name: &str) -> PathBuf {
     root.join(run).join(name)
@@ -18,16 +20,30 @@ pub(crate) fn target_dir(root: &Path, run: &str, tree: &str) -> PathBuf {
     worktree_path(root, run, SHARED_TARGETS).join(tree)
 }
 
-/// The explicitly declared execution environment of the worktree containing `cwd`.
+/// Resolves the project's execution contract at the same checkout as the verifier.
 pub fn worktree_env(
     root: &Path,
     cwd: &Path,
+    executor: &Executor,
     tool_dirs: &[PathBuf],
-) -> Result<Vec<(String, String)>, String> {
-    Ok(worktree_run_env(root, cwd)?
-        .as_ref()
-        .map(|env| process_env(env, tool_dirs))
-        .unwrap_or_default())
+) -> Result<AgentExecution, String> {
+    let project = worktree_run_env(root, cwd)?;
+    let mut environment = match &project {
+        Some(env) => process_env(env, tool_dirs),
+        None => vec![(RESOURCES_ENV.to_owned(), "[]".to_owned())],
+    };
+    environment.push((EXECUTABLE_ENV.to_owned(), executor.program().to_owned()));
+    let resources = project.map(|env| {
+        env.resources
+            .into_iter()
+            .map(|r| Resource::new(r.name, r.path, r.access))
+            .collect()
+    });
+    Ok(AgentExecution {
+        executor: executor.clone(),
+        resources,
+        environment,
+    })
 }
 
 /// Shared by the agent and verifier. The resource paths and environment are resolved from

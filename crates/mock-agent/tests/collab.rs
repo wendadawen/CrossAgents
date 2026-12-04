@@ -64,6 +64,49 @@ async fn whoami_lists_groups_and_tools() {
 }
 
 #[tokio::test]
+async fn launched_agent_receives_the_hubs_executor_and_checkout_resources() {
+    use crossagents_core::exec::{EXECUTABLE_ENV, RESOURCES_ENV};
+
+    let t = TestHub::start().await;
+    let checkout = t.home.path().join("worktrees/run01/task one");
+    let cwd = checkout.join("src");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(
+        checkout.join("crossagents.toml"),
+        "[resources]\nassets = { path = \"{checkout}/asset output\", access = \"shared\" }\n",
+    )
+    .unwrap();
+    let agent = t.add_team_agent_in("executor-contract", None, &cwd).await;
+    group(&t, &agent, vec![]).await;
+    let mut watcher = t.watch().await;
+    t.send(agent.id, &format!("[env {EXECUTABLE_ENV}]")).await;
+    watcher.turn_completed().await;
+    let out = watcher.output();
+    let (_, program) = out
+        .split_once(&format!("env {EXECUTABLE_ENV}="))
+        .expect("the agent process reported its executor");
+    let program = program.lines().next().unwrap();
+    let reported = std::fs::canonicalize(program).unwrap();
+    assert_eq!(reported, std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap());
+    // TestHub explicitly mounts a different executable for MCP. It must not become the
+    // executor, whose path is supplied independently of the MCP setting.
+    assert_ne!(reported, std::fs::canonicalize(common::crossagents_bin()).unwrap());
+
+    t.send(agent.id, &format!("[env {RESOURCES_ENV}]")).await;
+    watcher.turn_completed().await;
+    let out = watcher.output();
+    let (_, json) = out
+        .split_once(&format!("env {RESOURCES_ENV}="))
+        .expect("the agent process reported its resources");
+    let json = json.lines().next().unwrap();
+    let resources: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(resources[0]["name"], "assets");
+    assert_eq!(resources[0]["access"], "shared");
+    let path = std::path::Path::new(resources[0]["path"].as_str().unwrap());
+    assert_eq!(path, checkout.join("asset output"));
+}
+
+#[tokio::test]
 async fn replies_join_the_thread_and_retries_send_once() {
     let t = TestHub::start().await;
     let alice = t.add_team_agent("alice", None).await;

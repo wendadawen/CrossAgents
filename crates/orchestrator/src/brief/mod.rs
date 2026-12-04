@@ -239,8 +239,7 @@ pub(crate) fn kickoff_with(
             out.push_str(&environment(env));
         }
     }
-    // What the machine the session runs on offers: a fact, so that a turn is not spent finding
-    // out that `python` here is Windows' Store placeholder.
+    // What the Hub could find in its own environment; the agent's shell is unverified.
     if let Some(line) = machine.line() {
         let _ = write!(out, "\n{line}");
     }
@@ -458,7 +457,7 @@ pub(crate) fn assignment_with(task: &Task, machine: &crate::machine::Machine) ->
          ends without a report leaves the task stalled.",
         self::task(task)
     );
-    // What the machine the worker runs on offers.
+    // What the Hub could find in its own environment; the agent's shell is unverified.
     if let Some(line) = machine.line() {
         let _ = write!(out, "\n\n{line}");
     }
