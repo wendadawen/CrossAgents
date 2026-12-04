@@ -9,7 +9,7 @@ use crossagents_core::tool_lifecycle::{
     ApprovalCancellationReason, ApprovalDenialReason, ApprovalGrantReason, ApprovalResolution,
     ApprovalScope, DeliveryEvidence, ToolLifecycle, ToolOutcome,
 };
-use crossagents_core::{HumanItemStatus, PermissionDecision, Store};
+use crossagents_core::{HumanItem, HumanItemStatus, PermissionDecision, Store};
 use serde_json::{Value, json};
 
 #[tokio::test]
