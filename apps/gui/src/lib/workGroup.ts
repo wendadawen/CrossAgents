@@ -17,13 +17,6 @@ export function goesByName(agent: Named, members: ReadonlySet<string>): boolean 
 /** What a one-person conversation is called: its topic, else 「新对话」. */
 export const chatTitleOf = (agent: { topic?: string | null }) => agent.topic?.trim() || "新对话";
 
-/** The title an agent's conversation goes by: its topic, else its name in a work group, else 「新对话」. */
-export function conversationName(agent: Named & { name: string; topic?: string | null }, members: ReadonlySet<string>): string {
-  const topic = agent.topic?.trim();
-  if (topic) return topic;
-  return goesByName(agent, members) ? agent.name : "新对话";
-}
-
 type WorkIdentity = Pick<RosterEntry, "id" | "session_domain" | "team_work_id">;
 
 type WorkRouteContext = {

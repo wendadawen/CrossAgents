@@ -179,6 +179,12 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await ready(`!${el}`, "successful retry closes the editor");
     assert.equal(await writesTo(path), before + 2, "Explicit retry saves the same draft once");
   };
+  const setFixtureTopic = async (id, topic) => {
+    const { hub } = fixture;
+    const response = await hubRequest(hub.port, "POST", `/v1/agents/${id}/topic`, { token: hub.token, body: { topic } });
+    assert.equal(response.status, 200, response.text);
+  };
+  const topicsToRestore = [];
   try {
     const workPath = `/v1/works/${fixture.work}/title`;
     const workTitle = async () => {
@@ -196,6 +202,18 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
       return agent;
     };
     const original = await workTitle();
+    const originalSolo = await agentRecord(solo.id);
+    const originalLead = await agentRecord(fixture.lead.id);
+    const originalMember = await agentRecord(fixture.member.id);
+    // Both team sessions have a persisted historical topic. It must not replace either
+    // the Work title or the member's independent identity on any round route.
+    const leadTopic = `Historical lead topic ${mode}`;
+    const memberTopic = `Historical member topic ${mode}`;
+    topicsToRestore.push([originalLead.id, originalLead.topic], [originalMember.id, originalMember.topic]);
+    await setFixtureTopic(originalLead.id, leadTopic);
+    await setFixtureTopic(originalMember.id, memberTopic);
+    assert.equal((await agentRecord(originalLead.id)).topic, leadTopic);
+    assert.equal((await agentRecord(originalMember.id)).topic, memberTopic);
     await open(`#/work/${fixture.work}/${fixture.second.id}`, titleButton, original);
     if (narrow) await ready(`!!document.querySelector(${JSON.stringify(progressButton)})`, "inline round progress present");
     const long = `${mode} ${"团队重命名长标题".repeat(25)}`;
@@ -209,6 +227,9 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await rejectSave(workPath, { title: "" }, titleInput, `  ${long}  `, /团队名称不能为空/);
     await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === ${JSON.stringify(long)}`, "long team title persisted");
     assert.equal(await workTitle(), long);
+    assert.equal((await agentRecord(originalLead.id)).name, originalLead.name);
+    assert.equal((await agentRecord(originalLead.id)).topic, leadTopic);
+    assert.equal((await agentRecord(originalMember.id)).name, originalMember.name);
     await ready("document.body.innerText.includes('已更新团队名称')", "successful team rename toast");
     assert.equal(await writesTo(workPath), 2);
 
@@ -235,7 +256,7 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await draft(page, titleInput, original);
     await press(page, moreButton, narrow);
     await ready(`document.querySelector(${JSON.stringify(moreButton)})?.getAttribute('aria-expanded') === 'true'`, "more actions opens while renaming");
-    await click(page, moreButton);
+    await keyPress(page, "Escape");
     await ready(`document.querySelector(${JSON.stringify(moreButton)})?.getAttribute('aria-expanded') === 'false'`, "more actions closed");
     // Touch may leave the editor focused after opening the menu. Explicitly move
     // focus to the menu button after closing it to finish the unchanged edit.
@@ -247,7 +268,9 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     // must keep its draft and report the real error, then permit a corrected submission.
     const nameButton = `${titles} > .name-button`;
     const namePath = `/v1/agents/${fixture.member.id}/name`;
-    await open(`#/s/${fixture.member.id}`, nameButton, fixture.member.name);
+    await open(`#/s/${fixture.member.id}/round/${fixture.first.id}`, nameButton, originalMember.name);
+    assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(nameButton)})?.textContent`), originalMember.name);
+    await open(`#/s/${fixture.member.id}`, nameButton, originalMember.name);
     const nameBefore = await headerLayout(page, nameButton);
     await startEdit(nameButton, titleInput);
     assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).maxLength`), 32);
@@ -268,30 +291,82 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await pressEditorKey(page, titleInput, "Enter");
     await ready(`document.querySelector(${JSON.stringify(nameButton)})?.textContent === ${JSON.stringify(newName)}`, "agent retry persisted");
     assert.equal((await agentRecord(fixture.member.id)).name, newName);
+    assert.equal((await agentRecord(fixture.member.id)).topic, memberTopic);
+    assert.equal(await workTitle(), original);
+    assert.equal(await writesTo(`/v1/agents/${fixture.member.id}/topic`), 0);
     assert.equal(await writesTo(namePath), 2);
     await startEdit(nameButton, titleInput);
-    await draft(page, titleInput, fixture.member.name);
+    await draft(page, titleInput, originalMember.name);
     await pressEditorKey(page, titleInput, "Enter");
-    await ready(`document.querySelector(${JSON.stringify(nameButton)})?.textContent === ${JSON.stringify(fixture.member.name)}`, "original member name restored");
-    assert.equal((await agentRecord(fixture.member.id)).name, fixture.member.name);
+    await ready(`document.querySelector(${JSON.stringify(nameButton)})?.textContent === ${JSON.stringify(originalMember.name)}`, "original member name restored");
+    assert.equal((await agentRecord(fixture.member.id)).name, originalMember.name);
     assert.equal(await writesTo(namePath), 3);
 
-    // List rename uses the topic endpoint for ordinary conversations.
-    if (narrow) {
-      await click(page, `${head} button[aria-label="返回对话列表"]`);
-      await ready(`document.querySelector('.frame')?.dataset.screen === 'list'`, "conversation list visible");
-    }
     const row = `[data-row-key="agent:${solo.id}"]`;
     const listInput = `${row} input`;
     const topicPath = `/v1/agents/${solo.id}/topic`;
-    await ready(`!!document.querySelector(${JSON.stringify(row)})`, "solo list row present");
+    const soloHash = `#/s/${solo.id}`;
+    const soloDisplay = originalSolo.topic || "新对话";
+    const headerTopic = `Header title ${mode} ${"单聊标题".repeat(20)}`;
+    const showList = async () => {
+      if (narrow) {
+        await click(page, `${head} button[aria-label="返回对话列表"]`);
+        await ready(`document.querySelector('.frame')?.dataset.screen === 'list'`, "conversation list visible");
+      }
+      await ready(`!!document.querySelector(${JSON.stringify(row)})`, "solo list row present");
+    };
+    const rowHas = async (expected) => ready(`document.querySelector(${JSON.stringify(row)})?.innerText.includes(${JSON.stringify(expected)})`, `list shows ${expected}`);
     const renameRow = async (target = row) => {
-      await page.evaluate(`document.querySelector(${JSON.stringify(target)}).dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}))`);
-      await ready(`Array.from(document.querySelectorAll('[role="menuitem"]')).some(el => el.textContent.trim() === '重命名')`, "row rename menu");
+      await page.evaluate(`document.querySelector(${JSON.stringify(target)}).scrollIntoView({block: 'nearest'})`);
+      const rowPoint = `(() => {
+        const el = document.querySelector(${JSON.stringify(target)});
+        const {left, top, width, height} = el.getBoundingClientRect();
+        const x = left + width/2, y = top + height/2;
+        return {x, y, hit: el.contains(document.elementFromPoint(x, y))};
+      })()`;
+      await ready(`${rowPoint}.hit`, "List rename row is reachable in the real viewport");
+      const point = await page.evaluate(rowPoint);
+      const menuReady = `Array.from(document.querySelectorAll('[role="menuitem"]')).some(el => el.textContent.trim() === '重命名')`;
+      const {x, y} = point;
+      if (narrow) {
+        await page.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{x, y}]});
+        try {
+          await ready(menuReady, "touch long press opens row menu");
+        } finally {
+          await page.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+        }
+      } else {
+        await page.send("Input.dispatchMouseEvent", {type: "mousePressed", x, y, button: "right", clickCount: 1});
+        await page.send("Input.dispatchMouseEvent", {type: "mouseReleased", x, y, button: "right", clickCount: 1});
+      }
+      await ready(menuReady, "row rename menu");
       await page.evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(el => el.textContent.trim() === '重命名').click()`);
       await ready(`!!document.querySelector(${JSON.stringify(`${target} input`)})`, "list title editor mounted");
     };
+
+    // The solo header and list edit the same persisted topic, independent of Agent.name.
+    await open(soloHash, titleButton, soloDisplay);
+    const soloBefore = await headerLayout(page, titleButton);
+    await startEdit(titleButton, titleInput);
+    assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).value`), originalSolo.topic ?? "");
+    await draft(page, titleInput, headerTopic);
+    assertHeaderLayout(soloBefore, await headerLayout(page, titleInput), `${mode} solo title editing`);
+    await pressEditorKey(page, titleInput, "Enter", true);
+    assert.equal(await writesTo(topicPath), 0, "IME does not submit a solo topic");
+    await pressEditorKey(page, titleInput, "Escape");
+    await ready(`!document.querySelector(${JSON.stringify(titleInput)})`, "solo title cancellation");
+    assert.equal(await writesTo(topicPath), 0);
+    await startEdit(titleButton, titleInput);
+    await draft(page, titleInput, headerTopic);
+    await blurFocused(page, titleInput);
+    await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === ${JSON.stringify(headerTopic)}`, "header save updated the solo topic");
+    assert.equal(await writesTo(topicPath), 1);
+    assert.equal((await agentRecord(solo.id)).topic, headerTopic);
+    await showList();
+    await rowHas(headerTopic);
+
     await renameRow();
+    assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(listInput)}).value`), headerTopic);
     const longTopic = `List title ${mode} ${"普通单聊".repeat(36)}`;
     const newTopic = Array.from(longTopic).slice(0, 120).join("");
     await draft(page, listInput, longTopic);
@@ -302,15 +377,48 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
       return field.width > 0 && field.left >= bounds.left && field.right <= bounds.right && document.documentElement.scrollWidth <= innerWidth;
     })()`), true, "Long list title editor remains inside its row");
     await rejectSave(topicPath, { topic: 123 }, listInput, longTopic, /topic.*invalid type/i);
-    await ready(`document.querySelector(${JSON.stringify(row)})?.innerText.includes(${JSON.stringify(newTopic)})`, "list rename persisted");
+    await rowHas(newTopic);
     assert.equal((await agentRecord(solo.id)).topic, newTopic);
-    assert.equal(await writesTo(topicPath), 2);
-    await renameRow();
-    await draft(page, listInput, solo.topic);
-    await pressEditorKey(page, listInput, "Enter");
-    await ready(`document.querySelector(${JSON.stringify(row)})?.innerText.includes(${JSON.stringify(solo.topic)})`, "original solo topic restored");
-    assert.equal((await agentRecord(solo.id)).topic, solo.topic);
     assert.equal(await writesTo(topicPath), 3);
+    await open(soloHash, titleButton, newTopic);
+
+    await startEdit(titleButton, titleInput);
+    await draft(page, titleInput, "   ");
+    await pressEditorKey(page, titleInput, "Enter");
+    await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === '新对话'`, "clearing the header shows the display placeholder");
+    assert.equal((await agentRecord(solo.id)).topic, null);
+    assert.equal(await writesTo(topicPath), 4);
+    await showList();
+    await rowHas("新对话");
+    await renameRow();
+    assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(listInput)}).value`), "", "the placeholder never becomes the editor value");
+    await focusInput(page, listInput);
+    await pressEditorKey(page, listInput, "Enter");
+    await ready(`!document.querySelector(${JSON.stringify(listInput)})`, "empty topic closes as a no-op");
+    assert.equal(await writesTo(topicPath), 4);
+    await renameRow();
+    await draft(page, listInput, headerTopic);
+    await pressEditorKey(page, listInput, "Enter");
+    await rowHas(headerTopic);
+    assert.equal(await writesTo(topicPath), 5);
+    await renameRow();
+    await draft(page, listInput, "   ");
+    await pressEditorKey(page, listInput, "Enter");
+    await rowHas("新对话");
+    assert.equal((await agentRecord(solo.id)).topic, null);
+    assert.equal(await writesTo(topicPath), 6);
+    await open(soloHash, titleButton, "新对话");
+    await startEdit(titleButton, titleInput);
+    assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(titleInput)}).value`), "");
+    await draft(page, titleInput, originalSolo.topic);
+    await pressEditorKey(page, titleInput, "Enter");
+    await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === ${JSON.stringify(soloDisplay)}`, "header restored the original solo topic");
+    assert.equal((await agentRecord(solo.id)).topic, originalSolo.topic);
+    assert.equal((await agentRecord(solo.id)).name, originalSolo.name);
+    assert.equal(await writesTo(`/v1/agents/${solo.id}/name`), 0);
+    assert.equal(await writesTo(topicPath), 7);
+    await showList();
+    await rowHas(soloDisplay);
 
     const teamRow = `[data-row-key="team:${fixture.work}"]`;
     const teamInput = `${teamRow} input`;
@@ -327,8 +435,51 @@ export async function verifyTitleEditor(page, fixture, solo, narrow, consoleErro
     await ready(`document.querySelector(${JSON.stringify(teamRow)})?.innerText.includes(${JSON.stringify(original)})`, "original team list title restored");
     assert.equal(await workTitle(), original);
     assert.equal(await writesTo(workPath), 6);
+    assert.equal((await agentRecord(originalLead.id)).name, originalLead.name);
+    assert.equal((await agentRecord(originalLead.id)).topic, leadTopic);
+    assert.equal((await agentRecord(originalMember.id)).topic, memberTopic);
+    assert.equal((await agentRecord(originalMember.id)).name, originalMember.name);
+
+    // Real browser geometry at compact phone, ordinary phone, landscape touch and large text.
+    const viewport = await page.evaluate(`({width: innerWidth, height: innerHeight, font: document.documentElement.dataset.fontSize})`);
+    const matrix = narrow ? [[320, 844], [390, 844], [844, 390]] : [[viewport.width, viewport.height]];
+    try {
+      for (const [width, height] of matrix) {
+        if (narrow) {
+          await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true, screenWidth: width, screenHeight: height, screenOrientation: { type: width > height ? "landscapePrimary" : "portraitPrimary", angle: width > height ? 90 : 0 } });
+          await ready(`innerWidth === ${width} && innerHeight === ${height}`, `${width}x${height} title viewport`);
+        }
+        for (const font of ["md", "xl"]) {
+          await page.evaluate(`new Promise(resolve => {document.documentElement.dataset.fontSize = ${JSON.stringify(font)}; requestAnimationFrame(() => requestAnimationFrame(resolve))})`);
+          for (const [hash, expected] of [[soloHash, soloDisplay], [`#/work/${fixture.work}/${fixture.second.id}`, original], [`#/s/${fixture.member.id}`, originalMember.name]]) {
+            await open(hash, titleButton, expected);
+            const before = await headerLayout(page, titleButton);
+            await startEdit(titleButton, titleInput);
+            await draft(page, titleInput, hash.startsWith("#/work/") ? long : "宽窄端标题编辑");
+            assertHeaderLayout(before, await headerLayout(page, titleInput), `${width}x${height} ${font} ${hash}`);
+            await pressEditorKey(page, titleInput, "Escape");
+            await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === ${JSON.stringify(expected)}`, "viewport edit cancels without changing identity");
+          }
+        }
+      }
+    } finally {
+      if (narrow) {
+        await page.send("Emulation.setDeviceMetricsOverride", { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: true, screenWidth: viewport.width, screenHeight: viewport.height, screenOrientation: { type: "portraitPrimary", angle: 0 } });
+        await ready(`innerWidth === ${viewport.width} && innerHeight === ${viewport.height}`, "original title viewport restored");
+      }
+      await page.evaluate(`document.documentElement.dataset.fontSize = ${JSON.stringify(viewport.font)}`);
+    }
+    assert.equal(await writesTo(topicPath), 7);
+    assert.equal(await writesTo(workPath), 6);
+    assert.equal(await writesTo(namePath), 3);
   } finally {
     await page.evaluate(`window.fetch = window.__titleEditorCalls.fetch; delete window.__titleEditorCalls;`);
+    for (const [id, topic] of topicsToRestore) await setFixtureTopic(id, topic);
   }
-  console.log(`[PASS] Real-Hub ${mode} title editor — bounded header and controls, IME, cancel, blur, single async write, actual rejection/retry and list rename`);
+  await open(`#/s/${solo.id}`, titleButton, solo.topic || "新对话");
+  await page.send("Page.reload");
+  await ready(`document.querySelector(${JSON.stringify(titleButton)})?.textContent === ${JSON.stringify(solo.topic || "新对话")}`, "solo title survives real page reload");
+  if (narrow) await click(page, `${head} button[aria-label="返回对话列表"]`);
+  await ready(`document.querySelector('[data-row-key="agent:${solo.id}"]')?.innerText.includes(${JSON.stringify(solo.topic || "新对话")})`, "list reload reads the same persisted topic");
+  console.log(`[PASS] Real-Hub ${mode} title editor — independent identities, bidirectional solo topic and clearing, persisted reload, viewport geometry, IME, cancel, blur and real rejection/retry`);
 }

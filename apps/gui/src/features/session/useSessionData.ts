@@ -4,6 +4,7 @@ import { stopProjectRun, useRunTree, useRunsLedBy, useStoppingRun } from "../../
 import { isRunActive } from "../../lib/taskState";
 import { view } from "../../state/activity";
 import { api } from "../../api";
+import { saveSessionTitle, type SessionTitle } from "../../lib/sessionTitle";
 import { useAgents, useWorkGroupMembers } from "../../state/agents";
 import { useHubData } from "../../state/hub";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../state/outbox";
@@ -101,7 +102,10 @@ export function useSessionData(name: string, activeRun?: Run, onRunStopped?: () 
     resumeData: resume.data,
     resumeError: resume.error,
     actions: {
-      renameAgent: (nextName: string) => api.renameAgent(agentId!, nextName),
+      renameTitle: async (title: SessionTitle, draft: string) => {
+        await saveSessionTitle(api, title, draft);
+        agents.reload();
+      },
       cancelTurn: () => api.cancelAgent(agentId!),
       interruptTask: () => api.interruptExecution(agentId!).then(execution.reload),
       stopAgent: () => api.stopAgent(agentId!),

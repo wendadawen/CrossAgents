@@ -6,6 +6,7 @@ import type { WorkRound } from "@bindings/WorkRound";
 import { ProgressStrip, SessionView, headWord, type RoundMark } from "../features/session";
 import { activityWord } from "../lib/taskWord";
 import { WorkTitleEditor } from "../lib/WorkTitleEditor";
+import { sessionTitleText, workSessionTitle } from "../lib/sessionTitle";
 import { NarrowBackButton } from "../shell/BackButton";
 import type { ToolControl } from "../state/paneTypes";
 import { replaceNavigate } from "../state/router";
@@ -95,16 +96,17 @@ export function WorkView({ context, toolControl, confirmDelete, focusMessageId, 
   const isLead = conversation === work.lead;
   const identity = agents.data?.find((agent) => agent.id === conversation);
   const historyOnly = identity?.team_work_id !== work.id;
+  const titleTarget = workSessionTitle(work);
   const title = !isLead ? undefined : renaming ? (
     <WorkTitleEditor
       label="团队名称"
-      value={work.title}
+      title={titleTarget}
       onClose={() => setRenaming(false)}
-      onSave={(next) => renameWork(work.id, next, setToast)}
+      onSave={(next) => renameWork(titleTarget, next, setToast)}
     />
   ) : (
     <button type="button" className="title ca-chat-title name-button" title="点击改名" onClick={() => setRenaming(true)}>
-      {work.title}
+      {sessionTitleText(titleTarget)}
     </button>
   );
 
@@ -138,7 +140,7 @@ export function WorkView({ context, toolControl, confirmDelete, focusMessageId, 
       onRunStopped={reloadAll}
       head={{
         title,
-        loadingTitle: isLead ? work.title : identity?.name,
+        loadingTitle: isLead ? sessionTitleText(titleTarget) : identity?.name,
         state: word,
         below,
         sub: currentRun ? <ProgressStrip run={currentRun} taskActivity={taskActivity} tasks={tasks} agents={agents.data} inline waiting={waitingForPerson || word?.tone === "you"} /> : undefined,
