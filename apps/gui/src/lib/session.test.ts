@@ -57,6 +57,7 @@ const { noteTurn, pulseKnown } = await import("../state/activity.ts");
 const { foldRunTreeEvent, runIdFromEvent } = await import("../state/runTree.ts");
 const { noteKnownSeq } = await import("../hubEvents.ts");
 const { api } = await import("../api.ts");
+const { loadToolCallDetail } = await import("./toolDetail.ts");
 
 type Turn = ReturnType<typeof turnsOf>[number];
 
@@ -208,6 +209,57 @@ test("toolCallNeedsDetail detects slimmed tool calls without detail or output", 
     }),
     false,
   );
+});
+
+test("lazy detail requests and cache are isolated by agent, turn and tool call", async () => {
+  const requests: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    requests.push(path);
+    const [, agentId, messageId, toolCallId] = path.match(/^\/v1\/agents\/([^/]+)\/turns\/([^/]+)\/tools\/([^/]+)$/)!;
+    return new Response(JSON.stringify({
+      message_id: messageId,
+      tool_call_id: decodeURIComponent(toolCallId),
+      output: `${agentId}/${messageId}`,
+    }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const callId = "same/tool id";
+    const first = loadToolCallDetail("detail-a", "turn-1", callId);
+    assert.equal(loadToolCallDetail("detail-a", "turn-1", callId), first);
+    const second = loadToolCallDetail("detail-a", "turn-2", callId);
+    const otherAgent = loadToolCallDetail("detail-b", "turn-1", callId);
+    const results = await Promise.all([first, second, otherAgent]);
+    assert.deepEqual(results.map((response) => response.output), ["detail-a/turn-1", "detail-a/turn-2", "detail-b/turn-1"]);
+    assert.deepEqual(requests, [
+      "/v1/agents/detail-a/turns/turn-1/tools/same%2Ftool%20id",
+      "/v1/agents/detail-a/turns/turn-2/tools/same%2Ftool%20id",
+      "/v1/agents/detail-b/turns/turn-1/tools/same%2Ftool%20id",
+    ]);
+    assert.deepEqual(await loadToolCallDetail("detail-a", "turn-1", callId), results[0]);
+    assert.deepEqual(await loadToolCallDetail("detail-a", "turn-2", callId), results[1]);
+    assert.equal(requests.length, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a lazy detail response for the wrong turn is rejected and never cached", async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    message_id: ++requests === 1 ? "wrong-turn" : "wanted-turn",
+    tool_call_id: "tool",
+    output: "result",
+  }), { status: 200 })) as typeof fetch;
+  try {
+    await assert.rejects(loadToolCallDetail("mismatch-agent", "wanted-turn", "tool"), /工具详情与当前调用不匹配/);
+    assert.equal((await loadToolCallDetail("mismatch-agent", "wanted-turn", "tool")).message_id, "wanted-turn");
+    assert.equal(requests, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("runTree helpers resolve affected run_id and fold status/task changes", () => {

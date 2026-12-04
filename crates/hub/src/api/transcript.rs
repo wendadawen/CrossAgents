@@ -145,18 +145,22 @@ pub(super) async fn transcript(
 /// Full output & structured detail of a single tool call (lazy load for `slim=true` transcripts).
 pub(super) async fn tool_call_detail(
     State(state): State<Arc<AppState>>,
-    Path((key, tool_call_id)): Path<(String, String)>,
+    Path((key, message_id, tool_call_id)): Path<(String, String, String)>,
 ) -> ApiResult<Json<ToolCallDetailResponse>> {
     let agent = super::agent_by_key(&state, &key).await?;
+    let message_id: MessageId = message_id
+        .parse()
+        .map_err(|_| AppError::bad_request(format!("invalid message id: {message_id}")))?;
     let slot = fold_agent(&state, agent.id).await?;
-    let (output, detail) = slot.fold.tool_call(&tool_call_id).ok_or_else(|| {
+    let (output, detail) = slot.fold.tool_call(message_id, &tool_call_id).ok_or_else(|| {
         AppError::new(
             StatusCode::NOT_FOUND,
             ErrorCode::NotFound,
-            format!("tool call {tool_call_id} not found for {}", agent.name),
+            format!("tool call {tool_call_id} not found in turn {message_id} of {}", agent.name),
         )
     })?;
     Ok(Json(ToolCallDetailResponse {
+        message_id,
         tool_call_id,
         output,
         detail,

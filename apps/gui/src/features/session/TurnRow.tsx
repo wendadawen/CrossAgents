@@ -13,7 +13,7 @@ import { TurnChanges, TurnFoot, WaitingTurn } from "./LiveStatus";
 import { LiveLine } from "./LiveTurn";
 import { Steps } from "./ToolSteps";
 import { TurnItem } from "./TurnItem";
-import { ShownLive } from "./sessionContext";
+import { ShownLive, ToolTurnContext } from "./sessionContext";
 import styles from "./Session.module.css";
 
 function AnswerNote({ answer, at }: { answer: AnsweredQuestion; at: string }) {
@@ -66,28 +66,30 @@ export const TurnRow = memo(function TurnRow({
         <PeerMessage turn={turn} agents={agents} tree={tree} />
       )}
       <TurnEnded.Provider value={!!turn.completed_at}>
-        <ShownLive.Provider value={{ id: shownLive, set: setShownLive }}>
-          {blocks.map((block, i) =>
-            block.kind === "steps" ? (
-              <Steps
-                key={i}
-                steps={block.steps}
-                cwd={agent.cwd}
-                live={running && i === blocks.length - 1 ? setShownLive : undefined}
+        <ToolTurnContext.Provider value={{ agentId: agent.id, messageId: turn.message_id }}>
+          <ShownLive.Provider value={{ id: shownLive, set: setShownLive }}>
+            {blocks.map((block, i) =>
+              block.kind === "steps" ? (
+                <Steps
+                  key={i}
+                  steps={block.steps}
+                  cwd={agent.cwd}
+                  live={running && i === blocks.length - 1 ? setShownLive : undefined}
+                />
+              ) : (
+                <TurnItem key={i} item={block.item} streaming={running && i === blocks.length - 1} />
+              ),
+            )}
+            {running && (
+              <LiveLine
+                agentId={agent.id}
+                since={turn.started_at!}
+                lastOutputAt={turn.last_output_at}
+                items={turn.items}
               />
-            ) : (
-              <TurnItem key={i} item={block.item} streaming={running && i === blocks.length - 1} />
-            ),
-          )}
-          {running && (
-            <LiveLine
-              agentId={agent.id}
-              since={turn.started_at!}
-              lastOutputAt={turn.last_output_at}
-              items={turn.items}
-            />
-          )}
-        </ShownLive.Provider>
+            )}
+          </ShownLive.Provider>
+        </ToolTurnContext.Provider>
       </TurnEnded.Provider>
       {turn.completed_at && <TurnFoot turn={turn} />}
       {turn.completed_at && turn.diff && <TurnChanges turn={turn} agent={agent} />}

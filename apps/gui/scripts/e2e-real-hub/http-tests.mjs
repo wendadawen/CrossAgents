@@ -201,12 +201,16 @@ export async function verifyCommandLogPersistence(hub, agent) {
 
   const laterMessage = randomUUID();
   append([
+    ["agent.tool_call", { ...call, title: "Repeated start", kind: null, status: "in_progress" }],
     ["agent.tool_output", { ...call, text: suffix }],
     ["agent.tool_detail", { ...call, detail: { exit_code: run.status, output: "COMMAND_LOG_E2E_FINAL_REPORT\n", changes: [] } }],
     ["agent.tool_call_updated", { ...call, title: "Finished", status: "failed" }],
+    ["agent.tool_call_updated", { ...call, title: "Late update", status: "in_progress" }],
     ["agent.turn_completed", { id, message_id, stop_reason: "end_turn" }],
     ["agent.input", { id, message_id: laterMessage, text: "Later history page", queued: false }],
     ["agent.turn_started", { id, message_id: laterMessage }],
+    ["agent.tool_call", { ...call, title: "Later command", kind: "execute", status: "completed" }],
+    ["agent.tool_detail", { ...call, detail: { command: "echo later", changes: [] } }],
     ["agent.turn_completed", { id, message_id: laterMessage, stop_reason: "end_turn" }],
   ]);
   const newest = await hubRequest(hub.port, "GET", `${path}?limit=1`, auth);
@@ -215,6 +219,7 @@ export async function verifyCommandLogPersistence(hub, agent) {
   const before = newest.json().entries[0].seq;
   const older = await hubRequest(hub.port, "GET", `${path}?limit=1&before=${before}`, auth);
   assert.equal(older.status, 200);
+  assert.equal(older.json().entries[0].items.length, 1);
   const restored = older.json().entries[0].items[0];
   assert.equal(restored.output, run.stdout);
   assert.equal(restored.title, command);
@@ -224,9 +229,15 @@ export async function verifyCommandLogPersistence(hub, agent) {
   assert.equal(restored.status, "failed");
   const slim = await hubRequest(hub.port, "GET", `${path}?limit=1&before=${before}&slim=true`, auth);
   assert.equal(slim.json().entries[0].items[0].has_detail, true);
-  const detail = await hubRequest(hub.port, "GET", `/v1/agents/${id}/tools/${tool_call_id}`, auth);
+  const detail = await hubRequest(hub.port, "GET", `/v1/agents/${id}/turns/${message_id}/tools/${tool_call_id}`, auth);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.json().message_id, message_id);
   assert.deepEqual(detail.json().detail, restored.detail);
   assert.equal(detail.json().output, restored.output);
+  const laterDetail = await hubRequest(hub.port, "GET", `/v1/agents/${id}/turns/${laterMessage}/tools/${tool_call_id}`, auth);
+  assert.equal(laterDetail.status, 200);
+  assert.equal(laterDetail.json().message_id, laterMessage);
+  assert.equal(laterDetail.json().detail.command, "echo later");
   const replay = await hubRequest(hub.port, "GET", `/v1/events?since=${cutoff}&agent=${id}&follow=false`, auth);
   assert.equal(replay.status, 200);
   const events = replay.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)));

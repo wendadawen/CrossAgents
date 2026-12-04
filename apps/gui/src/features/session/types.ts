@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
+import type { AgentId } from "@bindings/AgentId";
 import type { ExecutionActivity } from "@bindings/ExecutionActivity";
 import type { AgentExecution } from "@bindings/AgentExecution";
 import type { Handoff } from "@bindings/Handoff";
+import type { MessageId } from "@bindings/MessageId";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import type { IconName } from "../../ui/Marks";
@@ -52,7 +54,7 @@ export type ToolDetailState = {
   retry: () => void;
 };
 
-export type ToolDetailHook = (agentId: string | undefined, step: ToolCall, enabled?: boolean) => ToolDetailState;
+export type ToolDetailHook = (agentId: AgentId, messageId: MessageId, step: ToolCall, enabled?: boolean) => ToolDetailState;
 
 export type Note =
   | Handoff

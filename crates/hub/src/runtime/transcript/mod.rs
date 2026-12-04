@@ -7,13 +7,15 @@ use crossagents_api_types::{
     AgentExit, TimelineEntry, TimelineNoticeLevel, TranscriptItem, TranscriptTurn, TranscriptUsage,
     TurnDiffStat,
 };
-use crossagents_core::{AgentId, Event, EventKind, MessageId, ToolDetail};
+use crossagents_core::{AgentId, Event, EventKind, MessageId};
 
 mod cache;
 mod timeline;
+mod tool_calls;
 
 pub(crate) use cache::{FoldCache, FoldSlot};
 pub(crate) use timeline::apply_round_places;
+use tool_calls::{find_tool_call_mut, merge_tool_call, merge_tool_detail};
 
 /// Folds an agent's events, oldest first, into a single chronological timeline.
 #[derive(Debug, Default)]
@@ -99,14 +101,17 @@ impl Fold {
         (entries, total, start > 0)
     }
 
-    /// The full `(output, detail)` of a single tool call by id.
+    /// The full `(output, detail)` of a single tool call in the addressed turn.
     pub(crate) fn tool_call(
         &self,
+        message_id: MessageId,
         target_id: &str,
     ) -> Option<(Option<String>, Option<Box<crossagents_core::ToolDetail>>)> {
         self.turns()
             .rev()
-            .flat_map(|turn| turn.items.iter().rev())
+            .find(|turn| turn.message_id == message_id)?
+            .items
+            .iter()
             .find_map(|item| match item {
                 TranscriptItem::ToolCall {
                     tool_call_id,
@@ -283,15 +288,19 @@ impl Fold {
             } => {
                 if let Some(turn) = self.active_turn_mut() {
                     advance_output_at(turn, event.ts);
-                    turn.items.push(TranscriptItem::ToolCall {
-                        tool_call_id: tool_call_id.clone(),
-                        title: title.clone(),
-                        kind: kind.clone(),
-                        status: *status,
-                        output: None,
-                        detail: None,
-                        has_detail: None,
-                    });
+                    if let Some(item) = find_tool_call_mut(turn, tool_call_id) {
+                        merge_tool_call(item, Some(title), kind.as_deref(), Some(*status));
+                    } else {
+                        turn.items.push(TranscriptItem::ToolCall {
+                            tool_call_id: tool_call_id.clone(),
+                            title: title.clone(),
+                            kind: kind.clone(),
+                            status: *status,
+                            output: None,
+                            detail: None,
+                            has_detail: None,
+                        });
+                    }
                 }
             }
             EventKind::AgentToolOutput {
@@ -418,16 +427,7 @@ impl Fold {
                 ..
             } => {
                 self.update_call(tool_call_id, event.ts, |item| {
-                    if let TranscriptItem::ToolCall { title, status, detail, .. } = item {
-                        if let Some(new_title) = new_title
-                            && detail.as_ref().is_none_or(|d| d.command.is_none())
-                        {
-                            title.clone_from(new_title);
-                        }
-                        if let Some(new_status) = new_status {
-                            *status = *new_status;
-                        }
-                    }
+                    merge_tool_call(item, new_title.as_deref(), None, *new_status);
                 });
             }
             EventKind::AgentSteered {
@@ -532,9 +532,7 @@ impl Fold {
         apply: impl FnOnce(&mut TranscriptItem),
     ) {
         for turn in self.entries.iter_mut().rev().filter_map(TimelineEntry::as_turn_mut) {
-            if let Some(item) = turn.items.iter_mut().find(|item| {
-                matches!(item, TranscriptItem::ToolCall { tool_call_id: id, .. } if id == tool_call_id)
-            }) {
+            if let Some(item) = find_tool_call_mut(turn, tool_call_id) {
                 apply(item);
                 advance_output_at(turn, at);
                 return;
@@ -567,23 +565,6 @@ impl Fold {
                 .message_id,
         };
         self.turn_mut(id)
-    }
-}
-
-/// Detail events can carry different fields at different stages of a tool call.
-fn merge_tool_detail(detail: &mut ToolDetail, update: &ToolDetail) {
-    macro_rules! update_field {
-        ($($field:ident),+ $(,)?) => {$(
-            if let Some(value) = &update.$field {
-                detail.$field = Some(value.clone());
-            }
-        )+};
-    }
-    update_field!(command, cwd, output, arguments, result, error);
-    detail.exit_code = update.exit_code.or(detail.exit_code);
-    detail.duration_ms = update.duration_ms.or(detail.duration_ms);
-    if !update.changes.is_empty() {
-        detail.changes.clone_from(&update.changes);
     }
 }
 
