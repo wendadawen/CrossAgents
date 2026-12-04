@@ -1,17 +1,20 @@
 import { useEffect } from "react";
+import { type BrowserOwner, visibleDock } from "../lib/browserTabs";
 import { shownTab } from "../lib/docks";
 import { useFeatureSupport } from "../lib/features";
 import { useHosts } from "../lib/useHosts";
 import { usePlatform } from "../platform";
 import { useTabShows } from "../shell/terminal";
 import { useWorkContext } from "../lib/useWorkContext";
-import { closeTools, useLayout } from "../state/panes";
+import { isWebTab, type TabId } from "../state/paneTypes";
+import { closeTools, useLayout, useToolViewer } from "../state/panes";
 import { replaceNavigate, useRouteTransition } from "../state/router";
 import { useSidebar } from "../state/sidebarState";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./routes";
 
 export type DockTools = {
   follow?: string;
+  viewer: BrowserOwner | null;
   run?: string;
   onClose: () => void;
 };
@@ -20,7 +23,7 @@ export type DockTools = {
 export function useAppRouteState() {
   const { route, direction, key: transitionKey } = useRouteTransition();
   const [section, a, b, c] = route;
-  const { state, peek } = useLayout();
+  const { state, scope, peek } = useLayout();
   const { layout } = usePlatform();
   const narrow = layout === "narrow";
   const wide = layout === "wide";
@@ -47,20 +50,26 @@ export function useAppRouteState() {
 
   const { hosts, activeHostId } = useHosts();
 
-  const shows = useTabShows();
-  const docks = state.docks;
-  const bottomShows = docks.bottom.open && docks.bottom.tabs.some(shows);
-  const bottomTab = shownTab({ ...docks.bottom, tabs: docks.bottom.tabs.filter(shows) });
+  const activeSection = redirect ? "" : section;
+  const conversationRoute = (activeSection === "s" || activeSection === "work") && !!a;
+  const agent = conversationRoute && (scope.hostId === activeHostId || (__MOCK__ && scope.hostId === "unpaired" && !activeHostId))
+    ? context.agents.data?.find((agent) => agent.id === follow && !agent.archived_at)
+    : undefined;
+  const viewer = useToolViewer(scope, agent?.id ?? null);
+  const terminalShows = useTabShows();
+  const ownerOf = (tab: TabId) => isWebTab(tab) ? state.web[tab]?.owner : undefined;
+  const right = visibleDock(state.docks.right, scope, viewer, ownerOf, terminalShows);
+  const bottom = visibleDock(state.docks.bottom, scope, viewer, ownerOf, terminalShows);
+  const bottomShows = bottom.open && bottom.tabs.length > 0;
+  const bottomTab = shownTab(bottom);
 
   let tools: DockTools | null = null;
-  const activeSection = redirect ? "" : section;
   if ((activeSection === "s" || activeSection === "work") && a) {
-    tools = { follow, run: workRun, onClose: closeTools };
+    tools = { follow, viewer, run: workRun, onClose: closeTools };
   }
 
-  const { right, bottom } = docks;
-  const panelOpen = !!tools && (wide ? right.open && right.tabs.some(shows) : right.open || peek);
-  const below = wide && !!tools && bottom.open && bottom.tabs.some(shows);
+  const panelOpen = !!tools && (wide ? right.open && right.tabs.length > 0 : right.open || peek);
+  const below = wide && !!tools && bottomShows;
   const listHidden = !narrow && !sidebar.docked;
 
   return {

@@ -1,7 +1,8 @@
 // Page store and hold/lifecycle helpers for built-in browser tabs (`web:<id>`).
 import { useSyncExternalStore } from "react";
 import { getNativeBrowser, holdAfterRequest, holdLapsed, type Hold } from "../../lib/browserControl";
-import { rememberWeb } from "../../state/paneStore";
+import { updateWeb, ownsWeb } from "../../state/paneStore";
+import type { BrowserOwner } from "../../lib/browserTabs";
 import { webTab, type WebTab } from "../../state/paneTypes";
 import { formatFailLoadError, pageName } from "./model";
 import { createNativeWebview } from "./nativeWebview";
@@ -9,6 +10,7 @@ import {
   browserAvailable,
   getViewSnapshot,
   listeners,
+  isPageLive,
   mockBrowser,
   pages,
   publishPages,
@@ -30,12 +32,12 @@ const subscribe = (l: () => void) => {
 };
 
 const usePages = () => useSyncExternalStore(subscribe, getViewSnapshot);
-export const usePage = (tab: WebTab) => usePages().find((p) => p.tab === tab);
+export const usePage = (tab: WebTab) => usePages().find((p) => p.tab === tab && isPageLive(p));
 
 export function useBrowserLabel(): (tab: WebTab) => string {
   const all = usePages();
   return (tab) => {
-    const page = all.find((p) => p.tab === tab);
+    const page = all.find((p) => p.tab === tab && isPageLive(p));
     return page ? pageName(page) : "网页";
   };
 }
@@ -43,7 +45,7 @@ export function useBrowserLabel(): (tab: WebTab) => string {
 function updateUrl(page: Page, url: string | undefined) {
   if (!url || url === page.url) return;
   page.url = url;
-  rememberWeb(page.tab, url, page.owner);
+  updateWeb(page.tab, url, page.owner);
 }
 
 function clearHoldTimer(page: Page) {
@@ -53,6 +55,7 @@ function clearHoldTimer(page: Page) {
 }
 
 function setHold(page: Page, hold: Hold | null) {
+  if (!isPageLive(page)) return;
   page.controller = hold;
   clearHoldTimer(page);
   if (hold?.kind === "agent") {
@@ -60,7 +63,7 @@ function setHold(page: Page, hold: Hold | null) {
       page.id,
       setTimeout(() => {
         holdTimers.delete(page.id);
-        if (!holdLapsed(page.controller, Date.now())) return;
+        if (!isPageLive(page) || !holdLapsed(page.controller, Date.now())) return;
         page.controller = null;
         publishPages();
       }, Math.max(0, hold.until - Date.now())),
@@ -74,7 +77,8 @@ export const noteAgentRequest = (page: Page, agent: string) =>
 export const takeOverPage = (page: Page) => setHold(page, { kind: "human" });
 export const handBackPage = (page: Page) => setHold(page, null);
 
-export function createPage(id: string, url: string, owner: string, title?: string): Page {
+export function createPage(id: string, url: string, owner: BrowserOwner, onOpen: (page: Page, url: string) => void, title?: string): Page {
+  if (!ownsWeb(webTab(id), owner)) throw new Error("浏览器标签归属已失效");
   const page: Page = {
     id,
     tab: webTab(id),
@@ -105,13 +109,18 @@ export function createPage(id: string, url: string, owner: string, title?: strin
     }
     page.loading = false;
   } else if (nativeBridge) {
-    page.native = createNativeWebview(nativeBridge, page.created, url, {
+    page.native = createNativeWebview(nativeBridge, crypto.randomUUID(), owner.scope.hostId, url, {
+      onOpen(url) {
+        if (isPageLive(page)) onOpen(page, url);
+      },
       onStarted() {
+        if (!isPageLive(page)) return;
         page.loading = true;
         page.problem = null;
         publishPages();
       },
       onFinished(state) {
+        if (!isPageLive(page)) return;
         page.wcId = state.id;
         page.loading = false;
         page.back = state.back;
@@ -121,11 +130,13 @@ export function createPage(id: string, url: string, owner: string, title?: strin
         settlePage(page, null);
       },
       onTitle(nextTitle) {
+        if (!isPageLive(page)) return;
         if (nextTitle === page.title) return;
         page.title = nextTitle;
         publishPages();
       },
       onError(message) {
+        if (!isPageLive(page)) return;
         page.loading = false;
         page.problem = formatFailLoadError(message);
         publishPages();
@@ -134,14 +145,18 @@ export function createPage(id: string, url: string, owner: string, title?: strin
     });
   }
 
-  rememberWeb(page.tab, page.url, page.owner);
+  updateWeb(page.tab, page.url, page.owner);
   publishPages();
   return page;
 }
 
-export function disposePage(page: Page) {
-  clearHoldTimer(page);
-  page.native?.dispose();
+export async function disposePage(page: Page) {
+  if (pages.get(page.id) !== page) return;
   pages.delete(page.id);
+  clearHoldTimer(page);
+  settlePage(page, "浏览器标签已关闭");
+  const closed = page.native?.dispose();
   mockBrowser()?.close(page.tab);
+  publishPages();
+  await closed;
 }

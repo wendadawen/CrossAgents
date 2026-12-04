@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { observeWebviewOcclusion } from "./nativeWebview.ts";
+import { createNativeWebview, observeWebviewOcclusion } from "./nativeWebview.ts";
 import {
   canGoBack,
   canGoForward,
@@ -76,6 +76,7 @@ test("parseBrowserRequest validates hub browser.request payloads", () => {
   assert.equal(parseBrowserRequest(null), null);
   assert.equal(parseBrowserRequest({ type: "other", data: { id: "1", tool: "t" } }), null);
   assert.equal(parseBrowserRequest({ type: "browser.request", data: { id: 1, tool: "t" } }), null);
+  assert.equal(parseBrowserRequest({ type: "browser.request", data: { id: "1", tool: "t", agent: { name: "Maya" } } }), null);
 
   assert.deepEqual(
     parseBrowserRequest({
@@ -160,4 +161,45 @@ test("observeWebviewOcclusion never attaches subtree:true to document.body and B
   const toolbarSrc = readFileSync(new URL("./BrowserToolbar.tsx", import.meta.url), "utf8");
   assert.equal(toolbarSrc.includes("}, [url]);"), true);
   assert.equal(toolbarSrc.includes("}, [url, typing]);"), false);
+});
+
+test("native popup stays on its opener channel and disposed callbacks are ignored", async () => {
+  const callbacks = new Map<string, (event: import("../../browserBridge.d.ts").NativeBrowserEvent) => void>();
+  const closed: string[] = [];
+  const navigated: string[] = [];
+  let finishCreate!: () => void;
+  const pending = new Promise<void>((resolve) => { finishCreate = resolve; });
+  const native: import("../../browserBridge.d.ts").NativeBrowser = {
+    create: (id, _hostId, _url, event) => {
+      callbacks.set(id, event);
+      return id === "first" ? pending : Promise.resolve();
+    },
+    bounds: async () => {},
+    navigate: async (id) => { navigated.push(id); },
+    step: async () => {},
+    style: async () => {},
+    close: async (id) => { closed.push(id); },
+  };
+  const opens: string[] = [];
+  const eventsFor = (name: string) => ({
+    onOpen: (url: string) => { opens.push(`${name}:${url}`); },
+    onStarted: () => {},
+    onFinished: () => {},
+    onTitle: () => {},
+    onError: () => {},
+  });
+  const a = createNativeWebview(native, "first", "hub-a", "about:blank", eventsFor("A"));
+  const b = createNativeWebview(native, "second", "hub-a", "about:blank", eventsFor("B"));
+  callbacks.get("first")!({ kind: "open", url: "https://a.example/" });
+  callbacks.get("second")!({ kind: "open", url: "https://b.example/" });
+  const lateNavigate = a.navigate("https://late.example/");
+  const closing = a.dispose();
+  callbacks.get("first")!({ kind: "open", url: "https://closed.example/" });
+  finishCreate();
+  await assert.rejects(lateNavigate, /已关闭/);
+  await closing;
+  assert.deepEqual(closed, ["first"]);
+  assert.deepEqual(navigated, []);
+  assert.deepEqual(opens, ["A:https://a.example/", "B:https://b.example/"]);
+  await b.dispose();
 });

@@ -2,9 +2,8 @@
 
 import { errorText } from "../../lib/apiClient";
 import { getBrowserBridge, runBrowserWait } from "../../lib/browserControl";
-import { ownedBy, refusal } from "../../lib/browserTabs";
-import { showDockOf } from "../../state/paneTabs";
-import { viewerNow } from "../../state/paneStore";
+import { OTHER_CONVERSATION, sameBrowserOwner, type BrowserOwner, type BrowserScope } from "../../lib/browserTabs";
+import { browserScopeNow } from "../../state/paneStore";
 import { isChromeTab, pageName } from "./model";
 import {
   HUMAN_CONTROL,
@@ -21,8 +20,7 @@ import {
 } from "./navigation";
 import { noteAgentRequest, type Page } from "./store";
 import {
-  closeBrowserTab,
-  getPage,
+  closeBrowserPage,
   isPageLive,
   listOwnedPages,
   mustOwnedPage,
@@ -36,6 +34,7 @@ async function runChromeTool(
   input: Record<string, unknown>,
   fileUrl: (path: string) => Promise<string>,
   chromeAction: (payload: Record<string, unknown>) => Promise<unknown>,
+  ensureScope: () => void,
 ): Promise<unknown> {
   if (tool === "browser_open") {
     const url = await resolveRequestedUrl(input, fileUrl);
@@ -44,6 +43,7 @@ async function runChromeTool(
   if (tool === "browser_wait") {
     return runBrowserWait({
       input,
+      onTick: ensureScope,
       probe: (cond) =>
         chromeAction({
           tab: input.tab,
@@ -58,18 +58,23 @@ async function runChromeTool(
   return chromeAction({ ...input, tool });
 }
 
-export async function runBrowserTool(
+async function runBrowserTool(
   tool: string,
   input: Record<string, unknown>,
-  agentId: string,
+  owner: BrowserOwner,
   control: (page: Page) => void,
 ): Promise<unknown> {
+  const ensureScope = () => {
+    if (owner.scope !== browserScopeNow()) throw new Error("Hub 已切换，浏览器操作已取消");
+  };
+  ensureScope();
   const browser = getBrowserBridge();
   if (!browser) throw new Error("这个窗口没有内置浏览器");
 
   if (tool === "browser_tabs") {
-    const localTabs = listOwnedPages(agentId).map(tabInfoOf);
     const chromeStatus = await browser.chromeStatus?.().catch(() => null);
+    ensureScope();
+    const localTabs = listOwnedPages(owner).map(tabInfoOf);
     const extTabs = (chromeStatus?.tabs ?? []).map((t) => ({
       tab: t.tab,
       url: t.url,
@@ -80,34 +85,42 @@ export async function runBrowserTool(
   }
 
   const resolveAgentFileUrl = async (path: string) => {
-    if (!browser.scopedFileUrl || !agentId) {
+    if (!browser.scopedFileUrl || !owner.agentId) {
       throw new Error("当前连接不支持预览工作区文件");
     }
-    return browser.scopedFileUrl(`/v1/agents/${encodeURIComponent(agentId)}`, path);
+    ensureScope();
+    return browser.scopedFileUrl(`/v1/agents/${encodeURIComponent(owner.agentId)}`, path);
   };
 
   if (isChromeTab(input.tab) && browser.chromeAction) {
-    return runChromeTool(tool, input, resolveAgentFileUrl, browser.chromeAction);
+    return runChromeTool(tool, input, resolveAgentFileUrl, (payload) => {
+      ensureScope();
+      return browser.chromeAction!(payload);
+    }, ensureScope);
   }
 
   if (tool === "browser_open") {
+    const known = typeof input.tab === "string" && input.tab
+      ? mustOwnedPage(input.tab, "browser_open", owner) : undefined;
+    if (known) control(known);
     const url = await resolveRequestedUrl(input, resolveAgentFileUrl);
-    if (typeof input.tab === "string" && input.tab) {
-      const known = mustOwnedPage(input.tab, "browser_open", agentId);
+    ensureScope();
+    if (known) {
+      control(known);
       navigatePage(known, url);
       await whenLoaded(known);
       return { tab: known.id, url: known.url, title: pageName(known) };
     }
-    const page = openBrowserTab({ url, owner: agentId });
+    const page = openBrowserTab({ url, owner });
     control(page);
-    if (ownedBy(agentId, viewerNow())) showDockOf(page.tab);
     await whenLoaded(page);
     return { tab: page.id, url: page.url, title: pageName(page) };
   }
 
-  const page = mustOwnedPage(input.tab, tool, agentId);
+  const page = mustOwnedPage(input.tab, tool, owner);
+  control(page);
   if (tool === "browser_close") {
-    closeBrowserTab(page.tab);
+    await closeBrowserPage(page);
     return { ok: true };
   }
   if (tool === "browser_navigate") {
@@ -120,6 +133,7 @@ export async function runBrowserTool(
   }
 
   const wcId = await whenAttached(page);
+  control(page);
   switch (tool) {
     case "browser_snapshot": {
       const selector = typeof input.selector === "string" && input.selector.trim() ? input.selector.trim() : undefined;
@@ -158,7 +172,11 @@ export async function runBrowserTool(
           if (page.controller?.kind === "human") throw new Error(HUMAN_CONTROL);
           control(page);
         },
-        probe: async (cond) => browser.probe(await whenAttached(page), cond),
+        probe: async (cond) => {
+          const id = await whenAttached(page);
+          control(page);
+          return browser.probe(id, cond);
+        },
       });
     case "browser_screenshot": {
       const shot = await browser.screenshot(wcId);
@@ -174,33 +192,33 @@ export async function runBrowserTool(
 /** Claims a hub `browser.request` and posts its result; skips if another window claimed it first. */
 export async function serveBrowserRequest(
   request: BrowserRequest,
+  scope: BrowserScope,
   hub: {
     claim(id: string): Promise<unknown>;
     postResult(id: string, result: ToolResult): Promise<void>;
   },
 ) {
+  const current = () => scope === browserScopeNow();
+  if (!current()) return;
   try {
     await hub.claim(request.id);
   } catch {
     return;
   }
-  const target = getPage(request.input.tab);
-  const no = target && refusal(target.owner, request.agentId);
-  if (no) {
-    await hub.postResult(request.id, { ok: false, error: no }).catch(() => undefined);
-    return;
-  }
-  if (target?.controller?.kind === "human") {
-    await hub.postResult(request.id, { ok: false, error: HUMAN_CONTROL }).catch(() => undefined);
-    return;
-  }
-  const take = (page: Page) => noteAgentRequest(page, request.agent);
-  if (target) take(target);
+  if (!current()) return;
+
+  const owner = { scope, agentId: request.agentId };
+  const take = (page: Page) => {
+    if (!isPageLive(page)) throw new Error("浏览器标签已关闭");
+    if (!sameBrowserOwner(page.owner, owner)) throw new Error(OTHER_CONVERSATION);
+    if (page.controller?.kind === "human") throw new Error(HUMAN_CONTROL);
+    noteAgentRequest(page, request.agent);
+  };
   let result: ToolResult;
   try {
-    result = { ok: true, output: await runBrowserTool(request.tool, request.input, request.agentId, take) };
+    result = { ok: true, output: await runBrowserTool(request.tool, request.input, owner, take) };
   } catch (err) {
     result = { ok: false, error: errorText(err) };
   }
-  await hub.postResult(request.id, result).catch(() => undefined);
+  if (current()) await hub.postResult(request.id, result).catch(() => undefined);
 }

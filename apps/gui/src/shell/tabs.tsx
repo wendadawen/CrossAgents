@@ -7,6 +7,8 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { Icon } from "../ui";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { browserAvailable, closeBrowserTab, newBrowserTab, useBrowserLabel } from "./browserDock";
+import { sameBrowserOwner, type BrowserOwner } from "../lib/browserTabs";
+import { viewerOwnerNow } from "../state/paneStore";
 import type { DockId } from "../lib/docks";
 import { dropTarget, type Drop, type Rect, type Strip } from "../lib/dockDrop";
 import { closedKinds, paneLabel } from "../state/paneKinds";
@@ -19,7 +21,7 @@ import tc from "./ToolColumn.module.css";
 /** Pixels a pointer moves before a press on a tab becomes a drag. */
 const DRAG_FROM = 5;
 
-type Drag = { tab: TabId; x: number; y: number; drop: Drop | null };
+type Drag = { tab: TabId; owner: BrowserOwner | null; x: number; y: number; drop: Drop | null };
 let drag: Drag | null = null;
 const listeners = new Set<() => void>();
 const setDrag = (next: Drag | null) => {
@@ -59,7 +61,7 @@ function measure(x: number, y: number, tab: TabId): Drop | null {
 }
 
 /** Press on a tab: past DRAG_FROM it is a drag, and letting go drops it; Escape calls it off. */
-function startDrag(e: ReactPointerEvent, tab: TabId, onDragged: () => void) {
+function startDrag(e: ReactPointerEvent, tab: TabId, viewer: BrowserOwner | null, onDragged: () => void) {
   if (e.button !== 0) return;
   const x0 = e.clientX;
   const y0 = e.clientY;
@@ -71,7 +73,7 @@ function startDrag(e: ReactPointerEvent, tab: TabId, onDragged: () => void) {
       onDragged();
       document.body.classList.add("tab-dragging");
     }
-    setDrag({ tab, x: ev.clientX, y: ev.clientY, drop: measure(ev.clientX, ev.clientY, tab) });
+    setDrag({ tab, owner: viewer, x: ev.clientX, y: ev.clientY, drop: measure(ev.clientX, ev.clientY, tab) });
   };
   const finish = () => {
     window.removeEventListener("pointermove", move);
@@ -84,7 +86,7 @@ function startDrag(e: ReactPointerEvent, tab: TabId, onDragged: () => void) {
   const up = () => {
     const drop = drag?.drop;
     finish();
-    if (drop) dropTab(tab, drop.dock, drop.index);
+    if (drop && canAct(tab, viewer)) dropTab(tab, drop.dock, drop.index);
   };
   const key = (ev: KeyboardEvent) => {
     if (ev.key !== "Escape") return;
@@ -104,7 +106,11 @@ function useLabel() {
   return (tab: TabId) => (isTermTab(tab) ? termLabel(tab) : isWebTab(tab) ? webLabel(tab) : paneLabel(tab));
 }
 
-export function TabRow({ dock, tabs, active, narrow }: { dock: DockId; tabs: TabId[]; active: TabId | null; narrow: boolean }) {
+function canAct(tab: TabId, viewer: BrowserOwner | null) {
+  return !isWebTab(tab) || sameBrowserOwner(viewer, viewerOwnerNow());
+}
+
+export function TabRow({ dock, viewer, tabs, active, narrow }: { dock: DockId; viewer: BrowserOwner | null; tabs: TabId[]; active: TabId | null; narrow: boolean }) {
   const dragging = useDrag();
   const label = useLabel();
   const row = useRef<HTMLDivElement>(null);
@@ -122,6 +128,7 @@ export function TabRow({ dock, tabs, active, narrow }: { dock: DockId; tabs: Tab
     el?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, [active, activeName, tabs.length]);
   const shut = (tab: TabId) => {
+    if (!canAct(tab, viewer)) return;
     if (isTermTab(tab)) return closeTerminal(tab);
     if (isWebTab(tab)) return closeBrowserTab(tab);
     shutTab(tab);
@@ -135,7 +142,7 @@ export function TabRow({ dock, tabs, active, narrow }: { dock: DockId; tabs: Tab
           className={`${tc.dockTab} ${tab === active ? tc.active : ""} ${dragging?.tab === tab ? tc.dragged : ""}`}
           onPointerDown={(e) => {
             dragged.current = false;
-            if (!narrow && !(e.target as Element).closest(`.${tc.dockTabX}`)) startDrag(e, tab, () => (dragged.current = true));
+            if (!narrow && !(e.target as Element).closest(`.${tc.dockTabX}`)) startDrag(e, tab, viewer, () => (dragged.current = true));
           }}
           onAuxClick={(e) => {
             if (e.button === 1) shut(tab);
@@ -147,7 +154,7 @@ export function TabRow({ dock, tabs, active, narrow }: { dock: DockId; tabs: Tab
             className={tc.dockTabPick}
             aria-selected={tab === active}
             onClick={() => {
-              if (!dragged.current) pickTab(dock, tab);
+              if (!dragged.current && canAct(tab, viewer)) pickTab(dock, tab);
             }}
           >
             {isTermTab(tab) && <Icon name="terminal" size={13} />}
@@ -159,13 +166,13 @@ export function TabRow({ dock, tabs, active, narrow }: { dock: DockId; tabs: Tab
           </button>
         </div>
       ))}
-      <AddTab dock={dock} />
+      <AddTab dock={dock} viewer={viewer} />
     </div>
   );
 }
 
 /** + : a new terminal, a new browser tab, and what has no tab now. */
-function AddTab({ dock }: { dock: DockId }) {
+function AddTab({ dock, viewer }: { dock: DockId; viewer: BrowserOwner | null }) {
   const { state } = useLayout();
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -178,9 +185,9 @@ function AddTab({ dock }: { dock: DockId }) {
       key: "browser",
       icon: <Icon name="globe" size={14} />,
       label: "新建浏览器标签",
-      disabledReason: !canBrowser ? "这个窗口没有内置浏览器" : undefined,
-      disabled: !canBrowser,
-      onSelect: () => newBrowserTab(dock),
+      disabledReason: !canBrowser ? "这个窗口没有内置浏览器" : !viewer ? "请先打开对话" : undefined,
+      disabled: !canBrowser || !viewer,
+      onSelect: () => { if (sameBrowserOwner(viewer, viewerOwnerNow())) newBrowserTab(dock); },
     },
     ...(canTerminal
       ? [{ key: "terminal", icon: <Icon name="terminal" size={14} />, label: "新建终端", onSelect: () => void newTerminal(dock) } satisfies MenuItem]
@@ -227,6 +234,7 @@ function AddTab({ dock }: { dock: DockId }) {
 /** While a tab is dragged: where it would land, and the tab under the pointer. */
 export function TabDragLayer() {
   const d = useDrag();
+  const { viewer } = useLayout();
   const label = useLabel();
   const zoneRef = useRef<HTMLDivElement>(null);
   const markerRef = useRef<HTMLDivElement>(null);
@@ -254,7 +262,7 @@ export function TabDragLayer() {
     }
   }, [d, zone, marker]);
 
-  if (!d) return null;
+  if (!d || (isWebTab(d.tab) && !sameBrowserOwner(d.owner, viewer))) return null;
   return (
     <>
       {zone && marker === undefined && <div className={tc.dropZone} ref={zoneRef} />}

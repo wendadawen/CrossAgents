@@ -1,12 +1,15 @@
 // Built-in browser tab panel: connects a `web:<id>` page to the toolbar, bookmarks,
 // takeover status bar, and native child webview viewport (or mock preview).
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
+import { sameBrowserOwner } from "../../lib/browserTabs";
+import { viewerOwnerNow } from "../../state/paneStore";
 import type { WebTab } from "../../state/paneTypes";
 import { Button } from "../../ui/Button";
 import styles from "./Browser.module.css";
 import { BrowserBookmarks } from "./BrowserBookmarks";
 import { BrowserToolbar } from "./BrowserToolbar";
+import { isPageLive } from "./pageState";
 import { pageName } from "./model";
 import {
   navigatePage,
@@ -27,15 +30,18 @@ export function BrowserBody({ tab }: { tab: WebTab }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const toolbar = useBrowserToolbarBridge();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const native = page?.native;
     const host = boxRef.current;
-    if (!native || !host) return;
-    return native.attach(host);
+    if (!native || !host || !page) return;
+    return native.attach(host, () => isPageLive(page) && sameBrowserOwner(page.owner, viewerOwnerNow()));
   }, [tab, page?.native]);
 
   if (!page) return <p className={styles.blank}>这个浏览器标签已经关掉了。</p>;
 
+  const act = (action: () => void) => {
+    if (isPageLive(page) && sameBrowserOwner(page.owner, viewerOwnerNow())) action();
+  };
   return (
     <div className={styles.pane}>
       <BrowserToolbar
@@ -49,15 +55,15 @@ export function BrowserBody({ tab }: { tab: WebTab }) {
         onFocusHandled={() => {
           page.focusBar = false;
         }}
-        onNavigate={(url) => navigatePage(page, url)}
-        onStep={(action) => stepPage(page, action)}
-        onStop={() => stopPage(page)}
-        onOpenExternal={toolbar.openExternal}
+        onNavigate={(url) => act(() => navigatePage(page, url))}
+        onStep={(action) => act(() => stepPage(page, action))}
+        onStop={() => act(() => stopPage(page))}
+        onOpenExternal={(url) => act(() => toolbar.openExternal(url))}
         onActivateChromeTab={toolbar.activateChromeTab}
         onOpenExtensionFolder={toolbar.openExtensionFolder}
       />
-      <BrowserBookmarks entries={toolbar.bookmarks} onOpenUrl={(url) => navigatePage(page, url)} />
-      <ControlBar page={page} />
+      <BrowserBookmarks entries={toolbar.bookmarks} onOpenUrl={(url) => act(() => navigatePage(page, url))} />
+      <ControlBar page={page} act={act} />
       {page.problem && (
         <p className={styles.problem} role="alert">
           {page.problem}
@@ -70,14 +76,14 @@ export function BrowserBody({ tab }: { tab: WebTab }) {
   );
 }
 
-function ControlBar({ page }: { page: Page }) {
+function ControlBar({ page, act }: { page: Page; act: (action: () => void) => void }) {
   const controller = page.controller;
   if (!controller) return null;
   if (controller.kind === "human") {
     return (
       <div className={`${styles.control} ${styles.controlHuman}`} role="status">
         <span>你正接管这个标签：agent 的请求会被拒绝，直到你交还。</span>
-        <Button variant="ghost" size="sm" onClick={() => handBackPage(page)}>
+        <Button variant="ghost" size="sm" onClick={() => act(() => handBackPage(page))}>
           交还
         </Button>
       </div>
@@ -88,7 +94,7 @@ function ControlBar({ page }: { page: Page }) {
       <span>
         <strong>{controller.agent}</strong> 正在操作
       </span>
-      <Button variant="ghost" size="sm" onClick={() => takeOverPage(page)}>
+      <Button variant="ghost" size="sm" onClick={() => act(() => takeOverPage(page))}>
         接管
       </Button>
     </div>

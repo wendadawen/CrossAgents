@@ -33,13 +33,13 @@ export function parseBrowserRequest(event: unknown): BrowserRequest | null {
   const e = event as { type?: unknown; data?: unknown } | null | undefined;
   if (e?.type !== "browser.request" || !e.data) return null;
   const d = e.data as { id?: unknown; tool?: unknown; input?: unknown; agent?: { id?: unknown; name?: unknown } };
-  if (typeof d.id !== "string" || typeof d.tool !== "string") return null;
+  if (typeof d.id !== "string" || typeof d.tool !== "string" || typeof d.agent?.id !== "string" || !d.agent.id) return null;
   return {
     id: d.id,
     tool: d.tool,
     input: d.input && typeof d.input === "object" ? (d.input as Record<string, unknown>) : {},
     agent: typeof d.agent?.name === "string" ? d.agent.name : "agent",
-    agentId: typeof d.agent?.id === "string" ? d.agent.id : "",
+    agentId: d.agent.id,
   };
 }
 

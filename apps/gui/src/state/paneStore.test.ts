@@ -37,7 +37,7 @@ g.__BUILD__ ??= { dev: false, target: "desktop" };
 g.__MOCK__ ??= false;
 
 const storage = installMemoryStorage();
-const { paneStore, rememberWeb, webOwner, webUrl, setViewer, viewerNow } = await import("./paneStore.ts");
+const { paneStore, browserScopeNow, registerWeb, removeWeb, updateWeb, webOwner, webUrl, setViewer, viewerOwnerNow } = await import("./paneStore.ts");
 
 beforeEach(() => {
   storage.clear();
@@ -46,10 +46,8 @@ beforeEach(() => {
 });
 
 test("paneStore isolates viewer, floating tab, and web tabs per host and purges removed hosts", () => {
-  paneStore.setFloatTab("web:tab-a");
-  paneStore.setPeek(true);
-  setViewer("agent-a1");
-  rememberWeb("web:tab-a", "https://a.example", "agent-a1");
+  setViewer("agent-a1", browserScopeNow());
+  registerWeb("web:tab-a", "https://a.example", { scope: browserScopeNow(), agentId: "agent-a1" }, "right");
 
   assert.equal(webUrl("web:tab-a"), "https://a.example");
   assert.equal(webOwner("web:tab-a"), "agent-a1");
@@ -59,11 +57,11 @@ test("paneStore isolates viewer, floating tab, and web tabs per host and purges 
   notifyHostScopeChange("host-b", ["host-a", "host-b"]);
   assert.equal(paneStore.getFloatTab(), null);
   assert.equal(paneStore.getView().peek, false);
-  assert.equal(viewerNow(), null);
+  assert.equal(viewerOwnerNow(), null);
   assert.equal(webUrl("web:tab-a"), undefined);
   assert.equal(webOwner("web:tab-a"), undefined);
 
-  rememberWeb("web:tab-b", "https://b.example", "agent-b1");
+  registerWeb("web:tab-b", "https://b.example", { scope: browserScopeNow(), agentId: "agent-b1" }, "bottom");
   assert.equal(webUrl("web:tab-b"), "https://b.example");
   assert.equal(storage.has("crossagents.panes@host-b"), true);
 
@@ -90,4 +88,57 @@ test("restoring a dock drops removed task and changes panes but keeps current to
     bottom: { tabs: ["term:term-b", "background"], active: null, open: true },
   });
   assert.equal(webOwner("web:tab-b"), "agent-b");
+});
+
+
+test("browser tabs close atomically and late navigation cannot restore their persisted entry", () => {
+  const owner = { scope: browserScopeNow(), agentId: "A" };
+  setViewer(owner.agentId, owner.scope);
+  registerWeb("web:close-me", "https://a.example", owner, "right");
+  const observed: ReturnType<typeof paneStore.getView>[] = [];
+  const off = paneStore.subscribe(() => observed.push(paneStore.getView()));
+  try {
+    assert.equal(removeWeb("web:close-me", owner), true);
+    updateWeb("web:close-me", "https://late.example", owner);
+    assert.equal(removeWeb("web:close-me", owner), false);
+    assert.equal(observed.length, 1);
+    assert.equal(observed[0].state.web["web:close-me"], undefined);
+    assert.ok(!observed[0].state.docks.right.tabs.includes("web:close-me"));
+    assert.equal(observed[0].floatTab, null);
+    const saved = JSON.parse(storage.get("crossagents.panes@host-a")!);
+    assert.equal(saved.web["web:close-me"], undefined);
+    assert.ok(!saved.right.tabs.includes("web:close-me"));
+  } finally {
+    off();
+  }
+});
+
+test("background open and cross-conversation close leave the foreground tab selected", () => {
+  const scope = browserScopeNow();
+  const a = { scope, agentId: "A" };
+  const b = { scope, agentId: "B" };
+  setViewer(a.agentId, scope);
+  registerWeb("web:tab-a", "https://a.example", a, "right");
+  registerWeb("web:tab-b", "https://b.example", b, "right");
+  assert.equal(paneStore.getState().docks.right.active, "web:tab-a");
+  assert.equal(paneStore.getFloatTab(), "web:tab-a");
+  assert.equal(removeWeb("web:tab-a", b), false);
+  updateWeb("web:tab-a", "https://wrong.example", b);
+  assert.equal(webUrl("web:tab-a"), "https://a.example");
+  assert.equal(removeWeb("web:tab-b", b), true);
+  assert.equal(paneStore.getState().docks.right.active, "web:tab-a");
+});
+
+test("a stale Hub activation cannot mutate a tab with the same persisted identity", () => {
+  const old = { scope: browserScopeNow(), agentId: "A" };
+  registerWeb("web:same", "https://a.example", old, "right");
+  notifyHostScopeChange("host-b", ["host-a", "host-b"]);
+  const other = { scope: browserScopeNow(), agentId: "A" };
+  registerWeb("web:same", "https://b.example", other, "right");
+  assert.equal(removeWeb("web:same", old), false);
+  updateWeb("web:same", "https://wrong.example", old);
+  assert.equal(webUrl("web:same"), "https://b.example");
+  notifyHostScopeChange("host-a", ["host-a", "host-b"]);
+  assert.equal(webUrl("web:same"), "https://a.example");
+  assert.equal(removeWeb("web:same", old), false);
 });

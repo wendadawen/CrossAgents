@@ -67,13 +67,17 @@ fn parse_allows_http_https_blank_and_rejects_internal_hosts() {
 #[test]
 fn tab_registry_isolates_and_clears_tabs_on_host_switch() {
     let mut registry = TabRegistry::default();
-    assert!(registry.bind_tab(1, None).is_err());
-    assert!(registry.bind_tab(1, Some("")).is_err());
-    assert_eq!(registry.bind_tab(1, Some("host-a")).unwrap(), "host-a");
-    assert_eq!(registry.bind_tab(2, Some("host-a")).unwrap(), "host-a");
+    let first = Uuid::from_u128(1);
+    let second = Uuid::from_u128(2);
+    let third = Uuid::from_u128(3);
+    assert!(registry.bind_tab(first, None).is_err());
+    assert!(registry.bind_tab(first, Some("")).is_err());
+    assert_eq!(registry.bind_tab(first, Some("host-a")).unwrap(), "host-a");
+    assert_eq!(registry.bind_tab(second, Some("host-a")).unwrap(), "host-a");
+    assert!(registry.bind_tab(first, Some("host-b")).is_err());
 
     assert_eq!(
-        registry.authorize_tab(1, Some("host-a")),
+        registry.authorize_tab(first, Some("host-a")),
         Ok(TabOwner {
             host_id: "host-a".into()
         })
@@ -81,25 +85,25 @@ fn tab_registry_isolates_and_clears_tabs_on_host_switch() {
 
     // Cross-host access is rejected and evicts the mismatched tab.
     assert_eq!(
-        registry.authorize_tab(1, Some("host-b")),
+        registry.authorize_tab(first, Some("host-b")),
         Err(TabAuthError::HostMismatch)
     );
     assert_eq!(
-        registry.authorize_tab(1, Some("host-a")),
+        registry.authorize_tab(first, Some("host-a")),
         Err(TabAuthError::NotFound)
     );
 
     // Switching active host clears remaining stale tabs from the old host.
-    assert_eq!(registry.sync_active_host(Some("host-b")), vec![2]);
+    assert_eq!(registry.sync_active_host(Some("host-b")), vec![second]);
     assert_eq!(
-        registry.authorize_tab(2, Some("host-b")),
+        registry.authorize_tab(second, Some("host-b")),
         Err(TabAuthError::NotFound)
     );
 
     // Switching to no active host rejects and clears everything.
-    assert_eq!(registry.bind_tab(3, Some("host-b")).unwrap(), "host-b");
+    assert_eq!(registry.bind_tab(third, Some("host-b")).unwrap(), "host-b");
     assert_eq!(
-        registry.authorize_tab(3, None),
+        registry.authorize_tab(third, None),
         Err(TabAuthError::NoActiveHost)
     );
     assert!(registry.tabs.is_empty());
@@ -159,4 +163,23 @@ fn browser_scroll_result_accepts_floats_and_clamps_to_i64() {
             at_bottom: false,
         }
     );
+}
+
+#[test]
+fn a_closed_native_identity_cannot_remove_a_new_view_after_switch_or_reload() {
+    let mut registry = TabRegistry::default();
+    let old = Uuid::from_u128(1);
+    let new = Uuid::from_u128(2);
+    registry.bind_tab(old, Some("host-a")).unwrap();
+    assert_eq!(registry.sync_active_host(Some("host-b")), vec![old]);
+    registry.bind_tab(new, Some("host-b")).unwrap();
+
+    registry.remove_tab(old);
+    assert_eq!(
+        registry.authorize_tab(new, Some("host-b")),
+        Ok(TabOwner {
+            host_id: "host-b".into()
+        })
+    );
+    assert_eq!(registry.authorize_tab(old, Some("host-b")), Err(TabAuthError::NotFound));
 }

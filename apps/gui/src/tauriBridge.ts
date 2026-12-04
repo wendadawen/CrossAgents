@@ -113,7 +113,6 @@ export function installTauriBridge() {
     return emitConnection(state);
   };
   const steps = () => new Channel<PairStep>((step) => pairListeners.forEach((listener) => listener(step)));
-  const browserLinks = new Set<(url: string) => void>();
   const updateListeners = new Set<(state: UpdateState) => void>();
   const noopUpdateEvents = () => new Channel<UpdateState>(() => {});
   let updateWatchStarted = false;
@@ -131,7 +130,7 @@ export function installTauriBridge() {
   const getMirrorConfig = () => invoke<UpdateMirrorConfig>("updates_get_mirror", {});
   const setMirrorConfig = (mode: UpdateMirrorMode, customUrl: string) =>
     invoke<UpdateMirrorConfig>("updates_set_mirror", { mode, customUrl });
-  function browserAction<T>(id: number, action: Record<string, unknown>) {
+  function browserAction<T>(id: string, action: Record<string, unknown>) {
     return invoke<T>("browser_action", { id, action });
   }
   let noticesRegistered = false;
@@ -161,11 +160,8 @@ export function installTauriBridge() {
       connect: () => switchConnection("local_hub_connect", {}),
     },
     nativeBrowser: {
-      create: (id, url, onEvent) => invoke("browser_create", {
-        id, url, events: new Channel<NativeBrowserEvent>((event) => {
-          if (event.kind === "open") browserLinks.forEach((listener) => listener(event.url));
-          else onEvent(event);
-        }),
+      create: (id, hostId, url, onEvent) => invoke("browser_create", {
+        id, hostId, url, events: new Channel<NativeBrowserEvent>(onEvent),
       }),
       bounds: (id, bounds) => invoke("browser_bounds", { id, bounds }),
       navigate: (id, url) => invoke("browser_navigate", { id, url }),
@@ -204,10 +200,6 @@ export function installTauriBridge() {
       openExtensionFolder: () => invoke("chrome_open_extension", {}),
       chromeActivate: (tab) => invoke("chrome_activate", { tab }),
       chromeAction: (input) => invoke("chrome_action", { input }),
-      onOpenTab(listener) {
-        browserLinks.add(listener);
-        return () => browserLinks.delete(listener);
-      },
     },
     connection: {
       get: getConnection,
