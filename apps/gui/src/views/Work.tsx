@@ -3,16 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
 import type { WorkRound } from "@bindings/WorkRound";
-import { planWaitsForPerson } from "../lib/policy";
-import { worksInCheckout } from "../lib/runMode";
 import { ProgressStrip, RoundPicker, RunSide, SessionView, TeamPanel, TeamQuestions, headWord, type RoundMark } from "../features/session";
-import { lookupQuestion, pending } from "../lib/questionRoute";
 import { pinKey } from "../lib/pins";
 import { WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { NarrowBackButton } from "../shell/BackButton";
 import { replaceNavigate } from "../state/router";
 import { ErrorBox } from "../ui";
-import { Ending } from "./Run";
+import { WorkRoundEnding } from "./WorkRoundEnding";
 import { useWorkPageData, type WorkContext } from "./useWorkPageData";
 import { DeleteRunDialog } from "./widgets/deleteRun";
 import { FileScopeProvider } from "../ui/Prose";
@@ -46,10 +43,13 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
     roundNo,
     reloadAll,
     renameWork,
-  } = useWorkPageData(context);
+    asks,
+    questionLookup,
+    questionError,
+    waitingForPerson,
+  } = useWorkPageData(context, questionId);
   const marks = useMemo(() => marksOf(rounds, places), [rounds, places]);
 
-  const questionLookup = lookupQuestion({ id: questionId, items: context.questions.data?.items.filter((item) => item.from === context.target.agentId), loading: context.questions.loading, error: context.questions.error });
   useEffect(() => {
     if (questionId && questionLookup === "handled" && !context.waitingForFocus && context.target.agentId) {
       replaceNavigate("s", context.target.agentId, ...(roundId ? ["round", roundId] : []));
@@ -100,14 +100,6 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
   const isLead = conversation === work.lead;
   const identity = agents.data?.find((agent) => agent.id === conversation);
   const historyOnly = identity?.team_work_id !== work.id;
-  const pendingItems = pending(context.questions.data?.items ?? []);
-  const teamIds = new Set([work.lead, ...work.team]);
-  const asks = pendingItems.filter((item) =>
-    (item.id === questionId && item.from === conversation) ||
-    (item.run_id ? item.run_id === currentRun?.id : item.from === currentRun?.planner || (!roundId && teamIds.has(item.from))),
-  );
-  const questionError = questionLookup === "failed" ? context.questions.error : questionLookup === "missing" ? "找不到这条待办" : undefined;
-
   const title = !isLead ? undefined : renaming ? (
     <WorkTitleEditor
       label="团队名称"
@@ -132,10 +124,8 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
     </>
   );
 
-  const closing = currentRun?.status === "running" && activity === "working" && allEnded;
-  const landable = currentRun?.status === "completed" && !currentRun.landed && !currentRun.nothing_to_land && worksInCheckout(currentRun);
-  const ending = currentRun && (closing || landable) ? (
-    <Ending key={currentRun.id} run={currentRun} closing={closing} onDone={reloadAll} title={closing ? `第 ${roundNo} 轮在收尾` : undefined} />
+  const ending = currentRun ? (
+    <WorkRoundEnding run={currentRun} activity={activity} allEnded={allEnded} roundNo={roundNo} onDone={reloadAll} />
   ) : undefined;
 
   const dismissSideRequest = () => {
@@ -195,7 +185,7 @@ export function WorkView({ context, selectedTask, confirmDelete, questionId, foc
         state: word,
         pin: pinKey.work(work.id),
         below,
-        sub: currentRun ? <ProgressStrip run={currentRun} taskActivity={taskActivity} tasks={tasks} agents={agents.data} inline waiting={asks.some((item) => item.status === "open" && item.kind !== "notice") || (currentRun.status === "awaiting_approval" && planWaitsForPerson(currentRun)) || word?.tone === "you"} /> : undefined,
+        sub: currentRun ? <ProgressStrip run={currentRun} taskActivity={taskActivity} tasks={tasks} agents={agents.data} inline waiting={waitingForPerson || word?.tone === "you"} /> : undefined,
       }}
       side={side}
       sideLabel="上下文"

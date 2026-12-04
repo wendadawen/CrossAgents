@@ -15,13 +15,15 @@ test("round progress counts accepted tasks once, using durable status", () => {
 
 test("side and header use one horizontal segment layout with no minimum segment width", () => {
   const panel = source("./RunSidePanel.tsx");
+  const progress = source("./RunSideProgress.tsx");
   const css = source("./WorkSide.module.css");
   const session = source("./Session.module.css");
-  assert.equal((panel.match(/<ProgressSegments\b/g) ?? []).length, 2);
-  assert.equal((panel.match(/<ProgressCount\b/g) ?? []).length, 2);
-  assert.match(panel, /<ProgressSegments lines=\{lines\} linked\s*\/>/);
-  assert.match(panel, /href=\{line\.href\}/);
-  assert.doesNotMatch(panel, /workNowSay|workProgN|workMini|styles\.ticks/);
+  assert.match(panel, /<Progress\b/);
+  assert.equal((progress.match(/<ProgressSegments\b/g) ?? []).length, 2);
+  assert.equal((progress.match(/<ProgressCount\b/g) ?? []).length, 2);
+  assert.match(progress, /<ProgressSegments lines=\{lines\} linked\s*\/>/);
+  assert.match(progress, /href=\{line\.href\}/);
+  assert.doesNotMatch(panel + progress, /workNowSay|workProgN|workMini|styles\.ticks/);
   assert.doesNotMatch(session, /\.ticks\b/);
   const track = css.match(/\.progressSegments\s*\{([^}]*)\}/)?.[1] ?? "";
   assert.match(track, /display:\s*flex\b/);
@@ -34,7 +36,7 @@ test("side and header use one horizontal segment layout with no minimum segment 
   // The inset is proportional to each segment, so there are no fixed gutters to overflow.
   assert.doesNotMatch(track, /(?:column-)?gap\s*:/);
   assert.match(css, /\.progressSegment::before\s*\{[^}]*width:\s*calc\(100% - min\(var\(--space-0-5\), 25%\)\)/);
-  assert.doesNotMatch(panel, /style=\{\{/);
+  assert.doesNotMatch(panel + progress, /style=\{\{/);
 });
 
 test("Chromium keeps progress segments in one bounded row at desktop and phone widths", { skip: !process.env.CI, timeout: 60_000 }, async () => {
