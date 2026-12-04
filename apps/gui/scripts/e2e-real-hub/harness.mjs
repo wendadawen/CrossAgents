@@ -11,6 +11,7 @@ import {
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
 const guiRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -333,11 +334,16 @@ export async function startRealHub(binPath) {
  */
 export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersion, web = false } = {}) {
   const activeProxies = new Set();
+  const eventStreams = [];
+  let rosterGate;
   const frontendDir = web ? webDistDir : distDir;
 
   const server = createHttpServer((req, res) => {
     const rawUrl = req.url || "/";
     if (rawUrl === "/v1" || rawUrl.startsWith("/v1/") || rawUrl.startsWith("/v1?")) {
+      const path = rawUrl.split("?")[0];
+      const roster = req.method === "GET" && path === "/v1/agents";
+      if (roster) rosterGate?.requests.add(req);
       const headers = web ? {} : { authorization: `Bearer ${hubToken}` };
       if (web && typeof req.headers.authorization === "string") headers.authorization = req.headers.authorization;
       for (const name of ["content-type", "accept", "last-event-id", "x-crossagents-client-os"]) {
@@ -359,7 +365,7 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
             "content-type": upstreamRes.headers["content-type"] || "application/octet-stream",
             "cache-control": "no-cache",
           };
-          if (overrideApiVersion && req.method === "GET" && rawUrl.split("?")[0] === "/v1/info") {
+          if (overrideApiVersion && req.method === "GET" && path === "/v1/info") {
             const chunks = [];
             upstreamRes.on("data", (c) => chunks.push(c));
             upstreamRes.on("end", () => {
@@ -377,8 +383,45 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
             upstreamRes.on("error", () => res.destroy());
             return;
           }
+          if (roster && rosterGate) {
+            const gate = rosterGate;
+            gate.requests.add(req);
+            const chunks = [];
+            upstreamRes.on("data", chunk => chunks.push(chunk));
+            upstreamRes.on("end", () => {
+              const body = Buffer.concat(chunks);
+              gate.responses.push({ status: upstreamRes.statusCode, body: body.toString("utf8") });
+              void gate.released.then(() => {
+                if (res.destroyed) return;
+                res.writeHead(upstreamRes.statusCode ?? 502, outHeaders);
+                res.end(body);
+              });
+            });
+            upstreamRes.on("error", () => res.destroy());
+            return;
+          }
           res.writeHead(upstreamRes.statusCode ?? 502, outHeaders);
           res.flushHeaders();
+          if (path === "/v1/events" && upstreamRes.statusCode === 200 && outHeaders["content-type"].startsWith("text/event-stream")) {
+            const stream = { url: rawUrl, lastEventId: headers["last-event-id"], open: true, events: [] };
+            eventStreams.push(stream);
+            const decoder = new StringDecoder("utf8");
+            let buffer = "";
+            upstreamRes.on("data", chunk => {
+              buffer += decoder.write(chunk).replace(/\r/g, "");
+              let end;
+              while ((end = buffer.indexOf("\n\n")) >= 0) {
+                const block = buffer.slice(0, end);
+                buffer = buffer.slice(end + 2);
+                const data = block.split("\n").filter(line => line.startsWith("data: ")).map(line => line.slice(6)).join("\n");
+                if (data) {
+                  const { seq, type, ts, data: payload } = JSON.parse(data);
+                  stream.events.push({ seq, type, ts, agent: payload?.id, message: payload?.message_id });
+                }
+              }
+            });
+            res.on("close", () => { stream.open = false; });
+          }
           upstreamRes.pipe(res);
           upstreamRes.on("error", () => res.destroy());
         },
@@ -432,12 +475,32 @@ export async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersio
   const { port } = server.address();
   return {
     url: `http://127.0.0.1:${port}`,
+    eventStreams,
+    holdAgentRoster() {
+      assert.ok(!rosterGate, "Only one roster gate may be active");
+      let release;
+      const gate = rosterGate = {
+        requests: new Set(), responses: [],
+        released: new Promise(resolve => { release = resolve; }),
+      };
+      return {
+        get calls() { return gate.requests.size; },
+        responses: gate.responses,
+        release() {
+          rosterGate = undefined;
+          release();
+        },
+      };
+    },
     disconnectEventStreams() {
+      let disconnected = 0;
       for (const entry of activeProxies) {
         if (entry.req.url?.split("?")[0] !== "/v1/events") continue;
+        disconnected++;
         entry.upstreamReq.destroy();
         entry.res.destroy();
       }
+      return disconnected;
     },
     close: async () => {
       for (const entry of [...activeProxies]) {
