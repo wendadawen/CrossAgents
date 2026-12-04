@@ -2,11 +2,12 @@ import type { CSSProperties, ReactNode } from "react";
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen, Search, X } from "lucide-react";
 import { baseOf, changeMark, dirOf, type ChangeMark } from "../../lib/files";
 import fs from "./Files.module.css";
-import { rootLabel, type DirState } from "./model";
+import type { DirState } from "./model";
 
 export const EMPTY_MARKS: ChangeMark = { files: new Map(), dirs: new Set() };
 
 export function FilesTree({
+  workspaceName,
   root,
   showAll,
   onShowAll,
@@ -25,6 +26,7 @@ export function FilesTree({
   searching,
   searchError,
 }: {
+  workspaceName: string;
   root: string;
   showAll: boolean;
   onShowAll: (update: (v: boolean) => boolean) => void;
@@ -47,8 +49,8 @@ export function FilesTree({
   return (
     <div className={fs.fpTreePane}>
       <div className={fs.fvTreeHead}>
-        <span className={fs.fpRoot} title={root}>
-          {rootLabel(root)}
+        <span className={fs.fpRoot} title={root || undefined} data-testid="file-tree-root">
+          {workspaceName}
         </span>
         <span className="spacer" />
         <div className={fs.fvIgnored} title="显示被 .gitignore 忽略的文件">

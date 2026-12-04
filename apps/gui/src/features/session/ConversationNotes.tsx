@@ -4,6 +4,7 @@ import { runHash } from "../../lib/routes";
 import { segmentAnchor, type SegmentMark } from "../../lib/segments";
 import { activityWord } from "../../lib/taskWord";
 import { runState } from "../../lib/taskState";
+import { projectPathOf, wsName } from "../../lib/projectView";
 import { displayName, firstLine } from "../../lib/text";
 import { clock, full as time } from "../../lib/time";
 import { chatTitleOf, goesByName } from "../../lib/workGroup";
@@ -19,12 +20,11 @@ export type { RoundMark };
 /** Empty conversation welcome banner before the first turn. */
 export function ConversationEmpty({ agent, members }: { agent: Agent; members?: Set<string> }) {
   const named = goesByName(agent, members ?? new Set());
+  const projectPath = projectPathOf(agent);
   return (
     <div className="empty">
       <h1>{named ? `和 ${displayName(agent)} 开始对话` : chatTitleOf(agent)}</h1>
-      <p>
-        <code title={agent.model ? `${agent.plugin}/${agent.model}` : agent.plugin}>{agent.cwd}</code>
-      </p>
+      {projectPath && <p title={projectPath}>{wsName(projectPath)}</p>}
     </div>
   );
 }

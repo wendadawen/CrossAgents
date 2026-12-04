@@ -11,15 +11,16 @@ import "@xterm/xterm/css/xterm.css";
 import type { TerminalFrame } from "@bindings/TerminalFrame";
 import type { TerminalInfo } from "@bindings/TerminalInfo";
 import { errorText } from "../lib/apiClient";
+import { api } from "../api";
 import { Icon } from "../ui";
 import { useAgents } from "../state/agents";
 import { closeTerminal as closeTerminalApi, createTerminal, resizeTerminal, takeoverTerminal, terminalInput, terminalRelay, useRunRepo, useTerminalList } from "../state/terminals";
-import { registerHostScoped } from "../lib/hostScope";
+import { getActiveHostScopeId, registerHostScoped } from "../lib/hostScope";
 import { fromBase64, takeBatch, termLabels } from "../lib/terminals";
 import { closeBottom, useLayout } from "../state/panes";
 import { isTermTab, termTab, type DockTarget, type TabId, type TermTab } from "../state/paneTypes";
 import { peekTab, placeTab, shutTab } from "../state/paneTabs";
-import { CHATS, homeOf, isChat, wsKey } from "../lib/projectView";
+import { CHATS, isChat, projectPathOf, wsKey } from "../lib/projectView";
 import tc from "./ToolColumn.module.css";
 
 /** What a terminal's connection is doing, for the line above its screen. */
@@ -48,10 +49,11 @@ type RelayFrame = TerminalFrame | { type: "reconnecting" } | { type: "gone" };
 const terms = new Map<string, Term>();
 const listeners = new Set<() => void>();
 let snapshot: Term[] = [];
-/** Where a new terminal opens: the focused conversation's, or the run's, directory and project. */
-let scope: { project: string; cwd: string } | null = null;
+/** Project identity and the authority that supplies a new terminal's working directory. */
+type TerminalScopeValue = { project: string } & ({ kind: "agent"; cwd: string } | { kind: "run"; run: string });
+let scope: TerminalScopeValue | null = null;
 let problem: string | null = null;
-let view: { terms: Term[]; scope: { project: string; cwd: string } | null; problem: string | null } = { terms: snapshot, scope, problem };
+let view: { terms: Term[]; scope: TerminalScopeValue | null; problem: string | null } = { terms: snapshot, scope, problem };
 
 function changed() {
   snapshot = [...terms.values()].sort((a, b) => a.info.created_at.localeCompare(b.info.created_at));
@@ -267,13 +269,18 @@ export const terminalsAvailable = () => terminalRelay.available();
 /** A new terminal where `dock` says, in the focused conversation's directory. */
 export async function newTerminal(dock: DockTarget = "bottom") {
   if (!scope || !terminalsAvailable()) return;
+  const target = scope;
+  const host = getActiveHostScopeId();
   try {
-    const info = await createTerminal({ cwd: scope.cwd, project: scope.project, cols: 100, rows: 30 });
+    const cwd = target.kind === "agent" ? target.cwd : (await api.filesTree({ kind: "run", run: target.run })).root;
+    if (host !== getActiveHostScopeId()) return;
+    const info = await createTerminal({ cwd, project: target.project, cols: 100, rows: 30 });
+    if (host !== getActiveHostScopeId()) return;
     const term = adopt(info);
     term.focusOnShow = true;
     placeTab(termTab(info.id), dock);
   } catch (err) {
-    fail(err);
+    if (host === getActiveHostScopeId()) fail(err);
   }
 }
 
@@ -332,13 +339,12 @@ export function TerminalScope({ follow, run }: { follow?: string; run?: string }
   const agent = follow ? agents.data?.find((a) => a.id === follow) : undefined;
   const detail = useRunRepo(run);
   const repo = run && detail.data?.run.id === run ? detail.data.run.repo : undefined;
-  // A round's own directory wins over its Leader's (a work group follows both).
-  const project = repo ? wsKey(repo) : agent ? (isChat(agent) ? CHATS : wsKey(homeOf(agent))) : null;
-  const cwd = repo ?? agent?.cwd ?? null;
+  const project = run ? (repo ? wsKey(repo) : "") : agent ? (isChat(agent) ? CHATS : wsKey(projectPathOf(agent) ?? "")) : "";
+  const cwd = agent?.cwd;
   useEffect(() => {
-    scope = project && cwd ? { project, cwd } : null;
+    scope = project ? (run ? { project, kind: "run", run } : cwd ? { project, kind: "agent", cwd } : null) : null;
     changed();
-  }, [project, cwd]);
+  }, [project, run, cwd]);
   return null;
 }
 

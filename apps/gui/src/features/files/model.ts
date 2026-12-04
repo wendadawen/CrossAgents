@@ -1,5 +1,8 @@
 import type { FileContentResponse } from "@bindings/FileContentResponse";
 import type { FileEntry } from "@bindings/FileEntry";
+import type { Agent } from "@bindings/Agent";
+import type { Run } from "@bindings/Run";
+import { projectPathOf } from "../../lib/projectView.ts";
 
 /** Structural mirror of the hub's file scope, keeping pure model helpers decoupled from api.ts. */
 export type FileScope =
@@ -41,8 +44,14 @@ export function loadedOf(file: FileState): FileContentResponse | null {
   return file && file !== "loading" && !("error" in file) ? file : null;
 }
 
-export function rootLabel(root: string): string {
-  return root.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "文件";
+/** Resolve the product workspace for this scope, including historical rounds and task worktrees. */
+export function scopeWorkspacePath(
+  scope: FileScope,
+  agent: Pick<Agent, "id" | "name" | "home"> | undefined,
+  run: Pick<Run, "id" | "repo"> | undefined,
+): string | undefined {
+  if (scope.kind === "agent") return agent?.id === scope.agent ? projectPathOf(agent) : undefined;
+  return run?.id === scope.run ? run.repo || undefined : undefined;
 }
 
 export function addTab(tabs: string[], path: string): string[] {
