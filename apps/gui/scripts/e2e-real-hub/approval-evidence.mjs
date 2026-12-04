@@ -132,7 +132,11 @@ models = ["mock-codex"]
   async function agent(name, policy) {
     const cwd = join(hub.home, name);
     mkdirSync(cwd);
-    return call("POST", "/v1/agents", { name, cwd, plugin: "codex", model: "mock-codex", config: { permission: "guard", policy } });
+    // Solo conversation titles are topics, independent of the agent's runtime name.
+    const topic = `Approval ${name}`;
+    const created = await call("POST", "/v1/agents", { name, topic, cwd, plugin: "codex", model: "mock-codex", config: { permission: "guard", policy } });
+    assert.equal(created.topic, topic);
+    return created;
   }
   const guarded = await agent("guarded", { human_ask: "timeout", ask_timeout_minutes: 3 });
   const expiring = await agent("expiring", { human_ask: "timeout", ask_timeout_minutes: 0.1 });
@@ -163,9 +167,10 @@ models = ["mock-codex"]
     page = await launchCdpBrowser({ width, height: 844, mobile: width < 720, noSandbox, onConsoleError: msg => errors.push(msg) });
     const ready = (expr, label) => waitUntil(page, expr, label, 15_000, errors);
     const route = agent => `#/s/${agent.id}`;
+    const conversationLoaded = agent => ready(`location.hash === ${JSON.stringify(route(agent))} && document.querySelector('.ca-chat-head button.ca-chat-title')?.textContent === ${JSON.stringify(agent.topic)}`, "approval conversation loaded");
     const open = async agent => {
       await page.evaluate(`location.hash = ${JSON.stringify(route(agent))}`);
-      await ready(`document.querySelector('.ca-chat-head .ca-chat-title')?.textContent === ${JSON.stringify(agent.name)}`, "approval conversation loaded");
+      await conversationLoaded(agent);
     };
     await page.navigate(`${proxy.url}/${web ? "#/" : route(guarded)}`);
     if (web) {
@@ -183,7 +188,7 @@ models = ["mock-codex"]
       await page.evaluate(`Array.from(document.querySelectorAll('${gate} button')).find(button => button.textContent.trim() === '连接 Hub').click()`);
       await ready(`!document.querySelector('${gate}') && !!document.querySelector('.home-composer')`, "web connected to Hub");
       await open(guarded);
-    } else await ready(`document.querySelector('.ca-chat-head .ca-chat-title')?.textContent === ${JSON.stringify(guarded.name)}`, "approval conversation loaded");
+    } else await conversationLoaded(guarded);
 
     const rows = "Array.from(document.querySelectorAll('[data-approval]'))";
     const buttons = "Array.from(document.querySelectorAll('.asks .ask-options button'))";
