@@ -193,6 +193,7 @@ jobs:
       - run: npm --prefix apps/gui run typecheck
       - run: npm --prefix apps/gui test
       - run: node --test packages/core/src/host.test.ts apps/mobile/scripts/patch-android-manifest.test.mjs
+      - run: npm --prefix apps/gui run test:browser-ui
       - run: npm --prefix apps/gui run test:browser-page
       - run: npm --prefix apps/gui run build
       - run: npm --prefix apps/desktop run build:frontend
